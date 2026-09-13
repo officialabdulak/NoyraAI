@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -16,44 +17,30 @@ from .db import close, connect
 
 settings = get_settings()
 
-
 logging.basicConfig(
     level=getattr(
         logging,
         settings.LOG_LEVEL.upper(),
         logging.INFO,
     ),
-    format=(
-        "%(asctime)s %(levelname)s "
-        "%(name)s: %(message)s"
-    ),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
 logger = logging.getLogger(__name__)
 
-
-bot = Bot(
-    token=settings.BOT_TOKEN
-)
-
+bot = Bot(token=settings.BOT_TOKEN)
 dp = build_dispatcher()
 
 polling_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
-async def lifespan(
-    app: FastAPI,
-):
+async def lifespan(app: FastAPI):
     global polling_task
 
-    logger.info(
-        "Starting Korvex Reply Bot..."
-    )
+    logger.info("Starting Korvex Reply Bot...")
 
-    await connect(
-        settings.DATABASE_URL
-    )
+    await connect(settings.DATABASE_URL)
 
     polling_task = asyncio.create_task(
         dp.start_polling(
@@ -63,30 +50,21 @@ async def lifespan(
         name="korvex-reply-telegram-polling",
     )
 
-    logger.info(
-        "Korvex Reply Bot polling started"
-    )
+    logger.info("Korvex Reply Bot polling started")
 
     try:
         yield
 
     finally:
-        logger.info(
-            "Stopping Korvex Reply Bot..."
-        )
+        logger.info("Stopping Korvex Reply Bot...")
 
-        if (
-            polling_task
-            and not polling_task.done()
-        ):
+        if polling_task and not polling_task.done():
             polling_task.cancel()
 
             try:
                 await polling_task
-
             except asyncio.CancelledError:
                 pass
-
             except Exception:
                 logger.exception(
                     "Telegram polling task stopped with an error"
@@ -96,7 +74,6 @@ async def lifespan(
 
         try:
             await bot.session.close()
-
         except Exception:
             logger.exception(
                 "Failed to close Telegram bot session cleanly"
@@ -104,15 +81,12 @@ async def lifespan(
 
         try:
             await close()
-
         except Exception:
             logger.exception(
                 "Failed to close database pool cleanly"
             )
 
-        logger.info(
-            "Korvex Reply Bot stopped"
-        )
+        logger.info("Korvex Reply Bot stopped")
 
 
 app = FastAPI(
@@ -121,16 +95,29 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(
-    api_router
-)
+app.include_router(api_router)
+
+
+@app.get("/health")
+async def health():
+    return {
+        "ok": True,
+        "service": "korvex-reply-bot",
+    }
 
 
 def run() -> None:
+    port = int(
+        os.getenv(
+            "PORT",
+            "8000",
+        )
+    )
+
     uvicorn.run(
-        "app.main:app",
+        app,
         host="0.0.0.0",
-        port=8000,
+        port=port,
         log_level=settings.LOG_LEVEL.lower(),
     )
 
