@@ -141,6 +141,32 @@ def _safe_int(
         return default
 
 
+def _judge_score(
+    value,
+    default: float,
+) -> float:
+    """
+    Normalize judge scores to the 0-100 scale used by Korvex.
+
+    The judge may return either:
+      - 0-10 scores, e.g. naturalness=8
+      - 0-100 scores, e.g. naturalness=80
+
+    Values from 0 through 10 are treated as a 10-point scale and
+    multiplied by 10. Values above 10 are treated as already being
+    on the 100-point scale.
+    """
+    score = _safe_float(
+        value,
+        default,
+    )
+
+    if 0.0 <= score <= 10.0:
+        return score * 10.0
+
+    return score
+
+
 def _starts_with_modelish_opening(
     normalized_text: str,
 ) -> bool:
@@ -198,14 +224,6 @@ def deterministic_check(
     candidate: str,
     previous: list[str],
 ) -> QualityResult:
-    """
-    Fast deterministic quality gate.
-
-    This is intentionally separate from the AI judge so obvious
-    duplicates, generic replies, repeated openings, spammy structure,
-    and model-like phrasing are rejected before spending another
-    judge call.
-    """
     settings = get_settings()
 
     raw_candidate = (
@@ -397,10 +415,6 @@ def deterministic_check(
 def parse_judge_json(
     text: str,
 ) -> dict:
-    """
-    Parse judge output safely even when the provider wraps JSON
-    in markdown fences or adds small amounts of surrounding text.
-    """
     raw = (
         text
         or ""
@@ -454,6 +468,10 @@ def judge_pass(
 ) -> QualityResult:
     """
     Convert the AI judge JSON into one deterministic pass/fail result.
+
+    Supports judge scores returned on either a 0-10 or 0-100 scale.
+    Internally all values are normalized to 0-100 before applying
+    Korvex quality thresholds.
     """
     if not isinstance(
         judge,
@@ -479,27 +497,27 @@ def judge_pass(
             f"judge:{reason or 'failed'}",
         )
 
-    naturalness = _safe_int(
+    naturalness = _judge_score(
         judge.get("naturalness"),
         0,
     )
 
-    relevance = _safe_int(
+    relevance = _judge_score(
         judge.get("relevance"),
         0,
     )
 
-    genericness = _safe_int(
+    genericness = _judge_score(
         judge.get("genericness"),
         100,
     )
 
-    spam_risk = _safe_int(
+    spam_risk = _judge_score(
         judge.get("spam_risk"),
         100,
     )
 
-    unsupported_claim_risk = _safe_int(
+    unsupported_claim_risk = _judge_score(
         judge.get(
             "unsupported_claim_risk"
         ),
