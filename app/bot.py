@@ -175,7 +175,7 @@ def _result_block(
     # reply text   <- Telegram code area for easy tap/long-press copying
     return (
         f'<a href="{safe_url}"><b>Reply on 𝕏</b></a>\n'
-        f"<pre>{safe_reply}</pre>"
+        f"<code>{safe_reply}</code>"
     )
 
 
