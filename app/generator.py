@@ -331,8 +331,8 @@ async def generate_reply(
 
         failure_note = (
             f"The previous candidate failed: {reject_reason}. "
-            f"Write a completely different reply with exactly "
-            f"{target_words} words."
+            f"Write a completely different reply. Aim for about "
+            f"{target_words} words, but stay between 4 and 10 words."
         )
 
         previous = [

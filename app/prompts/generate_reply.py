@@ -96,9 +96,10 @@ TASK
 Write exactly one natural X reply to the target post below.
 
 RANDOMIZED LENGTH TARGET
-This reply must contain EXACTLY {target_words} words.
-The target changes from reply to reply.
-Do not aim for a habitual middle length.
+Aim for about {target_words} words.
+The target changes from reply to reply, so vary reply length naturally.
+It is okay to be one or two words away from the target when that sounds more natural.
+The HARD rule is 4 to 10 words total.
 Count normal space-separated words.
 Never use fewer than 4 words or more than 10 words.
 
@@ -127,7 +128,7 @@ PREVIOUS-ATTEMPT FEEDBACK
 {retry_feedback}
 
 GENERATION REQUIREMENTS
-- Exactly {target_words} words. This is mandatory.
+- Aim for about {target_words} words, but any natural reply from 4 to 10 words is valid.
 - Respond to something concrete in the target post.
 - Use the assigned angle only when supported by the post.
 - If the angle requires inventing facts, use a factual observation instead.
