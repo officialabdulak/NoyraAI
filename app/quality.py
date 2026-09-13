@@ -212,6 +212,8 @@ def _opening_signature(
 def deterministic_check(
     candidate: str,
     previous: list[str],
+    *,
+    target_words: int | None = None,
 ) -> QualityResult:
     settings = get_settings()
 
@@ -228,28 +230,46 @@ def deterministic_check(
         raw_candidate
     )
 
+    word_count = len(
+        candidate_words
+    )
+
     if not candidate_norm:
         return QualityResult(
             False,
             "empty_reply",
         )
 
-    if len(candidate_words) < 3:
+    if word_count < 4:
         return QualityResult(
             False,
-            "too_short",
+            f"too_short:{word_count}<4",
         )
 
-    # Hard Korvex Reply length rule.
-    # Prompting alone is not trusted: anything over the configured
-    # maximum is rejected and the generator must retry.
-    if len(candidate_words) > settings.MAX_REPLY_WORDS:
+    if word_count > settings.MAX_REPLY_WORDS:
         return QualityResult(
             False,
             (
                 "too_many_words:"
-                f"{len(candidate_words)}"
+                f"{word_count}"
                 f">{settings.MAX_REPLY_WORDS}"
+            ),
+        )
+
+    # When generator.py picked a random target, enforce that exact target.
+    # This is what stops the model from drifting back toward 7-8 words.
+    if (
+        target_words is not None
+        and word_count != int(
+            target_words
+        )
+    ):
+        return QualityResult(
+            False,
+            (
+                "wrong_word_count:"
+                f"{word_count}"
+                f"!={target_words}"
             ),
         )
 

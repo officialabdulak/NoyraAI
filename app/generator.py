@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import secrets
 import uuid
 from dataclasses import dataclass
 from typing import Awaitable, Callable
@@ -24,6 +25,9 @@ from . import repository
 
 logger = logging.getLogger(__name__)
 
+MIN_REPLY_WORDS = 4
+MAX_REPLY_WORDS = 10
+
 
 @dataclass
 class GeneratedReply:
@@ -32,6 +36,18 @@ class GeneratedReply:
     provider: str
     model: str
     angle: str
+
+
+def _random_target_words() -> int:
+    """
+    Uniformly choose a target length from 4 through 10 inclusive.
+
+    Every length has the same chance, so replies do not keep clustering
+    around 7-8 words.
+    """
+    return MIN_REPLY_WORDS + secrets.randbelow(
+        MAX_REPLY_WORDS - MIN_REPLY_WORDS + 1
+    )
 
 
 async def generate_reply(
@@ -99,7 +115,6 @@ async def generate_reply(
             "Invalid Reply Bot access role."
         )
 
-    # These independent DB reads can run in parallel.
     (
         previous,
         used_angles,
@@ -147,6 +162,13 @@ async def generate_reply(
             attempt,
         )
 
+        # Pick a fresh random target for every attempt.
+        # This creates real 4-10 word variation instead of repeatedly
+        # nudging the model toward the middle of the range.
+        target_words = (
+            _random_target_words()
+        )
+
         (
             system_prompt,
             user_prompt,
@@ -158,6 +180,7 @@ async def generate_reply(
             client_policy=policy,
             previous_replies=previous,
             recent_creator_replies=own_recent,
+            target_words=target_words,
             failure_note=failure_note,
         )
 
@@ -180,7 +203,7 @@ async def generate_reply(
 
             failure_note = (
                 "The previous generation attempt failed. "
-                "Produce a fresh, concise, natural reply."
+                "Produce a fresh natural reply at the requested length."
             )
 
             continue
@@ -204,6 +227,7 @@ async def generate_reply(
         deterministic = deterministic_check(
             candidate,
             previous,
+            target_words=target_words,
         )
 
         judge_json = None
@@ -306,10 +330,9 @@ async def generate_reply(
             )
 
         failure_note = (
-            reject_reason
-            or
-            "Make the next attempt substantially different "
-            "in wording, opening, structure, and angle."
+            f"The previous candidate failed: {reject_reason}. "
+            f"Write a completely different reply with exactly "
+            f"{target_words} words."
         )
 
         previous = [
@@ -343,13 +366,6 @@ async def generate_replies_batch(
 ) -> list[
     GeneratedReply | Exception
 ]:
-    """
-    Generate many replies concurrently with a bounded worker pool.
-
-    Results preserve input order even though individual jobs finish in
-    parallel. The callback fires immediately when each job finishes, which
-    allows bot.py to maintain a live "87/200" progress counter.
-    """
     if not items:
         return []
 

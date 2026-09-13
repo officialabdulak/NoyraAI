@@ -50,6 +50,7 @@ def build_generation_prompt(
     client_policy: dict,
     previous_replies: list[str],
     recent_creator_replies: list[str],
+    target_words: int,
     failure_note: str | None = None,
 ) -> tuple[str, str]:
     target_text = (
@@ -94,11 +95,12 @@ def build_generation_prompt(
 TASK
 Write exactly one natural X reply to the target post below.
 
-HARD LENGTH LIMIT
-The entire reply must contain 10 words or fewer.
+RANDOMIZED LENGTH TARGET
+This reply must contain EXACTLY {target_words} words.
+The target changes from reply to reply.
+Do not aim for a habitual middle length.
 Count normal space-separated words.
-Never exceed 10 words.
-Prefer 4 to 10 words when possible.
+Never use fewer than 4 words or more than 10 words.
 
 TARGET AUTHOR
 @{target_author}
@@ -125,7 +127,7 @@ PREVIOUS-ATTEMPT FEEDBACK
 {retry_feedback}
 
 GENERATION REQUIREMENTS
-- Maximum 10 words. This is mandatory.
+- Exactly {target_words} words. This is mandatory.
 - Respond to something concrete in the target post.
 - Use the assigned angle only when supported by the post.
 - If the angle requires inventing facts, use a factual observation instead.
@@ -145,7 +147,8 @@ GENERATION REQUIREMENTS
 - Return only the reply text.
 
 DIVERSITY REQUIREMENT
-Be meaningfully different from previous replies while staying within 10 words.
+Be meaningfully different from previous replies in wording, opening,
+rhythm, conversational move, and length.
 
 Write the reply now.
 """.strip()

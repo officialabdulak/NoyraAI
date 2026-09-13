@@ -11,13 +11,6 @@ FORMALITY = [
     "professional",
 ]
 
-LENGTH = [
-    "very short",
-    "very short",
-    "short",
-    "short",
-]
-
 CASING = [
     "normal",
     "normal",
@@ -33,11 +26,11 @@ QUESTIONS = [
 ]
 
 RHYTHM = [
-    "one short sentence",
+    "direct",
     "compact conversational",
-    "direct and minimal",
     "brief observation",
-    "short natural reaction",
+    "natural reaction",
+    "short question when appropriate",
 ]
 
 OPENING_STYLE = [
@@ -79,8 +72,9 @@ def creator_style(
     """
     Stable broad stylistic variation per creator.
 
-    Replies stay deliberately short. Variation comes from tone,
-    rhythm, opening style, certainty, and casing rather than length.
+    Length is intentionally NOT part of the stable creator profile.
+    Every generated reply receives a separate random 4-10 word target,
+    so one creator does not keep producing the same reply length.
     """
     digest = int(
         hashlib.sha256(
@@ -96,11 +90,6 @@ def creator_style(
             FORMALITY,
             digest,
             0,
-        ),
-        "length": _pick(
-            LENGTH,
-            digest,
-            8,
         ),
         "casing": _pick(
             CASING,
