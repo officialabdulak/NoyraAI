@@ -5,13 +5,9 @@ import json
 from .system import SYSTEM_RULES
 
 
-def _compact_json(value: dict) -> str:
-    """
-    Render style/policy data predictably for the model.
-
-    Stable formatting also helps provider-side prompt caching because
-    the fixed instruction structure stays consistent between requests.
-    """
+def _compact_json(
+    value: dict,
+) -> str:
     return json.dumps(
         value or {},
         ensure_ascii=False,
@@ -28,7 +24,10 @@ def _reply_history(
     clean = []
 
     for item in items[-limit:]:
-        value = (item or "").strip()
+        value = (
+            item
+            or ""
+        ).strip()
 
         if value:
             clean.append(
@@ -53,14 +52,6 @@ def build_generation_prompt(
     recent_creator_replies: list[str],
     failure_note: str | None = None,
 ) -> tuple[str, str]:
-    """
-    Build the generation prompt for one reply.
-
-    The stable philosophy/rules remain in SYSTEM_RULES while this prompt
-    contains only request-specific context. This keeps the generation
-    instructions easier to maintain and improves cache friendliness for
-    providers that support prompt caching.
-    """
     target_text = (
         tweet_text
         or ""
@@ -103,6 +94,12 @@ def build_generation_prompt(
 TASK
 Write exactly one natural X reply to the target post below.
 
+HARD LENGTH LIMIT
+The entire reply must contain 10 words or fewer.
+Count normal space-separated words.
+Never exceed 10 words.
+Prefer 4 to 10 words when possible.
+
 TARGET AUTHOR
 @{target_author}
 
@@ -128,28 +125,27 @@ PREVIOUS-ATTEMPT FEEDBACK
 {retry_feedback}
 
 GENERATION REQUIREMENTS
+- Maximum 10 words. This is mandatory.
 - Respond to something concrete in the target post.
-- Use the assigned angle when it is genuinely supported by the post.
-- If that angle would require inventing facts, use the closest factual observation instead.
-- Sound like a real person replying naturally on X, not a campaign template or summary.
-- Prefer a specific reaction, observation, implication, question, or concise opinion over generic praise.
-- Do not restate the whole post.
-- Do not explain the post back to its author.
+- Use the assigned angle only when supported by the post.
+- If the angle requires inventing facts, use a factual observation instead.
+- Sound like a real person replying naturally on X.
+- Prefer one specific reaction, observation, implication, question, or concise opinion.
+- Do not summarize or explain the post back to its author.
 - Do not invent numbers, partnerships, results, guarantees, motives, timelines, or technical claims.
-- Do not claim personal experience unless it is explicitly present in the creator style profile.
-- Do not write promotional calls to action unless the client policy explicitly requires one.
-- Do not use empty engagement phrases such as "great project", "this is huge", "bullish", or "game changer".
-- Avoid formulaic AI constructions such as "what stands out", "the real value", "the key here", "not just X but Y", or "the bigger picture".
+- Do not claim personal experience unless explicitly supported.
+- Do not write promotional calls to action unless client policy explicitly requires one.
+- Avoid empty phrases like "great project", "this is huge", "bullish", or "game changer".
+- Avoid formulaic AI phrasing such as "what stands out", "the real value", "the key here", "not just X but Y", or "the bigger picture".
 - Do not start the same way as replies in the history.
-- Do not reuse distinctive phrases, sentence shapes, punchlines, or conclusions from the history.
-- Vary rhythm and structure naturally. A reply may be one sentence or a couple of short sentences when appropriate.
-- Keep it concise enough to feel native to X.
-- Do not use quotation marks around the final reply.
-- Do not add labels, explanations, analysis, bullets, or alternatives.
+- Do not reuse distinctive phrases or sentence shapes from history.
+- Keep it to one short sentence whenever possible.
+- No quotation marks around the reply.
+- No labels, explanations, analysis, bullets, or alternatives.
 - Return only the reply text.
 
 DIVERSITY REQUIREMENT
-The reply must be meaningfully different from previous replies for this post and from this creator's recent replies. Changing only a few words is not enough. Change the conversational move, wording, opening, rhythm, and sentence structure where possible.
+Be meaningfully different from previous replies while staying within 10 words.
 
 Write the reply now.
 """.strip()

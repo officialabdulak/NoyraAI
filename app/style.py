@@ -13,9 +13,9 @@ FORMALITY = [
 
 LENGTH = [
     "very short",
+    "very short",
     "short",
     "short",
-    "medium",
 ]
 
 CASING = [
@@ -33,11 +33,11 @@ QUESTIONS = [
 ]
 
 RHYTHM = [
-    "single clean sentence",
-    "short two-part reply",
+    "one short sentence",
     "compact conversational",
     "direct and minimal",
-    "slightly reflective",
+    "brief observation",
+    "short natural reaction",
 ]
 
 OPENING_STYLE = [
@@ -77,16 +77,16 @@ def creator_style(
     telegram_id: int,
 ) -> dict:
     """
-    Stable baseline variation per creator.
+    Stable broad stylistic variation per creator.
 
-    This does not imitate or impersonate a real individual's writing.
-    It gives each creator a stable combination of broad stylistic
-    preferences so Korvex Reply does not produce one identical model
-    fingerprint for everyone.
+    Replies stay deliberately short. Variation comes from tone,
+    rhythm, opening style, certainty, and casing rather than length.
     """
     digest = int(
         hashlib.sha256(
-            str(telegram_id).encode("utf-8")
+            str(telegram_id).encode(
+                "utf-8"
+            )
         ).hexdigest(),
         16,
     )

@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     QUALITY_JUDGE_ENABLED: bool = True
 
     MAX_GENERATION_ATTEMPTS: int = 4
+    MAX_REPLY_WORDS: int = 10
 
     GENERATION_TEMPERATURE: float = 0.92
     JUDGE_TEMPERATURE: float = 0.15
@@ -79,8 +80,14 @@ class Settings(BaseSettings):
         mode="before",
     )
     @classmethod
-    def normalize_provider_name(cls, value):
-        return str(value or "").strip().lower()
+    def normalize_provider_name(
+        cls,
+        value,
+    ):
+        return str(
+            value
+            or ""
+        ).strip().lower()
 
     @field_validator(
         "MAX_GENERATION_ATTEMPTS",
@@ -96,6 +103,25 @@ class Settings(BaseSettings):
 
         if value > 10:
             return 10
+
+        return value
+
+    @field_validator(
+        "MAX_REPLY_WORDS",
+        mode="after",
+    )
+    @classmethod
+    def validate_max_reply_words(
+        cls,
+        value: int,
+    ) -> int:
+        value = int(value)
+
+        if value < 3:
+            return 3
+
+        if value > 30:
+            return 30
 
         return value
 
@@ -151,7 +177,9 @@ class Settings(BaseSettings):
         )
 
     @property
-    def super_admin_ids(self) -> set[int]:
+    def super_admin_ids(
+        self,
+    ) -> set[int]:
         output: set[int] = set()
 
         for item in (

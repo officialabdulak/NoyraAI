@@ -145,17 +145,6 @@ def _judge_score(
     value,
     default: float,
 ) -> float:
-    """
-    Normalize judge scores to the 0-100 scale used by Korvex.
-
-    The judge may return either:
-      - 0-10 scores, e.g. naturalness=8
-      - 0-100 scores, e.g. naturalness=80
-
-    Values from 0 through 10 are treated as a 10-point scale and
-    multiplied by 10. Values above 10 are treated as already being
-    on the 100-point scale.
-    """
     score = _safe_float(
         value,
         default,
@@ -249,6 +238,19 @@ def deterministic_check(
         return QualityResult(
             False,
             "too_short",
+        )
+
+    # Hard Korvex Reply length rule.
+    # Prompting alone is not trusted: anything over the configured
+    # maximum is rejected and the generator must retry.
+    if len(candidate_words) > settings.MAX_REPLY_WORDS:
+        return QualityResult(
+            False,
+            (
+                "too_many_words:"
+                f"{len(candidate_words)}"
+                f">{settings.MAX_REPLY_WORDS}"
+            ),
         )
 
     if len(raw_candidate) > 280:
@@ -466,13 +468,6 @@ def parse_judge_json(
 def judge_pass(
     judge: dict,
 ) -> QualityResult:
-    """
-    Convert the AI judge JSON into one deterministic pass/fail result.
-
-    Supports judge scores returned on either a 0-10 or 0-100 scale.
-    Internally all values are normalized to 0-100 before applying
-    Korvex quality thresholds.
-    """
     if not isinstance(
         judge,
         dict,

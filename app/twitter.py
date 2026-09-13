@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import urlencode
 
 import httpx
 
@@ -23,7 +22,30 @@ class ParsedTweetUrl:
     url: str
 
 
-def parse_tweet_url(text: str) -> ParsedTweetUrl | None:
+def canonical_tweet_url(
+    username: str,
+    tweet_id: str,
+) -> str:
+    """
+    Build the canonical URL for the original X post.
+    """
+    clean_username = (
+        username
+        or ""
+    ).strip().lstrip("@")
+
+    if clean_username:
+        return (
+            f"https://x.com/"
+            f"{clean_username}/status/{tweet_id}"
+        )
+
+    return f"https://x.com/i/status/{tweet_id}"
+
+
+def parse_tweet_url(
+    text: str,
+) -> ParsedTweetUrl | None:
     match = TWEET_RE.search(
         (text or "").strip()
     )
@@ -31,25 +53,22 @@ def parse_tweet_url(text: str) -> ParsedTweetUrl | None:
     if not match:
         return None
 
-    username = match.group("username")
-    tweet_id = match.group("tweet_id")
+    username = match.group(
+        "username"
+    )
+
+    tweet_id = match.group(
+        "tweet_id"
+    )
 
     return ParsedTweetUrl(
         username=username,
         tweet_id=tweet_id,
-        url=f"https://x.com/{username}/status/{tweet_id}",
+        url=canonical_tweet_url(
+            username,
+            tweet_id,
+        ),
     )
-
-
-def reply_intent_url(tweet_id: str) -> str:
-    """
-    Build the official X reply composer intent for one tweet.
-    """
-    query = urlencode({
-        "in_reply_to": str(tweet_id),
-    })
-
-    return f"https://x.com/intent/tweet?{query}"
 
 
 class TwitterApiIo:
@@ -66,17 +85,20 @@ class TwitterApiIo:
     def __init__(self):
         settings = get_settings()
 
-        self.api_key = settings.TWITTERAPI_IO_API_KEY
+        self.api_key = (
+            settings.TWITTERAPI_IO_API_KEY
+        )
+
         self.base_url = (
             settings.TWITTERAPI_IO_BASE_URL
             .strip()
             .rstrip("/")
         )
+
         self.endpoint = (
             settings.TWITTERAPI_IO_TWEET_ENDPOINT
             .strip()
         )
-
 
     async def fetch_tweet(
         self,
@@ -102,7 +124,10 @@ class TwitterApiIo:
         if not endpoint.startswith("/"):
             endpoint = f"/{endpoint}"
 
-        url = f"{self.base_url}{endpoint}"
+        url = (
+            f"{self.base_url}"
+            f"{endpoint}"
+        )
 
         headers = {
             "X-API-Key": self.api_key,
@@ -122,7 +147,6 @@ class TwitterApiIo:
             )
 
             response.raise_for_status()
-
             data = response.json()
 
         tweet = self._extract_tweet(
@@ -137,7 +161,6 @@ class TwitterApiIo:
 
         return tweet
 
-
     @staticmethod
     def _extract_tweet(
         data,
@@ -145,41 +168,63 @@ class TwitterApiIo:
     ) -> dict | None:
         candidates: list[dict] = []
 
-        if isinstance(data, list):
+        if isinstance(
+            data,
+            list,
+        ):
             candidates.extend(
                 item
                 for item in data
-                if isinstance(item, dict)
+                if isinstance(
+                    item,
+                    dict,
+                )
             )
 
-        elif isinstance(data, dict):
-            # Common top-level response envelopes.
+        elif isinstance(
+            data,
+            dict,
+        ):
             for key in (
                 "tweets",
                 "data",
                 "results",
                 "result",
             ):
-                value = data.get(key)
+                value = data.get(
+                    key
+                )
 
-                if isinstance(value, list):
+                if isinstance(
+                    value,
+                    list,
+                ):
                     candidates.extend(
                         item
                         for item in value
-                        if isinstance(item, dict)
+                        if isinstance(
+                            item,
+                            dict,
+                        )
                     )
 
-                elif isinstance(value, dict):
-                    candidates.append(value)
+                elif isinstance(
+                    value,
+                    dict,
+                ):
+                    candidates.append(
+                        value
+                    )
 
-                    # Some APIs nest tweet lists one level deeper.
                     for nested_key in (
                         "tweets",
                         "data",
                         "results",
                     ):
-                        nested_value = value.get(
-                            nested_key
+                        nested_value = (
+                            value.get(
+                                nested_key
+                            )
                         )
 
                         if isinstance(
@@ -203,10 +248,15 @@ class TwitterApiIo:
                                 nested_value
                             )
 
-            candidates.append(data)
+            candidates.append(
+                data
+            )
 
         for item in candidates:
-            if not isinstance(item, dict):
+            if not isinstance(
+                item,
+                dict,
+            ):
                 continue
 
             item_id = str(
@@ -245,7 +295,10 @@ class TwitterApiIo:
 
             if (
                 not username
-                and isinstance(author, dict)
+                and isinstance(
+                    author,
+                    dict,
+                )
             ):
                 username = (
                     author.get("userName")
@@ -254,12 +307,23 @@ class TwitterApiIo:
                 )
 
             if text:
+                clean_username = str(
+                    username
+                    or ""
+                ).strip().lstrip("@")
+
                 return {
-                    "tweet_id": str(tweet_id),
-                    "text": str(text),
-                    "username": str(
-                        username or ""
-                    ).strip().lstrip("@"),
+                    "tweet_id": str(
+                        tweet_id
+                    ),
+                    "text": str(
+                        text
+                    ),
+                    "username": clean_username,
+                    "tweet_url": canonical_tweet_url(
+                        clean_username,
+                        str(tweet_id),
+                    ),
                 }
 
         return None

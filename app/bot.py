@@ -12,7 +12,6 @@ from .config import get_settings
 from . import repository
 from .resolver import resolve_input
 from .generator import generate_reply
-from .twitter import reply_intent_url
 
 
 logger = logging.getLogger(__name__)
@@ -130,23 +129,43 @@ async def generate_from_text(message: Message):
             role=role,
         )
 
-        intent = reply_intent_url(
-            resolved.tweet_id
-        )
+        # Open the actual source tweet, not an X composer/intent URL.
+        tweet_url = (
+            getattr(resolved, "tweet_url", None)
+            or getattr(resolved, "url", None)
+            or ""
+        ).strip()
 
-        safe_intent = html.escape(
-            intent,
+        if not tweet_url:
+            username = (
+                getattr(resolved, "author_username", None)
+                or getattr(resolved, "username", None)
+                or ""
+            ).strip().lstrip("@")
+
+            tweet_url = (
+                f"https://x.com/{username}/status/{resolved.tweet_id}"
+                if username
+                else f"https://x.com/i/status/{resolved.tweet_id}"
+            )
+
+        safe_tweet_url = html.escape(
+            tweet_url,
             quote=True,
         )
 
-        safe_reply = html.escape(
-            generated.text
+        # Keep the link in its own message so the generated reply is a
+        # separate normal Telegram text message. This makes long-press
+        # copying the reply clean and does not require any Copy button.
+        await status.edit_text(
+            f'<a href="{safe_tweet_url}"><b>Reply on X</b></a>',
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
         )
 
-        await status.edit_text(
-            f'<a href="{safe_intent}"><b>Reply on X</b></a>\n\n'
-            f"{safe_reply}",
-            parse_mode=ParseMode.HTML,
+        # Plain text only: easy to long-press and copy.
+        await message.answer(
+            generated.text,
             disable_web_page_preview=True,
         )
 
