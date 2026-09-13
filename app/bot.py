@@ -159,6 +159,7 @@ def _tweet_url(
 def _result_block(
     resolved: ResolvedTweet,
     generated: GeneratedReply,
+    number: int | None = None,
 ) -> str:
     safe_url = html.escape(
         _tweet_url(resolved),
@@ -173,8 +174,14 @@ def _result_block(
     #
     # Reply on 𝕏   <- clickable original tweet link
     # reply text   <- Telegram code area for easy tap/long-press copying
+    prefix = (
+        f"{number}. "
+        if number is not None
+        else ""
+    )
+
     return (
-        f'<a href="{safe_url}"><b>Reply on 𝕏</b></a>\n\n'
+        f'{prefix}<a href="{safe_url}"><b>Reply on 𝕏</b></a>\n\n'
         f"<code>{safe_reply}</code>"
     )
 
@@ -421,12 +428,16 @@ async def _handle_link_batch(
             _result_block(
                 resolved,
                 generated_reply,
+                number=display_number,
             )
-            for (
+            for display_number, (
                 _,
                 resolved,
                 generated_reply,
-            ) in completed
+            ) in enumerate(
+                completed,
+                start=1,
+            )
         ]
 
         state["completed"] = total

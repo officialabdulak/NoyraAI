@@ -94,6 +94,126 @@ def words(text: str) -> list[str]:
     return normalize(text).split()
 
 
+SOURCE_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "but", "by",
+    "for", "from", "has", "have", "he", "her", "here", "his", "how",
+    "i", "if", "in", "is", "it", "its", "just", "me", "more", "my",
+    "no", "not", "of", "on", "or", "our", "so", "that", "the", "their",
+    "them", "there", "they", "this", "to", "too", "up", "us", "was",
+    "we", "were", "what", "when", "where", "which", "who", "why", "will",
+    "with", "you", "your",
+}
+
+
+def source_overlap_reason(
+    candidate: str,
+    source_text: str,
+) -> str | None:
+    """
+    Detect copied wording from the source tweet.
+
+    We intentionally allow normal topic words to overlap. What is blocked is
+    phrase-level copying:
+    - any exact 3-word sequence from the tweet
+    - a distinctive exact 2-word sequence where both words carry meaning
+    - the whole candidate appearing inside the source text
+    """
+    candidate_tokens = words(
+        candidate
+    )
+    source_tokens = words(
+        source_text
+    )
+
+    if (
+        len(candidate_tokens) < 2
+        or len(source_tokens) < 2
+    ):
+        return None
+
+    candidate_norm = " ".join(
+        candidate_tokens
+    )
+    source_norm = " ".join(
+        source_tokens
+    )
+
+    if (
+        len(candidate_tokens) >= 3
+        and candidate_norm in source_norm
+    ):
+        return "source_copy:full_phrase"
+
+    source_trigrams = {
+        tuple(
+            source_tokens[i:i + 3]
+        )
+        for i in range(
+            max(
+                0,
+                len(source_tokens) - 2,
+            )
+        )
+    }
+
+    for i in range(
+        max(
+            0,
+            len(candidate_tokens) - 2,
+        )
+    ):
+        gram = tuple(
+            candidate_tokens[i:i + 3]
+        )
+
+        if gram in source_trigrams:
+            return (
+                "source_copy:3gram:"
+                + "_".join(gram)
+            )
+
+    source_bigrams = {
+        tuple(
+            source_tokens[i:i + 2]
+        )
+        for i in range(
+            max(
+                0,
+                len(source_tokens) - 1,
+            )
+        )
+    }
+
+    for i in range(
+        max(
+            0,
+            len(candidate_tokens) - 1,
+        )
+    ):
+        left, right = (
+            candidate_tokens[i],
+            candidate_tokens[i + 1],
+        )
+
+        distinctive = (
+            left not in SOURCE_STOPWORDS
+            and right not in SOURCE_STOPWORDS
+            and len(left) >= 4
+            and len(right) >= 4
+        )
+
+        if (
+            distinctive
+            and (left, right) in source_bigrams
+        ):
+            return (
+                "source_copy:2gram:"
+                f"{left}_{right}"
+            )
+
+    return None
+
+
 def ngrams(
     text: str,
     n: int = 3,
@@ -214,6 +334,7 @@ def deterministic_check(
     previous: list[str],
     *,
     target_words: int | None = None,
+    source_text: str | None = None,
 ) -> QualityResult:
     settings = get_settings()
 
@@ -266,6 +387,18 @@ def deterministic_check(
             False,
             "over_280_chars",
         )
+
+    if source_text:
+        overlap = source_overlap_reason(
+            raw_candidate,
+            source_text,
+        )
+
+        if overlap:
+            return QualityResult(
+                False,
+                overlap,
+            )
 
     if candidate_norm in GENERIC_PHRASES:
         return QualityResult(

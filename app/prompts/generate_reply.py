@@ -127,6 +127,15 @@ THIS CREATOR'S RECENT REPLIES
 PREVIOUS-ATTEMPT FEEDBACK
 {retry_feedback}
 
+SOURCE-WORDING RULE
+- React to the meaning of the target post, not its wording.
+- Do not quote the target post.
+- Do not copy any 3 consecutive words from the target post.
+- Avoid copying distinctive 2-word phrases from the target post.
+- Do not lift slogans, headlines, product phrases, or sentence fragments.
+- Do not lightly rewrite a sentence from the target post.
+- Use your own fresh wording while staying factual.
+
 GENERATION REQUIREMENTS
 - Aim for about {target_words} words, but any natural reply from 4 to 10 words is valid.
 - Respond to something concrete in the target post.

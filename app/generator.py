@@ -17,6 +17,7 @@ from .quality import (
     judge_pass,
     normalized_hash,
     parse_judge_json,
+    source_overlap_reason,
     words,
 )
 from .angles import choose_angle
@@ -58,6 +59,8 @@ def _random_target_words() -> int:
 def _is_usable_fallback(
     candidate: str,
     max_words: int,
+    *,
+    source_text: str,
 ) -> bool:
     """
     Final delivery fallback guard.
@@ -87,6 +90,14 @@ def _is_usable_fallback(
         return False
 
     if len(clean) > 280:
+        return False
+
+    # Source-copy is a HARD rejection. Unlike style/judge failures, copied
+    # tweet wording is never eligible for final fallback delivery.
+    if source_overlap_reason(
+        clean,
+        source_text,
+    ):
         return False
 
     return True
@@ -343,6 +354,7 @@ async def generate_reply(
             candidate,
             previous,
             target_words=target_words,
+            source_text=tweet_text,
         )
 
         judge_json = None
@@ -460,6 +472,7 @@ async def generate_reply(
         if _is_usable_fallback(
             candidate,
             max_reply_words,
+            source_text=tweet_text,
         ):
             fallback_candidates.append(
                 FallbackCandidate(
@@ -476,12 +489,24 @@ async def generate_reply(
                 )
             )
 
-        failure_note = (
-            f"The previous reply was rejected for: "
-            f"{reject_reason or 'quality'}. "
-            f"Write a different natural reply between 4 and 10 words. "
-            f"Aim around {target_words} words."
-        )
+        if (
+            reject_reason
+            and reject_reason.startswith(
+                "source_copy:"
+            )
+        ):
+            failure_note = (
+                "The previous reply copied wording from the source post. "
+                "Do not reuse any phrase from the source. React in completely "
+                "fresh wording between 4 and 10 words."
+            )
+        else:
+            failure_note = (
+                f"The previous reply was rejected for: "
+                f"{reject_reason or 'quality'}. "
+                f"Write a different natural reply between 4 and 10 words. "
+                f"Aim around {target_words} words."
+            )
 
         previous = [
             *previous,
@@ -527,6 +552,78 @@ async def generate_reply(
             provider=best.provider,
             model=best.model,
             angle=best.angle,
+        )
+
+    # ---------------------------------------------------------
+    # EMERGENCY NON-COPY FALLBACK
+    # ---------------------------------------------------------
+    # Quality must never leave the creator with nothing. If every model
+    # candidate copied source wording or otherwise became unusable, return a
+    # short neutral line that does not quote the tweet.
+    emergency_pool = (
+        "Curious to see how this develops from here.",
+        "Interested to see where this goes next.",
+        "This direction could become more interesting over time.",
+        "Worth seeing how people respond to this.",
+        "There is definitely more to watch from here.",
+        "This could open an interesting conversation going forward.",
+        "The next steps will be interesting to watch.",
+    )
+
+    start = secrets.randbelow(
+        len(
+            emergency_pool
+        )
+    )
+
+    for offset in range(
+        len(
+            emergency_pool
+        )
+    ):
+        emergency_text = emergency_pool[
+            (
+                start
+                + offset
+            )
+            % len(
+                emergency_pool
+            )
+        ]
+
+        if source_overlap_reason(
+            emergency_text,
+            tweet_text,
+        ):
+            continue
+
+        emergency_hash = normalized_hash(
+            emergency_text
+        )
+
+        logger.warning(
+            "[GENERATOR] Using emergency non-copy fallback "
+            "request=%s tweet=%s",
+            request_id,
+            tweet_id,
+        )
+
+        await repository.save_delivered(
+            request_id=request_id,
+            telegram_id=telegram_id,
+            tweet_id=tweet_id,
+            reply_text=emergency_text,
+            normalized_hash=emergency_hash,
+            angle="emergency_fallback",
+            provider="korvex_fallback",
+        )
+
+        return GeneratedReply(
+            text=emergency_text,
+            request_id=request_id,
+            provider="korvex_fallback",
+            model="local",
+            angle="emergency_fallback",
         )
 
     # At this point no usable candidate was ever returned by the generator.
