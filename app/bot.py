@@ -361,6 +361,51 @@ async def _handle_link_batch(
             errors
         )
 
+        # For a single rejected link, do not show the generic batch-completed
+        # summary. Give the creator the actual reason immediately.
+        if total == 1 and 0 in errors:
+            raw_error = (
+                errors[0]
+                or "Could not resolve this tweet."
+            ).strip()
+
+            if raw_error.startswith(
+                "PERMISSION:"
+            ):
+                detail = raw_error.split(
+                    ":",
+                    1,
+                )[1].strip()
+
+                clear_message = (
+                    detail
+                    or
+                    "This tweet is not from an active Korvex client. "
+                    "Creators can only generate replies for active Korvex client tweets."
+                )
+            else:
+                clear_message = raw_error
+
+            state["completed"] = total
+            done.set()
+
+            try:
+                await progress_task
+            except asyncio.CancelledError:
+                pass
+
+            try:
+                await status.edit_text(
+                    clear_message
+                )
+            except Exception:
+                logger.debug(
+                    "[BATCH] Single-link error message edit failed",
+                    exc_info=True,
+                )
+
+            return
+
         async def on_generation_done(
             _index: int,
             _reply: GeneratedReply | None,
