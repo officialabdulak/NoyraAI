@@ -19,15 +19,25 @@ def norm_quest_code(quest_code: str | int) -> str:
         "#52"   -> #52
         " #52 " -> #52
     """
-    value = str(quest_code).strip()
+    value = str(
+        quest_code
+    ).strip()
 
     if not value:
-        raise ValueError("Quest code cannot be empty")
+        raise ValueError(
+            "Quest code cannot be empty"
+        )
 
-    clean = value.lstrip("#").strip()
+    clean = (
+        value
+        .lstrip("#")
+        .strip()
+    )
 
     if not clean:
-        raise ValueError("Invalid quest code")
+        raise ValueError(
+            "Invalid quest code"
+        )
 
     return f"#{clean}"
 
@@ -59,10 +69,14 @@ async def upsert_client(data) -> None:
         data.client_id,
         data.x_user_id,
         data.username,
-        norm_username(data.username),
+        norm_username(
+            data.username
+        ),
         data.active,
         data.reply_bot_enabled,
-        json.dumps(data.policy),
+        json.dumps(
+            data.policy
+        ),
     )
 
 
@@ -72,7 +86,9 @@ async def upsert_access_user(data) -> None:
         "admin",
         "super_admin",
     }:
-        raise ValueError("Invalid role")
+        raise ValueError(
+            "Invalid role"
+        )
 
     await pool().execute(
         """
@@ -100,7 +116,9 @@ async def upsert_access_user(data) -> None:
 
 async def save_stream_tweet(data) -> None:
     quest_code = (
-        norm_quest_code(data.quest_code)
+        norm_quest_code(
+            data.quest_code
+        )
         if data.quest_code
         else None
     )
@@ -146,7 +164,9 @@ async def save_stream_tweet(data) -> None:
     )
 
 
-async def get_access(telegram_id: int):
+async def get_access(
+    telegram_id: int,
+):
     return await pool().fetchrow(
         """
         SELECT
@@ -161,19 +181,64 @@ async def get_access(telegram_id: int):
     )
 
 
-async def get_tweet_by_id(tweet_id: str):
+async def get_tweet_by_id(
+    tweet_id: str,
+):
     return await pool().fetchrow(
         """
         SELECT *
         FROM stream_tweets
         WHERE tweet_id=$1
         """,
-        str(tweet_id),
+        str(
+            tweet_id
+        ),
     )
 
 
-async def get_tweet_by_quest(quest_code: str | int):
-    normalized = norm_quest_code(quest_code)
+async def get_tweets_by_ids(
+    tweet_ids: list[str],
+):
+    """
+    Bulk tweet-cache lookup for batch Reply Bot requests.
+    Returns {tweet_id: asyncpg.Record}.
+    """
+    ids = list(
+        dict.fromkeys(
+            str(item)
+            for item in tweet_ids
+            if str(
+                item
+            ).strip()
+        )
+    )
+
+    if not ids:
+        return {}
+
+    rows = await pool().fetch(
+        """
+        SELECT *
+        FROM stream_tweets
+        WHERE tweet_id = ANY($1::text[])
+        """,
+        ids,
+    )
+
+    return {
+        str(
+            row["tweet_id"]
+        ): row
+        for row in rows
+    }
+
+
+async def get_tweet_by_quest(
+    quest_code: str | int,
+):
+    normalized = norm_quest_code(
+        quest_code
+    )
 
     return await pool().fetchrow(
         """
@@ -185,18 +250,24 @@ async def get_tweet_by_quest(quest_code: str | int):
     )
 
 
-async def get_client_by_id(client_id: str):
+async def get_client_by_id(
+    client_id: str,
+):
     return await pool().fetchrow(
         """
         SELECT *
         FROM clients
         WHERE client_id=$1
         """,
-        str(client_id),
+        str(
+            client_id
+        ),
     )
 
 
-async def get_active_client_by_id(client_id: str):
+async def get_active_client_by_id(
+    client_id: str,
+):
     return await pool().fetchrow(
         """
         SELECT *
@@ -205,22 +276,66 @@ async def get_active_client_by_id(client_id: str):
           AND active=TRUE
           AND reply_bot_enabled=TRUE
         """,
-        str(client_id),
+        str(
+            client_id
+        ),
     )
 
 
-async def get_client_by_username(username: str):
+async def get_active_clients_by_ids(
+    client_ids: list[str],
+):
+    ids = list(
+        dict.fromkeys(
+            str(item)
+            for item in client_ids
+            if item is not None
+            and str(
+                item
+            ).strip()
+        )
+    )
+
+    if not ids:
+        return {}
+
+    rows = await pool().fetch(
+        """
+        SELECT *
+        FROM clients
+        WHERE client_id = ANY($1::text[])
+          AND active=TRUE
+          AND reply_bot_enabled=TRUE
+        """,
+        ids,
+    )
+
+    return {
+        str(
+            row["client_id"]
+        ): row
+        for row in rows
+    }
+
+
+async def get_client_by_username(
+    username: str,
+):
     return await pool().fetchrow(
         """
         SELECT *
         FROM clients
         WHERE username_norm=$1
         """,
-        norm_username(username),
+        norm_username(
+            username
+        ),
     )
 
 
-async def get_active_client_by_username(username: str):
+async def get_active_client_by_username(
+    username: str,
+):
     return await pool().fetchrow(
         """
         SELECT *
@@ -229,8 +344,48 @@ async def get_active_client_by_username(username: str):
           AND active=TRUE
           AND reply_bot_enabled=TRUE
         """,
-        norm_username(username),
+        norm_username(
+            username
+        ),
     )
+
+
+async def get_active_clients_by_usernames(
+    usernames: list[str],
+):
+    normalized = list(
+        dict.fromkeys(
+            norm_username(
+                item
+            )
+            for item in usernames
+            if (
+                item
+                and item.strip()
+            )
+        )
+    )
+
+    if not normalized:
+        return {}
+
+    rows = await pool().fetch(
+        """
+        SELECT *
+        FROM clients
+        WHERE username_norm = ANY($1::text[])
+          AND active=TRUE
+          AND reply_bot_enabled=TRUE
+        """,
+        normalized,
+    )
+
+    return {
+        str(
+            row["username_norm"]
+        ): row
+        for row in rows
+    }
 
 
 async def save_fallback_tweet(
@@ -240,12 +395,6 @@ async def save_fallback_tweet(
     username: str,
     client_id: str | None,
 ) -> None:
-    """
-    Save a tweet fetched through the fallback API.
-
-    This function does NOT create or activate a client.
-    Client authorization must already have been established separately.
-    """
     await pool().execute(
         """
         INSERT INTO stream_tweets(
@@ -268,24 +417,92 @@ async def save_fallback_tweet(
             client_username=EXCLUDED.client_username,
             received_at=NOW()
         """,
-        str(tweet_id),
+        str(
+            tweet_id
+        ),
         tweet_url,
         tweet_text,
-        str(client_id) if client_id is not None else None,
+        (
+            str(
+                client_id
+            )
+            if client_id is not None
+            else None
+        ),
         username,
     )
+
+
+async def save_fallback_tweets(
+    items: list[dict],
+) -> None:
+    """
+    Bulk-save TwitterAPI.io fallback results in one acquired DB connection.
+    """
+    if not items:
+        return
+
+    records = [
+        (
+            str(
+                item["tweet_id"]
+            ),
+            str(
+                item["tweet_url"]
+            ),
+            str(
+                item["tweet_text"]
+            ),
+            (
+                str(
+                    item["client_id"]
+                )
+                if item.get(
+                    "client_id"
+                ) is not None
+                else None
+            ),
+            str(
+                item["username"]
+            ),
+        )
+        for item in items
+    ]
+
+    sql = """
+        INSERT INTO stream_tweets(
+            tweet_id,
+            tweet_url,
+            tweet_text,
+            client_id,
+            client_username,
+            source
+        )
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+            tweet_url=EXCLUDED.tweet_url,
+            tweet_text=EXCLUDED.tweet_text,
+            client_id=COALESCE(
+                EXCLUDED.client_id,
+                stream_tweets.client_id
+            ),
+            client_username=EXCLUDED.client_username,
+            received_at=NOW()
+    """
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.executemany(
+                sql,
+                records,
+            )
 
 
 async def get_previous_replies(
     tweet_id: str,
     limit: int = 250,
 ) -> list[str]:
-    """
-    Return recent delivered and rejected candidates for this tweet.
-
-    Rejected generations are intentionally included so a later request
-    does not recycle wording that already failed Korvex quality checks.
-    """
     delivered = await pool().fetch(
         """
         SELECT reply_text AS text, created_at
@@ -311,25 +528,54 @@ async def get_previous_replies(
     )
 
     combined = [
-        (row["created_at"], row["text"])
-        for row in [*delivered, *attempts]
+        (
+            row["created_at"],
+            row["text"],
+        )
+        for row in [
+            *delivered,
+            *attempts,
+        ]
         if row["text"]
     ]
-    combined.sort(key=lambda item: item[0], reverse=True)
 
-    seen: set[str] = set()
-    output: list[str] = []
+    combined.sort(
+        key=lambda item: item[0],
+        reverse=True,
+    )
+
+    seen: set[
+        str
+    ] = set()
+
+    output: list[
+        str
+    ] = []
 
     for _, value in combined:
-        clean = str(value).strip()
+        clean = str(
+            value
+        ).strip()
+
         if not clean:
             continue
+
         key = clean.lower()
+
         if key in seen:
             continue
-        seen.add(key)
-        output.append(clean)
-        if len(output) >= limit:
+
+        seen.add(
+            key
+        )
+
+        output.append(
+            clean
+        )
+
+        if len(
+            output
+        ) >= limit:
             break
 
     return output
@@ -339,7 +585,6 @@ async def get_used_angles(
     tweet_id: str,
     limit: int = 100,
 ) -> list[str]:
-    """Include angles from both delivered and rejected attempts."""
     rows = await pool().fetch(
         """
         SELECT angle, created_at
@@ -355,12 +600,13 @@ async def get_used_angles(
 
     if rows:
         return [
-            str(row["angle"])
+            str(
+                row["angle"]
+            )
             for row in rows
             if row["angle"]
         ]
 
-    # Legacy fallback for databases created before attempt tracking.
     delivered = await pool().fetch(
         """
         SELECT angle
@@ -375,7 +621,9 @@ async def get_used_angles(
     )
 
     return [
-        str(row["angle"])
+        str(
+            row["angle"]
+        )
         for row in delivered
         if row["angle"]
     ]
@@ -398,7 +646,9 @@ async def get_recent_creator_replies(
     )
 
     return [
-        row["reply_text"]
+        row[
+            "reply_text"
+        ]
         for row in rows
     ]
 
@@ -415,14 +665,19 @@ async def get_client_policy(
         FROM clients
         WHERE client_id=$1
         """,
-        str(client_id),
+        str(
+            client_id
+        ),
     )
 
     if not row:
         return {}
 
     return dict(
-        row["policy_json"] or {}
+        row[
+            "policy_json"
+        ]
+        or {}
     )
 
 
@@ -467,7 +722,9 @@ async def save_attempt(
         accepted,
         reject_reason,
         (
-            json.dumps(judge_json)
+            json.dumps(
+                judge_json
+            )
             if judge_json is not None
             else None
         ),

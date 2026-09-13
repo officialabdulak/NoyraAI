@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 import uuid
 from dataclasses import dataclass
+from typing import Awaitable, Callable
 
 from .config import get_settings
 from .providers.factory import build_provider
@@ -37,15 +40,6 @@ async def generate_reply(
     tweet: dict,
     role: str,
 ) -> GeneratedReply:
-    """
-    Generate one Korvex reply candidate that passes both:
-
-    1. deterministic similarity/quality checks
-    2. optional independent AI judge checks
-
-    Rejected candidates are stored so later attempts can avoid
-    repeating the same wording, openings, structure, or angle.
-    """
     settings = get_settings()
 
     generator = build_provider(
@@ -105,22 +99,25 @@ async def generate_reply(
             "Invalid Reply Bot access role."
         )
 
-    previous = await repository.get_previous_replies(
-        tweet_id
-    )
-
-    used_angles = await repository.get_used_angles(
-        tweet_id
-    )
-
-    own_recent = (
-        await repository.get_recent_creator_replies(
+    # These independent DB reads can run in parallel.
+    (
+        previous,
+        used_angles,
+        own_recent,
+        policy,
+    ) = await asyncio.gather(
+        repository.get_previous_replies(
+            tweet_id
+        ),
+        repository.get_used_angles(
+            tweet_id
+        ),
+        repository.get_recent_creator_replies(
             telegram_id
-        )
-    )
-
-    policy = await repository.get_client_policy(
-        client_id
+        ),
+        repository.get_client_policy(
+            client_id
+        ),
     )
 
     style = creator_style(
@@ -135,10 +132,14 @@ async def generate_reply(
 
     max_attempts = max(
         1,
-        int(settings.MAX_GENERATION_ATTEMPTS),
+        int(
+            settings.MAX_GENERATION_ATTEMPTS
+        ),
     )
 
-    for attempt in range(max_attempts):
+    for attempt in range(
+        max_attempts
+    ):
         angle = choose_angle(
             tweet_id,
             telegram_id,
@@ -146,24 +147,27 @@ async def generate_reply(
             attempt,
         )
 
-        system_prompt, user_prompt = (
-            build_generation_prompt(
-                tweet_text=tweet_text,
-                author_username=username,
-                angle=angle,
-                creator_style=style,
-                client_policy=policy,
-                previous_replies=previous,
-                recent_creator_replies=own_recent,
-                failure_note=failure_note,
-            )
+        (
+            system_prompt,
+            user_prompt,
+        ) = build_generation_prompt(
+            tweet_text=tweet_text,
+            author_username=username,
+            angle=angle,
+            creator_style=style,
+            client_policy=policy,
+            previous_replies=previous,
+            recent_creator_replies=own_recent,
+            failure_note=failure_note,
         )
 
         try:
             result = await generator.complete(
                 system_prompt,
                 user_prompt,
-                temperature=settings.GENERATION_TEMPERATURE,
+                temperature=(
+                    settings.GENERATION_TEMPERATURE
+                ),
             )
 
         except Exception:
@@ -191,7 +195,6 @@ async def generate_reply(
                 "The previous candidate was empty. "
                 "Write a complete natural reply."
             )
-
             continue
 
         candidate_hash = normalized_hash(
@@ -208,25 +211,34 @@ async def generate_reply(
         reject_reason = (
             None
             if deterministic.ok
-            else deterministic.reason
-            or "deterministic_quality_failed"
+            else (
+                deterministic.reason
+                or
+                "deterministic_quality_failed"
+            )
         )
 
-        if deterministic.ok and judge is not None:
-            judge_system, judge_user = (
-                build_judge_prompt(
-                    tweet_text,
-                    candidate,
-                    previous,
-                    policy,
-                )
+        if (
+            deterministic.ok
+            and judge is not None
+        ):
+            (
+                judge_system,
+                judge_user,
+            ) = build_judge_prompt(
+                tweet_text,
+                candidate,
+                previous,
+                policy,
             )
 
             try:
                 judged = await judge.complete(
                     judge_system,
                     judge_user,
-                    temperature=settings.JUDGE_TEMPERATURE,
+                    temperature=(
+                        settings.JUDGE_TEMPERATURE
+                    ),
                 )
 
                 judge_json = parse_judge_json(
@@ -300,9 +312,6 @@ async def generate_reply(
             "in wording, opening, structure, and angle."
         )
 
-        # Add every rejected candidate to the working comparison set.
-        # This prevents later attempts in the same request from drifting
-        # back toward wording that already failed.
         previous = [
             *previous,
             candidate,
@@ -315,3 +324,125 @@ async def generate_reply(
     raise RuntimeError(
         "No candidate passed Korvex quality checks. Try again."
     )
+
+
+async def generate_replies_batch(
+    *,
+    telegram_id: int,
+    items: list[dict],
+    role: str,
+    concurrency: int = 24,
+    on_done: Callable[
+        [
+            int,
+            GeneratedReply | None,
+            Exception | None,
+        ],
+        Awaitable[None] | None,
+    ] | None = None,
+) -> list[
+    GeneratedReply | Exception
+]:
+    """
+    Generate many replies concurrently with a bounded worker pool.
+
+    Results preserve input order even though individual jobs finish in
+    parallel. The callback fires immediately when each job finishes, which
+    allows bot.py to maintain a live "87/200" progress counter.
+    """
+    if not items:
+        return []
+
+    semaphore = asyncio.Semaphore(
+        max(
+            1,
+            int(
+                concurrency
+            ),
+        )
+    )
+
+    results: list[
+        GeneratedReply | Exception | None
+    ] = [
+        None
+        for _ in items
+    ]
+
+    async def worker(
+        index: int,
+        item: dict,
+    ) -> None:
+        generated: GeneratedReply | None = None
+        error: Exception | None = None
+
+        try:
+            async with semaphore:
+                generated = await generate_reply(
+                    telegram_id=telegram_id,
+                    tweet=item,
+                    role=role,
+                )
+
+            results[
+                index
+            ] = generated
+
+        except Exception as exc:
+            error = exc
+            results[
+                index
+            ] = exc
+
+            logger.warning(
+                "[BATCH] Reply failed index=%s tweet=%s error=%s",
+                index,
+                item.get(
+                    "tweet_id"
+                ),
+                exc,
+            )
+
+        finally:
+            if on_done is not None:
+                try:
+                    callback_result = on_done(
+                        index,
+                        generated,
+                        error,
+                    )
+
+                    if inspect.isawaitable(
+                        callback_result
+                    ):
+                        await callback_result
+
+                except Exception:
+                    logger.exception(
+                        "[BATCH] Progress callback failed"
+                    )
+
+    await asyncio.gather(
+        *[
+            asyncio.create_task(
+                worker(
+                    index,
+                    item,
+                )
+            )
+            for index, item in enumerate(
+                items
+            )
+        ]
+    )
+
+    return [
+        (
+            result
+            if result is not None
+            else RuntimeError(
+                "Reply generation did not return a result."
+            )
+        )
+        for result in results
+    ]

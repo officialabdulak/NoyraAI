@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
 
@@ -14,6 +15,13 @@ TWEET_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Keep provider requests comfortably sized. This is intentionally
+# conservative and can be raised later if the provider account allows it.
+TWITTERAPI_BATCH_SIZE = 50
+
+# Multiple fallback batches may run concurrently for very large inputs.
+TWITTERAPI_BATCH_CONCURRENCY = 4
+
 
 @dataclass
 class ParsedTweetUrl:
@@ -26,9 +34,6 @@ def canonical_tweet_url(
     username: str,
     tweet_id: str,
 ) -> str:
-    """
-    Build the canonical URL for the original X post.
-    """
     clean_username = (
         username
         or ""
@@ -40,14 +45,18 @@ def canonical_tweet_url(
             f"{clean_username}/status/{tweet_id}"
         )
 
-    return f"https://x.com/i/status/{tweet_id}"
+    return (
+        f"https://x.com/i/status/"
+        f"{tweet_id}"
+    )
 
 
 def parse_tweet_url(
     text: str,
 ) -> ParsedTweetUrl | None:
     match = TWEET_RE.search(
-        (text or "").strip()
+        text
+        or ""
     )
 
     if not match:
@@ -71,15 +80,73 @@ def parse_tweet_url(
     )
 
 
+def extract_tweet_links(
+    text: str,
+) -> list[str]:
+    """
+    Extract every X/Twitter status link from arbitrary Telegram text.
+
+    No paragraph, newline, comma, or whitespace separator is required.
+    The regex ends at the numeric tweet id, so concatenated links can
+    still be discovered individually.
+
+    Duplicate tweet IDs are removed while preserving the user's order.
+    """
+    source = (
+        text
+        or ""
+    )
+
+    output: list[str] = []
+    seen_ids: set[str] = set()
+
+    for match in TWEET_RE.finditer(
+        source
+    ):
+        tweet_id = match.group(
+            "tweet_id"
+        )
+
+        if tweet_id in seen_ids:
+            continue
+
+        seen_ids.add(
+            tweet_id
+        )
+
+        output.append(
+            canonical_tweet_url(
+                match.group(
+                    "username"
+                ),
+                tweet_id,
+            )
+        )
+
+    return output
+
+
+def _chunks(
+    items: list[str],
+    size: int,
+):
+    for start in range(
+        0,
+        len(items),
+        size,
+    ):
+        yield items[
+            start:start + size
+        ]
+
+
 class TwitterApiIo:
     """
-    Isolated TwitterAPI.io adapter.
+    TwitterAPI.io fallback adapter.
 
-    Korvex Reply uses this only as a fallback when a requested tweet
-    is not already available from the Korvex production stream/cache.
-
-    Endpoint/base URL remain configurable so provider-side endpoint
-    changes do not require changes to the rest of the bot.
+    Single lookups still work through fetch_tweet(), while large Reply Bot
+    batches use fetch_tweets() so many tweet IDs can be retrieved per HTTP
+    request instead of making one request for every tweet.
     """
 
     def __init__(self):
@@ -100,10 +167,9 @@ class TwitterApiIo:
             .strip()
         )
 
-    async def fetch_tweet(
+    def _request_config(
         self,
-        tweet_id: str,
-    ) -> dict:
+    ) -> tuple[str, dict]:
         if not self.api_key:
             raise RuntimeError(
                 "TWITTERAPI_IO_API_KEY is not configured"
@@ -122,36 +188,29 @@ class TwitterApiIo:
         endpoint = self.endpoint
 
         if not endpoint.startswith("/"):
-            endpoint = f"/{endpoint}"
-
-        url = (
-            f"{self.base_url}"
-            f"{endpoint}"
-        )
-
-        headers = {
-            "X-API-Key": self.api_key,
-        }
-
-        params = {
-            "tweet_ids": str(tweet_id),
-        }
-
-        async with httpx.AsyncClient(
-            timeout=15.0
-        ) as client:
-            response = await client.get(
-                url,
-                headers=headers,
-                params=params,
+            endpoint = (
+                f"/{endpoint}"
             )
 
-            response.raise_for_status()
-            data = response.json()
+        return (
+            f"{self.base_url}{endpoint}",
+            {
+                "X-API-Key": self.api_key,
+            },
+        )
 
-        tweet = self._extract_tweet(
-            data,
-            str(tweet_id),
+    async def fetch_tweet(
+        self,
+        tweet_id: str,
+    ) -> dict:
+        results = await self.fetch_tweets(
+            [
+                str(tweet_id)
+            ]
+        )
+
+        tweet = results.get(
+            str(tweet_id)
         )
 
         if not tweet:
@@ -161,96 +220,122 @@ class TwitterApiIo:
 
         return tweet
 
-    @staticmethod
-    def _extract_tweet(
-        data,
-        tweet_id: str,
-    ) -> dict | None:
-        candidates: list[dict] = []
+    async def fetch_tweets(
+        self,
+        tweet_ids: list[str],
+    ) -> dict[str, dict]:
+        """
+        Fetch many tweet IDs efficiently.
 
-        if isinstance(
-            data,
-            list,
-        ):
-            candidates.extend(
-                item
-                for item in data
-                if isinstance(
-                    item,
-                    dict,
-                )
+        IDs are deduplicated and chunked. Chunks are fetched concurrently,
+        then returned as {tweet_id: tweet_dict}.
+        """
+        clean_ids: list[str] = []
+        seen: set[str] = set()
+
+        for tweet_id in tweet_ids:
+            value = str(
+                tweet_id
+            ).strip()
+
+            if (
+                not value
+                or value in seen
+            ):
+                continue
+
+            seen.add(
+                value
             )
 
-        elif isinstance(
-            data,
-            dict,
-        ):
-            for key in (
-                "tweets",
-                "data",
-                "results",
-                "result",
-            ):
-                value = data.get(
-                    key
+            clean_ids.append(
+                value
+            )
+
+        if not clean_ids:
+            return {}
+
+        url, headers = (
+            self._request_config()
+        )
+
+        semaphore = asyncio.Semaphore(
+            TWITTERAPI_BATCH_CONCURRENCY
+        )
+
+        async with httpx.AsyncClient(
+            timeout=20.0
+        ) as client:
+
+            async def fetch_chunk(
+                ids: list[str],
+            ) -> dict[str, dict]:
+                async with semaphore:
+                    response = await client.get(
+                        url,
+                        headers=headers,
+                        params={
+                            "tweet_ids": ",".join(
+                                ids
+                            ),
+                        },
+                    )
+
+                    response.raise_for_status()
+
+                    data = (
+                        response.json()
+                    )
+
+                    return self._extract_tweets(
+                        data,
+                        set(ids),
+                    )
+
+            tasks = [
+                asyncio.create_task(
+                    fetch_chunk(
+                        chunk
+                    )
                 )
+                for chunk in _chunks(
+                    clean_ids,
+                    TWITTERAPI_BATCH_SIZE,
+                )
+            ]
 
-                if isinstance(
-                    value,
-                    list,
-                ):
-                    candidates.extend(
-                        item
-                        for item in value
-                        if isinstance(
-                            item,
-                            dict,
-                        )
-                    )
+            parts = await asyncio.gather(
+                *tasks
+            )
 
-                elif isinstance(
-                    value,
-                    dict,
-                ):
-                    candidates.append(
-                        value
-                    )
+        output: dict[
+            str,
+            dict,
+        ] = {}
 
-                    for nested_key in (
-                        "tweets",
-                        "data",
-                        "results",
-                    ):
-                        nested_value = (
-                            value.get(
-                                nested_key
-                            )
-                        )
+        for part in parts:
+            output.update(
+                part
+            )
 
-                        if isinstance(
-                            nested_value,
-                            list,
-                        ):
-                            candidates.extend(
-                                item
-                                for item in nested_value
-                                if isinstance(
-                                    item,
-                                    dict,
-                                )
-                            )
+        return output
 
-                        elif isinstance(
-                            nested_value,
-                            dict,
-                        ):
-                            candidates.append(
-                                nested_value
-                            )
-
-            candidates.append(
+    @classmethod
+    def _extract_tweets(
+        cls,
+        data,
+        requested_ids: set[str],
+    ) -> dict[str, dict]:
+        candidates = (
+            cls._collect_candidates(
                 data
             )
+        )
+
+        output: dict[
+            str,
+            dict,
+        ] = {}
 
         for item in candidates:
             if not isinstance(
@@ -265,11 +350,11 @@ class TwitterApiIo:
                 or item.get("tweetId")
                 or item.get("id_str")
                 or ""
-            )
+            ).strip()
 
             if (
-                item_id
-                and item_id != str(tweet_id)
+                not item_id
+                or item_id not in requested_ids
             ):
                 continue
 
@@ -279,6 +364,9 @@ class TwitterApiIo:
                 or item.get("tweet_text")
                 or item.get("fullText")
             )
+
+            if not text:
+                continue
 
             author = (
                 item.get("author")
@@ -306,24 +394,119 @@ class TwitterApiIo:
                     or author.get("screen_name")
                 )
 
-            if text:
-                clean_username = str(
-                    username
-                    or ""
-                ).strip().lstrip("@")
+            clean_username = str(
+                username
+                or ""
+            ).strip().lstrip("@")
 
-                return {
-                    "tweet_id": str(
-                        tweet_id
-                    ),
-                    "text": str(
-                        text
-                    ),
-                    "username": clean_username,
-                    "tweet_url": canonical_tweet_url(
-                        clean_username,
-                        str(tweet_id),
-                    ),
-                }
+            output[
+                item_id
+            ] = {
+                "tweet_id": item_id,
+                "text": str(
+                    text
+                ),
+                "username": clean_username,
+                "tweet_url": canonical_tweet_url(
+                    clean_username,
+                    item_id,
+                ),
+            }
 
-        return None
+        return output
+
+    @classmethod
+    def _extract_tweet(
+        cls,
+        data,
+        tweet_id: str,
+    ) -> dict | None:
+        return cls._extract_tweets(
+            data,
+            {
+                str(tweet_id)
+            },
+        ).get(
+            str(tweet_id)
+        )
+
+    @staticmethod
+    def _collect_candidates(
+        data,
+    ) -> list[dict]:
+        """
+        Recursively collect likely tweet objects from common provider
+        envelopes without depending on only one response shape.
+        """
+        output: list[dict] = []
+
+        def walk(
+            value,
+            depth: int = 0,
+        ) -> None:
+            if depth > 5:
+                return
+
+            if isinstance(
+                value,
+                list,
+            ):
+                for item in value:
+                    walk(
+                        item,
+                        depth + 1,
+                    )
+                return
+
+            if not isinstance(
+                value,
+                dict,
+            ):
+                return
+
+            has_tweet_id = any(
+                key in value
+                for key in (
+                    "id",
+                    "tweet_id",
+                    "tweetId",
+                    "id_str",
+                )
+            )
+
+            has_text = any(
+                key in value
+                for key in (
+                    "text",
+                    "full_text",
+                    "tweet_text",
+                    "fullText",
+                )
+            )
+
+            if (
+                has_tweet_id
+                and has_text
+            ):
+                output.append(
+                    value
+                )
+
+            for nested in value.values():
+                if isinstance(
+                    nested,
+                    (
+                        list,
+                        dict,
+                    ),
+                ):
+                    walk(
+                        nested,
+                        depth + 1,
+                    )
+
+        walk(
+            data
+        )
+
+        return output
