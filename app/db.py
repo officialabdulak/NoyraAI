@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+from typing import Optional
+
+import asyncpg
+
+
+_pool: Optional[asyncpg.Pool] = None
+
+
+SCHEMA = r"""
+CREATE TABLE IF NOT EXISTS clients (
+    client_id TEXT PRIMARY KEY,
+    x_user_id TEXT,
+    username TEXT NOT NULL,
+    username_norm TEXT NOT NULL UNIQUE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    reply_bot_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    policy_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS access_users (
+    telegram_id BIGINT PRIMARY KEY,
+    creator_id TEXT,
+    role TEXT NOT NULL CHECK (
+        role IN ('creator', 'admin', 'super_admin')
+    ),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS stream_tweets (
+    tweet_id TEXT PRIMARY KEY,
+    tweet_url TEXT NOT NULL,
+    tweet_text TEXT NOT NULL,
+    client_id TEXT REFERENCES clients(client_id) ON DELETE SET NULL,
+    client_x_user_id TEXT,
+    client_username TEXT NOT NULL,
+    quest_code TEXT,
+    source TEXT NOT NULL DEFAULT 'stream',
+    created_at TIMESTAMPTZ,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_stream_tweets_quest_code
+ON stream_tweets(quest_code)
+WHERE quest_code IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_id
+ON stream_tweets(client_id);
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
+ON stream_tweets(client_username);
+
+CREATE TABLE IF NOT EXISTS creator_profiles (
+    telegram_id BIGINT PRIMARY KEY,
+    style_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS generation_attempts (
+    id BIGSERIAL PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    tweet_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT,
+    angle TEXT,
+    candidate_text TEXT NOT NULL,
+    normalized_hash TEXT NOT NULL,
+    accepted BOOLEAN NOT NULL DEFAULT FALSE,
+    reject_reason TEXT,
+    judge_json JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_generation_attempts_tweet_id
+ON generation_attempts(tweet_id);
+
+CREATE INDEX IF NOT EXISTS ix_generation_attempts_creator
+ON generation_attempts(telegram_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS delivered_replies (
+    id BIGSERIAL PRIMARY KEY,
+    request_id TEXT NOT NULL UNIQUE,
+    telegram_id BIGINT NOT NULL,
+    tweet_id TEXT NOT NULL,
+    reply_text TEXT NOT NULL,
+    normalized_hash TEXT NOT NULL,
+    angle TEXT,
+    provider TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_delivered_replies_tweet_id
+ON delivered_replies(tweet_id);
+
+CREATE TABLE IF NOT EXISTS client_feedback (
+    id BIGSERIAL PRIMARY KEY,
+    client_id TEXT,
+    tweet_id TEXT,
+    reply_id BIGINT,
+    rating TEXT,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+
+
+MIGRATIONS = r"""
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS quest_code TEXT;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'stream_tweets'
+          AND column_name = 'quest_number'
+    ) THEN
+        EXECUTE '
+            UPDATE stream_tweets
+            SET quest_code = ''#'' || quest_number::text
+            WHERE quest_code IS NULL
+              AND quest_number IS NOT NULL
+        ';
+    END IF;
+END
+$$;
+
+DROP INDEX IF EXISTS uq_stream_tweets_quest_number;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_stream_tweets_quest_code
+ON stream_tweets(quest_code)
+WHERE quest_code IS NOT NULL;
+"""
+
+
+async def connect(database_url: str) -> asyncpg.Pool:
+    global _pool
+
+    if _pool is None:
+        _pool = await asyncpg.create_pool(
+            database_url,
+            min_size=1,
+            max_size=10,
+            command_timeout=30,
+        )
+
+        async with _pool.acquire() as conn:
+            await conn.execute(SCHEMA)
+            await conn.execute(MIGRATIONS)
+
+    return _pool
+
+
+def pool() -> asyncpg.Pool:
+    if _pool is None:
+        raise RuntimeError("Database pool not initialized")
+
+    return _pool
+
+
+async def close() -> None:
+    global _pool
+
+    if _pool is not None:
+        await _pool.close()
+        _pool = None

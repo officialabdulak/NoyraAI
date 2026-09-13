@@ -1,0 +1,541 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+
+from .config import get_settings
+
+
+GENERIC_PHRASES = {
+    "this is huge",
+    "game changer",
+    "bullish",
+    "massive move",
+    "huge milestone",
+    "love to see it",
+    "the future is here",
+    "this changes everything",
+    "amazing project",
+    "great project",
+    "big things coming",
+    "big move",
+    "great stuff",
+    "this is massive",
+    "very bullish",
+    "huge for the space",
+}
+
+MODELISH_OPENERS = (
+    "what stands out",
+    "the real value",
+    "the key here",
+    "interesting to see",
+    "this is a strong",
+    "great to see",
+    "love how",
+    "what makes this",
+    "the biggest takeaway",
+    "one thing that stands out",
+    "this really shows",
+    "this is exactly",
+)
+
+MODELISH_PATTERNS = (
+    r"\bnot just\b.{0,80}\bbut\b",
+    r"\bmore than just\b",
+    r"\bthis is where\b",
+    r"\bthe real question is\b",
+    r"\bthe bigger picture\b",
+    r"\bworth watching\b",
+    r"\bexciting times ahead\b",
+    r"\blooking forward to seeing\b",
+)
+
+LOW_VALUE_REACTIONS = {
+    "nice",
+    "nice one",
+    "great",
+    "awesome",
+    "amazing",
+    "interesting",
+    "cool",
+    "well done",
+    "good one",
+    "good project",
+    "great project",
+}
+
+
+@dataclass
+class QualityResult:
+    ok: bool
+    reason: str | None = None
+
+
+def normalize(text: str) -> str:
+    value = (text or "").strip().lower()
+    value = re.sub(r"https?://\S+", "", value)
+    value = re.sub(r"@[A-Za-z0-9_]+", "", value)
+    value = re.sub(r"[^a-z0-9\s']", " ", value)
+    value = re.sub(r"\s+", " ", value).strip()
+    return value
+
+
+def normalized_hash(text: str) -> str:
+    return hashlib.sha256(
+        normalize(text).encode("utf-8")
+    ).hexdigest()
+
+
+def words(text: str) -> list[str]:
+    return normalize(text).split()
+
+
+def ngrams(
+    text: str,
+    n: int = 3,
+) -> set[tuple[str, ...]]:
+    tokens = words(text)
+
+    if len(tokens) < n:
+        return set()
+
+    return {
+        tuple(tokens[i:i + n])
+        for i in range(
+            len(tokens) - n + 1
+        )
+    }
+
+
+def jaccard(
+    a: set,
+    b: set,
+) -> float:
+    if not a or not b:
+        return 0.0
+
+    return len(a & b) / len(a | b)
+
+
+def _safe_float(
+    value,
+    default: float,
+) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(
+    value,
+    default: int,
+) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _starts_with_modelish_opening(
+    normalized_text: str,
+) -> bool:
+    return any(
+        normalized_text.startswith(opening)
+        for opening in MODELISH_OPENERS
+    )
+
+
+def _contains_modelish_pattern(
+    text: str,
+) -> bool:
+    normalized_text = normalize(text)
+
+    return any(
+        re.search(
+            pattern,
+            normalized_text,
+            flags=re.IGNORECASE,
+        )
+        for pattern in MODELISH_PATTERNS
+    )
+
+
+def _has_excessive_punctuation(
+    text: str,
+) -> bool:
+    if text.count("!") >= 3:
+        return True
+
+    if text.count("?") >= 3:
+        return True
+
+    if re.search(r"[!?]{3,}", text):
+        return True
+
+    return False
+
+
+def _opening_signature(
+    text: str,
+    count: int,
+) -> str:
+    tokens = words(text)
+
+    if not tokens:
+        return ""
+
+    return " ".join(
+        tokens[:max(1, count)]
+    )
+
+
+def deterministic_check(
+    candidate: str,
+    previous: list[str],
+) -> QualityResult:
+    """
+    Fast deterministic quality gate.
+
+    This is intentionally separate from the AI judge so obvious
+    duplicates, generic replies, repeated openings, spammy structure,
+    and model-like phrasing are rejected before spending another
+    judge call.
+    """
+    settings = get_settings()
+
+    raw_candidate = (
+        candidate
+        or ""
+    ).strip()
+
+    candidate_norm = normalize(
+        raw_candidate
+    )
+
+    candidate_words = words(
+        raw_candidate
+    )
+
+    if not candidate_norm:
+        return QualityResult(
+            False,
+            "empty_reply",
+        )
+
+    if len(candidate_words) < 3:
+        return QualityResult(
+            False,
+            "too_short",
+        )
+
+    if len(raw_candidate) > 280:
+        return QualityResult(
+            False,
+            "over_280_chars",
+        )
+
+    if candidate_norm in GENERIC_PHRASES:
+        return QualityResult(
+            False,
+            "generic_phrase",
+        )
+
+    if candidate_norm in LOW_VALUE_REACTIONS:
+        return QualityResult(
+            False,
+            "low_value_reaction",
+        )
+
+    if _starts_with_modelish_opening(
+        candidate_norm
+    ):
+        return QualityResult(
+            False,
+            "modelish_opening",
+        )
+
+    if _contains_modelish_pattern(
+        raw_candidate
+    ):
+        return QualityResult(
+            False,
+            "modelish_pattern",
+        )
+
+    if _has_excessive_punctuation(
+        raw_candidate
+    ):
+        return QualityResult(
+            False,
+            "excessive_punctuation",
+        )
+
+    candidate_hash = normalized_hash(
+        raw_candidate
+    )
+
+    opening_word_count = max(
+        1,
+        int(settings.OPENING_WORD_COUNT),
+    )
+
+    opening = _opening_signature(
+        raw_candidate,
+        opening_word_count,
+    )
+
+    opening_count = 0
+
+    candidate_ngrams = ngrams(
+        raw_candidate
+    )
+
+    max_sequence_similarity = _safe_float(
+        settings.MAX_SEQUENCE_SIMILARITY,
+        0.82,
+    )
+
+    max_ngram_jaccard = _safe_float(
+        settings.MAX_NGRAM_JACCARD,
+        0.55,
+    )
+
+    max_opening_reuse = max(
+        1,
+        _safe_int(
+            settings.MAX_OPENING_REUSE,
+            1,
+        ),
+    )
+
+    for old in previous:
+        old_text = (
+            old
+            or ""
+        ).strip()
+
+        if not old_text:
+            continue
+
+        old_norm = normalize(
+            old_text
+        )
+
+        if normalized_hash(
+            old_text
+        ) == candidate_hash:
+            return QualityResult(
+                False,
+                "exact_duplicate",
+            )
+
+        sequence_similarity = (
+            SequenceMatcher(
+                None,
+                candidate_norm,
+                old_norm,
+            ).ratio()
+        )
+
+        if (
+            sequence_similarity
+            >= max_sequence_similarity
+        ):
+            return QualityResult(
+                False,
+                (
+                    "sequence_similarity:"
+                    f"{sequence_similarity:.2f}"
+                ),
+            )
+
+        ngram_similarity = jaccard(
+            candidate_ngrams,
+            ngrams(old_text),
+        )
+
+        if (
+            ngram_similarity
+            >= max_ngram_jaccard
+        ):
+            return QualityResult(
+                False,
+                (
+                    "ngram_similarity:"
+                    f"{ngram_similarity:.2f}"
+                ),
+            )
+
+        old_opening = _opening_signature(
+            old_text,
+            opening_word_count,
+        )
+
+        if (
+            opening
+            and old_opening
+            and old_opening == opening
+        ):
+            opening_count += 1
+
+    if opening_count >= max_opening_reuse:
+        return QualityResult(
+            False,
+            "opening_reused",
+        )
+
+    return QualityResult(
+        True
+    )
+
+
+def parse_judge_json(
+    text: str,
+) -> dict:
+    """
+    Parse judge output safely even when the provider wraps JSON
+    in markdown fences or adds small amounts of surrounding text.
+    """
+    raw = (
+        text
+        or ""
+    ).strip()
+
+    raw = re.sub(
+        r"^```(?:json)?\s*",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    )
+
+    raw = re.sub(
+        r"\s*```$",
+        "",
+        raw,
+    )
+
+    try:
+        parsed = json.loads(
+            raw
+        )
+
+    except json.JSONDecodeError:
+        match = re.search(
+            r"\{.*\}",
+            raw,
+            flags=re.DOTALL,
+        )
+
+        if not match:
+            raise
+
+        parsed = json.loads(
+            match.group(0)
+        )
+
+    if not isinstance(
+        parsed,
+        dict,
+    ):
+        raise ValueError(
+            "Judge response must be a JSON object"
+        )
+
+    return parsed
+
+
+def judge_pass(
+    judge: dict,
+) -> QualityResult:
+    """
+    Convert the AI judge JSON into one deterministic pass/fail result.
+    """
+    if not isinstance(
+        judge,
+        dict,
+    ):
+        return QualityResult(
+            False,
+            "judge:invalid_payload",
+        )
+
+    if not bool(
+        judge.get("pass")
+    ):
+        reason = str(
+            judge.get(
+                "reason",
+                "failed",
+            )
+        ).strip()
+
+        return QualityResult(
+            False,
+            f"judge:{reason or 'failed'}",
+        )
+
+    naturalness = _safe_int(
+        judge.get("naturalness"),
+        0,
+    )
+
+    relevance = _safe_int(
+        judge.get("relevance"),
+        0,
+    )
+
+    genericness = _safe_int(
+        judge.get("genericness"),
+        100,
+    )
+
+    spam_risk = _safe_int(
+        judge.get("spam_risk"),
+        100,
+    )
+
+    unsupported_claim_risk = _safe_int(
+        judge.get(
+            "unsupported_claim_risk"
+        ),
+        100,
+    )
+
+    if naturalness < 72:
+        return QualityResult(
+            False,
+            "judge:naturalness",
+        )
+
+    if relevance < 75:
+        return QualityResult(
+            False,
+            "judge:relevance",
+        )
+
+    if genericness > 34:
+        return QualityResult(
+            False,
+            "judge:generic",
+        )
+
+    if spam_risk > 30:
+        return QualityResult(
+            False,
+            "judge:spam",
+        )
+
+    if unsupported_claim_risk > 20:
+        return QualityResult(
+            False,
+            "judge:unsupported_claim",
+        )
+
+    return QualityResult(
+        True
+    )

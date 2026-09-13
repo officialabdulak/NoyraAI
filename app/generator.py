@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass
+
+from .config import get_settings
+from .providers.factory import build_provider
+from .prompts.generate_reply import build_generation_prompt
+from .prompts.judge_reply import build_judge_prompt
+from .quality import (
+    deterministic_check,
+    judge_pass,
+    normalized_hash,
+    parse_judge_json,
+)
+from .angles import choose_angle
+from .style import creator_style
+from . import repository
+
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class GeneratedReply:
+    text: str
+    request_id: str
+    provider: str
+    model: str
+    angle: str
+
+
+async def generate_reply(
+    *,
+    telegram_id: int,
+    tweet: dict,
+    role: str,
+) -> GeneratedReply:
+    """
+    Generate one Korvex reply candidate that passes both:
+
+    1. deterministic similarity/quality checks
+    2. optional independent AI judge checks
+
+    Rejected candidates are stored so later attempts can avoid
+    repeating the same wording, openings, structure, or angle.
+    """
+    settings = get_settings()
+
+    generator = build_provider(
+        settings.REPLY_GENERATOR_PROVIDER
+    )
+
+    judge = (
+        build_provider(
+            settings.REPLY_JUDGE_PROVIDER
+        )
+        if settings.QUALITY_JUDGE_ENABLED
+        else None
+    )
+
+    tweet_id = str(
+        tweet["tweet_id"]
+    )
+
+    tweet_text = str(
+        tweet["tweet_text"]
+    ).strip()
+
+    username = str(
+        tweet["client_username"]
+    ).strip().lstrip("@")
+
+    client_id = tweet.get(
+        "client_id"
+    )
+
+    if not tweet_id:
+        raise ValueError(
+            "Tweet ID is missing."
+        )
+
+    if not tweet_text:
+        raise ValueError(
+            "Tweet text is missing."
+        )
+
+    if not username:
+        raise ValueError(
+            "Tweet author is missing."
+        )
+
+    clean_role = (
+        role
+        or ""
+    ).strip().lower()
+
+    if clean_role not in {
+        "creator",
+        "admin",
+        "super_admin",
+    }:
+        raise PermissionError(
+            "Invalid Reply Bot access role."
+        )
+
+    previous = await repository.get_previous_replies(
+        tweet_id
+    )
+
+    used_angles = await repository.get_used_angles(
+        tweet_id
+    )
+
+    own_recent = (
+        await repository.get_recent_creator_replies(
+            telegram_id
+        )
+    )
+
+    policy = await repository.get_client_policy(
+        client_id
+    )
+
+    style = creator_style(
+        telegram_id
+    )
+
+    request_id = str(
+        uuid.uuid4()
+    )
+
+    failure_note: str | None = None
+
+    max_attempts = max(
+        1,
+        int(settings.MAX_GENERATION_ATTEMPTS),
+    )
+
+    for attempt in range(max_attempts):
+        angle = choose_angle(
+            tweet_id,
+            telegram_id,
+            used_angles,
+            attempt,
+        )
+
+        system_prompt, user_prompt = (
+            build_generation_prompt(
+                tweet_text=tweet_text,
+                author_username=username,
+                angle=angle,
+                creator_style=style,
+                client_policy=policy,
+                previous_replies=previous,
+                recent_creator_replies=own_recent,
+                failure_note=failure_note,
+            )
+        )
+
+        try:
+            result = await generator.complete(
+                system_prompt,
+                user_prompt,
+                temperature=settings.GENERATION_TEMPERATURE,
+            )
+
+        except Exception:
+            logger.exception(
+                "[GENERATOR] Provider failed "
+                "request=%s attempt=%s",
+                request_id,
+                attempt + 1,
+            )
+
+            failure_note = (
+                "The previous generation attempt failed. "
+                "Produce a fresh, concise, natural reply."
+            )
+
+            continue
+
+        candidate = (
+            result.text
+            or ""
+        ).strip()
+
+        if not candidate:
+            failure_note = (
+                "The previous candidate was empty. "
+                "Write a complete natural reply."
+            )
+
+            continue
+
+        candidate_hash = normalized_hash(
+            candidate
+        )
+
+        deterministic = deterministic_check(
+            candidate,
+            previous,
+        )
+
+        judge_json = None
+
+        reject_reason = (
+            None
+            if deterministic.ok
+            else deterministic.reason
+            or "deterministic_quality_failed"
+        )
+
+        if deterministic.ok and judge is not None:
+            judge_system, judge_user = (
+                build_judge_prompt(
+                    tweet_text,
+                    candidate,
+                    previous,
+                    policy,
+                )
+            )
+
+            try:
+                judged = await judge.complete(
+                    judge_system,
+                    judge_user,
+                    temperature=settings.JUDGE_TEMPERATURE,
+                )
+
+                judge_json = parse_judge_json(
+                    judged.text
+                )
+
+                judged_result = judge_pass(
+                    judge_json
+                )
+
+                if not judged_result.ok:
+                    reject_reason = (
+                        judged_result.reason
+                        or "judge_rejected"
+                    )
+
+            except Exception:
+                logger.exception(
+                    "[JUDGE] Judge failed "
+                    "request=%s attempt=%s",
+                    request_id,
+                    attempt + 1,
+                )
+
+                reject_reason = (
+                    "judge_failed"
+                )
+
+        accepted = (
+            deterministic.ok
+            and reject_reason is None
+        )
+
+        await repository.save_attempt(
+            request_id=request_id,
+            telegram_id=telegram_id,
+            tweet_id=tweet_id,
+            provider=result.provider,
+            model=result.model,
+            angle=angle,
+            candidate_text=candidate,
+            normalized_hash=candidate_hash,
+            accepted=accepted,
+            reject_reason=reject_reason,
+            judge_json=judge_json,
+        )
+
+        if accepted:
+            await repository.save_delivered(
+                request_id=request_id,
+                telegram_id=telegram_id,
+                tweet_id=tweet_id,
+                reply_text=candidate,
+                normalized_hash=candidate_hash,
+                angle=angle,
+                provider=result.provider,
+            )
+
+            return GeneratedReply(
+                text=candidate,
+                request_id=request_id,
+                provider=result.provider,
+                model=result.model,
+                angle=angle,
+            )
+
+        failure_note = (
+            reject_reason
+            or
+            "Make the next attempt substantially different "
+            "in wording, opening, structure, and angle."
+        )
+
+        # Add every rejected candidate to the working comparison set.
+        # This prevents later attempts in the same request from drifting
+        # back toward wording that already failed.
+        previous = [
+            *previous,
+            candidate,
+        ]
+
+        used_angles.append(
+            angle
+        )
+
+    raise RuntimeError(
+        "No candidate passed Korvex quality checks. Try again."
+    )
