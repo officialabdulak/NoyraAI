@@ -17,6 +17,7 @@ from .quality import (
     judge_pass,
     normalized_hash,
     parse_judge_json,
+    words,
 )
 from .angles import choose_angle
 from .style import creator_style
@@ -38,16 +39,107 @@ class GeneratedReply:
     angle: str
 
 
-def _random_target_words() -> int:
-    """
-    Uniformly choose a target length from 4 through 10 inclusive.
+@dataclass
+class FallbackCandidate:
+    text: str
+    provider: str
+    model: str
+    angle: str
+    normalized_hash: str
+    score: int
 
-    Every length has the same chance, so replies do not keep clustering
-    around 7-8 words.
-    """
+
+def _random_target_words() -> int:
     return MIN_REPLY_WORDS + secrets.randbelow(
         MAX_REPLY_WORDS - MIN_REPLY_WORDS + 1
     )
+
+
+def _is_usable_fallback(
+    candidate: str,
+    max_words: int,
+) -> bool:
+    """
+    Final delivery fallback guard.
+
+    Quality filters are allowed to reject wording/style, but they must not
+    make the whole user request fail. A candidate can be used as a fallback
+    when it is non-empty and still respects the hard Korvex length limits.
+    """
+    clean = (
+        candidate
+        or ""
+    ).strip()
+
+    if not clean:
+        return False
+
+    count = len(
+        words(
+            clean
+        )
+    )
+
+    if count < MIN_REPLY_WORDS:
+        return False
+
+    if count > max_words:
+        return False
+
+    if len(clean) > 280:
+        return False
+
+    return True
+
+
+def _fallback_score(
+    *,
+    deterministic_ok: bool,
+    judge_ok: bool | None,
+    reject_reason: str | None,
+) -> int:
+    """
+    Rank fallback candidates.
+
+    The judge remains useful for selecting better replies, but no longer has
+    the power to make a valid generation request end with no reply.
+    """
+    score = 0
+
+    if deterministic_ok:
+        score += 100
+
+    if judge_ok is True:
+        score += 100
+    elif judge_ok is None:
+        score += 25
+
+    reason = (
+        reject_reason
+        or ""
+    ).lower()
+
+    # Prefer stylistically cleaner candidates when we must fall back.
+    penalties = {
+        "generic_phrase": 30,
+        "low_value_reaction": 30,
+        "modelish_opening": 20,
+        "modelish_pattern": 20,
+        "opening_reused": 15,
+        "sequence_similarity": 15,
+        "ngram_similarity": 15,
+        "judge:generic": 10,
+        "judge:naturalness": 8,
+        "judge:relevance": 8,
+        "judge:spam": 15,
+        "judge:unsupported_claim": 20,
+    }
+
+    for key, penalty in penalties.items():
+        if key in reason:
+            score -= penalty
+
+    return score
 
 
 async def generate_reply(
@@ -56,6 +148,17 @@ async def generate_reply(
     tweet: dict,
     role: str,
 ) -> GeneratedReply:
+    """
+    Generate one Korvex reply.
+
+    Important behavior:
+    - hard limits still apply: non-empty, 4..MAX_REPLY_WORDS, <=280 chars
+    - quality/judge checks still improve the reply
+    - quality/judge rejection can trigger retries
+    - quality/judge rejection NEVER causes the whole request to fail if at
+      least one usable generated candidate exists
+    - judge/provider failures are fail-open when a usable candidate exists
+    """
     settings = get_settings()
 
     generator = build_provider(
@@ -152,6 +255,19 @@ async def generate_reply(
         ),
     )
 
+    max_reply_words = max(
+        MIN_REPLY_WORDS,
+        int(
+            settings.MAX_REPLY_WORDS
+        ),
+    )
+
+    fallback_candidates: list[
+        FallbackCandidate
+    ] = []
+
+    last_provider_error: Exception | None = None
+
     for attempt in range(
         max_attempts
     ):
@@ -162,9 +278,6 @@ async def generate_reply(
             attempt,
         )
 
-        # Pick a fresh random target for every attempt.
-        # This creates real 4-10 word variation instead of repeatedly
-        # nudging the model toward the middle of the range.
         target_words = (
             _random_target_words()
         )
@@ -193,7 +306,9 @@ async def generate_reply(
                 ),
             )
 
-        except Exception:
+        except Exception as exc:
+            last_provider_error = exc
+
             logger.exception(
                 "[GENERATOR] Provider failed "
                 "request=%s attempt=%s",
@@ -202,8 +317,8 @@ async def generate_reply(
             )
 
             failure_note = (
-                "The previous generation attempt failed. "
-                "Produce a fresh natural reply at the requested length."
+                "The previous generation request failed. "
+                "Return one short natural reply between 4 and 10 words."
             )
 
             continue
@@ -216,7 +331,7 @@ async def generate_reply(
         if not candidate:
             failure_note = (
                 "The previous candidate was empty. "
-                "Write a complete natural reply."
+                "Return one short natural reply between 4 and 10 words."
             )
             continue
 
@@ -231,6 +346,7 @@ async def generate_reply(
         )
 
         judge_json = None
+        judge_ok: bool | None = None
 
         reject_reason = (
             None
@@ -242,6 +358,9 @@ async def generate_reply(
             )
         )
 
+        # Only spend a judge call on candidates that pass the deterministic
+        # gate. If the judge itself breaks, we fail open instead of throwing
+        # away a valid short reply.
         if (
             deterministic.ok
             and judge is not None
@@ -273,6 +392,10 @@ async def generate_reply(
                     judge_json
                 )
 
+                judge_ok = (
+                    judged_result.ok
+                )
+
                 if not judged_result.ok:
                     reject_reason = (
                         judged_result.reason
@@ -287,9 +410,11 @@ async def generate_reply(
                     attempt + 1,
                 )
 
-                reject_reason = (
-                    "judge_failed"
-                )
+                # Fail-open: the candidate already passed deterministic
+                # checks, so a judge API/parser outage should not make the
+                # creator receive no reply.
+                judge_ok = None
+                reject_reason = None
 
         accepted = (
             deterministic.ok
@@ -329,10 +454,33 @@ async def generate_reply(
                 angle=angle,
             )
 
+        # Keep every usable 4-10 word candidate as a possible final fallback.
+        # This is the key change: quality can cause another attempt, but it
+        # can no longer destroy the whole request.
+        if _is_usable_fallback(
+            candidate,
+            max_reply_words,
+        ):
+            fallback_candidates.append(
+                FallbackCandidate(
+                    text=candidate,
+                    provider=result.provider,
+                    model=result.model,
+                    angle=angle,
+                    normalized_hash=candidate_hash,
+                    score=_fallback_score(
+                        deterministic_ok=deterministic.ok,
+                        judge_ok=judge_ok,
+                        reject_reason=reject_reason,
+                    ),
+                )
+            )
+
         failure_note = (
-            f"The previous candidate failed: {reject_reason}. "
-            f"Write a completely different reply. Aim for about "
-            f"{target_words} words, but stay between 4 and 10 words."
+            f"The previous reply was rejected for: "
+            f"{reject_reason or 'quality'}. "
+            f"Write a different natural reply between 4 and 10 words. "
+            f"Aim around {target_words} words."
         )
 
         previous = [
@@ -344,8 +492,52 @@ async def generate_reply(
             angle
         )
 
+    # ---------------------------------------------------------
+    # FINAL QUALITY FALLBACK
+    # ---------------------------------------------------------
+    # If generation produced at least one usable short reply, always return
+    # the best one instead of showing "No candidate passed quality checks."
+    if fallback_candidates:
+        best = max(
+            fallback_candidates,
+            key=lambda item: item.score,
+        )
+
+        logger.warning(
+            "[GENERATOR] Delivering best fallback candidate "
+            "request=%s tweet=%s score=%s",
+            request_id,
+            tweet_id,
+            best.score,
+        )
+
+        await repository.save_delivered(
+            request_id=request_id,
+            telegram_id=telegram_id,
+            tweet_id=tweet_id,
+            reply_text=best.text,
+            normalized_hash=best.normalized_hash,
+            angle=best.angle,
+            provider=best.provider,
+        )
+
+        return GeneratedReply(
+            text=best.text,
+            request_id=request_id,
+            provider=best.provider,
+            model=best.model,
+            angle=best.angle,
+        )
+
+    # At this point no usable candidate was ever returned by the generator.
+    # That is an infrastructure/provider failure, not a quality rejection.
+    if last_provider_error is not None:
+        raise RuntimeError(
+            "Reply provider did not return a usable reply."
+        ) from last_provider_error
+
     raise RuntimeError(
-        "No candidate passed Korvex quality checks. Try again."
+        "Reply provider did not return a usable 4-10 word reply."
     )
 
 
