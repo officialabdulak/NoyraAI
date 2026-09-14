@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from .system import SYSTEM_RULES
+from ..quality import used_content_vocabulary
 
 
 def _compact_json(
@@ -41,6 +42,25 @@ def _reply_history(
     )
 
 
+def _used_vocabulary_text(
+    previous_replies: list[str],
+    *,
+    tweet_text: str,
+) -> str:
+    vocabulary = used_content_vocabulary(
+        previous_replies,
+        source_text=tweet_text,
+        limit=260,
+    )
+
+    if not vocabulary:
+        return "(none yet)"
+
+    return ", ".join(
+        vocabulary
+    )
+
+
 def build_generation_prompt(
     *,
     tweet_text: str,
@@ -70,12 +90,19 @@ def build_generation_prompt(
 
     prior = _reply_history(
         previous_replies,
-        limit=35,
+        limit=45,
     )
 
     own_recent = _reply_history(
         recent_creator_replies,
         limit=8,
+    )
+
+    used_vocabulary = (
+        _used_vocabulary_text(
+            previous_replies,
+            tweet_text=target_text,
+        )
     )
 
     policy = _compact_json(
@@ -118,14 +145,27 @@ CREATOR STYLE PROFILE
 CLIENT POLICY
 {policy}
 
-REPLIES ALREADY DELIVERED FOR THIS SAME POST
+REPLIES ALREADY DELIVERED OR SEEN FOR THIS SAME POST
 {prior}
+
+MEANINGFUL VOCABULARY ALREADY USED FOR THIS POST
+{used_vocabulary}
 
 THIS CREATOR'S RECENT REPLIES
 {own_recent}
 
 PREVIOUS-ATTEMPT FEEDBACK
 {retry_feedback}
+
+CROSS-CREATOR VOCABULARY RULE
+- The meaningful vocabulary listed above is already occupied by earlier replies.
+- Do NOT reuse those meaningful words.
+- Do NOT reuse simple forms of those words either, such as singular/plural or basic tense changes.
+- Express the idea with a natural synonym, a different noun/verb/adjective, or a different conversational angle.
+- Normal grammar words such as "the", "this", "and", "could", "is", "to" may repeat.
+- Necessary project names, handles, tickers, and unavoidable named entities may repeat.
+- Do not force awkward thesaurus language. If a synonym sounds unnatural, choose another supported angle instead.
+- The goal is for different creators to sound independently written, not like variations of one AI prompt.
 
 SOURCE-WORDING RULE
 - React to the meaning of the target post, not its wording.
@@ -157,8 +197,8 @@ GENERATION REQUIREMENTS
 - Return only the reply text.
 
 DIVERSITY REQUIREMENT
-Be meaningfully different from previous replies in wording, opening,
-rhythm, conversational move, and length.
+Be meaningfully different from previous replies in vocabulary, wording, opening,
+rhythm, conversational move, sentence shape, and length.
 
 Write the reply now.
 """.strip()

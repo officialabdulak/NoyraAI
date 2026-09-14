@@ -18,6 +18,7 @@ from .quality import (
     normalized_hash,
     parse_judge_json,
     source_overlap_reason,
+    lexical_reuse_reason,
     words,
 )
 from .angles import choose_angle
@@ -61,6 +62,7 @@ def _is_usable_fallback(
     max_words: int,
     *,
     source_text: str,
+    previous: list[str],
 ) -> bool:
     """
     Final delivery fallback guard.
@@ -97,6 +99,16 @@ def _is_usable_fallback(
     if source_overlap_reason(
         clean,
         source_text,
+    ):
+        return False
+
+    # Cross-creator vocabulary reuse is also HARD. A candidate rejected for
+    # recycling another creator's meaningful words must never come back as
+    # the final fail-open fallback.
+    if lexical_reuse_reason(
+        clean,
+        previous,
+        source_text=source_text,
     ):
         return False
 
@@ -473,6 +485,7 @@ async def generate_reply(
             candidate,
             max_reply_words,
             source_text=tweet_text,
+            previous=previous,
         ):
             fallback_candidates.append(
                 FallbackCandidate(
@@ -500,6 +513,25 @@ async def generate_reply(
                 "Do not reuse any phrase from the source. React in completely "
                 "fresh wording between 4 and 10 words."
             )
+
+        elif (
+            reject_reason
+            and reject_reason.startswith(
+                "vocabulary_reused:"
+            )
+        ):
+            repeated_words = reject_reason.split(
+                ":",
+                1,
+            )[1]
+
+            failure_note = (
+                "The previous reply reused vocabulary already used by other "
+                f"creators: {repeated_words}. Use natural synonyms or a "
+                "different conversational angle. Do not use those words or "
+                "their simple word-family forms. Keep it 4 to 10 words."
+            )
+
         else:
             failure_note = (
                 f"The previous reply was rejected for: "
@@ -594,6 +626,13 @@ async def generate_reply(
         if source_overlap_reason(
             emergency_text,
             tweet_text,
+        ):
+            continue
+
+        if lexical_reuse_reason(
+            emergency_text,
+            previous,
+            source_text=tweet_text,
         ):
             continue
 

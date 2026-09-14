@@ -105,6 +105,301 @@ SOURCE_STOPWORDS = {
 }
 
 
+# Words in this set are normal grammatical/conversational glue and are not
+# treated as distinctive vocabulary. Repeating them does not make replies look
+# coordinated. Meaning-bearing nouns, verbs and adjectives are intentionally
+# NOT included here.
+LEXICAL_STOPWORDS = SOURCE_STOPWORDS | {
+    "am", "being", "can", "cant", "could", "did", "do", "does", "doing",
+    "dont", "had", "having", "may", "might", "must", "shall", "should",
+    "would", "wont", "yet", "still", "already", "also", "even", "really",
+    "quite", "pretty", "very", "much", "many", "some", "any", "all", "each",
+    "every", "another", "other", "same", "own", "than", "then", "now", "next",
+    "today", "soon", "well", "way", "ways", "thing", "things", "something",
+    "someone", "people", "one", "two", "first", "last", "keep", "keeps",
+    "make", "makes", "made", "making", "get", "gets", "got", "getting",
+    "see", "seeing", "seen", "look", "looks", "looking", "seem", "seems",
+    "feel", "feels", "feeling", "think", "thinks", "thinking", "say", "says",
+    "saying", "go", "goes", "going", "come", "comes", "coming", "use", "uses",
+    "using", "used", "give", "gives", "giving", "take", "takes", "taking",
+    "good", "better", "best", "new", "big", "small", "real", "clear",
+}
+
+
+def _protected_source_terms(
+    source_text: str | None,
+) -> set[str]:
+    """
+    Preserve names/tickers that may genuinely need to appear in many replies.
+
+    We only protect obvious entity-like tokens:
+    - @handles
+    - $TICKERS
+    - ALL-CAPS symbols
+    - CamelCase / mid-sentence capitalized names
+
+    Ordinary source vocabulary is NOT protected, because creators should use
+    synonyms instead of echoing the same nouns/verbs repeatedly.
+    """
+    text = source_text or ""
+    protected: set[str] = set()
+
+    for handle in re.findall(
+        r"@[A-Za-z0-9_]+",
+        text,
+    ):
+        protected.add(
+            handle.lstrip("@").lower()
+        )
+
+    for ticker in re.findall(
+        r"\$[A-Za-z][A-Za-z0-9]{1,11}",
+        text,
+    ):
+        protected.add(
+            ticker.lstrip("$").lower()
+        )
+
+    raw_tokens = re.findall(
+        r"\b[A-Za-z][A-Za-z0-9_'-]*\b",
+        text,
+    )
+
+    for index, token in enumerate(
+        raw_tokens
+    ):
+        clean = token.strip(
+            "'_-"
+        )
+
+        if not clean:
+            continue
+
+        # ALL-CAPS symbols / names.
+        if (
+            len(clean) >= 2
+            and clean.upper() == clean
+            and any(
+                ch.isalpha()
+                for ch in clean
+            )
+        ):
+            protected.add(
+                clean.lower()
+            )
+            continue
+
+        # CamelCase or a capitalized entity away from the sentence opening.
+        has_inner_upper = any(
+            ch.isupper()
+            for ch in clean[1:]
+        )
+
+        if (
+            has_inner_upper
+            or (
+                index > 0
+                and clean[0].isupper()
+                and len(clean) >= 3
+            )
+        ):
+            protected.add(
+                clean.lower()
+            )
+
+    return protected
+
+
+def _lexical_root(
+    token: str,
+) -> str:
+    """
+    Lightweight word-family normalization so simple forms count together:
+    improve / improves / improved / improving -> roughly the same family.
+    """
+    value = (
+        token
+        or ""
+    ).lower().strip("'")
+
+    if len(value) <= 4:
+        return value
+
+    if value.endswith("ies") and len(value) > 5:
+        value = value[:-3] + "y"
+    elif value.endswith("ing") and len(value) > 6:
+        value = value[:-3]
+        if (
+            len(value) >= 2
+            and value[-1] == value[-2]
+        ):
+            value = value[:-1]
+    elif value.endswith("ed") and len(value) > 5:
+        value = value[:-2]
+        if (
+            len(value) >= 2
+            and value[-1] == value[-2]
+        ):
+            value = value[:-1]
+    elif value.endswith("es") and len(value) > 5:
+        value = value[:-2]
+    elif value.endswith("s") and len(value) > 5:
+        value = value[:-1]
+
+    # Make common e/no-e families converge: improve -> improv, improved -> improv.
+    if (
+        len(value) >= 6
+        and value.endswith("e")
+    ):
+        value = value[:-1]
+
+    return value
+
+
+def content_words(
+    text: str,
+    *,
+    source_text: str | None = None,
+) -> list[str]:
+    protected = _protected_source_terms(
+        source_text
+    )
+
+    output: list[str] = []
+
+    for token in words(
+        text
+    ):
+        clean = token.strip("'")
+
+        if not clean:
+            continue
+
+        if clean in LEXICAL_STOPWORDS:
+            continue
+
+        if clean in protected:
+            continue
+
+        # Tiny words are usually grammar/noise, not distinctive vocabulary.
+        if len(clean) < 4:
+            continue
+
+        if clean.isdigit():
+            continue
+
+        output.append(
+            clean
+        )
+
+    return output
+
+
+def used_content_vocabulary(
+    previous: list[str],
+    *,
+    source_text: str | None = None,
+    limit: int = 260,
+) -> list[str]:
+    """
+    Return visible words that have already appeared in earlier replies for
+    this tweet. The list is suitable for putting directly into the model
+    prompt as a "do not reuse" vocabulary bank.
+    """
+    seen_roots: set[str] = set()
+    visible: list[str] = []
+
+    for reply in previous:
+        for token in content_words(
+            reply,
+            source_text=source_text,
+        ):
+            root = _lexical_root(
+                token
+            )
+
+            if not root or root in seen_roots:
+                continue
+
+            seen_roots.add(
+                root
+            )
+            visible.append(
+                token
+            )
+
+            if len(visible) >= max(
+                1,
+                int(limit),
+            ):
+                return visible
+
+    return visible
+
+
+def lexical_reuse_reason(
+    candidate: str,
+    previous: list[str],
+    *,
+    source_text: str | None = None,
+) -> str | None:
+    """
+    Hard cross-creator lexical diversity gate.
+
+    A meaning-bearing word family may only be used once for a tweet. Normal
+    grammar words and necessary names/tickers are exempt. This pushes later
+    creators toward genuine synonyms instead of lightly rephrasing each other.
+    """
+    if not previous:
+        return None
+
+    used_roots: dict[str, str] = {}
+
+    for old in previous:
+        for token in content_words(
+            old,
+            source_text=source_text,
+        ):
+            root = _lexical_root(
+                token
+            )
+
+            if root:
+                used_roots.setdefault(
+                    root,
+                    token,
+                )
+
+    overlaps: list[str] = []
+
+    for token in content_words(
+        candidate,
+        source_text=source_text,
+    ):
+        root = _lexical_root(
+            token
+        )
+
+        if (
+            root
+            and root in used_roots
+            and token not in overlaps
+        ):
+            overlaps.append(
+                token
+            )
+
+    if not overlaps:
+        return None
+
+    return (
+        "vocabulary_reused:"
+        + ",".join(
+            overlaps[:6]
+        )
+    )
+
+
 def source_overlap_reason(
     candidate: str,
     source_text: str,
@@ -399,6 +694,18 @@ def deterministic_check(
                 False,
                 overlap,
             )
+
+    lexical_overlap = lexical_reuse_reason(
+        raw_candidate,
+        previous,
+        source_text=source_text,
+    )
+
+    if lexical_overlap:
+        return QualityResult(
+            False,
+            lexical_overlap,
+        )
 
     if candidate_norm in GENERIC_PHRASES:
         return QualityResult(
