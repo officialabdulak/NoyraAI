@@ -263,18 +263,26 @@ async def _render_admin_home(
     target,
     *,
     role: str,
+    welcome_name: str | None = None,
 ) -> None:
     is_super = (
         role == "super_admin"
     )
 
-    text = (
+    panel_text = (
         "Korvex Reply Admin\n\n"
         + (
             "Super Admin access."
             if is_super
             else "Admin access."
         )
+    )
+
+    text = (
+        f"Welcome back, <b>{welcome_name}</b>.\n\n"
+        f"{panel_text}"
+        if welcome_name
+        else panel_text
     )
 
     markup = _admin_panel_keyboard(
@@ -289,6 +297,7 @@ async def _render_admin_home(
             await target.message.edit_text(
                 text,
                 reply_markup=markup,
+                parse_mode=ParseMode.HTML,
             )
         except Exception as exc:
             if "message is not modified" not in str(exc).lower():
@@ -297,6 +306,7 @@ async def _render_admin_home(
         await target.answer(
             text,
             reply_markup=markup,
+            parse_mode=ParseMode.HTML,
         )
 
 
@@ -541,39 +551,29 @@ async def start(message: Message):
         )
     )
 
+    # Admins and Super Admins open directly into the same panel as /admin.
     if role in {
         "admin",
         "super_admin",
     }:
-        access_line = (
-            "You can generate replies for any X tweet."
-        )
-        admin_line = (
-            "\n\nUse /admin to open the admin panel."
-        )
-    else:
-        external_allowed = (
-            await repository.get_creator_external_replies_allowed()
+        _pending_admin_actions.pop(
+            telegram_id,
+            None,
         )
 
-        access_line = (
-            "You can generate replies for any X tweet."
-            if external_allowed
-            else
-            "You can generate replies for active Korvex client tweets."
+        await _render_admin_home(
+            message,
+            role=role,
+            welcome_name=safe_name,
         )
-        admin_line = ""
+        return
 
+    # Keep the creator welcome intentionally short.
     await message.answer(
         f"Welcome back, <b>{safe_name}</b>.\n\n"
-        "Korvex Reply Bot is ready.\n\n"
-        f"{access_line}\n\n"
-        "Send a quest code like <b>10</b> or <b>#10</b>, "
-        "or paste one or multiple X tweet links."
-        f"{admin_line}",
+        "Send a quest code or paste one or multiple X tweet links.",
         parse_mode=ParseMode.HTML,
     )
-
 
 
 @router.message(Command("help"))
