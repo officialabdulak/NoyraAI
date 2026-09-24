@@ -75,6 +75,11 @@ async def resolve_input(
         role
     )
 
+    creator_external_allowed = (
+        clean_role == "creator"
+        and await repository.get_creator_external_replies_allowed()
+    )
+
     quest_code = parse_quest_code(
         text
     )
@@ -89,7 +94,7 @@ async def resolve_input(
                 "Quest not found in Korvex Reply records."
             )
 
-        if clean_role == "creator":
+        if clean_role == "creator" and not creator_external_allowed:
             active_client = None
 
             if row["client_id"]:
@@ -176,6 +181,11 @@ async def resolve_tweet_links(
     """
     clean_role = _clean_role(
         role
+    )
+
+    creator_external_allowed = (
+        clean_role == "creator"
+        and await repository.get_creator_external_replies_allowed()
     )
 
     parsed_items = []
@@ -279,7 +289,7 @@ async def resolve_tweet_links(
             )
             continue
 
-        if clean_role == "creator":
+        if clean_role == "creator" and not creator_external_allowed:
             active_client = None
 
             if row[
@@ -322,7 +332,7 @@ async def resolve_tweet_links(
     fetchable = []
 
     for item in missing:
-        if clean_role == "creator":
+        if clean_role == "creator" and not creator_external_allowed:
             requested_norm = (
                 repository.norm_username(
                     item.username
@@ -445,7 +455,7 @@ async def resolve_tweet_links(
                 actual_norm
             )
 
-            if clean_role == "creator":
+            if clean_role == "creator" and not creator_external_allowed:
                 if (
                     actual_norm
                     != requested_norm

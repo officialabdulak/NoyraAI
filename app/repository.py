@@ -761,3 +761,290 @@ async def save_delivered(
         angle,
         provider,
     )
+
+async def get_creator_external_replies_allowed() -> bool:
+    row = await pool().fetchrow(
+        """
+        SELECT value
+        FROM bot_settings
+        WHERE key='creator_external_replies'
+        """
+    )
+
+    if not row:
+        return False
+
+    return (
+        str(
+            row["value"]
+        )
+        .strip()
+        .lower()
+        in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    )
+
+
+async def set_creator_external_replies_allowed(
+    enabled: bool,
+) -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(
+            key,
+            value,
+            updated_at
+        )
+        VALUES(
+            'creator_external_replies',
+            $1,
+            NOW()
+        )
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        "true" if enabled else "false",
+    )
+
+
+async def upsert_telegram_profile(
+    telegram_id: int,
+    *,
+    display_name: str | None,
+    username: str | None,
+) -> None:
+    await pool().execute(
+        """
+        INSERT INTO telegram_profiles(
+            telegram_id,
+            display_name,
+            username,
+            updated_at
+        )
+        VALUES($1,$2,$3,NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            display_name=COALESCE(
+                NULLIF(EXCLUDED.display_name, ''),
+                telegram_profiles.display_name
+            ),
+            username=COALESCE(
+                NULLIF(EXCLUDED.username, ''),
+                telegram_profiles.username
+            ),
+            updated_at=NOW()
+        """,
+        int(telegram_id),
+        (
+            str(display_name).strip()
+            if display_name
+            else None
+        ),
+        (
+            str(username).strip().lstrip("@")
+            if username
+            else None
+        ),
+    )
+
+
+async def get_telegram_profile(
+    telegram_id: int,
+):
+    return await pool().fetchrow(
+        """
+        SELECT
+            telegram_id,
+            display_name,
+            username
+        FROM telegram_profiles
+        WHERE telegram_id=$1
+        """,
+        int(telegram_id),
+    )
+
+
+async def is_reply_admin(
+    telegram_id: int,
+) -> bool:
+    row = await pool().fetchrow(
+        """
+        SELECT active
+        FROM reply_admins
+        WHERE telegram_id=$1
+        """,
+        int(telegram_id),
+    )
+
+    return bool(
+        row
+        and row["active"]
+    )
+
+
+async def add_reply_admin(
+    telegram_id: int,
+    *,
+    added_by: int,
+) -> None:
+    await pool().execute(
+        """
+        INSERT INTO reply_admins(
+            telegram_id,
+            active,
+            added_by,
+            created_at,
+            updated_at
+        )
+        VALUES($1,TRUE,$2,NOW(),NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            active=TRUE,
+            added_by=EXCLUDED.added_by,
+            updated_at=NOW()
+        """,
+        int(telegram_id),
+        int(added_by),
+    )
+
+
+async def remove_reply_admin(
+    telegram_id: int,
+) -> bool:
+    result = await pool().execute(
+        """
+        UPDATE reply_admins
+        SET
+            active=FALSE,
+            updated_at=NOW()
+        WHERE telegram_id=$1
+          AND active=TRUE
+        """,
+        int(telegram_id),
+    )
+
+    try:
+        changed = int(
+            str(result).split()[-1]
+        )
+    except (
+        TypeError,
+        ValueError,
+        IndexError,
+    ):
+        changed = 0
+
+    return changed > 0
+
+
+async def list_reply_admin_records() -> list[dict]:
+    rows = await pool().fetch(
+        """
+        WITH admin_ids AS (
+            SELECT
+                telegram_id,
+                'reply_admin'::text AS source,
+                'admin'::text AS role
+            FROM reply_admins
+            WHERE active=TRUE
+
+            UNION ALL
+
+            SELECT
+                telegram_id,
+                'production'::text AS source,
+                role
+            FROM access_users
+            WHERE active=TRUE
+              AND role IN ('admin', 'super_admin')
+        ),
+        ranked AS (
+            SELECT
+                telegram_id,
+                role,
+                source,
+                ROW_NUMBER() OVER (
+                    PARTITION BY telegram_id
+                    ORDER BY
+                        CASE
+                            WHEN role='super_admin' THEN 0
+                            WHEN source='reply_admin' THEN 1
+                            ELSE 2
+                        END
+                ) AS rn
+            FROM admin_ids
+        )
+        SELECT
+            ranked.telegram_id,
+            ranked.role,
+            ranked.source,
+            telegram_profiles.display_name,
+            telegram_profiles.username
+        FROM ranked
+        LEFT JOIN telegram_profiles
+          ON telegram_profiles.telegram_id=ranked.telegram_id
+        WHERE ranked.rn=1
+        ORDER BY
+            CASE
+                WHEN ranked.role='super_admin' THEN 0
+                ELSE 1
+            END,
+            COALESCE(
+                telegram_profiles.display_name,
+                telegram_profiles.username,
+                ranked.telegram_id::text
+            )
+        """
+    )
+
+    return [
+        dict(row)
+        for row in rows
+    ]
+
+
+async def bot_status_counts() -> dict:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (
+                SELECT COUNT(*)
+                FROM access_users
+                WHERE active=TRUE
+                  AND role='creator'
+            ) AS active_creators,
+            (
+                SELECT COUNT(*)
+                FROM clients
+                WHERE active=TRUE
+                  AND reply_bot_enabled=TRUE
+            ) AS active_clients,
+            (
+                SELECT COUNT(*)
+                FROM reply_admins
+                WHERE active=TRUE
+            ) AS reply_admins
+        """
+    )
+
+    return {
+        "active_creators": int(
+            row["active_creators"]
+            if row
+            else 0
+        ),
+        "active_clients": int(
+            row["active_clients"]
+            if row
+            else 0
+        ),
+        "reply_admins": int(
+            row["reply_admins"]
+            if row
+            else 0
+        ),
+    }
+

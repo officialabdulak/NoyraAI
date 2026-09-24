@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -13,7 +14,11 @@ class StreamTweetIn(BaseModel):
     client_x_user_id: str | None = None
     client_username: str
     quest_code: str | None = None
-    created_at: str | None = None
+
+    # Let Pydantic validate/parse ISO-8601 timestamps before they reach
+    # asyncpg/PostgreSQL. This avoids passing arbitrary timestamp strings
+    # into repository.save_stream_tweet().
+    created_at: datetime | None = None
 
 
 class ClientSyncIn(BaseModel):
@@ -22,7 +27,9 @@ class ClientSyncIn(BaseModel):
     username: str
     active: bool = True
     reply_bot_enabled: bool = True
-    policy: dict[str, Any] = Field(default_factory=dict)
+    policy: dict[str, Any] = Field(
+        default_factory=dict
+    )
 
 
 class UserSyncIn(BaseModel):

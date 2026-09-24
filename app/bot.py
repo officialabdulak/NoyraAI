@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from aiogram import Dispatcher, F, Router
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from .config import get_settings
 from . import repository
@@ -39,6 +39,10 @@ PROGRESS_INTERVAL_SECONDS = 1.0
 # requests at the provider simultaneously.
 GENERATION_CONCURRENCY = 24
 
+# Super-admin add/remove flows are intentionally lightweight. They only hold
+# the pending action while the user sends a Telegram ID.
+_pending_admin_actions: dict[int, str] = {}
+
 
 @dataclass
 class BatchItem:
@@ -51,6 +55,11 @@ async def role_for(telegram_id: int) -> str | None:
 
     if telegram_id in settings.super_admin_ids:
         return "super_admin"
+
+    if await repository.is_reply_admin(
+        telegram_id
+    ):
+        return "admin"
 
     row = await repository.get_access(
         telegram_id
@@ -81,9 +90,440 @@ async def role_for(telegram_id: int) -> str | None:
     return role
 
 
+def _display_name_from_user(
+    user,
+) -> str:
+    name = (
+        getattr(
+            user,
+            "full_name",
+            None,
+        )
+        or getattr(
+            user,
+            "first_name",
+            None,
+        )
+        or "there"
+    )
+
+    return str(name).strip() or "there"
+
+
+async def _remember_user(
+    user,
+) -> None:
+    if not user:
+        return
+
+    try:
+        await repository.upsert_telegram_profile(
+            int(user.id),
+            display_name=_display_name_from_user(
+                user
+            ),
+            username=getattr(
+                user,
+                "username",
+                None,
+            ),
+        )
+    except Exception:
+        logger.exception(
+            "[PROFILE] Could not store Telegram profile for %s",
+            getattr(
+                user,
+                "id",
+                "unknown",
+            ),
+        )
+
+
+def _admin_panel_keyboard(
+    *,
+    is_super_admin: bool,
+) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(
+                text="Bot Status",
+                callback_data="reply_admin:status",
+            )
+        ]
+    ]
+
+    if is_super_admin:
+        rows.insert(
+            0,
+            [
+                InlineKeyboardButton(
+                    text="Creator Reply Access",
+                    callback_data="reply_admin:creator_access",
+                )
+            ],
+        )
+
+        rows.insert(
+            1,
+            [
+                InlineKeyboardButton(
+                    text="Manage Admins",
+                    callback_data="reply_admin:manage_admins",
+                )
+            ],
+        )
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=rows
+    )
+
+
+def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Back",
+                    callback_data="reply_admin:home",
+                )
+            ]
+        ]
+    )
+
+
+async def _creator_access_keyboard() -> InlineKeyboardMarkup:
+    external_allowed = (
+        await repository.get_creator_external_replies_allowed()
+    )
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=(
+                        "[✓] Client Tweets Only"
+                        if not external_allowed
+                        else "[ ] Client Tweets Only"
+                    ),
+                    callback_data="reply_admin:creator_mode:client",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=(
+                        "[✓] Any X Tweet"
+                        if external_allowed
+                        else "[ ] Any X Tweet"
+                    ),
+                    callback_data="reply_admin:creator_mode:any",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Back",
+                    callback_data="reply_admin:home",
+                )
+            ],
+        ]
+    )
+
+
+def _manage_admins_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Add Admin",
+                    callback_data="reply_admin:add_admin",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="View Admins",
+                    callback_data="reply_admin:view_admins",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Remove Admin",
+                    callback_data="reply_admin:remove_admin",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Back",
+                    callback_data="reply_admin:home",
+                )
+            ],
+        ]
+    )
+
+
+async def _render_admin_home(
+    target,
+    *,
+    role: str,
+) -> None:
+    is_super = (
+        role == "super_admin"
+    )
+
+    text = (
+        "Korvex Reply Admin\n\n"
+        + (
+            "Super Admin access."
+            if is_super
+            else "Admin access."
+        )
+    )
+
+    markup = _admin_panel_keyboard(
+        is_super_admin=is_super
+    )
+
+    if isinstance(
+        target,
+        CallbackQuery,
+    ):
+        try:
+            await target.message.edit_text(
+                text,
+                reply_markup=markup,
+            )
+        except Exception as exc:
+            if "message is not modified" not in str(exc).lower():
+                raise
+    else:
+        await target.answer(
+            text,
+            reply_markup=markup,
+        )
+
+
+async def _resolve_admin_identity(
+    bot,
+    telegram_id: int,
+) -> tuple[str, str | None]:
+    profile = await repository.get_telegram_profile(
+        telegram_id
+    )
+
+    if profile:
+        display_name = (
+            str(
+                profile["display_name"]
+                or ""
+            ).strip()
+        )
+        username = (
+            str(
+                profile["username"]
+                or ""
+            ).strip()
+            or None
+        )
+
+        if display_name:
+            return (
+                display_name,
+                username,
+            )
+
+    try:
+        chat = await bot.get_chat(
+            telegram_id
+        )
+
+        display_name = (
+            getattr(
+                chat,
+                "full_name",
+                None,
+            )
+            or getattr(
+                chat,
+                "first_name",
+                None,
+            )
+            or str(telegram_id)
+        )
+
+        username = getattr(
+            chat,
+            "username",
+            None,
+        )
+
+        await repository.upsert_telegram_profile(
+            telegram_id,
+            display_name=str(
+                display_name
+            ),
+            username=username,
+        )
+
+        return (
+            str(display_name),
+            (
+                str(username)
+                if username
+                else None
+            ),
+        )
+
+    except Exception:
+        return (
+            str(telegram_id),
+            None,
+        )
+
+
+async def _admin_list_text(
+    bot,
+) -> str:
+    settings = get_settings()
+
+    records = await repository.list_reply_admin_records()
+
+    by_id: dict[
+        int,
+        dict,
+    ] = {
+        int(
+            row["telegram_id"]
+        ): dict(row)
+        for row in records
+    }
+
+    for telegram_id in settings.super_admin_ids:
+        row = by_id.get(
+            int(telegram_id),
+            {},
+        )
+
+        row.update(
+            {
+                "telegram_id": int(
+                    telegram_id
+                ),
+                "role": "super_admin",
+                "source": "config",
+            }
+        )
+
+        by_id[
+            int(telegram_id)
+        ] = row
+
+    if not by_id:
+        return (
+            "Admin List\n\n"
+            "No admins found."
+        )
+
+    super_rows = []
+    admin_rows = []
+
+    for telegram_id, row in by_id.items():
+        display_name = (
+            str(
+                row.get(
+                    "display_name",
+                    "",
+                )
+                or ""
+            ).strip()
+        )
+
+        username = (
+            str(
+                row.get(
+                    "username",
+                    "",
+                )
+                or ""
+            ).strip()
+        )
+
+        if not display_name:
+            (
+                display_name,
+                fetched_username,
+            ) = await _resolve_admin_identity(
+                bot,
+                telegram_id,
+            )
+
+            username = (
+                username
+                or fetched_username
+                or ""
+            )
+
+        safe_name = html.escape(
+            display_name
+            or str(telegram_id)
+        )
+
+        username_line = (
+            f"\nUsername: @{html.escape(username)}"
+            if username
+            else ""
+        )
+
+        entry = (
+            f"{safe_name}\n"
+            f"ID: <code>{telegram_id}</code>"
+            f"{username_line}"
+        )
+
+        if (
+            row.get(
+                "role"
+            )
+            == "super_admin"
+        ):
+            super_rows.append(
+                entry
+            )
+        else:
+            admin_rows.append(
+                entry
+            )
+
+    sections = [
+        "Admin List"
+    ]
+
+    if super_rows:
+        sections.append(
+            "Super Admins\n\n"
+            + "\n\n".join(
+                super_rows
+            )
+        )
+
+    if admin_rows:
+        sections.append(
+            "Admins\n\n"
+            + "\n\n".join(
+                admin_rows
+            )
+        )
+
+    return "\n\n".join(
+        sections
+    )
+
+
+
 @router.message(CommandStart())
 async def start(message: Message):
     telegram_id = message.from_user.id
+
+    await _remember_user(
+        message.from_user
+    )
 
     role = await role_for(
         telegram_id
@@ -95,17 +535,533 @@ async def start(message: Message):
         )
         return
 
+    safe_name = html.escape(
+        _display_name_from_user(
+            message.from_user
+        )
+    )
+
+    if role in {
+        "admin",
+        "super_admin",
+    }:
+        access_line = (
+            "You can generate replies for any X tweet."
+        )
+        admin_line = (
+            "\n\nUse /admin to open the admin panel."
+        )
+    else:
+        external_allowed = (
+            await repository.get_creator_external_replies_allowed()
+        )
+
+        access_line = (
+            "You can generate replies for any X tweet."
+            if external_allowed
+            else
+            "You can generate replies for active Korvex client tweets."
+        )
+        admin_line = ""
+
     await message.answer(
+        f"Welcome back, <b>{safe_name}</b>.\n\n"
         "Korvex Reply Bot is ready.\n\n"
+        f"{access_line}\n\n"
         "Send a quest code like <b>10</b> or <b>#10</b>, "
-        "or paste one or multiple X tweet links.",
+        "or paste one or multiple X tweet links."
+        f"{admin_line}",
         parse_mode=ParseMode.HTML,
     )
+
 
 
 @router.message(Command("help"))
 async def help_cmd(message: Message):
     await start(message)
+
+@router.message(Command("admin"))
+async def admin_cmd(
+    message: Message,
+):
+    await _remember_user(
+        message.from_user
+    )
+
+    role = await role_for(
+        message.from_user.id
+    )
+
+    if role not in {
+        "admin",
+        "super_admin",
+    }:
+        await message.answer(
+            "Admin access is required."
+        )
+        return
+
+    _pending_admin_actions.pop(
+        message.from_user.id,
+        None,
+    )
+
+    await _render_admin_home(
+        message,
+        role=role,
+    )
+
+
+@router.callback_query(
+    F.data == "reply_admin:home"
+)
+async def reply_admin_home(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role not in {
+        "admin",
+        "super_admin",
+    }:
+        await call.answer(
+            "Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    _pending_admin_actions.pop(
+        call.from_user.id,
+        None,
+    )
+
+    await _remember_user(
+        call.from_user
+    )
+
+    await _render_admin_home(
+        call,
+        role=role,
+    )
+
+    await call.answer()
+
+
+@router.callback_query(
+    F.data == "reply_admin:creator_access"
+)
+async def reply_admin_creator_access(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    external_allowed = (
+        await repository.get_creator_external_replies_allowed()
+    )
+
+    mode = (
+        "Any X Tweet"
+        if external_allowed
+        else "Client Tweets Only"
+    )
+
+    await call.message.edit_text(
+        "Creator Reply Access\n\n"
+        f"Current mode: {mode}\n\n"
+        "This setting affects creators only. "
+        "Admins and Super Admins can always generate replies for any X tweet.",
+        reply_markup=(
+            await _creator_access_keyboard()
+        ),
+    )
+
+    await call.answer()
+
+
+@router.callback_query(
+    F.data.startswith(
+        "reply_admin:creator_mode:"
+    )
+)
+async def reply_admin_creator_mode(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    mode = call.data.rsplit(
+        ":",
+        1,
+    )[-1]
+
+    enabled = (
+        mode == "any"
+    )
+
+    await repository.set_creator_external_replies_allowed(
+        enabled
+    )
+
+    current = (
+        "Any X Tweet"
+        if enabled
+        else "Client Tweets Only"
+    )
+
+    await call.message.edit_text(
+        "Creator Reply Access\n\n"
+        f"Current mode: {current}\n\n"
+        "This setting affects creators only. "
+        "Admins and Super Admins can always generate replies for any X tweet.",
+        reply_markup=(
+            await _creator_access_keyboard()
+        ),
+    )
+
+    await call.answer(
+        "Creator reply access updated."
+    )
+
+
+@router.callback_query(
+    F.data == "reply_admin:manage_admins"
+)
+async def reply_admin_manage_admins(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    _pending_admin_actions.pop(
+        call.from_user.id,
+        None,
+    )
+
+    await call.message.edit_text(
+        "Manage Admins",
+        reply_markup=(
+            _manage_admins_keyboard()
+        ),
+    )
+
+    await call.answer()
+
+
+@router.callback_query(
+    F.data == "reply_admin:add_admin"
+)
+async def reply_admin_add_admin_prompt(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    _pending_admin_actions[
+        call.from_user.id
+    ] = "add"
+
+    await call.message.edit_text(
+        "Add Admin\n\n"
+        "Send the Telegram ID of the admin you want to add.",
+        reply_markup=(
+            _back_to_admin_keyboard()
+        ),
+    )
+
+    await call.answer()
+
+
+@router.callback_query(
+    F.data == "reply_admin:remove_admin"
+)
+async def reply_admin_remove_admin_prompt(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    _pending_admin_actions[
+        call.from_user.id
+    ] = "remove"
+
+    await call.message.edit_text(
+        "Remove Admin\n\n"
+        "Send the Telegram ID of the Reply Bot admin you want to remove.",
+        reply_markup=(
+            _back_to_admin_keyboard()
+        ),
+    )
+
+    await call.answer()
+
+
+@router.callback_query(
+    F.data == "reply_admin:view_admins"
+)
+async def reply_admin_view_admins(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    text = await _admin_list_text(
+        call.bot
+    )
+
+    await call.message.edit_text(
+        text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=(
+            InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="Back",
+                            callback_data="reply_admin:manage_admins",
+                        )
+                    ]
+                ]
+            )
+        ),
+    )
+
+    await call.answer()
+
+
+@router.callback_query(
+    F.data == "reply_admin:status"
+)
+async def reply_admin_status(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role not in {
+        "admin",
+        "super_admin",
+    }:
+        await call.answer(
+            "Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    counts = await repository.bot_status_counts()
+
+    external_allowed = (
+        await repository.get_creator_external_replies_allowed()
+    )
+
+    creator_mode = (
+        "Any X Tweet"
+        if external_allowed
+        else "Client Tweets Only"
+    )
+
+    text = (
+        "Bot Status\n\n"
+        f"Creator Reply Access: {creator_mode}\n"
+        f"Active Creators: {counts['active_creators']}\n"
+        f"Active Clients: {counts['active_clients']}\n"
+        f"Reply Bot Admins: {counts['reply_admins']}"
+    )
+
+    await call.message.edit_text(
+        text,
+        reply_markup=(
+            _back_to_admin_keyboard()
+        ),
+    )
+
+    await call.answer()
+
+
+async def _handle_pending_admin_action(
+    message: Message,
+) -> bool:
+    action = _pending_admin_actions.get(
+        message.from_user.id
+    )
+
+    if not action:
+        return False
+
+    role = await role_for(
+        message.from_user.id
+    )
+
+    if role != "super_admin":
+        _pending_admin_actions.pop(
+            message.from_user.id,
+            None,
+        )
+        return False
+
+    raw = (
+        message.text
+        or ""
+    ).strip()
+
+    if not raw.isdigit():
+        await message.answer(
+            "Send a valid numeric Telegram ID."
+        )
+        return True
+
+    target_id = int(
+        raw
+    )
+
+    settings = get_settings()
+
+    if action == "add":
+        if target_id in settings.super_admin_ids:
+            await message.answer(
+                "That account is already a Super Admin.",
+                reply_markup=(
+                    _back_to_admin_keyboard()
+                ),
+            )
+
+            _pending_admin_actions.pop(
+                message.from_user.id,
+                None,
+            )
+
+            return True
+
+        await repository.add_reply_admin(
+            target_id,
+            added_by=message.from_user.id,
+        )
+
+        (
+            display_name,
+            username,
+        ) = await _resolve_admin_identity(
+            message.bot,
+            target_id,
+        )
+
+        safe_name = html.escape(
+            display_name
+        )
+
+        username_line = (
+            f"\nUsername: @{html.escape(username)}"
+            if username
+            else ""
+        )
+
+        await message.answer(
+            "Admin Added\n\n"
+            f"{safe_name}\n"
+            f"ID: <code>{target_id}</code>"
+            f"{username_line}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=(
+                _back_to_admin_keyboard()
+            ),
+        )
+
+    elif action == "remove":
+        if target_id in settings.super_admin_ids:
+            await message.answer(
+                "A configured Super Admin cannot be removed from this panel.",
+                reply_markup=(
+                    _back_to_admin_keyboard()
+                ),
+            )
+
+            _pending_admin_actions.pop(
+                message.from_user.id,
+                None,
+            )
+
+            return True
+
+        removed = await repository.remove_reply_admin(
+            target_id
+        )
+
+        if removed:
+            await message.answer(
+                "Admin Removed\n\n"
+                f"ID: <code>{target_id}</code>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=(
+                    _back_to_admin_keyboard()
+                ),
+            )
+        else:
+            await message.answer(
+                "That ID is not a removable Reply Bot admin. "
+                "Production-managed admins must be changed from Korvex Production.",
+                reply_markup=(
+                    _back_to_admin_keyboard()
+                ),
+            )
+
+    _pending_admin_actions.pop(
+        message.from_user.id,
+        None,
+    )
+
+    return True
+
 
 
 async def _delete_user_message(
@@ -555,6 +1511,11 @@ async def _handle_link_batch(
 async def generate_from_text(
     message: Message,
 ):
+    if await _handle_pending_admin_action(
+        message
+    ):
+        return
+
     telegram_id = message.from_user.id
 
     role = await role_for(

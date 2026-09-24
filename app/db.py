@@ -109,9 +109,54 @@ CREATE TABLE IF NOT EXISTS client_feedback (
 
 
 MIGRATIONS = r"""
+-- Keep older Reply Bot databases compatible with the current stream payload.
+--
+-- CREATE TABLE IF NOT EXISTS only creates a missing table. It does NOT add
+-- newly introduced columns to a table that already exists, so every stream
+-- column used by repository.save_stream_tweet() is explicitly guaranteed here.
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS client_x_user_id TEXT;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS client_username TEXT;
+
 ALTER TABLE stream_tweets
 ADD COLUMN IF NOT EXISTS quest_code TEXT;
 
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS source TEXT;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
+
+
+-- Backfill safe defaults for legacy rows before enforcing defaults/not-null.
+UPDATE stream_tweets
+SET source = 'stream'
+WHERE source IS NULL;
+
+UPDATE stream_tweets
+SET received_at = NOW()
+WHERE received_at IS NULL;
+
+ALTER TABLE stream_tweets
+ALTER COLUMN source SET DEFAULT 'stream';
+
+ALTER TABLE stream_tweets
+ALTER COLUMN source SET NOT NULL;
+
+ALTER TABLE stream_tweets
+ALTER COLUMN received_at SET DEFAULT NOW();
+
+ALTER TABLE stream_tweets
+ALTER COLUMN received_at SET NOT NULL;
+
+
+-- Legacy quest_number -> current #<number> quest_code migration.
 DO $$
 BEGIN
     IF EXISTS (
@@ -131,11 +176,18 @@ BEGIN
 END
 $$;
 
+
 DROP INDEX IF EXISTS uq_stream_tweets_quest_number;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_stream_tweets_quest_code
 ON stream_tweets(quest_code)
 WHERE quest_code IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_id
+ON stream_tweets(client_id);
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
+ON stream_tweets(client_username);
 """
 
 
@@ -159,7 +211,9 @@ async def connect(database_url: str) -> asyncpg.Pool:
 
 def pool() -> asyncpg.Pool:
     if _pool is None:
-        raise RuntimeError("Database pool not initialized")
+        raise RuntimeError(
+            "Database pool not initialized"
+        )
 
     return _pool
 
