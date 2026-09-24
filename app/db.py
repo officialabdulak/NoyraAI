@@ -53,6 +53,35 @@ ON stream_tweets(client_id);
 CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
 ON stream_tweets(client_username);
 
+
+CREATE TABLE IF NOT EXISTS bot_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_replies', 'false')
+ON CONFLICT(key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS telegram_profiles (
+    telegram_id BIGINT PRIMARY KEY,
+    display_name TEXT,
+    username TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS reply_admins (
+    telegram_id BIGINT PRIMARY KEY,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    added_by BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_reply_admins_active
+ON reply_admins(active);
+
 CREATE TABLE IF NOT EXISTS creator_profiles (
     telegram_id BIGINT PRIMARY KEY,
     style_json JSONB NOT NULL DEFAULT '{}'::jsonb,
@@ -109,6 +138,36 @@ CREATE TABLE IF NOT EXISTS client_feedback (
 
 
 MIGRATIONS = r"""
+
+-- Reply Bot administrative controls.
+CREATE TABLE IF NOT EXISTS bot_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_replies', 'false')
+ON CONFLICT(key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS telegram_profiles (
+    telegram_id BIGINT PRIMARY KEY,
+    display_name TEXT,
+    username TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS reply_admins (
+    telegram_id BIGINT PRIMARY KEY,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    added_by BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_reply_admins_active
+ON reply_admins(active);
+
 -- Keep older Reply Bot databases compatible with the current stream payload.
 --
 -- CREATE TABLE IF NOT EXISTS only creates a missing table. It does NOT add
