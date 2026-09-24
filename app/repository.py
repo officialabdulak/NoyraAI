@@ -123,45 +123,71 @@ async def save_stream_tweet(data) -> None:
         else None
     )
 
-    await pool().execute(
-        """
-        INSERT INTO stream_tweets(
-            tweet_id,
-            tweet_url,
-            tweet_text,
-            client_id,
-            client_x_user_id,
-            client_username,
-            quest_code,
-            created_at
-        )
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO stream_tweets(
+                    tweet_id,
+                    tweet_url,
+                    tweet_text,
+                    client_id,
+                    client_x_user_id,
+                    client_username,
+                    quest_code,
+                    created_at
+                )
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz)
 
-        ON CONFLICT(tweet_id) DO UPDATE SET
-            tweet_url=EXCLUDED.tweet_url,
-            tweet_text=EXCLUDED.tweet_text,
-            client_id=EXCLUDED.client_id,
-            client_x_user_id=EXCLUDED.client_x_user_id,
-            client_username=EXCLUDED.client_username,
-            quest_code=COALESCE(
-                EXCLUDED.quest_code,
-                stream_tweets.quest_code
-            ),
-            created_at=COALESCE(
-                EXCLUDED.created_at,
-                stream_tweets.created_at
-            ),
-            received_at=NOW()
-        """,
-        data.tweet_id,
-        data.tweet_url,
-        data.tweet_text,
-        data.client_id,
-        data.client_x_user_id,
-        data.client_username,
-        quest_code,
-        data.created_at,
-    )
+                ON CONFLICT(tweet_id) DO UPDATE SET
+                    tweet_url=EXCLUDED.tweet_url,
+                    tweet_text=EXCLUDED.tweet_text,
+                    client_id=EXCLUDED.client_id,
+                    client_x_user_id=EXCLUDED.client_x_user_id,
+                    client_username=EXCLUDED.client_username,
+                    quest_code=COALESCE(
+                        EXCLUDED.quest_code,
+                        stream_tweets.quest_code
+                    ),
+                    created_at=COALESCE(
+                        EXCLUDED.created_at,
+                        stream_tweets.created_at
+                    ),
+                    received_at=NOW()
+                """,
+                data.tweet_id,
+                data.tweet_url,
+                data.tweet_text,
+                data.client_id,
+                data.client_x_user_id,
+                data.client_username,
+                quest_code,
+                data.created_at,
+            )
+
+            # Keep quest lookup separate from the one-row-per-tweet cache.
+            # Multiple Korvex quest codes may legitimately point to the same
+            # X tweet, so every quest gets its own durable mapping.
+            if quest_code:
+                await conn.execute(
+                    """
+                    INSERT INTO quest_tweet_mappings(
+                        quest_code,
+                        tweet_id,
+                        created_at,
+                        updated_at
+                    )
+                    VALUES($1,$2,NOW(),NOW())
+
+                    ON CONFLICT(quest_code) DO UPDATE SET
+                        tweet_id=EXCLUDED.tweet_id,
+                        updated_at=NOW()
+                    """,
+                    quest_code,
+                    str(
+                        data.tweet_id
+                    ),
+                )
 
 
 async def get_access(
@@ -240,6 +266,33 @@ async def get_tweet_by_quest(
         quest_code
     )
 
+    mapped = await pool().fetchrow(
+        """
+        SELECT
+            st.tweet_id,
+            st.tweet_url,
+            st.tweet_text,
+            st.client_id,
+            st.client_x_user_id,
+            st.client_username,
+            qtm.quest_code AS quest_code,
+            st.source,
+            st.created_at,
+            st.received_at
+        FROM quest_tweet_mappings AS qtm
+        JOIN stream_tweets AS st
+          ON st.tweet_id=qtm.tweet_id
+        WHERE qtm.quest_code=$1
+        LIMIT 1
+        """,
+        normalized,
+    )
+
+    if mapped:
+        return mapped
+
+    # Backward-compatible fallback for records created before the dedicated
+    # quest mapping table existed.
     return await pool().fetchrow(
         """
         SELECT *

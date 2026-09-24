@@ -53,6 +53,16 @@ ON stream_tweets(client_id);
 CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
 ON stream_tweets(client_username);
 
+CREATE TABLE IF NOT EXISTS quest_tweet_mappings (
+    quest_code TEXT PRIMARY KEY,
+    tweet_id TEXT NOT NULL REFERENCES stream_tweets(tweet_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_quest_tweet_mappings_tweet_id
+ON quest_tweet_mappings(tweet_id);
+
 
 CREATE TABLE IF NOT EXISTS bot_settings (
     key TEXT PRIMARY KEY,
@@ -247,6 +257,43 @@ ON stream_tweets(client_id);
 
 CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
 ON stream_tweets(client_username);
+
+
+-- Dedicated many-quests-to-one-tweet lookup table.
+--
+-- stream_tweets intentionally remains one row per X tweet. A separate mapping
+-- allows #21, #37, #52, etc. to all resolve to the same tweet without one
+-- quest code overwriting another.
+CREATE TABLE IF NOT EXISTS quest_tweet_mappings (
+    quest_code TEXT PRIMARY KEY,
+    tweet_id TEXT NOT NULL REFERENCES stream_tweets(tweet_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_quest_tweet_mappings_tweet_id
+ON quest_tweet_mappings(tweet_id);
+
+
+-- Seed the mapping table from whatever legacy quest_code values are already
+-- present in stream_tweets. Production's startup backfill will then repopulate
+-- every historical quest mapping, including multiple quests sharing one tweet.
+INSERT INTO quest_tweet_mappings(
+    quest_code,
+    tweet_id,
+    created_at,
+    updated_at
+)
+SELECT
+    quest_code,
+    tweet_id,
+    NOW(),
+    NOW()
+FROM stream_tweets
+WHERE quest_code IS NOT NULL
+ON CONFLICT(quest_code) DO UPDATE SET
+    tweet_id=EXCLUDED.tweet_id,
+    updated_at=NOW();
 """
 
 
