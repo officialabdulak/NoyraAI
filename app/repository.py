@@ -726,12 +726,49 @@ async def get_client_policy(
     if not row:
         return {}
 
-    return dict(
-        row[
-            "policy_json"
-        ]
-        or {}
-    )
+    value = row["policy_json"]
+
+    if value is None:
+        return {}
+
+    if isinstance(
+        value,
+        dict,
+    ):
+        return value
+
+    if isinstance(
+        value,
+        str,
+    ):
+        try:
+            decoded = json.loads(
+                value
+            )
+        except (
+            json.JSONDecodeError,
+            TypeError,
+        ):
+            return {}
+
+        return (
+            decoded
+            if isinstance(
+                decoded,
+                dict,
+            )
+            else {}
+        )
+
+    try:
+        return dict(
+            value
+        )
+    except (
+        TypeError,
+        ValueError,
+    ):
+        return {}
 
 
 async def save_attempt(
