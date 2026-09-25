@@ -88,12 +88,6 @@ CREATE TABLE IF NOT EXISTS telegram_profiles (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_telegram_profiles_last_active
-ON telegram_profiles(last_active_at DESC);
-
-CREATE INDEX IF NOT EXISTS ix_telegram_profiles_first_seen
-ON telegram_profiles(first_seen_at DESC);
-
 CREATE TABLE IF NOT EXISTS reply_admins (
     telegram_id BIGINT PRIMARY KEY,
     active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -190,12 +184,6 @@ CREATE TABLE IF NOT EXISTS telegram_profiles (
     last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS ix_telegram_profiles_last_active
-ON telegram_profiles(last_active_at DESC);
-
-CREATE INDEX IF NOT EXISTS ix_telegram_profiles_first_seen
-ON telegram_profiles(first_seen_at DESC);
 
 ALTER TABLE telegram_profiles
 ADD COLUMN IF NOT EXISTS first_seen_at TIMESTAMPTZ;
