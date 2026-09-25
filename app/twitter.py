@@ -11,8 +11,8 @@ from .config import get_settings
 
 
 TWEET_RE = re.compile(
-    r"https?://(?:www\\.|mobile\\.)?(?:x\\.com|twitter\\.com)/"
-    r"(?P<username>[A-Za-z0-9_]+)/status(?:es)?/(?P<tweet_id>\\d+)",
+    r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/"
+    r"(?P<username>[A-Za-z0-9_]+)/status(?:es)?/(?P<tweet_id>\d+)",
     re.IGNORECASE,
 )
 
