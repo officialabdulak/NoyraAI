@@ -1570,28 +1570,62 @@ async def _progress_loop(
     state: dict,
     done: asyncio.Event,
 ) -> None:
-    last_value = -1
+    """
+    Animate the same Telegram status message while replies are being prepared.
+
+    Example:
+        Generating replies.
+        12/100
+
+        Generating replies..
+        13/100
+
+        Generating replies...
+        14/100
+    """
+    frame = 0
+    last_text: str | None = None
 
     while not done.is_set():
-        completed = int(
-            state.get(
-                "completed",
+        completed = min(
+            total,
+            max(
                 0,
-            )
+                int(
+                    state.get(
+                        "completed",
+                        0,
+                    )
+                ),
+            ),
         )
 
-        if completed != last_value:
+        dots = "." * (
+            (
+                frame
+                % 3
+            )
+            + 1
+        )
+
+        text = (
+            f"Generating replies{dots}\n"
+            f"{completed}/{total}"
+        )
+
+        if text != last_text:
             try:
                 await status.edit_text(
-                    f"Processing {total} tweets... "
-                    f"{completed}/{total}"
+                    text
                 )
-                last_value = completed
+                last_text = text
             except Exception:
                 logger.debug(
                     "[BATCH] Progress edit failed",
                     exc_info=True,
                 )
+
+        frame += 1
 
         try:
             await asyncio.wait_for(
@@ -1805,6 +1839,7 @@ async def _generate_batch_with_retries(
         ]
     ],
     role: str,
+    on_done=None,
 ) -> tuple[
     dict[
         int,
@@ -1828,6 +1863,34 @@ async def _generate_batch_with_retries(
     pending = list(
         valid
     )
+
+    finalized: set[int] = set()
+
+    async def mark_done(
+        original_index: int,
+        generated_reply: GeneratedReply | None,
+        error: Exception | None,
+    ) -> None:
+        if original_index in finalized:
+            return
+
+        finalized.add(
+            original_index
+        )
+
+        if on_done is None:
+            return
+
+        result = on_done(
+            original_index,
+            generated_reply,
+            error,
+        )
+
+        if asyncio.iscoroutine(
+            result
+        ):
+            await result
 
     for attempt in range(
         1,
@@ -1895,6 +1958,12 @@ async def _generate_batch_with_retries(
                     original_index,
                     None,
                 )
+
+                await mark_done(
+                    original_index,
+                    result,
+                    None,
+                )
                 continue
 
             backend_errors[
@@ -1922,6 +1991,15 @@ async def _generate_batch_with_retries(
                 BATCH_RETRY_DELAY_SECONDS
                 * attempt
             )
+
+    for original_index, error_text in backend_errors.items():
+        await mark_done(
+            original_index,
+            None,
+            RuntimeError(
+                error_text
+            ),
+        )
 
     return (
         successes,
@@ -1998,15 +2076,8 @@ async def _handle_link_batch(
         status = await message.bot.send_message(
             chat_id=message.chat.id,
             text=(
-                f"Processing {process_total} tweets... "
+                "Generating replies.\n"
                 f"0/{process_total}"
-                if process_total
-                == submitted_total
-                else (
-                    f"Processing {process_total} of "
-                    f"{submitted_total} submitted tweets... "
-                    f"0/{process_total}"
-                )
             ),
         )
 
@@ -2089,6 +2160,19 @@ async def _handle_link_batch(
                         index
                     ] = error
 
+            # Links that cannot proceed past resolution are already finished
+            # jobs. Generation progress starts after these are accounted for.
+            state[
+                "completed"
+            ] = (
+                len(
+                    permanent_failures
+                )
+                + len(
+                    backend_not_processed
+                )
+            )
+
             generated_by_index: dict[
                 int,
                 GeneratedReply,
@@ -2099,6 +2183,24 @@ async def _handle_link_batch(
                 str,
             ] = {}
 
+            async def on_generation_done(
+                _index: int,
+                _reply: GeneratedReply | None,
+                _error: Exception | None,
+            ) -> None:
+                state[
+                    "completed"
+                ] = min(
+                    process_total,
+                    int(
+                        state.get(
+                            "completed",
+                            0,
+                        )
+                    )
+                    + 1,
+                )
+
             if valid:
                 (
                     generated_by_index,
@@ -2107,6 +2209,7 @@ async def _handle_link_batch(
                     telegram_id=telegram_id,
                     valid=valid,
                     role=role,
+                    on_done=on_generation_done,
                 )
 
             valid_by_index = {
