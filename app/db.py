@@ -83,8 +83,16 @@ CREATE TABLE IF NOT EXISTS telegram_profiles (
     telegram_id BIGINT PRIMARY KEY,
     display_name TEXT,
     username TEXT,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_last_active
+ON telegram_profiles(last_active_at DESC);
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_first_seen
+ON telegram_profiles(first_seen_at DESC);
 
 CREATE TABLE IF NOT EXISTS reply_admins (
     telegram_id BIGINT PRIMARY KEY,
@@ -178,8 +186,57 @@ CREATE TABLE IF NOT EXISTS telegram_profiles (
     telegram_id BIGINT PRIMARY KEY,
     display_name TEXT,
     username TEXT,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_last_active
+ON telegram_profiles(last_active_at DESC);
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_first_seen
+ON telegram_profiles(first_seen_at DESC);
+
+ALTER TABLE telegram_profiles
+ADD COLUMN IF NOT EXISTS first_seen_at TIMESTAMPTZ;
+
+ALTER TABLE telegram_profiles
+ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
+
+UPDATE telegram_profiles
+SET first_seen_at = COALESCE(
+    first_seen_at,
+    updated_at,
+    NOW()
+)
+WHERE first_seen_at IS NULL;
+
+UPDATE telegram_profiles
+SET last_active_at = COALESCE(
+    last_active_at,
+    updated_at,
+    NOW()
+)
+WHERE last_active_at IS NULL;
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN first_seen_at SET DEFAULT NOW();
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN first_seen_at SET NOT NULL;
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN last_active_at SET DEFAULT NOW();
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN last_active_at SET NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_last_active
+ON telegram_profiles(last_active_at DESC);
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_first_seen
+ON telegram_profiles(first_seen_at DESC);
+
 
 CREATE TABLE IF NOT EXISTS reply_admins (
     telegram_id BIGINT PRIMARY KEY,

@@ -185,6 +185,16 @@ def _admin_panel_keyboard(
             1,
             [
                 InlineKeyboardButton(
+                    text="Analytics",
+                    callback_data="reply_admin:analytics",
+                )
+            ],
+        )
+
+        rows.insert(
+            2,
+            [
+                InlineKeyboardButton(
                     text="Manage Admins",
                     callback_data="reply_admin:manage_admins",
                 )
@@ -349,6 +359,7 @@ async def _resolve_admin_identity(
                 or ""
             ).strip()
         )
+
         username = (
             str(
                 profile["username"]
@@ -550,7 +561,6 @@ async def _admin_list_text(
     )
 
 
-
 @router.message(CommandStart())
 async def start(message: Message):
     telegram_id = message.from_user.id
@@ -603,6 +613,7 @@ async def start(message: Message):
 @router.message(Command("help"))
 async def help_cmd(message: Message):
     await start(message)
+
 
 @router.message(Command("admin"))
 async def admin_cmd(
@@ -668,6 +679,74 @@ async def reply_admin_home(
     await _render_admin_home(
         call,
         role=role,
+    )
+
+    await call.answer()
+
+
+@router.callback_query(
+    F.data == "reply_admin:analytics"
+)
+async def reply_admin_analytics(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    stats = (
+        await repository.get_reply_bot_analytics()
+    )
+
+    active_today = int(
+        stats["active_today"]
+    )
+
+    replies_today = int(
+        stats["replies_today"]
+    )
+
+    average_today = (
+        replies_today
+        / active_today
+        if active_today
+        else 0.0
+    )
+
+    text = (
+        "Reply Bot Analytics\n\n"
+        "Users\n"
+        f"Total Users: {stats['total_users']:,}\n"
+        f"New Today: {stats['new_users_today']:,}\n"
+        f"Active Today: {stats['active_today']:,}\n"
+        f"Active 7 Days: {stats['active_7d']:,}\n"
+        f"Active 30 Days: {stats['active_30d']:,}\n\n"
+        "Replies Generated\n"
+        f"Today: {stats['replies_today']:,}\n"
+        f"7 Days: {stats['replies_7d']:,}\n"
+        f"30 Days: {stats['replies_30d']:,}\n"
+        f"All Time: {stats['replies_total']:,}\n\n"
+        "Usage\n"
+        f"Creators Generating Today: {stats['generators_today']:,}\n"
+        f"Creators Generating 7 Days: {stats['generators_7d']:,}\n"
+        f"Creators Generating 30 Days: {stats['generators_30d']:,}\n"
+        f"Tweets Replied To Today: {stats['tweets_today']:,}\n"
+        f"Tweets Replied To All Time: {stats['tweets_total']:,}\n"
+        f"Average Replies / Active User Today: {average_today:.1f}"
+    )
+
+    await call.message.edit_text(
+        text,
+        reply_markup=(
+            _back_to_admin_keyboard()
+        ),
     )
 
     await call.answer()
@@ -1179,7 +1258,6 @@ async def _handle_pending_admin_action(
     )
 
     return True
-
 
 
 async def _delete_user_message(
@@ -2431,6 +2509,11 @@ async def generate_from_text(
             "Your Korvex Reply Bot access is not active."
         )
         return
+
+    # Every real Reply Bot interaction refreshes user analytics activity.
+    await _remember_user(
+        message.from_user
+    )
 
     text = (
         message.text

@@ -852,6 +852,7 @@ async def save_delivered(
         provider,
     )
 
+
 async def get_creator_daily_delivered_count(
     telegram_id: int,
 ) -> int:
@@ -1014,9 +1015,11 @@ async def upsert_telegram_profile(
             telegram_id,
             display_name,
             username,
+            first_seen_at,
+            last_active_at,
             updated_at
         )
-        VALUES($1,$2,$3,NOW())
+        VALUES($1,$2,$3,NOW(),NOW(),NOW())
         ON CONFLICT(telegram_id) DO UPDATE SET
             display_name=COALESCE(
                 NULLIF(EXCLUDED.display_name, ''),
@@ -1026,6 +1029,7 @@ async def upsert_telegram_profile(
                 NULLIF(EXCLUDED.username, ''),
                 telegram_profiles.username
             ),
+            last_active_at=NOW(),
             updated_at=NOW()
         """,
         int(telegram_id),
@@ -1196,6 +1200,136 @@ async def list_reply_admin_records() -> list[dict]:
     ]
 
 
+async def get_reply_bot_analytics() -> dict:
+    """
+    Aggregate Reply Bot usage analytics.
+
+    User activity comes from telegram_profiles.last_active_at.
+    Successful generated replies come from delivered_replies.
+    """
+    row = await pool().fetchrow(
+        """
+        WITH bounds AS (
+            SELECT
+                (
+                    date_trunc(
+                        'day',
+                        NOW() AT TIME ZONE 'UTC'
+                    ) AT TIME ZONE 'UTC'
+                ) AS today_start,
+                NOW() - INTERVAL '7 days' AS seven_days_ago,
+                NOW() - INTERVAL '30 days' AS thirty_days_ago
+        )
+        SELECT
+            (
+                SELECT COUNT(*)
+                FROM telegram_profiles
+            )::BIGINT AS total_users,
+
+            (
+                SELECT COUNT(*)
+                FROM telegram_profiles, bounds
+                WHERE first_seen_at >= bounds.today_start
+            )::BIGINT AS new_users_today,
+
+            (
+                SELECT COUNT(*)
+                FROM telegram_profiles, bounds
+                WHERE last_active_at >= bounds.today_start
+            )::BIGINT AS active_today,
+
+            (
+                SELECT COUNT(*)
+                FROM telegram_profiles, bounds
+                WHERE last_active_at >= bounds.seven_days_ago
+            )::BIGINT AS active_7d,
+
+            (
+                SELECT COUNT(*)
+                FROM telegram_profiles, bounds
+                WHERE last_active_at >= bounds.thirty_days_ago
+            )::BIGINT AS active_30d,
+
+            (
+                SELECT COUNT(*)
+                FROM delivered_replies, bounds
+                WHERE created_at >= bounds.today_start
+            )::BIGINT AS replies_today,
+
+            (
+                SELECT COUNT(*)
+                FROM delivered_replies, bounds
+                WHERE created_at >= bounds.seven_days_ago
+            )::BIGINT AS replies_7d,
+
+            (
+                SELECT COUNT(*)
+                FROM delivered_replies, bounds
+                WHERE created_at >= bounds.thirty_days_ago
+            )::BIGINT AS replies_30d,
+
+            (
+                SELECT COUNT(*)
+                FROM delivered_replies
+            )::BIGINT AS replies_total,
+
+            (
+                SELECT COUNT(DISTINCT telegram_id)
+                FROM delivered_replies, bounds
+                WHERE created_at >= bounds.today_start
+            )::BIGINT AS generators_today,
+
+            (
+                SELECT COUNT(DISTINCT telegram_id)
+                FROM delivered_replies, bounds
+                WHERE created_at >= bounds.seven_days_ago
+            )::BIGINT AS generators_7d,
+
+            (
+                SELECT COUNT(DISTINCT telegram_id)
+                FROM delivered_replies, bounds
+                WHERE created_at >= bounds.thirty_days_ago
+            )::BIGINT AS generators_30d,
+
+            (
+                SELECT COUNT(DISTINCT tweet_id)
+                FROM delivered_replies, bounds
+                WHERE created_at >= bounds.today_start
+            )::BIGINT AS tweets_today,
+
+            (
+                SELECT COUNT(DISTINCT tweet_id)
+                FROM delivered_replies
+            )::BIGINT AS tweets_total
+        """
+    )
+
+    keys = (
+        "total_users",
+        "new_users_today",
+        "active_today",
+        "active_7d",
+        "active_30d",
+        "replies_today",
+        "replies_7d",
+        "replies_30d",
+        "replies_total",
+        "generators_today",
+        "generators_7d",
+        "generators_30d",
+        "tweets_today",
+        "tweets_total",
+    )
+
+    return {
+        key: int(
+            row[key]
+            or 0
+        )
+        for key in keys
+    }
+
+
 async def bot_status_counts() -> dict:
     row = await pool().fetchrow(
         """
@@ -1237,4 +1371,3 @@ async def bot_status_counts() -> dict:
             else 0
         ),
     }
-
