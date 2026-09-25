@@ -135,6 +135,10 @@ CREATE TABLE IF NOT EXISTS delivered_replies (
 CREATE INDEX IF NOT EXISTS ix_delivered_replies_tweet_id
 ON delivered_replies(tweet_id);
 
+
+CREATE INDEX IF NOT EXISTS ix_delivered_replies_creator_created
+ON delivered_replies(telegram_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS client_feedback (
     id BIGSERIAL PRIMARY KEY,
     client_id TEXT,
@@ -257,6 +261,9 @@ ON stream_tweets(client_id);
 
 CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
 ON stream_tweets(client_username);
+
+CREATE INDEX IF NOT EXISTS ix_delivered_replies_creator_created
+ON delivered_replies(telegram_id, created_at DESC);
 
 
 -- Dedicated many-quests-to-one-tweet lookup table.

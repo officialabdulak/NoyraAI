@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass
 
@@ -10,17 +11,23 @@ from .config import get_settings
 
 
 TWEET_RE = re.compile(
-    r"https?://(?:www\.)?(?:x\.com|twitter\.com)/"
-    r"(?P<username>[A-Za-z0-9_]+)/status/(?P<tweet_id>\d+)",
+    r"https?://(?:www\\.|mobile\\.)?(?:x\\.com|twitter\\.com)/"
+    r"(?P<username>[A-Za-z0-9_]+)/status(?:es)?/(?P<tweet_id>\\d+)",
     re.IGNORECASE,
 )
+
+logger = logging.getLogger(__name__)
 
 # Keep provider requests comfortably sized. This is intentionally
 # conservative and can be raised later if the provider account allows it.
 TWITTERAPI_BATCH_SIZE = 50
 
 # Multiple fallback batches may run concurrently for very large inputs.
-TWITTERAPI_BATCH_CONCURRENCY = 4
+TWITTERAPI_BATCH_CONCURRENCY = 2
+
+# Temporary provider/network failures should not kill an entire large batch.
+TWITTERAPI_MAX_ATTEMPTS = 3
+TWITTERAPI_RETRY_BASE_SECONDS = 1.0
 
 
 @dataclass
@@ -225,10 +232,11 @@ class TwitterApiIo:
         tweet_ids: list[str],
     ) -> dict[str, dict]:
         """
-        Fetch many tweet IDs efficiently.
+        Fetch many tweet IDs efficiently and resiliently.
 
-        IDs are deduplicated and chunked. Chunks are fetched concurrently,
-        then returned as {tweet_id: tweet_dict}.
+        IDs are deduplicated and chunked. Provider calls are deliberately
+        bounded, retried for temporary failures, and isolated so one failed
+        chunk cannot make every tweet in a large batch fail.
         """
         clean_ids: list[str] = []
         seen: set[str] = set()
@@ -263,34 +271,101 @@ class TwitterApiIo:
             TWITTERAPI_BATCH_CONCURRENCY
         )
 
+        timeout = httpx.Timeout(
+            30.0,
+            connect=10.0,
+        )
+
         async with httpx.AsyncClient(
-            timeout=20.0
+            timeout=timeout
         ) as client:
 
             async def fetch_chunk(
                 ids: list[str],
             ) -> dict[str, dict]:
                 async with semaphore:
-                    response = await client.get(
-                        url,
-                        headers=headers,
-                        params={
-                            "tweet_ids": ",".join(
-                                ids
-                            ),
-                        },
-                    )
+                    last_error: Exception | None = None
 
-                    response.raise_for_status()
+                    for attempt in range(
+                        1,
+                        TWITTERAPI_MAX_ATTEMPTS + 1,
+                    ):
+                        try:
+                            response = await client.get(
+                                url,
+                                headers=headers,
+                                params={
+                                    "tweet_ids": ",".join(
+                                        ids
+                                    ),
+                                },
+                            )
 
-                    data = (
-                        response.json()
-                    )
+                            if (
+                                response.status_code == 429
+                                or response.status_code >= 500
+                            ):
+                                retry_after = response.headers.get(
+                                    "Retry-After"
+                                )
 
-                    return self._extract_tweets(
-                        data,
-                        set(ids),
+                                try:
+                                    delay = float(
+                                        retry_after
+                                    )
+                                except (
+                                    TypeError,
+                                    ValueError,
+                                ):
+                                    delay = (
+                                        TWITTERAPI_RETRY_BASE_SECONDS
+                                        * attempt
+                                    )
+
+                                if (
+                                    attempt
+                                    < TWITTERAPI_MAX_ATTEMPTS
+                                ):
+                                    await asyncio.sleep(
+                                        max(
+                                            0.5,
+                                            delay,
+                                        )
+                                    )
+                                    continue
+
+                            response.raise_for_status()
+
+                            data = response.json()
+
+                            return self._extract_tweets(
+                                data,
+                                set(ids),
+                            )
+
+                        except (
+                            httpx.RequestError,
+                            httpx.HTTPStatusError,
+                            ValueError,
+                        ) as exc:
+                            last_error = exc
+
+                            if (
+                                attempt
+                                < TWITTERAPI_MAX_ATTEMPTS
+                            ):
+                                await asyncio.sleep(
+                                    TWITTERAPI_RETRY_BASE_SECONDS
+                                    * attempt
+                                )
+                                continue
+
+                    logger.warning(
+                        "[TWITTERAPI] Batch fetch failed for %s IDs: %s",
+                        len(ids),
+                        last_error,
                     )
+                    return {}
 
             tasks = [
                 asyncio.create_task(
@@ -305,15 +380,23 @@ class TwitterApiIo:
             ]
 
             parts = await asyncio.gather(
-                *tasks
+                *tasks,
+                return_exceptions=True,
             )
 
-        output: dict[
-            str,
-            dict,
-        ] = {}
+        output: dict[str, dict] = {}
 
         for part in parts:
+            if isinstance(
+                part,
+                Exception,
+            ):
+                logger.warning(
+                    "[TWITTERAPI] Isolated batch task failed: %s",
+                    part,
+                )
+                continue
+
             output.update(
                 part
             )

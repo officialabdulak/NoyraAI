@@ -35,13 +35,27 @@ RESULT_CHUNK_LIMIT = 3600
 # Update the same progress message roughly once per second.
 PROGRESS_INTERVAL_SECONDS = 1.0
 
-# Aggressive enough for fast batches without firing hundreds of model
-# requests at the provider simultaneously.
-GENERATION_CONCURRENCY = 24
+# Keep large community batches stable instead of flooding the model provider.
+GENERATION_CONCURRENCY = 8
+
+# Telegram may split a huge pasted/forwarded link list into multiple messages.
+# Collect consecutive link messages briefly and process them as one batch.
+BATCH_COLLECTION_SECONDS = 1.5
+
+# Applies only while Creator Reply Access is set to "Any X Tweet".
+CREATOR_EXTERNAL_DAILY_LIMIT = 100
 
 # Super-admin add/remove flows are intentionally lightweight. They only hold
 # the pending action while the user sends a Telegram ID.
 _pending_admin_actions: dict[int, str] = {}
+
+# (chat_id, telegram_id) -> pending collected link batch.
+_pending_link_batches: dict[tuple[int, int], dict] = {}
+_pending_link_batches_lock = asyncio.Lock()
+
+# Serialize generation per creator so parallel messages cannot bypass the
+# external daily limit.
+_user_generation_locks: dict[int, asyncio.Lock] = {}
 
 
 @dataclass
@@ -1177,6 +1191,271 @@ def _split_result_blocks(
     return chunks
 
 
+def _generation_lock(
+    telegram_id: int,
+) -> asyncio.Lock:
+    lock = _user_generation_locks.get(
+        int(
+            telegram_id
+        )
+    )
+
+    if lock is None:
+        lock = asyncio.Lock()
+        _user_generation_locks[
+            int(
+                telegram_id
+            )
+        ] = lock
+
+    return lock
+
+
+async def _external_daily_remaining(
+    *,
+    role: str,
+    telegram_id: int,
+) -> int | None:
+    """
+    None means no daily cap applies:
+    - Client Tweets Only mode
+    - Admin
+    - Super Admin
+    """
+    if role != "creator":
+        return None
+
+    external_allowed = (
+        await repository.get_creator_external_replies_allowed()
+    )
+
+    if not external_allowed:
+        return None
+
+    used = await repository.get_creator_daily_delivered_count(
+        telegram_id
+    )
+
+    return max(
+        0,
+        CREATOR_EXTERNAL_DAILY_LIMIT - used,
+    )
+
+
+def _split_link_list_messages(
+    *,
+    title: str,
+    links: list[str],
+) -> list[str]:
+    if not links:
+        return []
+
+    chunks: list[str] = []
+    current = f"{title}\n\n"
+
+    for link in links:
+        line = f"{link}\n"
+
+        if (
+            len(current) + len(line) > RESULT_CHUNK_LIMIT
+            and current.strip() != title
+        ):
+            chunks.append(
+                current.rstrip()
+            )
+            current = f"{title} (continued)\n\n"
+
+        current += line
+
+    if current.strip():
+        chunks.append(
+            current.rstrip()
+        )
+
+    return chunks
+
+
+async def _send_retry_links(
+    *,
+    message: Message,
+    failed_links: list[str],
+    not_processed_links: list[str],
+) -> None:
+    for title, links in (
+        (
+            f"Failed Links ({len(failed_links)})",
+            failed_links,
+        ),
+        (
+            f"Not Processed Links ({len(not_processed_links)})",
+            not_processed_links,
+        ),
+    ):
+        for chunk in _split_link_list_messages(
+            title=title,
+            links=links,
+        ):
+            await message.bot.send_message(
+                chat_id=message.chat.id,
+                text=chunk,
+                disable_web_page_preview=True,
+            )
+
+
+async def _flush_collected_link_batch(
+    key: tuple[int, int],
+    version: int,
+) -> None:
+    await asyncio.sleep(
+        BATCH_COLLECTION_SECONDS
+    )
+
+    async with _pending_link_batches_lock:
+        entry = _pending_link_batches.get(
+            key
+        )
+
+        if (
+            not entry
+            or int(
+                entry.get(
+                    "version",
+                    0,
+                )
+            ) != version
+        ):
+            return
+
+        _pending_link_batches.pop(
+            key,
+            None,
+        )
+
+    message = entry["message"]
+    links = list(
+        entry["links"]
+    )
+    role = str(
+        entry["role"]
+    )
+    telegram_id = int(
+        entry["telegram_id"]
+    )
+
+    try:
+        await _handle_link_batch(
+            message=message,
+            role=role,
+            telegram_id=telegram_id,
+            links=links,
+        )
+    except Exception:
+        logger.exception(
+            "[KORVEX REPLY] Collected batch failed "
+            "for Telegram ID %s",
+            telegram_id,
+        )
+
+        try:
+            await message.bot.send_message(
+                chat_id=message.chat.id,
+                text=(
+                    "Could not complete this reply batch right now. "
+                    "The links below were not processed."
+                ),
+            )
+
+            await _send_retry_links(
+                message=message,
+                failed_links=[],
+                not_processed_links=links,
+            )
+        except Exception:
+            logger.exception(
+                "[KORVEX REPLY] Could not return unprocessed links "
+                "for Telegram ID %s",
+                telegram_id,
+            )
+
+
+async def _queue_link_batch(
+    *,
+    message: Message,
+    role: str,
+    telegram_id: int,
+    links: list[str],
+) -> None:
+    await _delete_user_message(
+        message
+    )
+
+    key = (
+        int(
+            message.chat.id
+        ),
+        int(
+            telegram_id
+        ),
+    )
+
+    async with _pending_link_batches_lock:
+        entry = _pending_link_batches.get(
+            key
+        )
+
+        if entry is None:
+            entry = {
+                "message": message,
+                "role": role,
+                "telegram_id": telegram_id,
+                "links": [],
+                "seen": set(),
+                "version": 0,
+            }
+            _pending_link_batches[
+                key
+            ] = entry
+
+        entry["message"] = message
+        entry["role"] = role
+
+        for link in links:
+            clean = str(
+                link
+            ).strip()
+
+            if (
+                not clean
+                or clean in entry["seen"]
+            ):
+                continue
+
+            entry["seen"].add(
+                clean
+            )
+            entry["links"].append(
+                clean
+            )
+
+        entry["version"] = int(
+            entry.get(
+                "version",
+                0,
+            )
+        ) + 1
+
+        version = int(
+            entry["version"]
+        )
+
+    asyncio.create_task(
+        _flush_collected_link_batch(
+            key,
+            version,
+        )
+    )
+
+
 async def _progress_loop(
     status: Message,
     total: int,
@@ -1224,27 +1503,44 @@ async def _handle_single_non_link(
     telegram_id: int,
 ) -> None:
     """
-    Preserve single quest-code support.
+    Preserve single quest-code support while applying the external-mode
+    daily limit to creators.
     """
-    resolved = await resolve_input(
-        text,
-        role=role,
-    )
+    async with _generation_lock(
+        telegram_id
+    ):
+        remaining = await _external_daily_remaining(
+            role=role,
+            telegram_id=telegram_id,
+        )
 
-    generated = await generate_reply(
-        telegram_id=telegram_id,
-        tweet=resolved.as_dict(),
-        role=role,
-    )
+        if remaining == 0:
+            await status.edit_text(
+                "Daily reply limit reached.\n\n"
+                "You can generate up to 100 replies per day "
+                "while Creator Reply Access is set to Any X Tweet."
+            )
+            return
 
-    await status.edit_text(
-        _result_block(
-            resolved,
-            generated,
-        ),
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
+        resolved = await resolve_input(
+            text,
+            role=role,
+        )
+
+        generated = await generate_reply(
+            telegram_id=telegram_id,
+            tweet=resolved.as_dict(),
+            role=role,
+        )
+
+        await status.edit_text(
+            _result_block(
+                resolved,
+                generated,
+            ),
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
 
 
 async def _handle_link_batch(
@@ -1254,95 +1550,277 @@ async def _handle_link_batch(
     telegram_id: int,
     links: list[str],
 ) -> None:
-    total = len(links)
-
-    status = await message.answer(
-        f"Processing {total} tweets... 0/{total}"
+    submitted_total = len(
+        links
     )
 
-    # The user specifically asked for the pasted link message to disappear
-    # once the bot has entered the processing flow.
-    await _delete_user_message(
-        message
-    )
+    if submitted_total <= 0:
+        return
 
-    state = {
-        "completed": 0,
-    }
-
-    done = asyncio.Event()
-
-    progress_task = asyncio.create_task(
-        _progress_loop(
-            status,
-            total,
-            state,
-            done,
-        )
-    )
-
-    try:
-        resolved_results = await resolve_tweet_links(
-            links,
+    async with _generation_lock(
+        telegram_id
+    ):
+        remaining = await _external_daily_remaining(
             role=role,
+            telegram_id=telegram_id,
         )
 
-        valid: list[
-            tuple[int, ResolvedTweet]
-        ] = []
+        process_links = list(
+            links
+        )
+        not_processed_links: list[str] = []
+
+        if remaining is not None:
+            process_links = links[
+                :remaining
+            ]
+            not_processed_links = links[
+                remaining:
+            ]
+
+        if not process_links:
+            await message.bot.send_message(
+                chat_id=message.chat.id,
+                text=(
+                    "Daily reply limit reached.\n\n"
+                    "You can generate up to 100 replies per day "
+                    "while Creator Reply Access is set to Any X Tweet."
+                ),
+            )
+
+            await _send_retry_links(
+                message=message,
+                failed_links=[],
+                not_processed_links=not_processed_links,
+            )
+            return
+
+        process_total = len(
+            process_links
+        )
+
+        initial_status = (
+            f"Processing {process_total} tweets... 0/{process_total}"
+            if process_total == submitted_total
+            else (
+                f"Processing {process_total} of "
+                f"{submitted_total} submitted tweets... 0/{process_total}"
+            )
+        )
+
+        status = await message.bot.send_message(
+            chat_id=message.chat.id,
+            text=initial_status,
+        )
+
+        state = {
+            "completed": 0,
+        }
+
+        done = asyncio.Event()
+
+        progress_task = asyncio.create_task(
+            _progress_loop(
+                status,
+                process_total,
+                state,
+                done,
+            )
+        )
 
         errors: dict[int, str] = {}
-
-        for index, item in enumerate(
-            resolved_results
-        ):
-            if isinstance(
-                item,
+        completed: list[
+            tuple[
+                int,
                 ResolvedTweet,
-            ):
-                valid.append(
+                GeneratedReply,
+            ]
+        ] = []
+
+        try:
+            try:
+                resolved_results = await resolve_tweet_links(
+                    process_links,
+                    role=role,
+                )
+            except Exception:
+                logger.exception(
+                    "[BATCH] Tweet resolution failed for Telegram ID %s",
+                    telegram_id,
+                )
+
+                resolved_results = [
                     (
-                        index,
-                        item,
+                        "Tweet lookup temporarily failed. "
+                        "Please retry this link."
+                    )
+                    for _ in process_links
+                ]
+
+            valid: list[
+                tuple[int, ResolvedTweet]
+            ] = []
+
+            for index, item in enumerate(
+                resolved_results
+            ):
+                if isinstance(
+                    item,
+                    ResolvedTweet,
+                ):
+                    valid.append(
+                        (
+                            index,
+                            item,
+                        )
+                    )
+                else:
+                    errors[
+                        index
+                    ] = str(
+                        item
+                        or "Could not resolve tweet."
+                    )
+
+            for index in range(
+                len(
+                    resolved_results
+                ),
+                process_total,
+            ):
+                errors[
+                    index
+                ] = (
+                    "Tweet was not processed. "
+                    "Please retry this link."
+                )
+
+            state["completed"] = len(
+                errors
+            )
+
+            async def on_generation_done(
+                _index: int,
+                _reply: GeneratedReply | None,
+                _error: Exception | None,
+            ) -> None:
+                state["completed"] = min(
+                    process_total,
+                    int(
+                        state.get(
+                            "completed",
+                            0,
+                        )
+                    ) + 1,
+                )
+
+            generated = []
+
+            if valid:
+                try:
+                    generated = await generate_replies_batch(
+                        telegram_id=telegram_id,
+                        items=[
+                            resolved.as_dict()
+                            for _, resolved in valid
+                        ],
+                        role=role,
+                        concurrency=GENERATION_CONCURRENCY,
+                        on_done=on_generation_done,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[BATCH] Reply generation stage failed "
+                        "for Telegram ID %s",
+                        telegram_id,
+                    )
+
+                    for original_index, _ in valid:
+                        errors[
+                            original_index
+                        ] = (
+                            "Reply generation temporarily failed. "
+                            "Please retry this link."
+                        )
+
+            for position, (
+                original_index,
+                resolved,
+            ) in enumerate(
+                valid
+            ):
+                if position >= len(
+                    generated
+                ):
+                    errors.setdefault(
+                        original_index,
+                        (
+                            "Reply generation did not complete. "
+                            "Please retry this link."
+                        ),
+                    )
+                    continue
+
+                result = generated[
+                    position
+                ]
+
+                if isinstance(
+                    result,
+                    GeneratedReply,
+                ):
+                    completed.append(
+                        (
+                            original_index,
+                            resolved,
+                            result,
+                        )
+                    )
+                else:
+                    errors[
+                        original_index
+                    ] = str(
+                        result
+                        or "Could not generate reply."
+                    )
+
+            completed.sort(
+                key=lambda item: item[0]
+            )
+
+            blocks = [
+                _result_block(
+                    resolved,
+                    generated_reply,
+                    number=display_number,
+                )
+                for display_number, (
+                    _,
+                    resolved,
+                    generated_reply,
+                ) in enumerate(
+                    completed,
+                    start=1,
+                )
+            ]
+
+            failed_links = [
+                process_links[
+                    index
+                ]
+                for index in sorted(
+                    errors
+                )
+                if (
+                    0
+                    <= index
+                    < len(
+                        process_links
                     )
                 )
-            else:
-                errors[index] = str(
-                    item
-                    or "Could not resolve tweet."
-                )
+            ]
 
-        # Resolution failures are already finished jobs.
-        state["completed"] = len(
-            errors
-        )
-
-        # For a single rejected link, do not show the generic batch-completed
-        # summary. Give the creator the actual reason immediately.
-        if total == 1 and 0 in errors:
-            raw_error = (
-                errors[0]
-                or "Could not resolve this tweet."
-            ).strip()
-
-            if raw_error.startswith(
-                "PERMISSION:"
-            ):
-                detail = raw_error.split(
-                    ":",
-                    1,
-                )[1].strip()
-
-                clear_message = (
-                    detail
-                    or
-                    "This tweet is not from an active Korvex client. "
-                    "Creators can only generate replies for active Korvex client tweets."
-                )
-            else:
-                clear_message = raw_error
-
-            state["completed"] = total
+            state["completed"] = process_total
             done.set()
 
             try:
@@ -1350,169 +1828,94 @@ async def _handle_link_batch(
             except asyncio.CancelledError:
                 pass
 
+            success_count = len(
+                completed
+            )
+            failed_count = len(
+                failed_links
+            )
+            not_processed_count = len(
+                not_processed_links
+            )
+
+            summary_parts = [
+                f"{success_count} replies ready",
+                f"{failed_count} failed",
+            ]
+
+            if not_processed_count:
+                summary_parts.append(
+                    f"{not_processed_count} not processed"
+                )
+
+            final_status = (
+                f"Completed {submitted_total} submitted\n"
+                + ", ".join(
+                    summary_parts
+                )
+                + "."
+            )
+
             try:
                 await status.edit_text(
-                    clear_message
+                    final_status
                 )
             except Exception:
                 logger.debug(
-                    "[BATCH] Single-link error message edit failed",
+                    "[BATCH] Final progress edit failed",
                     exc_info=True,
                 )
 
-            return
-
-        async def on_generation_done(
-            _index: int,
-            _reply: GeneratedReply | None,
-            _error: Exception | None,
-        ) -> None:
-            state["completed"] = min(
-                total,
-                int(
-                    state.get(
-                        "completed",
-                        0,
-                    )
-                ) + 1,
-            )
-
-        generated = await generate_replies_batch(
-            telegram_id=telegram_id,
-            items=[
-                resolved.as_dict()
-                for _, resolved in valid
-            ],
-            role=role,
-            concurrency=GENERATION_CONCURRENCY,
-            on_done=on_generation_done,
-        )
-
-        completed: list[
-            tuple[int, ResolvedTweet, GeneratedReply]
-        ] = []
-
-        for (
-            (original_index, resolved),
-            result,
-        ) in zip(
-            valid,
-            generated,
-        ):
-            if isinstance(
-                result,
-                GeneratedReply,
+            for chunk in _split_result_blocks(
+                blocks
             ):
-                completed.append(
-                    (
-                        original_index,
-                        resolved,
-                        result,
-                    )
-                )
-            else:
-                errors[
-                    original_index
-                ] = str(
-                    result
-                    or
-                    "Could not generate reply."
+                await message.bot.send_message(
+                    chat_id=message.chat.id,
+                    text=chunk,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
                 )
 
-        # Preserve the user's original link order even though generation
-        # completes concurrently.
-        completed.sort(
-            key=lambda item: item[0]
-        )
-
-        blocks = [
-            _result_block(
-                resolved,
-                generated_reply,
-                number=display_number,
-            )
-            for display_number, (
-                _,
-                resolved,
-                generated_reply,
-            ) in enumerate(
-                completed,
-                start=1,
-            )
-        ]
-
-        state["completed"] = total
-
-        done.set()
-
-        try:
-            await progress_task
-        except asyncio.CancelledError:
-            pass
-
-        success_count = len(
-            completed
-        )
-
-        failed_count = total - success_count
-
-        final_status = (
-            f"Completed {total}/{total}"
-            if failed_count == 0
-            else (
-                f"Completed {total}/{total}\n"
-                f"{success_count} replies ready, "
-                f"{failed_count} failed."
-            )
-        )
-
-        try:
-            await status.edit_text(
-                final_status
-            )
-        except Exception:
-            logger.debug(
-                "[BATCH] Final progress edit failed",
-                exc_info=True,
+            await _send_retry_links(
+                message=message,
+                failed_links=failed_links,
+                not_processed_links=not_processed_links,
             )
 
-        for chunk in _split_result_blocks(
-            blocks
-        ):
-            await message.bot.send_message(
-                chat_id=message.chat.id,
-                text=chunk,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
+            if (
+                not blocks
+                and not failed_links
+                and not not_processed_links
+            ):
+                await message.bot.send_message(
+                    chat_id=message.chat.id,
+                    text=(
+                        "No replies could be generated "
+                        "for this batch."
+                    ),
+                )
 
-        if not blocks:
-            await message.bot.send_message(
-                chat_id=message.chat.id,
-                text=(
-                    "No replies could be generated "
-                    "for this batch."
-                ),
-            )
+        finally:
+            done.set()
 
-    finally:
-        done.set()
+            if not progress_task.done():
+                progress_task.cancel()
 
-        if not progress_task.done():
-            progress_task.cancel()
-
-            try:
-                await progress_task
-            except asyncio.CancelledError:
-                pass
+                try:
+                    await progress_task
+                except asyncio.CancelledError:
+                    pass
 
 
-@router.message(F.text)
+@router.message(F.text | F.caption)
 async def generate_from_text(
     message: Message,
 ):
-    if await _handle_pending_admin_action(
-        message
+    if (
+        message.text
+        and await _handle_pending_admin_action(
+            message
+        )
     ):
         return
 
@@ -1530,6 +1933,7 @@ async def generate_from_text(
 
     text = (
         message.text
+        or message.caption
         or ""
     ).strip()
 
@@ -1546,28 +1950,12 @@ async def generate_from_text(
     # Batch mode: one or more X links anywhere in the same Telegram text.
     # They do not need blank lines or separators.
     if links:
-        try:
-            await _handle_link_batch(
-                message=message,
-                role=role,
-                telegram_id=telegram_id,
-                links=links,
-            )
-        except Exception:
-            logger.exception(
-                "[KORVEX REPLY] Batch generation failed "
-                "for Telegram ID %s",
-                telegram_id,
-            )
-
-            await message.bot.send_message(
-                chat_id=message.chat.id,
-                text=(
-                    "Could not complete this reply batch "
-                    "right now. Please try again."
-                ),
-            )
-
+        await _queue_link_batch(
+            message=message,
+            role=role,
+            telegram_id=telegram_id,
+            links=links,
+        )
         return
 
     # No X links were found. Keep the existing quest-code flow.

@@ -852,6 +852,42 @@ async def save_delivered(
         provider,
     )
 
+async def get_creator_daily_delivered_count(
+    telegram_id: int,
+) -> int:
+    """
+    Count replies successfully delivered to this creator during the current
+    UTC day. Failed attempts do not count because they never enter
+    delivered_replies.
+    """
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*)
+        FROM delivered_replies
+        WHERE telegram_id=$1
+          AND created_at >= date_trunc(
+              'day',
+              NOW()
+          )
+          AND created_at < (
+              date_trunc(
+                  'day',
+                  NOW()
+              )
+              + INTERVAL '1 day'
+          )
+        """,
+        int(
+            telegram_id
+        ),
+    )
+
+    return int(
+        value
+        or 0
+    )
+
+
 async def get_creator_external_replies_allowed() -> bool:
     row = await pool().fetchrow(
         """

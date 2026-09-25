@@ -358,12 +358,23 @@ async def resolve_tweet_links(
     if fetchable:
         api = TwitterApiIo()
 
-        fetched_map = await api.fetch_tweets(
-            [
-                item.tweet_id
-                for item in fetchable
-            ]
-        )
+        try:
+            fetched_map = await api.fetch_tweets(
+                [
+                    item.tweet_id
+                    for item in fetchable
+                ]
+            )
+        except Exception:
+            fetched_map = {}
+
+            for item in fetchable:
+                errors_by_id[
+                    item.tweet_id
+                ] = (
+                    "Tweet lookup temporarily failed. "
+                    "Please retry this link."
+                )
 
         to_save: list[
             dict
