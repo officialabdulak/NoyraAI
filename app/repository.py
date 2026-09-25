@@ -888,6 +888,70 @@ async def get_creator_daily_delivered_count(
     )
 
 
+async def get_creator_external_daily_limit() -> int:
+    row = await pool().fetchrow(
+        """
+        SELECT value
+        FROM bot_settings
+        WHERE key='creator_external_daily_limit'
+        """
+    )
+
+    if not row:
+        return 100
+
+    try:
+        value = int(
+            str(
+                row["value"]
+            ).strip()
+        )
+    except (
+        TypeError,
+        ValueError,
+    ):
+        return 100
+
+    return max(
+        1,
+        value,
+    )
+
+
+async def set_creator_external_daily_limit(
+    limit: int,
+) -> None:
+    clean_limit = int(
+        limit
+    )
+
+    if clean_limit < 1:
+        raise ValueError(
+            "Creator daily limit must be at least 1"
+        )
+
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(
+            key,
+            value,
+            updated_at
+        )
+        VALUES(
+            'creator_external_daily_limit',
+            $1,
+            NOW()
+        )
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        str(
+            clean_limit
+        ),
+    )
+
+
 async def get_creator_external_replies_allowed() -> bool:
     row = await pool().fetchrow(
         """

@@ -74,6 +74,11 @@ INSERT INTO bot_settings(key, value)
 VALUES('creator_external_replies', 'false')
 ON CONFLICT(key) DO NOTHING;
 
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_daily_limit', '100')
+ON CONFLICT(key) DO NOTHING;
+
+
 CREATE TABLE IF NOT EXISTS telegram_profiles (
     telegram_id BIGINT PRIMARY KEY,
     display_name TEXT,
@@ -163,6 +168,11 @@ CREATE TABLE IF NOT EXISTS bot_settings (
 INSERT INTO bot_settings(key, value)
 VALUES('creator_external_replies', 'false')
 ON CONFLICT(key) DO NOTHING;
+
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_daily_limit', '100')
+ON CONFLICT(key) DO NOTHING;
+
 
 CREATE TABLE IF NOT EXISTS telegram_profiles (
     telegram_id BIGINT PRIMARY KEY,

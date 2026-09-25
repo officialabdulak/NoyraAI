@@ -42,8 +42,12 @@ GENERATION_CONCURRENCY = 8
 # Collect consecutive link messages briefly and process them as one batch.
 BATCH_COLLECTION_SECONDS = 1.5
 
-# Applies only while Creator Reply Access is set to "Any X Tweet".
-CREATOR_EXTERNAL_DAILY_LIMIT = 100
+# Temporary resolver/generator failures are retried internally. They are not
+# exposed as frontend failures unless the link/tweet itself is permanently
+# unavailable after lookup retries.
+BATCH_RESOLVE_ATTEMPTS = 3
+BATCH_GENERATION_ATTEMPTS = 3
+BATCH_RETRY_DELAY_SECONDS = 1.0
 
 # Super-admin add/remove flows are intentionally lightweight. They only hold
 # the pending action while the user sends a Telegram ID.
@@ -230,6 +234,12 @@ async def _creator_access_keyboard() -> InlineKeyboardMarkup:
                         else "[ ] Any X Tweet"
                     ),
                     callback_data="reply_admin:creator_mode:any",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Creator Daily Limit",
+                    callback_data="reply_admin:creator_limit",
                 )
             ],
             [
@@ -690,11 +700,17 @@ async def reply_admin_creator_access(
         else "Client Tweets Only"
     )
 
+    daily_limit = (
+        await repository.get_creator_external_daily_limit()
+    )
+
     await call.message.edit_text(
         "Creator Reply Access\n\n"
-        f"Current mode: {mode}\n\n"
-        "This setting affects creators only. "
-        "Admins and Super Admins can always generate replies for any X tweet.",
+        f"Current mode: {mode}\n"
+        f"Any X Tweet daily limit: {daily_limit}\n\n"
+        "The daily limit applies only while creators can reply to Any X Tweet. "
+        "Client Tweets Only remains unlimited. "
+        "Admins and Super Admins remain unlimited.",
         reply_markup=(
             await _creator_access_keyboard()
         ),
@@ -741,11 +757,17 @@ async def reply_admin_creator_mode(
         else "Client Tweets Only"
     )
 
+    daily_limit = (
+        await repository.get_creator_external_daily_limit()
+    )
+
     await call.message.edit_text(
         "Creator Reply Access\n\n"
-        f"Current mode: {current}\n\n"
-        "This setting affects creators only. "
-        "Admins and Super Admins can always generate replies for any X tweet.",
+        f"Current mode: {current}\n"
+        f"Any X Tweet daily limit: {daily_limit}\n\n"
+        "The daily limit applies only while creators can reply to Any X Tweet. "
+        "Client Tweets Only remains unlimited. "
+        "Admins and Super Admins remain unlimited.",
         reply_markup=(
             await _creator_access_keyboard()
         ),
@@ -754,6 +776,44 @@ async def reply_admin_creator_mode(
     await call.answer(
         "Creator reply access updated."
     )
+
+
+@router.callback_query(
+    F.data == "reply_admin:creator_limit"
+)
+async def reply_admin_creator_limit(
+    call: CallbackQuery,
+):
+    role = await role_for(
+        call.from_user.id
+    )
+
+    if role != "super_admin":
+        await call.answer(
+            "Super Admin access is required.",
+            show_alert=True,
+        )
+        return
+
+    current_limit = (
+        await repository.get_creator_external_daily_limit()
+    )
+
+    _pending_admin_actions[
+        call.from_user.id
+    ] = "creator_limit"
+
+    await call.message.edit_text(
+        "Creator Daily Limit\n\n"
+        f"Current limit: {current_limit} replies per day.\n\n"
+        "Send the new daily limit as a whole number.\n"
+        "Example: 100, 250, 500",
+        reply_markup=(
+            _back_to_admin_keyboard()
+        ),
+    )
+
+    await call.answer()
 
 
 @router.callback_query(
@@ -925,9 +985,14 @@ async def reply_admin_status(
         else "Client Tweets Only"
     )
 
+    daily_limit = (
+        await repository.get_creator_external_daily_limit()
+    )
+
     text = (
         "Bot Status\n\n"
         f"Creator Reply Access: {creator_mode}\n"
+        f"Any X Tweet Daily Limit: {daily_limit}\n"
         f"Active Creators: {counts['active_creators']}\n"
         f"Active Clients: {counts['active_clients']}\n"
         f"Reply Bot Admins: {counts['reply_admins']}"
@@ -968,6 +1033,45 @@ async def _handle_pending_admin_action(
         message.text
         or ""
     ).strip()
+
+    if action == "creator_limit":
+        if not raw.isdigit():
+            await message.answer(
+                "Send a valid whole-number daily limit."
+            )
+            return True
+
+        new_limit = int(
+            raw
+        )
+
+        if (
+            new_limit < 1
+            or new_limit > 100000
+        ):
+            await message.answer(
+                "Daily limit must be between 1 and 100000."
+            )
+            return True
+
+        await repository.set_creator_external_daily_limit(
+            new_limit
+        )
+
+        _pending_admin_actions.pop(
+            message.from_user.id,
+            None,
+        )
+
+        await message.answer(
+            "Creator Daily Limit Updated\n\n"
+            f"Any X Tweet limit: {new_limit} replies per creator per day.\n\n"
+            "Client Tweets Only remains unlimited.",
+            reply_markup=(
+                _back_to_admin_keyboard()
+            ),
+        )
+        return True
 
     if not raw.isdigit():
         await message.answer(
@@ -1236,9 +1340,13 @@ async def _external_daily_remaining(
         telegram_id
     )
 
+    daily_limit = (
+        await repository.get_creator_external_daily_limit()
+    )
+
     return max(
         0,
-        CREATOR_EXTERNAL_DAILY_LIMIT - used,
+        daily_limit - used,
     )
 
 
@@ -1254,7 +1362,7 @@ def _split_link_list_messages(
     current = f"{title}\n\n"
 
     for link in links:
-        line = f"{link}\n"
+        line = f"{link}\n\n"
 
         if (
             len(current) + len(line) > RESULT_CHUNK_LIMIT
@@ -1515,9 +1623,13 @@ async def _handle_single_non_link(
         )
 
         if remaining == 0:
+            daily_limit = (
+                await repository.get_creator_external_daily_limit()
+            )
+
             await status.edit_text(
                 "Daily reply limit reached.\n\n"
-                "You can generate up to 100 replies per day "
+                f"You can generate up to {daily_limit} replies per day "
                 "while Creator Reply Access is set to Any X Tweet."
             )
             return
@@ -1541,6 +1653,280 @@ async def _handle_single_non_link(
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
+
+
+def _is_permission_failure(error: str) -> bool:
+    return str(error or "").strip().startswith("PERMISSION:")
+
+
+def _is_permanent_link_failure(error: str) -> bool:
+    value = str(error or "").strip().lower()
+
+    return any(
+        marker in value
+        for marker in (
+            "invalid x tweet link",
+            "tweet text could not be retrieved",
+            "tweet author could not be determined",
+            "tweet could not be resolved",
+        )
+    )
+
+
+async def _resolve_links_with_retries(
+    *,
+    links: list[str],
+    role: str,
+) -> list[ResolvedTweet | str]:
+    results: list[
+        ResolvedTweet | str | None
+    ] = [
+        None
+        for _ in links
+    ]
+
+    pending = list(
+        range(
+            len(
+                links
+            )
+        )
+    )
+
+    for attempt in range(
+        1,
+        BATCH_RESOLVE_ATTEMPTS + 1,
+    ):
+        if not pending:
+            break
+
+        subset = [
+            links[index]
+            for index in pending
+        ]
+
+        try:
+            subset_results = await resolve_tweet_links(
+                subset,
+                role=role,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[BATCH] Resolver attempt %s/%s failed: %s",
+                attempt,
+                BATCH_RESOLVE_ATTEMPTS,
+                exc,
+            )
+
+            subset_results = [
+                "Tweet lookup temporarily failed. Please retry this link."
+                for _ in subset
+            ]
+
+        retry_indexes: list[int] = []
+
+        for local_index, original_index in enumerate(
+            pending
+        ):
+            item = (
+                subset_results[
+                    local_index
+                ]
+                if local_index
+                < len(
+                    subset_results
+                )
+                else (
+                    "Tweet lookup temporarily failed. "
+                    "Please retry this link."
+                )
+            )
+
+            if isinstance(
+                item,
+                ResolvedTweet,
+            ):
+                results[
+                    original_index
+                ] = item
+                continue
+
+            error = str(
+                item
+                or ""
+            ).strip()
+
+            results[
+                original_index
+            ] = error
+
+            if (
+                "invalid x tweet link"
+                in error.lower()
+                or _is_permission_failure(
+                    error
+                )
+            ):
+                continue
+
+            retry_indexes.append(
+                original_index
+            )
+
+        pending = retry_indexes
+
+        if (
+            pending
+            and attempt
+            < BATCH_RESOLVE_ATTEMPTS
+        ):
+            await asyncio.sleep(
+                BATCH_RETRY_DELAY_SECONDS
+                * attempt
+            )
+
+    return [
+        (
+            item
+            if item is not None
+            else "Tweet text could not be retrieved."
+        )
+        for item in results
+    ]
+
+
+async def _generate_batch_with_retries(
+    *,
+    telegram_id: int,
+    valid: list[
+        tuple[
+            int,
+            ResolvedTweet,
+        ]
+    ],
+    role: str,
+) -> tuple[
+    dict[
+        int,
+        GeneratedReply,
+    ],
+    dict[
+        int,
+        str,
+    ],
+]:
+    successes: dict[
+        int,
+        GeneratedReply,
+    ] = {}
+
+    backend_errors: dict[
+        int,
+        str,
+    ] = {}
+
+    pending = list(
+        valid
+    )
+
+    for attempt in range(
+        1,
+        BATCH_GENERATION_ATTEMPTS + 1,
+    ):
+        if not pending:
+            break
+
+        current = list(
+            pending
+        )
+
+        try:
+            generated = await generate_replies_batch(
+                telegram_id=telegram_id,
+                items=[
+                    resolved.as_dict()
+                    for _, resolved in current
+                ],
+                role=role,
+                concurrency=GENERATION_CONCURRENCY,
+                on_done=None,
+            )
+        except Exception as exc:
+            generated = [
+                exc
+                for _ in current
+            ]
+
+        next_pending: list[
+            tuple[
+                int,
+                ResolvedTweet,
+            ]
+        ] = []
+
+        for position, (
+            original_index,
+            resolved,
+        ) in enumerate(
+            current
+        ):
+            result = (
+                generated[
+                    position
+                ]
+                if position
+                < len(
+                    generated
+                )
+                else RuntimeError(
+                    "Reply generation did not complete."
+                )
+            )
+
+            if isinstance(
+                result,
+                GeneratedReply,
+            ):
+                successes[
+                    original_index
+                ] = result
+
+                backend_errors.pop(
+                    original_index,
+                    None,
+                )
+                continue
+
+            backend_errors[
+                original_index
+            ] = str(
+                result
+                or "Reply generation temporarily failed."
+            )
+
+            next_pending.append(
+                (
+                    original_index,
+                    resolved,
+                )
+            )
+
+        pending = next_pending
+
+        if (
+            pending
+            and attempt
+            < BATCH_GENERATION_ATTEMPTS
+        ):
+            await asyncio.sleep(
+                BATCH_RETRY_DELAY_SECONDS
+                * attempt
+            )
+
+    return (
+        successes,
+        backend_errors,
+    )
 
 
 async def _handle_link_batch(
@@ -1568,22 +1954,30 @@ async def _handle_link_batch(
         process_links = list(
             links
         )
-        not_processed_links: list[str] = []
+
+        daily_not_processed: list[
+            str
+        ] = []
 
         if remaining is not None:
             process_links = links[
                 :remaining
             ]
-            not_processed_links = links[
+
+            daily_not_processed = links[
                 remaining:
             ]
 
         if not process_links:
+            daily_limit = (
+                await repository.get_creator_external_daily_limit()
+            )
+
             await message.bot.send_message(
                 chat_id=message.chat.id,
                 text=(
                     "Daily reply limit reached.\n\n"
-                    "You can generate up to 100 replies per day "
+                    f"You can generate up to {daily_limit} replies per day "
                     "while Creator Reply Access is set to Any X Tweet."
                 ),
             )
@@ -1591,7 +1985,9 @@ async def _handle_link_batch(
             await _send_retry_links(
                 message=message,
                 failed_links=[],
-                not_processed_links=not_processed_links,
+                not_processed_links=(
+                    daily_not_processed
+                ),
             )
             return
 
@@ -1599,18 +1995,19 @@ async def _handle_link_batch(
             process_links
         )
 
-        initial_status = (
-            f"Processing {process_total} tweets... 0/{process_total}"
-            if process_total == submitted_total
-            else (
-                f"Processing {process_total} of "
-                f"{submitted_total} submitted tweets... 0/{process_total}"
-            )
-        )
-
         status = await message.bot.send_message(
             chat_id=message.chat.id,
-            text=initial_status,
+            text=(
+                f"Processing {process_total} tweets... "
+                f"0/{process_total}"
+                if process_total
+                == submitted_total
+                else (
+                    f"Processing {process_total} of "
+                    f"{submitted_total} submitted tweets... "
+                    f"0/{process_total}"
+                )
+            ),
         )
 
         state = {
@@ -1628,38 +2025,30 @@ async def _handle_link_batch(
             )
         )
 
-        errors: dict[int, str] = {}
-        completed: list[
-            tuple[
-                int,
-                ResolvedTweet,
-                GeneratedReply,
-            ]
-        ] = []
-
         try:
-            try:
-                resolved_results = await resolve_tweet_links(
-                    process_links,
+            resolved_results = (
+                await _resolve_links_with_retries(
+                    links=process_links,
                     role=role,
                 )
-            except Exception:
-                logger.exception(
-                    "[BATCH] Tweet resolution failed for Telegram ID %s",
-                    telegram_id,
-                )
-
-                resolved_results = [
-                    (
-                        "Tweet lookup temporarily failed. "
-                        "Please retry this link."
-                    )
-                    for _ in process_links
-                ]
+            )
 
             valid: list[
-                tuple[int, ResolvedTweet]
+                tuple[
+                    int,
+                    ResolvedTweet,
+                ]
             ] = []
+
+            permanent_failures: dict[
+                int,
+                str,
+            ] = {}
+
+            backend_not_processed: dict[
+                int,
+                str,
+            ] = {}
 
             for index, item in enumerate(
                 resolved_results
@@ -1674,115 +2063,69 @@ async def _handle_link_batch(
                             item,
                         )
                     )
-                else:
-                    errors[
-                        index
-                    ] = str(
-                        item
-                        or "Could not resolve tweet."
-                    )
-
-            for index in range(
-                len(
-                    resolved_results
-                ),
-                process_total,
-            ):
-                errors[
-                    index
-                ] = (
-                    "Tweet was not processed. "
-                    "Please retry this link."
-                )
-
-            state["completed"] = len(
-                errors
-            )
-
-            async def on_generation_done(
-                _index: int,
-                _reply: GeneratedReply | None,
-                _error: Exception | None,
-            ) -> None:
-                state["completed"] = min(
-                    process_total,
-                    int(
-                        state.get(
-                            "completed",
-                            0,
-                        )
-                    ) + 1,
-                )
-
-            generated = []
-
-            if valid:
-                try:
-                    generated = await generate_replies_batch(
-                        telegram_id=telegram_id,
-                        items=[
-                            resolved.as_dict()
-                            for _, resolved in valid
-                        ],
-                        role=role,
-                        concurrency=GENERATION_CONCURRENCY,
-                        on_done=on_generation_done,
-                    )
-                except Exception:
-                    logger.exception(
-                        "[BATCH] Reply generation stage failed "
-                        "for Telegram ID %s",
-                        telegram_id,
-                    )
-
-                    for original_index, _ in valid:
-                        errors[
-                            original_index
-                        ] = (
-                            "Reply generation temporarily failed. "
-                            "Please retry this link."
-                        )
-
-            for position, (
-                original_index,
-                resolved,
-            ) in enumerate(
-                valid
-            ):
-                if position >= len(
-                    generated
-                ):
-                    errors.setdefault(
-                        original_index,
-                        (
-                            "Reply generation did not complete. "
-                            "Please retry this link."
-                        ),
-                    )
                     continue
 
-                result = generated[
-                    position
-                ]
+                error = str(
+                    item
+                    or "Tweet could not be resolved."
+                )
 
-                if isinstance(
-                    result,
-                    GeneratedReply,
+                if _is_permission_failure(
+                    error
                 ):
-                    completed.append(
-                        (
-                            original_index,
-                            resolved,
-                            result,
-                        )
-                    )
+                    backend_not_processed[
+                        index
+                    ] = error
+
+                elif _is_permanent_link_failure(
+                    error
+                ):
+                    permanent_failures[
+                        index
+                    ] = error
+
                 else:
-                    errors[
-                        original_index
-                    ] = str(
-                        result
-                        or "Could not generate reply."
-                    )
+                    backend_not_processed[
+                        index
+                    ] = error
+
+            generated_by_index: dict[
+                int,
+                GeneratedReply,
+            ] = {}
+
+            generation_not_processed: dict[
+                int,
+                str,
+            ] = {}
+
+            if valid:
+                (
+                    generated_by_index,
+                    generation_not_processed,
+                ) = await _generate_batch_with_retries(
+                    telegram_id=telegram_id,
+                    valid=valid,
+                    role=role,
+                )
+
+            valid_by_index = {
+                index: resolved
+                for index, resolved in valid
+            }
+
+            completed = [
+                (
+                    index,
+                    valid_by_index[
+                        index
+                    ],
+                    generated,
+                )
+                for index, generated
+                in generated_by_index.items()
+                if index in valid_by_index
+            ]
 
             completed.sort(
                 key=lambda item: item[0]
@@ -1809,7 +2152,7 @@ async def _handle_link_batch(
                     index
                 ]
                 for index in sorted(
-                    errors
+                    permanent_failures
                 )
                 if (
                     0
@@ -1820,7 +2163,40 @@ async def _handle_link_batch(
                 )
             ]
 
-            state["completed"] = process_total
+            not_processed_indexes = sorted(
+                {
+                    *backend_not_processed.keys(),
+                    *generation_not_processed.keys(),
+                }
+            )
+
+            runtime_not_processed = [
+                process_links[
+                    index
+                ]
+                for index in not_processed_indexes
+                if (
+                    0
+                    <= index
+                    < len(
+                        process_links
+                    )
+                )
+            ]
+
+            combined_not_processed = list(
+                dict.fromkeys(
+                    [
+                        *runtime_not_processed,
+                        *daily_not_processed,
+                    ]
+                )
+            )
+
+            state[
+                "completed"
+            ] = process_total
+
             done.set()
 
             try:
@@ -1831,34 +2207,36 @@ async def _handle_link_batch(
             success_count = len(
                 completed
             )
+
             failed_count = len(
                 failed_links
             )
+
             not_processed_count = len(
-                not_processed_links
+                combined_not_processed
             )
 
             summary_parts = [
-                f"{success_count} replies ready",
-                f"{failed_count} failed",
+                f"{success_count} replies ready"
             ]
+
+            if failed_count:
+                summary_parts.append(
+                    f"{failed_count} failed"
+                )
 
             if not_processed_count:
                 summary_parts.append(
                     f"{not_processed_count} not processed"
                 )
 
-            final_status = (
-                f"Completed {submitted_total} submitted\n"
-                + ", ".join(
-                    summary_parts
-                )
-                + "."
-            )
-
             try:
                 await status.edit_text(
-                    final_status
+                    f"Completed {submitted_total} submitted\n"
+                    + ", ".join(
+                        summary_parts
+                    )
+                    + "."
                 )
             except Exception:
                 logger.debug(
@@ -1879,21 +2257,10 @@ async def _handle_link_batch(
             await _send_retry_links(
                 message=message,
                 failed_links=failed_links,
-                not_processed_links=not_processed_links,
+                not_processed_links=(
+                    combined_not_processed
+                ),
             )
-
-            if (
-                not blocks
-                and not failed_links
-                and not not_processed_links
-            ):
-                await message.bot.send_message(
-                    chat_id=message.chat.id,
-                    text=(
-                        "No replies could be generated "
-                        "for this batch."
-                    ),
-                )
 
         finally:
             done.set()
