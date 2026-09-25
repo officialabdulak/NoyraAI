@@ -1571,16 +1571,16 @@ async def _progress_loop(
     done: asyncio.Event,
 ) -> None:
     """
-    Animate the same Telegram status message while replies are being prepared.
+    Animate the same Telegram status message while replies are generated.
 
     Example:
-        Generating replies.
+        Generating replies >
         12/100
 
-        Generating replies..
+        Generating replies >>
         13/100
 
-        Generating replies...
+        Generating replies >>>
         14/100
     """
     frame = 0
@@ -1600,7 +1600,7 @@ async def _progress_loop(
             ),
         )
 
-        dots = "." * (
+        arrows = ">" * (
             (
                 frame
                 % 3
@@ -1609,7 +1609,7 @@ async def _progress_loop(
         )
 
         text = (
-            f"Generating replies{dots}\n"
+            f"Generating replies {arrows}\n"
             f"{completed}/{total}"
         )
 
@@ -1903,6 +1903,37 @@ async def _generate_batch_with_retries(
             pending
         )
 
+        async def on_attempt_done(
+            local_index: int,
+            generated_reply: GeneratedReply | None,
+            error: Exception | None,
+        ) -> None:
+            # generate_replies_batch reports each worker as soon as it finishes.
+            # Map that local batch index back to the original submitted link.
+            if (
+                local_index < 0
+                or local_index >= len(
+                    current
+                )
+            ):
+                return
+
+            original_index = current[
+                local_index
+            ][0]
+
+            # Count successful replies immediately so Telegram shows a genuinely
+            # live 1/100, 2/100, 3/100... counter.
+            #
+            # A temporary failed attempt is NOT counted here because that item
+            # will be retried. If all retries fail, it is counted once below.
+            if generated_reply is not None:
+                await mark_done(
+                    original_index,
+                    generated_reply,
+                    None,
+                )
+
         try:
             generated = await generate_replies_batch(
                 telegram_id=telegram_id,
@@ -1912,7 +1943,7 @@ async def _generate_batch_with_retries(
                 ],
                 role=role,
                 concurrency=GENERATION_CONCURRENCY,
-                on_done=None,
+                on_done=on_attempt_done,
             )
         except Exception as exc:
             generated = [
@@ -2076,7 +2107,7 @@ async def _handle_link_batch(
         status = await message.bot.send_message(
             chat_id=message.chat.id,
             text=(
-                "Generating replies.\n"
+                "Generating replies >\n"
                 f"0/{process_total}"
             ),
         )
