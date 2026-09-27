@@ -593,13 +593,13 @@ def _reply_style_text(
         ]
 
         marker = (
-            "[✓]"
+            " ✓"
             if key == mode
-            else "[ ]"
+            else ""
         )
 
         lines.append(
-            f"{marker} {meta['label']} - {meta['range']}"
+            f"{meta['label']} - {meta['range']}{marker}"
         )
 
         if key != "detailed":
@@ -640,18 +640,18 @@ def _reply_style_keyboard(
         ]
 
         marker = (
-            "[✓]"
+            " ✓"
             if key == mode
-            else "[ ]"
+            else ""
         )
 
         rows.append(
             [
                 InlineKeyboardButton(
                     text=(
-                        f"{marker} "
                         f"{meta['label']} - "
                         f"{meta['range']}"
+                        f"{marker}"
                     ),
                     callback_data=(
                         f"reply_style:set:{key}"
