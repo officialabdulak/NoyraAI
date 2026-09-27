@@ -71,6 +71,10 @@ def build_generation_prompt(
     previous_replies: list[str],
     recent_creator_replies: list[str],
     target_words: int,
+    min_words: int,
+    max_words: int,
+    reply_style: str,
+    is_client_tweet: bool,
     failure_note: str | None = None,
 ) -> tuple[str, str]:
     target_text = (
@@ -118,17 +122,35 @@ def build_generation_prompt(
         or "(none)"
     )
 
+    context_label = (
+        "KORVEX CLIENT TWEET"
+        if is_client_tweet
+        else "EXTERNAL X TWEET"
+    )
+
+    style_label = (
+        "Korvex campaign rules"
+        if is_client_tweet
+        else reply_style.title()
+    )
+
     user = f"""
 TASK
 Write exactly one natural X reply to the target post below.
 
-RANDOMIZED LENGTH TARGET
+REPLY CONTEXT
+{context_label}
+
+REPLY STYLE
+{style_label}
+
+LENGTH
 Aim for about {target_words} words.
-The target changes from reply to reply, so vary reply length naturally.
-It is okay to be one or two words away from the target when that sounds more natural.
-The HARD rule is 4 to 10 words total.
-Count normal space-separated words.
-Never use fewer than 4 words or more than 10 words.
+The HARD allowed range for this request is {min_words} to {max_words} words.
+Never use fewer than {min_words} words.
+Never use more than {max_words} words.
+The target changes from reply to reply, so do not make every reply the same length.
+A natural sentence inside the allowed range is more important than hitting the exact target.
 
 TARGET AUTHOR
 @{target_author}
@@ -157,6 +179,20 @@ THIS CREATOR'S RECENT REPLIES
 PREVIOUS-ATTEMPT FEEDBACK
 {retry_feedback}
 
+HUMAN REPLY BEHAVIOR
+- Write as a normal X user reacting after actually reading the post.
+- Pick ONE conversational move that fits naturally.
+- Possible moves include a quick reaction, direct opinion, useful addition, observation, implication, relevant question, comparison, mild disagreement, or light humor.
+- Do not force every reply to sound insightful.
+- Do not force every reply to be a complete polished statement.
+- Natural casual phrasing is allowed.
+- Small contractions and everyday wording are preferred when they fit.
+- Do not manufacture slang or typos just to look human.
+- A question should only be used when there is something real to ask.
+- Agreement should add a reason or angle instead of merely saying yes.
+- Disagreement should stay grounded in the post and not become hostile.
+- Avoid sounding like customer support, a press release, a marketer, or an AI assistant.
+
 CROSS-CREATOR VOCABULARY RULE
 - The meaningful vocabulary listed above is already occupied by earlier replies.
 - Do NOT reuse those meaningful words.
@@ -165,7 +201,7 @@ CROSS-CREATOR VOCABULARY RULE
 - Normal grammar words such as "the", "this", "and", "could", "is", "to" may repeat.
 - Necessary project names, handles, tickers, and unavoidable named entities may repeat.
 - Do not force awkward thesaurus language. If a synonym sounds unnatural, choose another supported angle instead.
-- The goal is for different creators to sound independently written, not like variations of one AI prompt.
+- The goal is for different creators to sound independently written, not like variations of one prompt.
 
 SOURCE-WORDING RULE
 - React to the meaning of the target post, not its wording.
@@ -177,28 +213,28 @@ SOURCE-WORDING RULE
 - Use your own fresh wording while staying factual.
 
 GENERATION REQUIREMENTS
-- Aim for about {target_words} words, but any natural reply from 4 to 10 words is valid.
+- Stay strictly between {min_words} and {max_words} words.
 - Respond to something concrete in the target post.
 - Use the assigned angle only when supported by the post.
 - If the angle requires inventing facts, use a factual observation instead.
-- Sound like a real person replying naturally on X.
-- Prefer one specific reaction, observation, implication, question, or concise opinion.
+- Prefer plain spoken English over polished copywriting.
 - Do not summarize or explain the post back to its author.
 - Do not invent numbers, partnerships, results, guarantees, motives, timelines, or technical claims.
 - Do not claim personal experience unless explicitly supported.
 - Do not write promotional calls to action unless client policy explicitly requires one.
 - Avoid empty phrases like "great project", "this is huge", "bullish", or "game changer".
-- Avoid formulaic AI phrasing such as "what stands out", "the real value", "the key here", "not just X but Y", or "the bigger picture".
+- Avoid formulaic phrasing such as "what stands out", "the real value", "the key here", "not just X but Y", "the bigger picture", "it feels like", or "looks like".
+- Avoid defaulting to "This is...", "That is...", or "The..." openings repeatedly.
 - Do not start the same way as replies in the history.
 - Do not reuse distinctive phrases or sentence shapes from history.
-- Keep it to one short sentence whenever possible.
+- Keep it to one sentence whenever possible.
 - No quotation marks around the reply.
 - No labels, explanations, analysis, bullets, or alternatives.
 - Return only the reply text.
 
 DIVERSITY REQUIREMENT
 Be meaningfully different from previous replies in vocabulary, wording, opening,
-rhythm, conversational move, sentence shape, and length.
+rhythm, conversational move, sentence shape, certainty, and length.
 
 Write the reply now.
 """.strip()

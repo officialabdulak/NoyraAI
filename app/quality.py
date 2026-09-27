@@ -630,13 +630,29 @@ def deterministic_check(
     *,
     target_words: int | None = None,
     source_text: str | None = None,
+    min_words: int = 4,
+    max_words: int | None = None,
 ) -> QualityResult:
     settings = get_settings()
 
-    # target_words is intentionally advisory only. The generator uses it
-    # to vary reply lengths, while this quality gate accepts any natural
-    # reply from 4 words up to MAX_REPLY_WORDS. This avoids batch failures
-    # when the model misses an exact requested count by one or two words.
+    # target_words remains advisory. min_words/max_words are the hard bounds
+    # for this specific request. Existing callers that do not pass max_words
+    # keep the configured global MAX_REPLY_WORDS behavior.
+    clean_min_words = max(
+        1,
+        int(
+            min_words
+        ),
+    )
+
+    clean_max_words = max(
+        clean_min_words,
+        int(
+            max_words
+            if max_words is not None
+            else settings.MAX_REPLY_WORDS
+        ),
+    )
 
     raw_candidate = (
         candidate
@@ -661,19 +677,23 @@ def deterministic_check(
             "empty_reply",
         )
 
-    if word_count < 4:
+    if word_count < clean_min_words:
         return QualityResult(
             False,
-            f"too_short:{word_count}<4",
+            (
+                "too_short:"
+                f"{word_count}"
+                f"<{clean_min_words}"
+            ),
         )
 
-    if word_count > settings.MAX_REPLY_WORDS:
+    if word_count > clean_max_words:
         return QualityResult(
             False,
             (
                 "too_many_words:"
                 f"{word_count}"
-                f">{settings.MAX_REPLY_WORDS}"
+                f">{clean_max_words}"
             ),
         )
 

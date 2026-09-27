@@ -1,1373 +1,2862 @@
 from __future__ import annotations
 
+
+
 import json
+
+
 
 from .db import pool
 
 
+
+
+
 def norm_username(username: str) -> str:
+
     return username.strip().lstrip("@").lower()
 
 
+
+
+
 def norm_quest_code(quest_code: str | int) -> str:
+
     """
+
     Normalize Korvex quest identifiers to the production format.
 
+
+
     Examples:
+
         52      -> #52
+
         "52"    -> #52
+
         "#52"   -> #52
+
         " #52 " -> #52
+
     """
+
     value = str(
+
         quest_code
+
     ).strip()
 
+
+
     if not value:
+
         raise ValueError(
+
             "Quest code cannot be empty"
+
         )
+
+
 
     clean = (
+
         value
+
         .lstrip("#")
+
         .strip()
+
     )
 
+
+
     if not clean:
+
         raise ValueError(
+
             "Invalid quest code"
+
         )
+
+
 
     return f"#{clean}"
 
 
+
+
+
 async def upsert_client(data) -> None:
+
     await pool().execute(
+
         """
+
         INSERT INTO clients(
+
             client_id,
+
             x_user_id,
+
             username,
+
             username_norm,
+
             active,
+
             reply_bot_enabled,
+
             policy_json,
+
             updated_at
+
         )
+
         VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,NOW())
 
+
+
         ON CONFLICT(client_id) DO UPDATE SET
+
             x_user_id=EXCLUDED.x_user_id,
+
             username=EXCLUDED.username,
+
             username_norm=EXCLUDED.username_norm,
+
             active=EXCLUDED.active,
+
             reply_bot_enabled=EXCLUDED.reply_bot_enabled,
+
             policy_json=EXCLUDED.policy_json,
+
             updated_at=NOW()
+
         """,
+
         data.client_id,
+
         data.x_user_id,
+
         data.username,
+
         norm_username(
+
             data.username
+
         ),
+
         data.active,
+
         data.reply_bot_enabled,
+
         json.dumps(
+
             data.policy
+
         ),
+
     )
+
+
+
 
 
 async def upsert_access_user(data) -> None:
+
     if data.role not in {
+
         "creator",
+
         "admin",
+
         "super_admin",
+
     }:
+
         raise ValueError(
+
             "Invalid role"
+
         )
+
+
 
     await pool().execute(
+
         """
+
         INSERT INTO access_users(
+
             telegram_id,
+
             creator_id,
+
             role,
+
             active,
+
             updated_at
+
         )
+
         VALUES($1,$2,$3,$4,NOW())
 
+
+
         ON CONFLICT(telegram_id) DO UPDATE SET
+
             creator_id=EXCLUDED.creator_id,
+
             role=EXCLUDED.role,
+
             active=EXCLUDED.active,
+
             updated_at=NOW()
+
         """,
+
         data.telegram_id,
+
         data.creator_id,
+
         data.role,
+
         data.active,
+
     )
+
+
+
 
 
 async def save_stream_tweet(data) -> None:
+
     quest_code = (
+
         norm_quest_code(
+
             data.quest_code
+
         )
+
         if data.quest_code
+
         else None
+
     )
 
+
+
     async with pool().acquire() as conn:
+
         async with conn.transaction():
+
             await conn.execute(
+
                 """
+
                 INSERT INTO stream_tweets(
+
                     tweet_id,
+
                     tweet_url,
+
                     tweet_text,
+
                     client_id,
+
                     client_x_user_id,
+
                     client_username,
+
                     quest_code,
+
                     created_at
+
                 )
+
                 VALUES($1,$2,$3,$4,$5,$6,$7,$8::timestamptz)
 
+
+
                 ON CONFLICT(tweet_id) DO UPDATE SET
+
                     tweet_url=EXCLUDED.tweet_url,
+
                     tweet_text=EXCLUDED.tweet_text,
+
                     client_id=EXCLUDED.client_id,
+
                     client_x_user_id=EXCLUDED.client_x_user_id,
+
                     client_username=EXCLUDED.client_username,
+
                     quest_code=COALESCE(
+
                         EXCLUDED.quest_code,
+
                         stream_tweets.quest_code
+
                     ),
+
                     created_at=COALESCE(
+
                         EXCLUDED.created_at,
+
                         stream_tweets.created_at
+
                     ),
+
                     received_at=NOW()
+
                 """,
+
                 data.tweet_id,
+
                 data.tweet_url,
+
                 data.tweet_text,
+
                 data.client_id,
+
                 data.client_x_user_id,
+
                 data.client_username,
+
                 quest_code,
+
                 data.created_at,
+
             )
 
+
+
             # Keep quest lookup separate from the one-row-per-tweet cache.
+
             # Multiple Korvex quest codes may legitimately point to the same
+
             # X tweet, so every quest gets its own durable mapping.
+
             if quest_code:
+
                 await conn.execute(
+
                     """
+
                     INSERT INTO quest_tweet_mappings(
+
                         quest_code,
+
                         tweet_id,
+
                         created_at,
+
                         updated_at
+
                     )
+
                     VALUES($1,$2,NOW(),NOW())
 
+
+
                     ON CONFLICT(quest_code) DO UPDATE SET
+
                         tweet_id=EXCLUDED.tweet_id,
+
                         updated_at=NOW()
+
                     """,
+
                     quest_code,
+
                     str(
+
                         data.tweet_id
+
                     ),
+
                 )
+
+
+
 
 
 async def get_access(
+
     telegram_id: int,
+
 ):
+
     return await pool().fetchrow(
+
         """
+
         SELECT
+
             telegram_id,
+
             creator_id,
+
             role,
+
             active
+
         FROM access_users
+
         WHERE telegram_id=$1
+
         """,
+
         telegram_id,
+
     )
+
+
+
 
 
 async def get_tweet_by_id(
+
     tweet_id: str,
+
 ):
+
     return await pool().fetchrow(
+
         """
+
         SELECT *
+
         FROM stream_tweets
+
         WHERE tweet_id=$1
+
         """,
+
         str(
+
             tweet_id
+
         ),
+
     )
+
+
+
 
 
 async def get_tweets_by_ids(
+
     tweet_ids: list[str],
+
 ):
+
     """
+
     Bulk tweet-cache lookup for batch Reply Bot requests.
+
     Returns {tweet_id: asyncpg.Record}.
+
     """
+
     ids = list(
+
         dict.fromkeys(
+
             str(item)
+
             for item in tweet_ids
+
             if str(
+
                 item
+
             ).strip()
+
         )
+
     )
+
+
 
     if not ids:
+
         return {}
 
+
+
     rows = await pool().fetch(
+
         """
+
         SELECT *
+
         FROM stream_tweets
+
         WHERE tweet_id = ANY($1::text[])
+
         """,
+
         ids,
+
     )
 
+
+
     return {
+
         str(
+
             row["tweet_id"]
+
         ): row
+
         for row in rows
+
     }
+
+
+
 
 
 async def get_tweet_by_quest(
+
     quest_code: str | int,
+
 ):
+
     normalized = norm_quest_code(
+
         quest_code
+
     )
+
+
 
     mapped = await pool().fetchrow(
+
         """
+
         SELECT
+
             st.tweet_id,
+
             st.tweet_url,
+
             st.tweet_text,
+
             st.client_id,
+
             st.client_x_user_id,
+
             st.client_username,
+
             qtm.quest_code AS quest_code,
+
             st.source,
+
             st.created_at,
+
             st.received_at
+
         FROM quest_tweet_mappings AS qtm
+
         JOIN stream_tweets AS st
+
           ON st.tweet_id=qtm.tweet_id
+
         WHERE qtm.quest_code=$1
+
         LIMIT 1
+
         """,
+
         normalized,
+
     )
+
+
 
     if mapped:
+
         return mapped
 
+
+
     # Backward-compatible fallback for records created before the dedicated
+
     # quest mapping table existed.
+
     return await pool().fetchrow(
+
         """
+
         SELECT *
+
         FROM stream_tweets
+
         WHERE quest_code=$1
+
         """,
+
         normalized,
+
     )
+
+
+
 
 
 async def get_client_by_id(
+
     client_id: str,
+
 ):
+
     return await pool().fetchrow(
+
         """
+
         SELECT *
+
         FROM clients
+
         WHERE client_id=$1
+
         """,
+
         str(
+
             client_id
+
         ),
+
     )
+
+
+
 
 
 async def get_active_client_by_id(
+
     client_id: str,
+
 ):
+
     return await pool().fetchrow(
+
         """
+
         SELECT *
+
         FROM clients
+
         WHERE client_id=$1
+
           AND active=TRUE
+
           AND reply_bot_enabled=TRUE
+
         """,
+
         str(
+
             client_id
+
         ),
+
     )
+
+
+
 
 
 async def get_active_clients_by_ids(
+
     client_ids: list[str],
+
 ):
+
     ids = list(
+
         dict.fromkeys(
+
             str(item)
+
             for item in client_ids
+
             if item is not None
+
             and str(
+
                 item
+
             ).strip()
+
         )
+
     )
+
+
 
     if not ids:
+
         return {}
 
+
+
     rows = await pool().fetch(
+
         """
+
         SELECT *
+
         FROM clients
+
         WHERE client_id = ANY($1::text[])
+
           AND active=TRUE
+
           AND reply_bot_enabled=TRUE
+
         """,
+
         ids,
+
     )
 
+
+
     return {
+
         str(
+
             row["client_id"]
+
         ): row
+
         for row in rows
+
     }
+
+
+
 
 
 async def get_client_by_username(
+
     username: str,
+
 ):
+
     return await pool().fetchrow(
+
         """
+
         SELECT *
+
         FROM clients
+
         WHERE username_norm=$1
+
         """,
+
         norm_username(
+
             username
+
         ),
+
     )
+
+
+
 
 
 async def get_active_client_by_username(
+
     username: str,
+
 ):
+
     return await pool().fetchrow(
+
         """
+
         SELECT *
+
         FROM clients
+
         WHERE username_norm=$1
+
           AND active=TRUE
+
           AND reply_bot_enabled=TRUE
+
         """,
+
         norm_username(
+
             username
+
         ),
+
     )
+
+
+
 
 
 async def get_active_clients_by_usernames(
+
     usernames: list[str],
+
 ):
+
     normalized = list(
+
         dict.fromkeys(
+
             norm_username(
+
                 item
+
             )
+
             for item in usernames
+
             if (
+
                 item
+
                 and item.strip()
+
             )
+
         )
+
     )
+
+
 
     if not normalized:
+
         return {}
 
+
+
     rows = await pool().fetch(
+
         """
+
         SELECT *
+
         FROM clients
+
         WHERE username_norm = ANY($1::text[])
+
           AND active=TRUE
+
           AND reply_bot_enabled=TRUE
+
         """,
+
         normalized,
+
     )
 
+
+
     return {
+
         str(
+
             row["username_norm"]
+
         ): row
+
         for row in rows
+
     }
 
 
+
+
+
 async def save_fallback_tweet(
+
     tweet_id: str,
+
     tweet_url: str,
+
     tweet_text: str,
+
     username: str,
+
     client_id: str | None,
+
 ) -> None:
+
     await pool().execute(
+
         """
+
         INSERT INTO stream_tweets(
+
             tweet_id,
+
             tweet_url,
+
             tweet_text,
+
             client_id,
+
             client_username,
+
             source
+
         )
+
         VALUES($1,$2,$3,$4,$5,'twitterapi')
 
+
+
         ON CONFLICT(tweet_id) DO UPDATE SET
+
             tweet_url=EXCLUDED.tweet_url,
+
             tweet_text=EXCLUDED.tweet_text,
+
             client_id=COALESCE(
+
                 EXCLUDED.client_id,
+
                 stream_tweets.client_id
+
             ),
+
             client_username=EXCLUDED.client_username,
+
             received_at=NOW()
+
         """,
+
         str(
+
             tweet_id
+
         ),
+
         tweet_url,
+
         tweet_text,
+
         (
+
             str(
+
                 client_id
+
             )
+
             if client_id is not None
+
             else None
+
         ),
+
         username,
+
     )
+
+
+
 
 
 async def save_fallback_tweets(
+
     items: list[dict],
+
 ) -> None:
+
     """
+
     Bulk-save TwitterAPI.io fallback results in one acquired DB connection.
+
     """
+
     if not items:
+
         return
 
+
+
     records = [
+
         (
+
             str(
+
                 item["tweet_id"]
+
             ),
+
             str(
+
                 item["tweet_url"]
+
             ),
+
             str(
+
                 item["tweet_text"]
+
             ),
+
             (
+
                 str(
+
                     item["client_id"]
+
                 )
+
                 if item.get(
+
                     "client_id"
+
                 ) is not None
+
                 else None
+
             ),
+
             str(
+
                 item["username"]
+
             ),
+
         )
+
         for item in items
+
     ]
 
+
+
     sql = """
+
         INSERT INTO stream_tweets(
+
             tweet_id,
+
             tweet_url,
+
             tweet_text,
+
             client_id,
+
             client_username,
+
             source
+
         )
+
         VALUES($1,$2,$3,$4,$5,'twitterapi')
 
+
+
         ON CONFLICT(tweet_id) DO UPDATE SET
+
             tweet_url=EXCLUDED.tweet_url,
+
             tweet_text=EXCLUDED.tweet_text,
+
             client_id=COALESCE(
+
                 EXCLUDED.client_id,
+
                 stream_tweets.client_id
+
             ),
+
             client_username=EXCLUDED.client_username,
+
             received_at=NOW()
+
     """
 
+
+
     async with pool().acquire() as conn:
+
         async with conn.transaction():
+
             await conn.executemany(
+
                 sql,
+
                 records,
+
             )
 
 
+
+
+
 async def get_previous_replies(
+
     tweet_id: str,
+
     limit: int = 250,
+
 ) -> list[str]:
+
     delivered = await pool().fetch(
+
         """
+
         SELECT reply_text AS text, created_at
+
         FROM delivered_replies
+
         WHERE tweet_id=$1
+
         ORDER BY created_at DESC
+
         LIMIT $2
+
         """,
+
         tweet_id,
+
         limit,
+
     )
+
+
 
     attempts = await pool().fetch(
+
         """
+
         SELECT candidate_text AS text, created_at
+
         FROM generation_attempts
+
         WHERE tweet_id=$1
+
         ORDER BY created_at DESC
+
         LIMIT $2
+
         """,
+
         tweet_id,
+
         limit,
+
     )
+
+
 
     combined = [
+
         (
+
             row["created_at"],
+
             row["text"],
+
         )
+
         for row in [
+
             *delivered,
+
             *attempts,
+
         ]
+
         if row["text"]
+
     ]
 
+
+
     combined.sort(
+
         key=lambda item: item[0],
+
         reverse=True,
+
     )
 
+
+
     seen: set[
+
         str
+
     ] = set()
 
+
+
     output: list[
+
         str
+
     ] = []
 
+
+
     for _, value in combined:
+
         clean = str(
+
             value
+
         ).strip()
 
+
+
         if not clean:
+
             continue
+
+
 
         key = clean.lower()
 
+
+
         if key in seen:
+
             continue
 
+
+
         seen.add(
+
             key
+
         )
+
+
 
         output.append(
+
             clean
+
         )
 
+
+
         if len(
+
             output
+
         ) >= limit:
+
             break
+
+
 
     return output
 
 
+
+
+
 async def get_used_angles(
+
     tweet_id: str,
+
     limit: int = 100,
+
 ) -> list[str]:
+
     rows = await pool().fetch(
+
         """
+
         SELECT angle, created_at
+
         FROM generation_attempts
+
         WHERE tweet_id=$1
+
           AND angle IS NOT NULL
+
         ORDER BY created_at DESC
+
         LIMIT $2
+
         """,
+
         tweet_id,
+
         limit,
+
     )
+
+
 
     if rows:
+
         return [
+
             str(
+
                 row["angle"]
+
             )
+
             for row in rows
+
             if row["angle"]
+
         ]
 
+
+
     delivered = await pool().fetch(
+
         """
+
         SELECT angle
+
         FROM delivered_replies
+
         WHERE tweet_id=$1
+
           AND angle IS NOT NULL
+
         ORDER BY id DESC
+
         LIMIT $2
+
         """,
+
         tweet_id,
+
         limit,
+
     )
 
+
+
     return [
+
         str(
+
             row["angle"]
+
         )
+
         for row in delivered
+
         if row["angle"]
+
     ]
+
+
+
 
 
 async def get_recent_creator_replies(
+
     telegram_id: int,
+
     limit: int = 20,
+
 ) -> list[str]:
+
     rows = await pool().fetch(
+
         """
+
         SELECT reply_text
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
+
         ORDER BY id DESC
+
         LIMIT $2
+
         """,
+
         telegram_id,
+
         limit,
+
     )
 
+
+
     return [
+
         row[
+
             "reply_text"
+
         ]
+
         for row in rows
+
     ]
 
 
+
+
+
 async def get_client_policy(
+
     client_id: str | None,
+
 ) -> dict:
+
     if not client_id:
+
         return {}
+
+
 
     row = await pool().fetchrow(
+
         """
+
         SELECT policy_json
+
         FROM clients
+
         WHERE client_id=$1
+
         """,
+
         str(
+
             client_id
+
         ),
+
     )
 
+
+
     if not row:
+
         return {}
+
+
 
     value = row["policy_json"]
 
+
+
     if value is None:
+
         return {}
 
+
+
     if isinstance(
+
         value,
+
         dict,
+
     ):
+
         return value
 
+
+
     if isinstance(
+
         value,
+
         str,
+
     ):
+
         try:
+
             decoded = json.loads(
+
                 value
+
             )
+
         except (
+
             json.JSONDecodeError,
+
             TypeError,
+
         ):
+
             return {}
 
+
+
         return (
+
             decoded
+
             if isinstance(
+
                 decoded,
+
                 dict,
+
             )
+
             else {}
+
         )
 
+
+
     try:
+
         return dict(
+
             value
+
         )
+
     except (
+
         TypeError,
+
         ValueError,
+
     ):
+
         return {}
+
+
+
 
 
 async def save_attempt(
+
     request_id: str,
+
     telegram_id: int,
+
     tweet_id: str,
+
     provider: str,
+
     model: str | None,
+
     angle: str,
+
     candidate_text: str,
+
     normalized_hash: str,
+
     accepted: bool,
+
     reject_reason: str | None,
+
     judge_json: dict | None,
+
 ):
+
     await pool().execute(
+
         """
+
         INSERT INTO generation_attempts(
+
             request_id,
+
             telegram_id,
+
             tweet_id,
+
             provider,
+
             model,
+
             angle,
+
             candidate_text,
+
             normalized_hash,
+
             accepted,
+
             reject_reason,
+
             judge_json
+
         )
+
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+
         """,
+
         request_id,
+
         telegram_id,
+
         tweet_id,
+
         provider,
+
         model,
+
         angle,
+
         candidate_text,
+
         normalized_hash,
+
         accepted,
+
         reject_reason,
+
         (
+
             json.dumps(
+
                 judge_json
+
             )
+
             if judge_json is not None
+
             else None
+
         ),
+
     )
+
+
+
 
 
 async def save_delivered(
+
     request_id: str,
+
     telegram_id: int,
+
     tweet_id: str,
+
     reply_text: str,
+
     normalized_hash: str,
+
     angle: str,
+
     provider: str,
+
 ):
+
     await pool().execute(
+
         """
+
         INSERT INTO delivered_replies(
+
             request_id,
+
             telegram_id,
+
             tweet_id,
+
             reply_text,
+
             normalized_hash,
+
             angle,
+
             provider
+
         )
+
         VALUES($1,$2,$3,$4,$5,$6,$7)
+
         """,
+
         request_id,
+
         telegram_id,
+
         tweet_id,
+
         reply_text,
+
         normalized_hash,
+
         angle,
+
         provider,
+
     )
 
 
+
+
+
 async def get_creator_daily_delivered_count(
+
     telegram_id: int,
+
 ) -> int:
+
     """
+
     Count replies successfully delivered to this creator during the current
+
     UTC day. Failed attempts do not count because they never enter
+
     delivered_replies.
+
     """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
+
           AND created_at >= date_trunc(
+
               'day',
+
               NOW()
+
           )
+
           AND created_at < (
+
               date_trunc(
+
                   'day',
+
                   NOW()
+
               )
+
               + INTERVAL '1 day'
+
           )
+
+        """,
+
+        int(
+
+            telegram_id
+
+        ),
+
+    )
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
+
+
+async def get_creator_external_daily_limit() -> int:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_daily_limit'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return 100
+
+
+
+    try:
+
+        value = int(
+
+            str(
+
+                row["value"]
+
+            ).strip()
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return 100
+
+
+
+    return max(
+
+        1,
+
+        value,
+
+    )
+
+
+
+
+
+async def set_creator_external_daily_limit(
+
+    limit: int,
+
+) -> None:
+
+    clean_limit = int(
+
+        limit
+
+    )
+
+
+
+    if clean_limit < 1:
+
+        raise ValueError(
+
+            "Creator daily limit must be at least 1"
+
+        )
+
+
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_daily_limit',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        str(
+
+            clean_limit
+
+        ),
+
+    )
+
+
+
+
+
+async def get_creator_external_replies_allowed() -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_replies'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return False
+
+
+
+    return (
+
+        str(
+
+            row["value"]
+
+        )
+
+        .strip()
+
+        .lower()
+
+        in {
+
+            "1",
+
+            "true",
+
+            "yes",
+
+            "on",
+
+        }
+
+    )
+
+
+
+
+
+async def set_creator_external_replies_allowed(
+
+    enabled: bool,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_replies',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        "true" if enabled else "false",
+
+    )
+
+
+
+
+
+REPLY_STYLE_OPTIONS = {
+    "balanced",
+    "standard",
+    "detailed",
+}
+
+
+async def get_creator_reply_style(
+    telegram_id: int,
+) -> str:
+    row = await pool().fetchrow(
+        """
+        SELECT style_json
+        FROM creator_profiles
+        WHERE telegram_id=$1
         """,
         int(
             telegram_id
         ),
     )
 
-    return int(
-        value
-        or 0
-    )
-
-
-async def get_creator_external_daily_limit() -> int:
-    row = await pool().fetchrow(
-        """
-        SELECT value
-        FROM bot_settings
-        WHERE key='creator_external_daily_limit'
-        """
-    )
-
     if not row:
-        return 100
+        return "balanced"
 
-    try:
-        value = int(
-            str(
-                row["value"]
-            ).strip()
-        )
-    except (
-        TypeError,
-        ValueError,
-    ):
-        return 100
+    value = row["style_json"]
 
-    return max(
-        1,
+    if value is None:
+        return "balanced"
+
+    if isinstance(
         value,
-    )
+        str,
+    ):
+        try:
+            value = json.loads(
+                value
+            )
+        except (
+            TypeError,
+            json.JSONDecodeError,
+        ):
+            return "balanced"
+
+    if not isinstance(
+        value,
+        dict,
+    ):
+        try:
+            value = dict(
+                value
+            )
+        except (
+            TypeError,
+            ValueError,
+        ):
+            return "balanced"
+
+    mode = str(
+        value.get(
+            "reply_style",
+            "balanced",
+        )
+        or "balanced"
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        return "balanced"
+
+    return mode
 
 
-async def set_creator_external_daily_limit(
-    limit: int,
+async def set_creator_reply_style(
+    telegram_id: int,
+    reply_style: str,
 ) -> None:
-    clean_limit = int(
-        limit
-    )
+    mode = (
+        reply_style
+        or ""
+    ).strip().lower()
 
-    if clean_limit < 1:
+    if mode not in REPLY_STYLE_OPTIONS:
         raise ValueError(
-            "Creator daily limit must be at least 1"
+            "Invalid reply style"
         )
 
     await pool().execute(
         """
-        INSERT INTO bot_settings(
-            key,
-            value,
+        INSERT INTO creator_profiles(
+            telegram_id,
+            style_json,
             updated_at
         )
         VALUES(
-            'creator_external_daily_limit',
             $1,
+            jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
             NOW()
         )
-        ON CONFLICT(key) DO UPDATE SET
-            value=EXCLUDED.value,
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(
+                creator_profiles.style_json,
+                '{}'::jsonb
+            ) || jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
             updated_at=NOW()
         """,
-        str(
-            clean_limit
+        int(
+            telegram_id
         ),
-    )
-
-
-async def get_creator_external_replies_allowed() -> bool:
-    row = await pool().fetchrow(
-        """
-        SELECT value
-        FROM bot_settings
-        WHERE key='creator_external_replies'
-        """
-    )
-
-    if not row:
-        return False
-
-    return (
-        str(
-            row["value"]
-        )
-        .strip()
-        .lower()
-        in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-    )
-
-
-async def set_creator_external_replies_allowed(
-    enabled: bool,
-) -> None:
-    await pool().execute(
-        """
-        INSERT INTO bot_settings(
-            key,
-            value,
-            updated_at
-        )
-        VALUES(
-            'creator_external_replies',
-            $1,
-            NOW()
-        )
-        ON CONFLICT(key) DO UPDATE SET
-            value=EXCLUDED.value,
-            updated_at=NOW()
-        """,
-        "true" if enabled else "false",
+        mode,
     )
 
 
 async def upsert_telegram_profile(
+
     telegram_id: int,
+
     *,
+
     display_name: str | None,
+
     username: str | None,
+
 ) -> None:
+
     await pool().execute(
+
         """
+
         INSERT INTO telegram_profiles(
+
             telegram_id,
+
             display_name,
+
             username,
+
             first_seen_at,
+
             last_active_at,
+
             updated_at
+
         )
+
         VALUES($1,$2,$3,NOW(),NOW(),NOW())
+
         ON CONFLICT(telegram_id) DO UPDATE SET
+
             display_name=COALESCE(
+
                 NULLIF(EXCLUDED.display_name, ''),
+
                 telegram_profiles.display_name
+
             ),
+
             username=COALESCE(
+
                 NULLIF(EXCLUDED.username, ''),
+
                 telegram_profiles.username
+
             ),
+
             last_active_at=NOW(),
+
             updated_at=NOW()
+
         """,
+
         int(telegram_id),
+
         (
+
             str(display_name).strip()
+
             if display_name
+
             else None
+
         ),
+
         (
+
             str(username).strip().lstrip("@")
+
             if username
+
             else None
+
         ),
+
     )
+
+
+
 
 
 async def get_telegram_profile(
+
     telegram_id: int,
+
 ):
+
     return await pool().fetchrow(
+
         """
+
         SELECT
+
             telegram_id,
+
             display_name,
+
             username
+
         FROM telegram_profiles
+
         WHERE telegram_id=$1
+
         """,
+
         int(telegram_id),
+
     )
+
+
+
 
 
 async def is_reply_admin(
+
     telegram_id: int,
+
 ) -> bool:
+
     row = await pool().fetchrow(
+
         """
+
         SELECT active
+
         FROM reply_admins
+
         WHERE telegram_id=$1
+
         """,
+
         int(telegram_id),
+
     )
 
+
+
     return bool(
+
         row
+
         and row["active"]
+
     )
+
+
+
 
 
 async def add_reply_admin(
+
     telegram_id: int,
+
     *,
+
     added_by: int,
+
 ) -> None:
+
     await pool().execute(
+
         """
+
         INSERT INTO reply_admins(
+
             telegram_id,
+
             active,
+
             added_by,
+
             created_at,
+
             updated_at
+
         )
+
         VALUES($1,TRUE,$2,NOW(),NOW())
+
         ON CONFLICT(telegram_id) DO UPDATE SET
+
             active=TRUE,
+
             added_by=EXCLUDED.added_by,
+
             updated_at=NOW()
+
         """,
+
         int(telegram_id),
+
         int(added_by),
+
     )
+
+
+
 
 
 async def remove_reply_admin(
+
     telegram_id: int,
+
 ) -> bool:
+
     result = await pool().execute(
+
         """
+
         UPDATE reply_admins
+
         SET
+
             active=FALSE,
+
             updated_at=NOW()
+
         WHERE telegram_id=$1
+
           AND active=TRUE
+
         """,
+
         int(telegram_id),
+
     )
 
+
+
     try:
+
         changed = int(
+
             str(result).split()[-1]
+
         )
+
     except (
+
         TypeError,
+
         ValueError,
+
         IndexError,
+
     ):
+
         changed = 0
+
+
 
     return changed > 0
 
 
+
+
+
 async def list_reply_admin_records() -> list[dict]:
+
     rows = await pool().fetch(
+
         """
+
         WITH admin_ids AS (
+
             SELECT
+
                 telegram_id,
+
                 'reply_admin'::text AS source,
+
                 'admin'::text AS role
+
             FROM reply_admins
+
             WHERE active=TRUE
+
+
 
             UNION ALL
 
+
+
             SELECT
+
                 telegram_id,
+
                 'production'::text AS source,
+
                 role
+
             FROM access_users
+
             WHERE active=TRUE
+
               AND role IN ('admin', 'super_admin')
+
         ),
+
         ranked AS (
+
             SELECT
+
                 telegram_id,
+
                 role,
+
                 source,
+
                 ROW_NUMBER() OVER (
+
                     PARTITION BY telegram_id
+
                     ORDER BY
+
                         CASE
+
                             WHEN role='super_admin' THEN 0
+
                             WHEN source='reply_admin' THEN 1
+
                             ELSE 2
+
                         END
+
                 ) AS rn
+
             FROM admin_ids
+
         )
+
         SELECT
+
             ranked.telegram_id,
+
             ranked.role,
+
             ranked.source,
+
             telegram_profiles.display_name,
+
             telegram_profiles.username
+
         FROM ranked
+
         LEFT JOIN telegram_profiles
+
           ON telegram_profiles.telegram_id=ranked.telegram_id
+
         WHERE ranked.rn=1
+
         ORDER BY
+
             CASE
+
                 WHEN ranked.role='super_admin' THEN 0
+
                 ELSE 1
+
             END,
+
             COALESCE(
+
                 telegram_profiles.display_name,
+
                 telegram_profiles.username,
+
                 ranked.telegram_id::text
+
             )
+
         """
+
     )
 
+
+
     return [
+
         dict(row)
+
         for row in rows
+
     ]
 
 
+
+
+
 async def get_reply_bot_analytics() -> dict:
+
     """
+
     Aggregate Reply Bot usage analytics.
 
+
+
     User activity comes from telegram_profiles.last_active_at.
+
     Successful generated replies come from delivered_replies.
+
     """
+
     row = await pool().fetchrow(
+
         """
+
         WITH bounds AS (
+
             SELECT
+
                 (
+
                     date_trunc(
+
                         'day',
+
                         NOW() AT TIME ZONE 'UTC'
+
                     ) AT TIME ZONE 'UTC'
+
                 ) AS today_start,
+
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
+
                 NOW() - INTERVAL '30 days' AS thirty_days_ago
+
         )
+
         SELECT
+
             (
+
                 SELECT COUNT(*)
+
                 FROM telegram_profiles
+
             )::BIGINT AS total_users,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM telegram_profiles, bounds
+
                 WHERE first_seen_at >= bounds.today_start
+
             )::BIGINT AS new_users_today,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM telegram_profiles, bounds
+
                 WHERE last_active_at >= bounds.today_start
+
             )::BIGINT AS active_today,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM telegram_profiles, bounds
+
                 WHERE last_active_at >= bounds.seven_days_ago
+
             )::BIGINT AS active_7d,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM telegram_profiles, bounds
+
                 WHERE last_active_at >= bounds.thirty_days_ago
+
             )::BIGINT AS active_30d,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM delivered_replies, bounds
+
                 WHERE created_at >= bounds.today_start
+
             )::BIGINT AS replies_today,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM delivered_replies, bounds
+
                 WHERE created_at >= bounds.seven_days_ago
+
             )::BIGINT AS replies_7d,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM delivered_replies, bounds
+
                 WHERE created_at >= bounds.thirty_days_ago
+
             )::BIGINT AS replies_30d,
 
+
+
             (
+
                 SELECT COUNT(*)
+
                 FROM delivered_replies
+
             )::BIGINT AS replies_total,
 
+
+
             (
+
                 SELECT COUNT(DISTINCT telegram_id)
+
                 FROM delivered_replies, bounds
+
                 WHERE created_at >= bounds.today_start
+
             )::BIGINT AS generators_today,
 
+
+
             (
+
                 SELECT COUNT(DISTINCT telegram_id)
+
                 FROM delivered_replies, bounds
+
                 WHERE created_at >= bounds.seven_days_ago
+
             )::BIGINT AS generators_7d,
 
+
+
             (
+
                 SELECT COUNT(DISTINCT telegram_id)
+
                 FROM delivered_replies, bounds
+
                 WHERE created_at >= bounds.thirty_days_ago
+
             )::BIGINT AS generators_30d,
 
+
+
             (
+
                 SELECT COUNT(DISTINCT tweet_id)
+
                 FROM delivered_replies, bounds
+
                 WHERE created_at >= bounds.today_start
+
             )::BIGINT AS tweets_today,
 
+
+
             (
+
                 SELECT COUNT(DISTINCT tweet_id)
+
                 FROM delivered_replies
+
             )::BIGINT AS tweets_total
+
         """
+
     )
+
+
 
     keys = (
+
         "total_users",
+
         "new_users_today",
+
         "active_today",
+
         "active_7d",
+
         "active_30d",
+
         "replies_today",
+
         "replies_7d",
+
         "replies_30d",
+
         "replies_total",
+
         "generators_today",
+
         "generators_7d",
+
         "generators_30d",
+
         "tweets_today",
+
         "tweets_total",
+
     )
 
+
+
     return {
+
         key: int(
+
             row[key]
+
             or 0
+
         )
+
         for key in keys
+
     }
 
 
+
+
+
 async def bot_status_counts() -> dict:
+
     row = await pool().fetchrow(
+
         """
+
         SELECT
+
             (
+
                 SELECT COUNT(*)
+
                 FROM access_users
+
                 WHERE active=TRUE
+
                   AND role='creator'
+
             ) AS active_creators,
+
             (
+
                 SELECT COUNT(*)
+
                 FROM clients
+
                 WHERE active=TRUE
+
                   AND reply_bot_enabled=TRUE
+
             ) AS active_clients,
+
             (
+
                 SELECT COUNT(*)
+
                 FROM reply_admins
+
                 WHERE active=TRUE
+
             ) AS reply_admins
+
         """
+
     )
 
+
+
     return {
+
         "active_creators": int(
+
             row["active_creators"]
+
             if row
+
             else 0
+
         ),
+
         "active_clients": int(
+
             row["active_clients"]
+
             if row
+
             else 0
+
         ),
+
         "reply_admins": int(
+
             row["reply_admins"]
+
             if row
+
             else 0
+
         ),
+
     }
