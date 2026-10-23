@@ -539,139 +539,49 @@ async def _creator_access_keyboard() -> InlineKeyboardMarkup:
 
 
 REPLY_STYLE_META = {
-    "balanced": {
-        "label": "Balanced",
-        "range": "4–7 words",
-    },
-    "standard": {
-        "label": "Standard",
-        "range": "7–11 words",
-    },
-    "detailed": {
-        "label": "Detailed",
-        "range": "11–15 words",
-    },
+    # Preserve saved database keys and generation behavior.
+    "balanced": {"label": "Quick Take", "range": "4–7 words", "description": "One focused observation."},
+    "standard": {"label": "Conversation", "range": "7–11 words", "description": "Room for a useful additional point."},
+    "detailed": {"label": "Deeper Take", "range": "11–15 words", "description": "More context without repeating the tweet."},
 }
 
 
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="Reply Style",
-                    callback_data="reply_style:open",
-                )
-            ]
-        ]
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✍️ Reply Style", callback_data="reply_style:open")
+    ]])
+
+
+def _reply_style_text(current: str) -> str:
+    mode = current if current in REPLY_STYLE_META else "balanced"
+    selection = REPLY_STYLE_META[mode]
+    return (
+        "✍️ <b>KORVEX · REPLY STYLE</b>\n\n"
+        f"<b>Selected:</b> {selection['label']} ✅\n"
+        f"<b>Length:</b> {selection['range']}\n\n"
+        "Choose how much space a reply has to contribute something useful.\n"
+        "• Quick Take — one clear observation\n"
+        "• Conversation — a specific added point\n"
+        "• Deeper Take — additional context or implication\n\n"
+        "The style controls length, <b>not</b> the quality standard. "
+        "Every reply must relate to the whole tweet and add value.\n\n"
+        "<i>Client tweets always follow Korvex campaign rules.</i>"
     )
 
 
-def _reply_style_text(
-    current: str,
-) -> str:
-    mode = (
-        current
-        if current in REPLY_STYLE_META
-        else "balanced"
-    )
-
-    lines = [
-        "Reply Style",
-        "",
-        "Choose your preferred reply length for external X posts.",
-        "",
-    ]
-
-    for key in (
-        "balanced",
-        "standard",
-        "detailed",
-    ):
-        meta = REPLY_STYLE_META[
-            key
-        ]
-
-        marker = (
-            " ✓"
-            if key == mode
-            else ""
-        )
-
-        lines.append(
-            f"{meta['label']} - {meta['range']}{marker}"
-        )
-
-        if key != "detailed":
-            lines.append(
-                ""
-            )
-
-    lines.extend(
-        [
-            "",
-            "Client tweets always follow Korvex campaign rules.",
-        ]
-    )
-
-    return "\n".join(
-        lines
-    )
-
-
-def _reply_style_keyboard(
-    current: str,
-) -> InlineKeyboardMarkup:
-    mode = (
-        current
-        if current in REPLY_STYLE_META
-        else "balanced"
-    )
-
+def _reply_style_keyboard(current: str) -> InlineKeyboardMarkup:
+    mode = current if current in REPLY_STYLE_META else "balanced"
     rows = []
-
-    for key in (
-        "balanced",
-        "standard",
-        "detailed",
-    ):
-        meta = REPLY_STYLE_META[
-            key
-        ]
-
-        marker = (
-            " ✓"
-            if key == mode
-            else ""
-        )
-
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=(
-                        f"{meta['label']} - "
-                        f"{meta['range']}"
-                        f"{marker}"
-                    ),
-                    callback_data=(
-                        f"reply_style:set:{key}"
-                    ),
-                )
-            ]
-        )
-
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="Back",
-                callback_data="reply_style:back",
-            )
-        ]
-    )
-
-    return InlineKeyboardMarkup(
-        inline_keyboard=rows
-    )
+    for key in ("balanced", "standard", "detailed"):
+        meta = REPLY_STYLE_META[key]
+        selected = key == mode
+        label = f"{'✅' if selected else '▫️'} {meta['label']} · {meta['range']}"
+        rows.append([InlineKeyboardButton(
+            text=label,
+            callback_data="reply_style:open" if selected else f"reply_style:set:{key}",
+        )])
+    rows.append([InlineKeyboardButton(text="⬅️ Back", callback_data="reply_style:back")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _manage_admins_keyboard() -> InlineKeyboardMarkup:
@@ -1399,17 +1309,16 @@ async def reply_style_open(
         )
     )
 
-    await call.message.edit_text(
-        _reply_style_text(
-            current
-        ),
-        reply_markup=(
-            _reply_style_keyboard(
-                current
-            )
-        ),
-    )
-
+    from aiogram.exceptions import TelegramBadRequest
+    try:
+        await call.message.edit_text(
+            _reply_style_text(current),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_reply_style_keyboard(current),
+        )
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
     await call.answer()
 
 
@@ -1453,6 +1362,7 @@ async def reply_style_set(
         _reply_style_text(
             mode
         ),
+        parse_mode=ParseMode.HTML,
         reply_markup=(
             _reply_style_keyboard(
                 mode
@@ -1731,54 +1641,31 @@ async def reply_admin_analytics(
 
 
     text = (
-
-        "Reply Bot Analytics\n\n"
-
-        "Users\n"
-
-        f"Total Users: {stats['total_users']:,}\n"
-
-        f"New Today: {stats['new_users_today']:,}\n"
-
-        f"Active Today: {stats['active_today']:,}\n"
-
-        f"Active 7 Days: {stats['active_7d']:,}\n"
-
-        f"Active 30 Days: {stats['active_30d']:,}\n\n"
-
-        "Replies Generated\n"
-
-        f"Today: {stats['replies_today']:,}\n"
-
-        f"7 Days: {stats['replies_7d']:,}\n"
-
-        f"30 Days: {stats['replies_30d']:,}\n"
-
-        f"All Time: {stats['replies_total']:,}\n\n"
-
-        "Usage\n"
-
-        f"Creators Generating Today: {stats['generators_today']:,}\n"
-
-        f"Creators Generating 7 Days: {stats['generators_7d']:,}\n"
-
-        f"Creators Generating 30 Days: {stats['generators_30d']:,}\n"
-
-        f"Tweets Replied To Today: {stats['tweets_today']:,}\n"
-
-        f"Tweets Replied To All Time: {stats['tweets_total']:,}\n"
-
-        f"Average Replies / Active User Today: {average_today:.1f}\n\nGenerated means saved by the generator, not confirmed posted on X."
-
+        "📊 <b>KORVEX · REPLY ANALYTICS</b>\n\n"
+        "<b>✍️ Generated replies</b>\n"
+        f"Today: <b>{stats['replies_today']:,}</b>   |   7 days: <b>{stats['replies_7d']:,}</b>\n"
+        f"30 days: {stats['replies_30d']:,}   |   Total: {stats['replies_total']:,}\n\n"
+        "<b>👥 Creator activity</b>\n"
+        f"Generated today: {stats['generators_today']:,} creators\n"
+        f"Generated in 7 days: {stats['generators_7d']:,}\n"
+        f"Generated in 30 days: {stats['generators_30d']:,}\n\n"
+        "<b>📈 Audience & usage</b>\n"
+        f"Total users: {stats['total_users']:,}   |   New today: {stats['new_users_today']:,}\n"
+        f"Active today: {stats['active_today']:,}   |   7 days: {stats['active_7d']:,}\n"
+        f"Active 30 days: {stats['active_30d']:,}\n"
+        f"Tweets processed today: {stats['tweets_today']:,}\n"
+        f"Tweets processed all time: {stats['tweets_total']:,}\n"
+        f"Average per active user today: {average_today:.1f}\n\n"
+        "<i>Generated = saved by the bot, not confirmed delivered or posted on X. "
+        "Use Reply History to audit creators and actual reply text.</i>"
     )
-
-
 
     await call.message.edit_text(
 
         text,
+        parse_mode=ParseMode.HTML,
 
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Who Generated Replies', callback_data='audit:creators:0')], [InlineKeyboardButton(text='Back', callback_data='reply_admin:home')]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='🔎 View Creator Reply History', callback_data='audit:creators:0')], [InlineKeyboardButton(text='Back', callback_data='reply_admin:home')]]),
 
     )
 
@@ -5566,37 +5453,35 @@ async def generate_from_text(
 def _system_keyboard(current: str, provider_paused: bool, manual_paused: bool) -> InlineKeyboardMarkup:
     rows = []
     for value, label in (
-        ("active", "🟢 ACTIVE"),
-        ("maintenance", "🛠 MAINTENANCE"),
-        ("stopped", "🔴 STOPPED"),
+        ("active", "Active"),
+        ("maintenance", "Maintenance"),
+        ("stopped", "Stopped"),
     ):
         selected = current == value
         rows.append([InlineKeyboardButton(
-            text=f"{'✅ ' if selected else '⚪ '}{label}{' · SELECTED' if selected else ''}",
-            callback_data=f"reply_admin:mode:{value}" if not selected else "reply_admin:system",
+            text=f"{'✅' if selected else '▫️'} {label}{' · SELECTED' if selected else ''}",
+            callback_data="reply_admin:system" if selected else f"reply_admin:mode:{value}",
         )])
 
-    if manual_paused:
-        ai_label = "🔴 AI Replies: OFF · Tap to turn ON"
-    elif provider_paused:
-        ai_label = "⚠️ AI Replies: LOCKED · Provider issue"
-    elif current != "active":
-        ai_label = "⏸ AI Replies: PAUSED · System mode"
+    if provider_paused:
+        ai_label = "🔒 AI PROVIDER LOCKED · OFF"
+        ai_callback = "reply_admin:system"
+    elif manual_paused:
+        ai_label = "🔴 AI SWITCH: OFF · Turn ON"
+        ai_callback = "reply_admin:ai_toggle"
     else:
-        ai_label = "🟢 AI Replies: ON · Tap to turn OFF"
-
-    rows.append([InlineKeyboardButton(
-        text=ai_label,
-        callback_data="reply_admin:ai_toggle" if not provider_paused else "reply_admin:system",
-    )])
+        ai_label = "🟢 AI SWITCH: ON · Turn OFF"
+        ai_callback = "reply_admin:ai_toggle"
+    rows.append([InlineKeyboardButton(text=ai_label, callback_data=ai_callback)])
     if provider_paused:
         rows.append([InlineKeyboardButton(
-            text="🔓 Unlock Provider After Fix", callback_data="reply_admin:ai_resume_confirm",
+            text="🔓 Provider Unlock (confirmation)",
+            callback_data="reply_admin:ai_resume_confirm",
         )])
-    rows += [
-        [InlineKeyboardButton(text="🔄 Refresh Status", callback_data="reply_admin:system")],
-        [InlineKeyboardButton(text="⬅️ Back", callback_data="reply_admin:home")],
-    ]
+    rows.extend([
+        [InlineKeyboardButton(text="🔄 Refresh", callback_data="reply_admin:system")],
+        [InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="reply_admin:home")],
+    ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -5606,25 +5491,27 @@ async def _show_system_panel(event: CallbackQuery | Message) -> None:
     manual_paused = await _system_setting("ai_manual_paused", "false") == "true"
     effective_on = current == "active" and not provider_paused and not manual_paused
     text = (
-        "Korvex Reply Bot — System Controls\n\n"
-        f"✅ Selected mode: {current.upper()}\n"
-        f"AI Replies: {'🟢 ON' if effective_on else '🔴 OFF / PAUSED'}\n"
-        f"Manual AI switch: {'OFF' if manual_paused else 'ON'}\n"
-        f"Provider health lock: {'LOCKED' if provider_paused else 'CLEAR'}\n\n"
-        "Maintenance pauses user operations. STOP blocks application jobs. "
-        "A physical Railway stop needs the independent controller."
+        "⚙️ <b>KORVEX · SYSTEM CONTROLS</b>\n\n"
+        f"<b>Operating mode:</b> {current.upper()} ✅\n"
+        f"<b>AI generation:</b> {'ON' if effective_on else 'OFF / PAUSED'}\n"
+        f"<b>Manual AI switch:</b> {'OFF' if manual_paused else 'ON'}\n"
+        f"<b>Provider lock:</b> {'LOCKED' if provider_paused else 'CLEAR'}\n\n"
+        "Only <b>one operating mode</b> can be selected. "
+        "The AI switch is independent: ON does not override Maintenance, STOP, or a provider lock.\n\n"
+        "<i>STOP blocks application operations. A physical Railway stop "
+        "requires the independent controller.</i>"
     )
     markup = _system_keyboard(current, provider_paused, manual_paused)
     if isinstance(event, CallbackQuery):
         from aiogram.exceptions import TelegramBadRequest
         try:
-            await event.message.edit_text(text, reply_markup=markup)
+            await event.message.edit_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
         except TelegramBadRequest as exc:
             if "message is not modified" not in str(exc).lower():
                 raise
         await event.answer()
     else:
-        await event.answer(text, reply_markup=markup)
+        await event.answer(text, reply_markup=markup, parse_mode=ParseMode.HTML)
 
 
 @router.callback_query(F.data == "reply_admin:system")
