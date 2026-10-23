@@ -548,24 +548,18 @@ REPLY_STYLE_META = {
 
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✍️ Reply Style", callback_data="reply_style:open")
+        InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")
     ]])
 
 
 def _reply_style_text(current: str) -> str:
     mode = current if current in REPLY_STYLE_META else "balanced"
-    selection = REPLY_STYLE_META[mode]
+    selected = REPLY_STYLE_META[mode]
     return (
-        "✍️ <b>KORVEX · REPLY STYLE</b>\n\n"
-        f"<b>Selected:</b> {selection['label']} ✅\n"
-        f"<b>Length:</b> {selection['range']}\n\n"
-        "Choose how much space a reply has to contribute something useful.\n"
-        "• Quick Take — one clear observation\n"
-        "• Conversation — a specific added point\n"
-        "• Deeper Take — additional context or implication\n\n"
-        "The style controls length, <b>not</b> the quality standard. "
-        "Every reply must relate to the whole tweet and add value.\n\n"
-        "<i>Client tweets always follow Korvex campaign rules.</i>"
+        "<b>Reply Style</b>\n\n"
+        f"Current: {selected['label']} ({selected['range']})\n\n"
+        "Select your preferred reply length.\n"
+        "Client tweets follow campaign rules."
     )
 
 
@@ -574,13 +568,12 @@ def _reply_style_keyboard(current: str) -> InlineKeyboardMarkup:
     rows = []
     for key in ("balanced", "standard", "detailed"):
         meta = REPLY_STYLE_META[key]
-        selected = key == mode
-        label = f"{'✅' if selected else '▫️'} {meta['label']} · {meta['range']}"
+        label = f"{meta['label']} · {meta['range']}{' ✓' if key == mode else ''}"
         rows.append([InlineKeyboardButton(
             text=label,
-            callback_data="reply_style:open" if selected else f"reply_style:set:{key}",
+            callback_data="reply_style:open" if key == mode else f"reply_style:set:{key}",
         )])
-    rows.append([InlineKeyboardButton(text="⬅️ Back", callback_data="reply_style:back")])
+    rows.append([InlineKeyboardButton(text="Back", callback_data="reply_style:back")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1641,15 +1634,15 @@ async def reply_admin_analytics(
 
 
     text = (
-        "📊 <b>KORVEX · REPLY ANALYTICS</b>\n\n"
-        "<b>✍️ Generated replies</b>\n"
+        "<b>Reply Analytics</b>\n\n"
+        "<b>Generated replies</b>\n"
         f"Today: <b>{stats['replies_today']:,}</b>   |   7 days: <b>{stats['replies_7d']:,}</b>\n"
         f"30 days: {stats['replies_30d']:,}   |   Total: {stats['replies_total']:,}\n\n"
-        "<b>👥 Creator activity</b>\n"
+        "<b>Creator activity</b>\n"
         f"Generated today: {stats['generators_today']:,} creators\n"
         f"Generated in 7 days: {stats['generators_7d']:,}\n"
         f"Generated in 30 days: {stats['generators_30d']:,}\n\n"
-        "<b>📈 Audience & usage</b>\n"
+        "<b>Audience & usage</b>\n"
         f"Total users: {stats['total_users']:,}   |   New today: {stats['new_users_today']:,}\n"
         f"Active today: {stats['active_today']:,}   |   7 days: {stats['active_7d']:,}\n"
         f"Active 30 days: {stats['active_30d']:,}\n"
@@ -1665,7 +1658,7 @@ async def reply_admin_analytics(
         text,
         parse_mode=ParseMode.HTML,
 
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='🔎 View Creator Reply History', callback_data='audit:creators:0')], [InlineKeyboardButton(text='Back', callback_data='reply_admin:home')]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='View Creator Reply History', callback_data='audit:creators:0')], [InlineKeyboardButton(text='Back', callback_data='reply_admin:home')]]),
 
     )
 
@@ -1723,7 +1716,7 @@ async def audit_creators(call: CallbackQuery) -> None:
         lines.append(f'• <a href="tg://user?id={uid}">{safe}</a> '
                      f'— {row["total_generated"]} total, {row["today_generated"]} today')
         buttons.append([InlineKeyboardButton(
-            text=f'📄 {name[:22]} · {row["total_generated"]}',
+            text=f'{name[:22]} · {row["total_generated"]}',
             callback_data=f"audit:user:{uid}:0")])
     pager = []
     if page > 0:
@@ -1776,7 +1769,7 @@ async def audit_user_replies(call: CallbackQuery) -> None:
         pager.append(InlineKeyboardButton(text="View more ▶", callback_data=f"audit:user:{uid}:{page+1}"))
     if pager:
         buttons.append(pager)
-    buttons.append([InlineKeyboardButton(text="👥 All Creators", callback_data="audit:creators:0")])
+    buttons.append([InlineKeyboardButton(text="All Creators", callback_data="audit:creators:0")])
     await _audit_safe_edit(call, "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
 
 
@@ -5457,30 +5450,25 @@ def _system_keyboard(current: str, provider_paused: bool, manual_paused: bool) -
         ("maintenance", "Maintenance"),
         ("stopped", "Stopped"),
     ):
-        selected = current == value
         rows.append([InlineKeyboardButton(
-            text=f"{'✅' if selected else '▫️'} {label}{' · SELECTED' if selected else ''}",
-            callback_data="reply_admin:system" if selected else f"reply_admin:mode:{value}",
+            text=f"{label}{' ✓' if current == value else ''}",
+            callback_data="reply_admin:system" if current == value else f"reply_admin:mode:{value}",
         )])
 
     if provider_paused:
-        ai_label = "🔒 AI PROVIDER LOCKED · OFF"
+        ai_label = "AI Replies: Locked"
         ai_callback = "reply_admin:system"
-    elif manual_paused:
-        ai_label = "🔴 AI SWITCH: OFF · Turn ON"
-        ai_callback = "reply_admin:ai_toggle"
     else:
-        ai_label = "🟢 AI SWITCH: ON · Turn OFF"
+        ai_label = f"AI Replies: {'OFF' if manual_paused else 'ON'}"
         ai_callback = "reply_admin:ai_toggle"
     rows.append([InlineKeyboardButton(text=ai_label, callback_data=ai_callback)])
     if provider_paused:
         rows.append([InlineKeyboardButton(
-            text="🔓 Provider Unlock (confirmation)",
-            callback_data="reply_admin:ai_resume_confirm",
+            text="Unlock Provider", callback_data="reply_admin:ai_resume_confirm",
         )])
     rows.extend([
-        [InlineKeyboardButton(text="🔄 Refresh", callback_data="reply_admin:system")],
-        [InlineKeyboardButton(text="⬅️ Back to Admin", callback_data="reply_admin:home")],
+        [InlineKeyboardButton(text="Refresh", callback_data="reply_admin:system")],
+        [InlineKeyboardButton(text="Back", callback_data="reply_admin:home")],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -5491,15 +5479,10 @@ async def _show_system_panel(event: CallbackQuery | Message) -> None:
     manual_paused = await _system_setting("ai_manual_paused", "false") == "true"
     effective_on = current == "active" and not provider_paused and not manual_paused
     text = (
-        "⚙️ <b>KORVEX · SYSTEM CONTROLS</b>\n\n"
-        f"<b>Operating mode:</b> {current.upper()} ✅\n"
-        f"<b>AI generation:</b> {'ON' if effective_on else 'OFF / PAUSED'}\n"
-        f"<b>Manual AI switch:</b> {'OFF' if manual_paused else 'ON'}\n"
-        f"<b>Provider lock:</b> {'LOCKED' if provider_paused else 'CLEAR'}\n\n"
-        "Only <b>one operating mode</b> can be selected. "
-        "The AI switch is independent: ON does not override Maintenance, STOP, or a provider lock.\n\n"
-        "<i>STOP blocks application operations. A physical Railway stop "
-        "requires the independent controller.</i>"
+        "<b>System Controls</b>\n\n"
+        f"Mode: {current.title()}\n"
+        f"AI Replies: {'ON' if effective_on else 'OFF'}\n"
+        f"Provider: {'Locked' if provider_paused else 'Available'}"
     )
     markup = _system_keyboard(current, provider_paused, manual_paused)
     if isinstance(event, CallbackQuery):
@@ -5537,7 +5520,7 @@ async def system_mode_callback(event: CallbackQuery):
             "Stop all bot operations? You will need the independent controller "
             "to restart the main Railway service if its deployment is stopped.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🔴 Confirm STOP", callback_data="reply_admin:confirm_stop")],
+                [InlineKeyboardButton(text="Confirm Stop", callback_data="reply_admin:confirm_stop")],
                 [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:system")],
             ]),
         )
@@ -5587,7 +5570,7 @@ async def ai_resume_confirm(event: CallbackQuery):
         "Confirm that the AI provider has available credit and is operational. "
         "Unlocking permits new paid requests; it does not verify the provider balance.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔓 Confirm Provider Unlock", callback_data="reply_admin:ai_resume")],
+            [InlineKeyboardButton(text="Confirm Unlock", callback_data="reply_admin:ai_resume")],
             [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:system")],
         ]),
     )
