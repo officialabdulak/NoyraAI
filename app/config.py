@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Core service
+    BOT_TOKEN: str
+    DATABASE_URL: str
+    INTERNAL_BRIDGE_SECRET: str
+
+    SUPER_ADMIN_IDS: str = ""
+    PUBLIC_BASE_URL: str = ""
+
+    # AI routing
+    REPLY_GENERATOR_PROVIDER: str = "deepseek"
+    REPLY_JUDGE_PROVIDER: str = "deepseek"
+
+    QUALITY_JUDGE_ENABLED: bool = True
+
+    MAX_GENERATION_ATTEMPTS: int = 4
+    MAX_REPLY_WORDS: int = 10
+
+    GENERATION_TEMPERATURE: float = 0.92
+    JUDGE_TEMPERATURE: float = 0.15
+
+    # DeepSeek
+    DEEPSEEK_API_KEY: str = ""
+    DEEPSEEK_MODEL: str = "deepseek-v4-flash"
+    DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
+    DEEPSEEK_THINKING_ENABLED: bool = False
+
+    # OpenAI
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = "gpt-5-mini"
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+
+    # xAI / Grok
+    XAI_API_KEY: str = ""
+    XAI_MODEL: str = "grok-3-mini"
+    XAI_BASE_URL: str = "https://api.x.ai/v1"
+
+    # Anthropic
+    ANTHROPIC_API_KEY: str = ""
+    ANTHROPIC_MODEL: str = "claude-3-5-haiku-latest"
+    ANTHROPIC_BASE_URL: str = "https://api.anthropic.com"
+
+    # Gemini
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com"
+
+    # TwitterAPI.io fallback
+    TWITTERAPI_IO_API_KEY: str = ""
+    TWITTERAPI_IO_BASE_URL: str = "https://api.twitterapi.io"
+    TWITTERAPI_IO_TWEET_ENDPOINT: str = "/twitter/tweets"
+
+    # Deterministic reply quality thresholds
+    MAX_SEQUENCE_SIMILARITY: float = 0.78
+    MAX_NGRAM_JACCARD: float = 0.48
+    OPENING_WORD_COUNT: int = 3
+    MAX_OPENING_REUSE: int = 2
+
+    # Logging
+    LOG_LEVEL: str = "INFO"
+
+    @field_validator(
+        "REPLY_GENERATOR_PROVIDER",
+        "REPLY_JUDGE_PROVIDER",
+        mode="before",
+    )
+    @classmethod
+    def normalize_provider_name(
+        cls,
+        value,
+    ):
+        return str(
+            value
+            or ""
+        ).strip().lower()
+
+    @field_validator(
+        "MAX_GENERATION_ATTEMPTS",
+        mode="after",
+    )
+    @classmethod
+    def validate_generation_attempts(
+        cls,
+        value: int,
+    ) -> int:
+        if value < 1:
+            return 1
+
+        if value > 10:
+            return 10
+
+        return value
+
+    @field_validator(
+        "MAX_REPLY_WORDS",
+        mode="after",
+    )
+    @classmethod
+    def validate_max_reply_words(
+        cls,
+        value: int,
+    ) -> int:
+        value = int(value)
+
+        if value < 3:
+            return 3
+
+        if value > 30:
+            return 30
+
+        return value
+
+    @field_validator(
+        "GENERATION_TEMPERATURE",
+        "JUDGE_TEMPERATURE",
+        mode="after",
+    )
+    @classmethod
+    def validate_temperature(
+        cls,
+        value: float,
+    ) -> float:
+        if value < 0:
+            return 0.0
+
+        if value > 2:
+            return 2.0
+
+        return value
+
+    @field_validator(
+        "MAX_SEQUENCE_SIMILARITY",
+        "MAX_NGRAM_JACCARD",
+        mode="after",
+    )
+    @classmethod
+    def validate_similarity_threshold(
+        cls,
+        value: float,
+    ) -> float:
+        if value < 0:
+            return 0.0
+
+        if value > 1:
+            return 1.0
+
+        return value
+
+    @field_validator(
+        "OPENING_WORD_COUNT",
+        "MAX_OPENING_REUSE",
+        mode="after",
+    )
+    @classmethod
+    def validate_positive_integer(
+        cls,
+        value: int,
+    ) -> int:
+        return max(
+            1,
+            int(value),
+        )
+
+    @property
+    def super_admin_ids(
+        self,
+    ) -> set[int]:
+        output: set[int] = set()
+
+        for item in (
+            self.SUPER_ADMIN_IDS
+            or ""
+        ).split(","):
+            value = item.strip()
+
+            if not value:
+                continue
+
+            try:
+                output.add(
+                    int(value)
+                )
+            except ValueError:
+                continue
+
+        return output
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,394 @@
+from __future__ import annotations
+
+from typing import Optional
+
+import asyncpg
+
+
+_pool: Optional[asyncpg.Pool] = None
+
+
+SCHEMA = r"""
+CREATE TABLE IF NOT EXISTS clients (
+    client_id TEXT PRIMARY KEY,
+    x_user_id TEXT,
+    username TEXT NOT NULL,
+    username_norm TEXT NOT NULL UNIQUE,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    reply_bot_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    policy_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS access_users (
+    telegram_id BIGINT PRIMARY KEY,
+    creator_id TEXT,
+    role TEXT NOT NULL CHECK (
+        role IN ('creator', 'admin', 'super_admin')
+    ),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS stream_tweets (
+    tweet_id TEXT PRIMARY KEY,
+    tweet_url TEXT NOT NULL,
+    tweet_text TEXT NOT NULL,
+    client_id TEXT REFERENCES clients(client_id) ON DELETE SET NULL,
+    client_x_user_id TEXT,
+    client_username TEXT NOT NULL,
+    quest_code TEXT,
+    source TEXT NOT NULL DEFAULT 'stream',
+    created_at TIMESTAMPTZ,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_stream_tweets_quest_code
+ON stream_tweets(quest_code)
+WHERE quest_code IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_id
+ON stream_tweets(client_id);
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
+ON stream_tweets(client_username);
+
+CREATE TABLE IF NOT EXISTS quest_tweet_mappings (
+    quest_code TEXT PRIMARY KEY,
+    tweet_id TEXT NOT NULL REFERENCES stream_tweets(tweet_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_quest_tweet_mappings_tweet_id
+ON quest_tweet_mappings(tweet_id);
+
+
+CREATE TABLE IF NOT EXISTS bot_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_replies', 'false')
+ON CONFLICT(key) DO NOTHING;
+
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_daily_limit', '100')
+ON CONFLICT(key) DO NOTHING;
+
+
+CREATE TABLE IF NOT EXISTS telegram_profiles (
+    telegram_id BIGINT PRIMARY KEY,
+    display_name TEXT,
+    username TEXT,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS reply_admins (
+    telegram_id BIGINT PRIMARY KEY,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    added_by BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_reply_admins_active
+ON reply_admins(active);
+
+CREATE TABLE IF NOT EXISTS creator_profiles (
+    telegram_id BIGINT PRIMARY KEY,
+    style_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS generation_attempts (
+    id BIGSERIAL PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    tweet_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT,
+    angle TEXT,
+    candidate_text TEXT NOT NULL,
+    normalized_hash TEXT NOT NULL,
+    accepted BOOLEAN NOT NULL DEFAULT FALSE,
+    reject_reason TEXT,
+    judge_json JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_generation_attempts_tweet_id
+ON generation_attempts(tweet_id);
+
+CREATE INDEX IF NOT EXISTS ix_generation_attempts_creator
+ON generation_attempts(telegram_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS delivered_replies (
+    id BIGSERIAL PRIMARY KEY,
+    request_id TEXT NOT NULL UNIQUE,
+    telegram_id BIGINT NOT NULL,
+    tweet_id TEXT NOT NULL,
+    reply_text TEXT NOT NULL,
+    normalized_hash TEXT NOT NULL,
+    angle TEXT,
+    provider TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_delivered_replies_tweet_id
+ON delivered_replies(tweet_id);
+
+
+CREATE INDEX IF NOT EXISTS ix_delivered_replies_creator_created
+ON delivered_replies(telegram_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS client_feedback (
+    id BIGSERIAL PRIMARY KEY,
+    client_id TEXT,
+    tweet_id TEXT,
+    reply_id BIGINT,
+    rating TEXT,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+"""
+
+
+MIGRATIONS = r"""
+
+-- Reply Bot administrative controls.
+CREATE TABLE IF NOT EXISTS bot_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_replies', 'false')
+ON CONFLICT(key) DO NOTHING;
+
+INSERT INTO bot_settings(key, value)
+VALUES('creator_external_daily_limit', '100')
+ON CONFLICT(key) DO NOTHING;
+
+
+CREATE TABLE IF NOT EXISTS telegram_profiles (
+    telegram_id BIGINT PRIMARY KEY,
+    display_name TEXT,
+    username TEXT,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE telegram_profiles
+ADD COLUMN IF NOT EXISTS first_seen_at TIMESTAMPTZ;
+
+ALTER TABLE telegram_profiles
+ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ;
+
+UPDATE telegram_profiles
+SET first_seen_at = COALESCE(
+    first_seen_at,
+    updated_at,
+    NOW()
+)
+WHERE first_seen_at IS NULL;
+
+UPDATE telegram_profiles
+SET last_active_at = COALESCE(
+    last_active_at,
+    updated_at,
+    NOW()
+)
+WHERE last_active_at IS NULL;
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN first_seen_at SET DEFAULT NOW();
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN first_seen_at SET NOT NULL;
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN last_active_at SET DEFAULT NOW();
+
+ALTER TABLE telegram_profiles
+ALTER COLUMN last_active_at SET NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_last_active
+ON telegram_profiles(last_active_at DESC);
+
+CREATE INDEX IF NOT EXISTS ix_telegram_profiles_first_seen
+ON telegram_profiles(first_seen_at DESC);
+
+
+CREATE TABLE IF NOT EXISTS reply_admins (
+    telegram_id BIGINT PRIMARY KEY,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    added_by BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_reply_admins_active
+ON reply_admins(active);
+
+-- Keep older Reply Bot databases compatible with the current stream payload.
+--
+-- CREATE TABLE IF NOT EXISTS only creates a missing table. It does NOT add
+-- newly introduced columns to a table that already exists, so every stream
+-- column used by repository.save_stream_tweet() is explicitly guaranteed here.
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS client_x_user_id TEXT;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS client_username TEXT;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS quest_code TEXT;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS source TEXT;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
+
+ALTER TABLE stream_tweets
+ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
+
+
+-- Backfill safe defaults for legacy rows before enforcing defaults/not-null.
+UPDATE stream_tweets
+SET source = 'stream'
+WHERE source IS NULL;
+
+UPDATE stream_tweets
+SET received_at = NOW()
+WHERE received_at IS NULL;
+
+ALTER TABLE stream_tweets
+ALTER COLUMN source SET DEFAULT 'stream';
+
+ALTER TABLE stream_tweets
+ALTER COLUMN source SET NOT NULL;
+
+ALTER TABLE stream_tweets
+ALTER COLUMN received_at SET DEFAULT NOW();
+
+ALTER TABLE stream_tweets
+ALTER COLUMN received_at SET NOT NULL;
+
+
+-- Legacy quest_number -> current #<number> quest_code migration.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'stream_tweets'
+          AND column_name = 'quest_number'
+    ) THEN
+        EXECUTE '
+            UPDATE stream_tweets
+            SET quest_code = ''#'' || quest_number::text
+            WHERE quest_code IS NULL
+              AND quest_number IS NOT NULL
+        ';
+    END IF;
+END
+$$;
+
+
+DROP INDEX IF EXISTS uq_stream_tweets_quest_number;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_stream_tweets_quest_code
+ON stream_tweets(quest_code)
+WHERE quest_code IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_id
+ON stream_tweets(client_id);
+
+CREATE INDEX IF NOT EXISTS ix_stream_tweets_client_username
+ON stream_tweets(client_username);
+
+CREATE INDEX IF NOT EXISTS ix_delivered_replies_creator_created
+ON delivered_replies(telegram_id, created_at DESC);
+
+
+-- Dedicated many-quests-to-one-tweet lookup table.
+--
+-- stream_tweets intentionally remains one row per X tweet. A separate mapping
+-- allows #21, #37, #52, etc. to all resolve to the same tweet without one
+-- quest code overwriting another.
+CREATE TABLE IF NOT EXISTS quest_tweet_mappings (
+    quest_code TEXT PRIMARY KEY,
+    tweet_id TEXT NOT NULL REFERENCES stream_tweets(tweet_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_quest_tweet_mappings_tweet_id
+ON quest_tweet_mappings(tweet_id);
+
+
+-- Seed the mapping table from whatever legacy quest_code values are already
+-- present in stream_tweets. Production's startup backfill will then repopulate
+-- every historical quest mapping, including multiple quests sharing one tweet.
+INSERT INTO quest_tweet_mappings(
+    quest_code,
+    tweet_id,
+    created_at,
+    updated_at
+)
+SELECT
+    quest_code,
+    tweet_id,
+    NOW(),
+    NOW()
+FROM stream_tweets
+WHERE quest_code IS NOT NULL
+ON CONFLICT(quest_code) DO UPDATE SET
+    tweet_id=EXCLUDED.tweet_id,
+    updated_at=NOW();
+"""
+
+
+async def connect(database_url: str) -> asyncpg.Pool:
+    global _pool
+
+    if _pool is None:
+        _pool = await asyncpg.create_pool(
+            database_url,
+            min_size=1,
+            max_size=10,
+            command_timeout=30,
+        )
+
+        async with _pool.acquire() as conn:
+            await conn.execute(SCHEMA)
+            await conn.execute(MIGRATIONS)
+
+    return _pool
+
+
+def pool() -> asyncpg.Pool:
+    if _pool is None:
+        raise RuntimeError(
+            "Database pool not initialized"
+        )
+
+    return _pool
+
+
+async def close() -> None:
+    global _pool
+
+    if _pool is not None:
+        await _pool.close()
+        _pool = None

@@ -1,0 +1,7 @@
+# Independent Railway controller
+
+Deploy `python -m controller.main` as a **second Railway service** using the same source repo, requirements and database. It stays live after the main service stops. Create a **separate Telegram bot** for CONTROL_BOT_TOKEN; never share the primary BOT_TOKEN or polling will conflict. Set SUPER_ADMIN_IDS, DATABASE_URL, RAILWAY_CONTROL_TOKEN (suitably scoped Railway API token), RAILWAY_MAIN_SERVICE_ID and RAILWAY_MAIN_ENVIRONMENT_ID in the controller's Railway variables. The Railway controller is a separately billed always-on process.
+
+Commands `/system`, `/maintenance`, `/stop`, `/turn_on`, `/ai_resume` and equivalent inline controls are available on the controller. `/stop` sets durable `stopped` and calls Railway deploymentStop; `/turn_on` sets `active` and calls serviceInstanceRedeploy. If Railway rejects a mutation, consult logs and dashboard because application state and deployment state may differ. Disable automatic GitHub deployments while intentionally stopped if those would relaunch the service.
+
+The existing primary admin panel also provides software-level maintenance and STOP controls. To **actually** halt the main Railway deployment, use the controller's STOP button. In-flight jobs are terminated when its container stops. External queues, other services and independently scheduled jobs must be managed separately. Test in staging before enabling in production.

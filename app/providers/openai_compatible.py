@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import httpx
+
+from .base import AIProvider, ProviderResult
+
+
+logger = logging.getLogger(__name__)
+
+
+class OpenAICompatibleProvider(AIProvider):
+    """
+    Generic adapter for OpenAI-compatible chat-completions APIs.
+
+    Used by Korvex Reply for providers such as:
+    - DeepSeek
+    - OpenAI-compatible endpoints
+    - xAI / Grok
+
+    Provider-specific request fields can be supplied through extra_body.
+    """
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        api_key: str,
+        base_url: str,
+        model: str,
+        extra_body: dict | None = None,
+    ):
+        self.name = (name or "").strip()
+        self.api_key = (api_key or "").strip()
+        self.base_url = (base_url or "").strip().rstrip("/")
+        self.model = (model or "").strip()
+        self.extra_body = dict(extra_body or {})
+
+
+    async def complete(
+        self,
+        system: str,
+        user: str,
+        temperature: float = 0.8,
+    ) -> ProviderResult:
+        if not self.api_key:
+            raise RuntimeError(
+                f"{self.name} API key is not configured"
+            )
+
+        if not self.base_url:
+            raise RuntimeError(
+                f"{self.name} base URL is not configured"
+            )
+
+        if not self.model:
+            raise RuntimeError(
+                f"{self.name} model is not configured"
+            )
+
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": system,
+                },
+                {
+                    "role": "user",
+                    "content": user,
+                },
+            ],
+            "temperature": float(temperature),
+        }
+
+        # Provider-specific options are intentionally applied last.
+        # This keeps DeepSeek/xAI-specific extensions isolated from
+        # the rest of the generation pipeline.
+        payload.update(
+            self.extra_body
+        )
+
+        url = (
+            f"{self.base_url}"
+            "/chat/completions"
+        )
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(
+                    45.0,
+                    connect=15.0,
+                )
+            ) as client:
+                response = await client.post(
+                    url,
+                    headers={
+                        "Authorization":
+                            f"Bearer {self.api_key}",
+                        "Content-Type":
+                            "application/json",
+                        "Accept":
+                            "application/json",
+                    },
+                    json=payload,
+                )
+
+        except httpx.TimeoutException as exc:
+            raise RuntimeError(
+                f"{self.name} request timed out"
+            ) from exc
+
+        except httpx.RequestError as exc:
+            raise RuntimeError(
+                f"{self.name} request failed: {exc}"
+            ) from exc
+
+        if response.status_code < 200 or response.status_code >= 300:
+            body = (
+                response.text
+                or ""
+            ).strip()
+
+            # Keep logs useful without ever exposing API keys.
+            logger.warning(
+                "[AI PROVIDER] %s returned HTTP %s: %s",
+                self.name,
+                response.status_code,
+                body[:1000],
+            )
+
+            raise RuntimeError(
+                f"{self.name} API returned HTTP "
+                f"{response.status_code}"
+            )
+
+        try:
+            data = response.json()
+
+        except ValueError as exc:
+            raise RuntimeError(
+                f"{self.name} returned invalid JSON"
+            ) from exc
+
+        text = self._extract_text(
+            data
+        )
+
+        if not text:
+            raise RuntimeError(
+                f"{self.name} returned an empty completion"
+            )
+
+        return ProviderResult(
+            text=text,
+            provider=self.name,
+            model=self.model,
+        )
+
+
+    @staticmethod
+    def _extract_text(
+        data: dict,
+    ) -> str:
+        """
+        Extract the visible assistant response from a standard
+        OpenAI-compatible chat-completions response.
+
+        Reasoning/thinking fields are intentionally ignored because
+        Korvex Reply only needs the final user-facing reply text.
+        """
+        if not isinstance(
+            data,
+            dict,
+        ):
+            return ""
+
+        choices = data.get(
+            "choices"
+        )
+
+        if not isinstance(
+            choices,
+            list,
+        ) or not choices:
+            return ""
+
+        first = choices[0]
+
+        if not isinstance(
+            first,
+            dict,
+        ):
+            return ""
+
+        message = first.get(
+            "message"
+        )
+
+        if isinstance(
+            message,
+            dict,
+        ):
+            content = message.get(
+                "content"
+            )
+
+            if isinstance(
+                content,
+                str,
+            ):
+                return content.strip()
+
+            # Some compatible providers may return structured content.
+            if isinstance(
+                content,
+                list,
+            ):
+                pieces: list[str] = []
+
+                for item in content:
+                    if isinstance(
+                        item,
+                        str,
+                    ):
+                        pieces.append(
+                            item
+                        )
+
+                    elif isinstance(
+                        item,
+                        dict,
+                    ):
+                        value = (
+                            item.get("text")
+                            or item.get("content")
+                            or ""
+                        )
+
+                        if value:
+                            pieces.append(
+                                str(value)
+                            )
+
+                return "\n".join(
+                    pieces
+                ).strip()
+
+        # Defensive compatibility fallback for uncommon envelopes.
+        text = first.get(
+            "text"
+        )
+
+        if isinstance(
+            text,
+            str,
+        ):
+            return text.strip()
+
+        return ""
