@@ -2860,3 +2860,44 @@ async def bot_status_counts() -> dict:
         ),
 
     }
+
+# Super-admin reply audit: generated replies are persisted before Telegram delivery.
+async def audit_reply_creators(*, offset: int = 0, limit: int = 8) -> tuple[int, list[dict]]:
+    total = await pool().fetchval("SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies")
+    rows = await pool().fetch(
+        """
+        SELECT d.telegram_id, COALESCE(NULLIF(p.display_name, ''),
+               NULLIF(p.username, ''), d.telegram_id::text) AS display_name,
+               p.username,
+               COUNT(*)::integer AS total_generated,
+               COUNT(*) FILTER (WHERE d.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::integer AS today_generated,
+               MAX(d.created_at) AS last_generated
+        FROM delivered_replies d
+        LEFT JOIN telegram_profiles p ON p.telegram_id = d.telegram_id
+        GROUP BY d.telegram_id, p.display_name, p.username
+        ORDER BY total_generated DESC, last_generated DESC, d.telegram_id
+        LIMIT $1 OFFSET $2
+        """, limit, offset,
+    )
+    return int(total or 0), [dict(row) for row in rows]
+
+
+async def audit_creator_reply_count(telegram_id: int) -> int:
+    return int(await pool().fetchval(
+        "SELECT COUNT(*) FROM delivered_replies WHERE telegram_id=$1", telegram_id
+    ) or 0)
+
+
+async def audit_creator_replies(telegram_id: int, *, offset: int = 0, limit: int = 5) -> list[dict]:
+    rows = await pool().fetch(
+        """
+        SELECT id, tweet_id, reply_text, provider, created_at
+        FROM delivered_replies
+        WHERE telegram_id=$1
+        ORDER BY created_at DESC, id DESC
+        LIMIT $2 OFFSET $3
+        """, telegram_id, limit, offset,
+    )
+    return [dict(row) for row in rows]
+
+

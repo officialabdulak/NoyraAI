@@ -1768,7 +1768,7 @@ async def reply_admin_analytics(
 
         f"Tweets Replied To All Time: {stats['tweets_total']:,}\n"
 
-        f"Average Replies / Active User Today: {average_today:.1f}"
+        f"Average Replies / Active User Today: {average_today:.1f}\n\nGenerated means saved by the generator, not confirmed posted on X."
 
     )
 
@@ -1778,11 +1778,7 @@ async def reply_admin_analytics(
 
         text,
 
-        reply_markup=(
-
-            _back_to_admin_keyboard()
-
-        ),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Who Generated Replies', callback_data='audit:creators:0')], [InlineKeyboardButton(text='Back', callback_data='reply_admin:home')]]),
 
     )
 
@@ -1792,6 +1788,109 @@ async def reply_admin_analytics(
 
 
 
+
+
+# Super-admin reply audit, using the existing generated-replies history.
+# Keep pagination bounded so Telegram never receives an oversized edit.
+_AUDIT_PAGE_SIZE = 5
+
+
+async def _audit_safe_edit(call: CallbackQuery, text: str, keyboard: InlineKeyboardMarkup) -> None:
+    from aiogram.exceptions import TelegramBadRequest
+    try:
+        await call.message.edit_text(text, parse_mode=ParseMode.HTML,
+                                     reply_markup=keyboard, disable_web_page_preview=True)
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("audit:creators:"))
+async def audit_creators(call: CallbackQuery) -> None:
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        page = max(0, int(call.data.split(":")[-1]))
+    except (ValueError, IndexError):
+        await call.answer("Invalid page.", show_alert=True)
+        return
+    count, rows = await repository.audit_reply_creators(
+        offset=page * _AUDIT_PAGE_SIZE, limit=_AUDIT_PAGE_SIZE
+    )
+    max_page = max(0, (count - 1) // _AUDIT_PAGE_SIZE)
+    if page > max_page:
+        page = max_page
+        count, rows = await repository.audit_reply_creators(
+            offset=page * _AUDIT_PAGE_SIZE, limit=_AUDIT_PAGE_SIZE
+        )
+    lines = ["<b>Reply Analytics — Creators</b>",
+             f"People with generated replies: {count}",
+             f"Page {page + 1}/{max_page + 1}", ""]
+    buttons = []
+    for row in rows:
+        uid = int(row["telegram_id"])
+        name = str(row["display_name"])
+        safe = html.escape(name)
+        lines.append(f'• <a href="tg://user?id={uid}">{safe}</a> '
+                     f'— {row["total_generated"]} total, {row["today_generated"]} today')
+        buttons.append([InlineKeyboardButton(
+            text=f'📄 {name[:22]} · {row["total_generated"]}',
+            callback_data=f"audit:user:{uid}:0")])
+    pager = []
+    if page > 0:
+        pager.append(InlineKeyboardButton(text="◀ Previous", callback_data=f"audit:creators:{page-1}"))
+    if page < max_page:
+        pager.append(InlineKeyboardButton(text="Next ▶", callback_data=f"audit:creators:{page+1}"))
+    if pager:
+        buttons.append(pager)
+    buttons.append([InlineKeyboardButton(text="Back to Analytics", callback_data="reply_admin:analytics")])
+    await _audit_safe_edit(call, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
+
+
+@router.callback_query(F.data.startswith("audit:user:"))
+async def audit_user_replies(call: CallbackQuery) -> None:
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        _, _, raw_id, raw_page = call.data.split(":")
+        uid, page = int(raw_id), max(0, int(raw_page))
+        if uid <= 0:
+            raise ValueError("Invalid user")
+    except (ValueError, IndexError):
+        await call.answer("Invalid selection.", show_alert=True)
+        return
+    count = await repository.audit_creator_reply_count(uid)
+    max_page = max(0, (count-1)//_AUDIT_PAGE_SIZE)
+    page = min(page, max_page)
+    rows = await repository.audit_creator_replies(
+        uid, offset=page*_AUDIT_PAGE_SIZE, limit=_AUDIT_PAGE_SIZE
+    )
+    profile = await repository.get_telegram_profile(uid)
+    name = str(profile["display_name"] or profile["username"] or uid) if profile else str(uid)
+    lines = [f'<b>Generated Replies — <a href="tg://user?id={uid}">{html.escape(name)}</a></b>',
+             f"Total: {count} | Page {page+1}/{max_page+1}",
+             "Saved generations, not proof of publication on X.", ""]
+    for index, row in enumerate(rows, page*_AUDIT_PAGE_SIZE+1):
+        tweet_id = str(row["tweet_id"])
+        # Tweet IDs come from our resolver and must be numeric to construct a link.
+        url = f"https://x.com/i/status/{tweet_id}" if tweet_id.isdecimal() else None
+        date = row["created_at"].strftime("%Y-%m-%d %H:%M UTC")
+        label = f'<a href="{url}">Reply on 𝕏</a>' if url else 'Tweet ID: ' + html.escape(tweet_id)
+        reply = html.escape(str(row["reply_text"]))
+        lines.append(f"<b>{index}. {label}</b> · {date}\n<code>{reply}</code>")
+    buttons = []
+    pager = []
+    if page > 0:
+        pager.append(InlineKeyboardButton(text="◀ Previous", callback_data=f"audit:user:{uid}:{page-1}"))
+    if page < max_page:
+        pager.append(InlineKeyboardButton(text="View more ▶", callback_data=f"audit:user:{uid}:{page+1}"))
+    if pager:
+        buttons.append(pager)
+    buttons.append([InlineKeyboardButton(text="👥 All Creators", callback_data="audit:creators:0")])
+    await _audit_safe_edit(call, "\n\n".join(lines), InlineKeyboardMarkup(inline_keyboard=buttons))
 
 
 @router.callback_query(
@@ -4828,6 +4927,13 @@ async def _handle_link_batch(
 
 
 
+            # Retain structured error details in Railway logs. Never reveal
+            # raw provider responses or credentials to ordinary users.
+            for error_index, reason in {**permanent_failures, **backend_not_processed}.items():
+                logger.warning("[BATCH] resolve-failure tweet=%s category=%s reason=%s",
+                               error_index, "failed" if error_index in permanent_failures else "not_processed",
+                               reason[:180])
+
             # Links that cannot proceed past resolution are already finished
 
             # jobs. Generation progress starts after these are accounted for.
@@ -4931,6 +5037,9 @@ async def _handle_link_batch(
                 )
 
 
+
+            for error_index, reason in generation_not_processed.items():
+                logger.warning("[BATCH] generate-failure item=%s reason=%s", error_index, reason[:180])
 
             valid_by_index = {
 
@@ -5453,30 +5562,70 @@ async def generate_from_text(
 
 
 # Operational buttons are exposed inside the existing super-admin panel.
-def _system_keyboard(current: str, ai_paused: bool) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Refresh Status", callback_data="reply_admin:system")],
-        [InlineKeyboardButton(text="Maintenance ON", callback_data="reply_admin:mode:maintenance"),
-         InlineKeyboardButton(text="Stop Operations", callback_data="reply_admin:mode:stopped")],
-        [InlineKeyboardButton(text="Turn ON", callback_data="reply_admin:mode:active")],
-        [InlineKeyboardButton(text="Resume AI" if ai_paused else "AI Ready", callback_data="reply_admin:ai_resume")],
-        [InlineKeyboardButton(text="Back", callback_data="reply_admin:home")],
-    ])
+# Persisted state, not button-local state, determines the selected indicators.
+def _system_keyboard(current: str, provider_paused: bool, manual_paused: bool) -> InlineKeyboardMarkup:
+    rows = []
+    for value, label in (
+        ("active", "🟢 ACTIVE"),
+        ("maintenance", "🛠 MAINTENANCE"),
+        ("stopped", "🔴 STOPPED"),
+    ):
+        selected = current == value
+        rows.append([InlineKeyboardButton(
+            text=f"{'✅ ' if selected else '⚪ '}{label}{' · SELECTED' if selected else ''}",
+            callback_data=f"reply_admin:mode:{value}" if not selected else "reply_admin:system",
+        )])
+
+    if manual_paused:
+        ai_label = "🔴 AI Replies: OFF · Tap to turn ON"
+    elif provider_paused:
+        ai_label = "⚠️ AI Replies: LOCKED · Provider issue"
+    elif current != "active":
+        ai_label = "⏸ AI Replies: PAUSED · System mode"
+    else:
+        ai_label = "🟢 AI Replies: ON · Tap to turn OFF"
+
+    rows.append([InlineKeyboardButton(
+        text=ai_label,
+        callback_data="reply_admin:ai_toggle" if not provider_paused else "reply_admin:system",
+    )])
+    if provider_paused:
+        rows.append([InlineKeyboardButton(
+            text="🔓 Unlock Provider After Fix", callback_data="reply_admin:ai_resume_confirm",
+        )])
+    rows += [
+        [InlineKeyboardButton(text="🔄 Refresh Status", callback_data="reply_admin:system")],
+        [InlineKeyboardButton(text="⬅️ Back", callback_data="reply_admin:home")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
 
 async def _show_system_panel(event: CallbackQuery | Message) -> None:
     current = await _system_mode()
-    paused = await _system_setting("ai_generation_paused", "false") == "true"
-    text = ("Korvex Reply Bot — System Controls\n\n"
-            f"Operating mode: {current.upper()}\n"
-            f"AI generation: {'PAUSED' if paused else 'ENABLED'}\n\n"
-            "Maintenance pauses user actions. Stop blocks application jobs but does not shut down Railway. "
-            "A separate controller is required to TURN ON after a full Railway shutdown.")
-    markup = _system_keyboard(current, paused)
+    provider_paused = await _system_setting("ai_generation_paused", "false") == "true"
+    manual_paused = await _system_setting("ai_manual_paused", "false") == "true"
+    effective_on = current == "active" and not provider_paused and not manual_paused
+    text = (
+        "Korvex Reply Bot — System Controls\n\n"
+        f"✅ Selected mode: {current.upper()}\n"
+        f"AI Replies: {'🟢 ON' if effective_on else '🔴 OFF / PAUSED'}\n"
+        f"Manual AI switch: {'OFF' if manual_paused else 'ON'}\n"
+        f"Provider health lock: {'LOCKED' if provider_paused else 'CLEAR'}\n\n"
+        "Maintenance pauses user operations. STOP blocks application jobs. "
+        "A physical Railway stop needs the independent controller."
+    )
+    markup = _system_keyboard(current, provider_paused, manual_paused)
     if isinstance(event, CallbackQuery):
-        await event.message.edit_text(text, reply_markup=markup)
+        from aiogram.exceptions import TelegramBadRequest
+        try:
+            await event.message.edit_text(text, reply_markup=markup)
+        except TelegramBadRequest as exc:
+            if "message is not modified" not in str(exc).lower():
+                raise
         await event.answer()
     else:
         await event.answer(text, reply_markup=markup)
+
 
 @router.callback_query(F.data == "reply_admin:system")
 async def system_panel_callback(event: CallbackQuery):
@@ -5484,6 +5633,7 @@ async def system_panel_callback(event: CallbackQuery):
         await event.answer("Super Admin access required.", show_alert=True)
         return
     await _show_system_panel(event)
+
 
 @router.callback_query(F.data.startswith("reply_admin:mode:"))
 async def system_mode_callback(event: CallbackQuery):
@@ -5494,16 +5644,68 @@ async def system_mode_callback(event: CallbackQuery):
     if requested not in {"active", "maintenance", "stopped"}:
         await event.answer("Unknown mode", show_alert=True)
         return
+    if requested == "stopped":
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+        await event.message.edit_text(
+            "Stop all bot operations? You will need the independent controller "
+            "to restart the main Railway service if its deployment is stopped.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔴 Confirm STOP", callback_data="reply_admin:confirm_stop")],
+                [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:system")],
+            ]),
+        )
+        await event.answer()
+        return
     await _set_system_setting("system_mode", requested)
     await _show_system_panel(event)
-    if requested == "stopped":
-        import os
-        if all(os.getenv(k) for k in ("RAILWAY_CONTROL_TOKEN", "RAILWAY_MAIN_SERVICE_ID", "RAILWAY_MAIN_ENVIRONMENT_ID")):
-            try:
-                from .railway_control import stop_main
-                await stop_main()
-            except Exception:
-                logger.exception("Railway stop failed; application STOP remains enforced")
+
+
+@router.callback_query(F.data == "reply_admin:confirm_stop")
+async def confirm_system_stop(event: CallbackQuery):
+    if event.from_user.id not in get_settings().super_admin_ids:
+        await event.answer("Super Admin access required.", show_alert=True)
+        return
+    await _set_system_setting("system_mode", "stopped")
+    await _show_system_panel(event)
+    import os
+    if all(os.getenv(k) for k in (
+        "RAILWAY_CONTROL_TOKEN", "RAILWAY_MAIN_SERVICE_ID", "RAILWAY_MAIN_ENVIRONMENT_ID"
+    )):
+        try:
+            from .railway_control import stop_main
+            await stop_main()
+        except Exception:
+            logger.exception("Railway stop failed; application STOP remains enforced")
+
+
+@router.callback_query(F.data == "reply_admin:ai_toggle")
+async def ai_toggle_callback(event: CallbackQuery):
+    if event.from_user.id not in get_settings().super_admin_ids:
+        await event.answer("Super Admin access required.", show_alert=True)
+        return
+    if await _system_setting("ai_generation_paused", "false") == "true":
+        await event.answer("Provider locked. Resolve its error before enabling AI.", show_alert=True)
+        return
+    manual_paused = await _system_setting("ai_manual_paused", "false") == "true"
+    await _set_system_setting("ai_manual_paused", "false" if manual_paused else "true")
+    await _show_system_panel(event)
+
+
+@router.callback_query(F.data == "reply_admin:ai_resume_confirm")
+async def ai_resume_confirm(event: CallbackQuery):
+    if event.from_user.id not in get_settings().super_admin_ids:
+        await event.answer("Super Admin access required.", show_alert=True)
+        return
+    await event.message.edit_text(
+        "Confirm that the AI provider has available credit and is operational. "
+        "Unlocking permits new paid requests; it does not verify the provider balance.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔓 Confirm Provider Unlock", callback_data="reply_admin:ai_resume")],
+            [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:system")],
+        ]),
+    )
+    await event.answer()
+
 
 @router.callback_query(F.data == "reply_admin:ai_resume")
 async def ai_resume_callback(event: CallbackQuery):
@@ -5561,7 +5763,7 @@ class OperationsMiddleware(BaseMiddleware):
             elif isinstance(event, Message):
                 await event.answer(notice)
             return None
-        if await _system_setting("ai_generation_paused", "false") == "true" and not super_admin:
+        if (await _system_setting("ai_generation_paused", "false") == "true" or await _system_setting("ai_manual_paused", "false") == "true") and not super_admin:
             if isinstance(event, CallbackQuery):
                 await event.answer(PUBLIC_PAUSED, show_alert=True)
             elif isinstance(event, Message):

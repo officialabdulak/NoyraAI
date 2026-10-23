@@ -29,7 +29,7 @@ async def generation_guard() -> None:
         raise PermissionError(PUBLIC_MAINTENANCE)
     if current == "stopped":
         raise PermissionError(PUBLIC_STOPPED)
-    if await setting("ai_generation_paused", "false") == "true":
+    if await setting("ai_generation_paused", "false") == "true" or await setting("ai_manual_paused", "false") == "true":
         raise PermissionError(PUBLIC_PAUSED)
 
 async def on_provider_failure(exc: Exception, provider: str) -> bool:
