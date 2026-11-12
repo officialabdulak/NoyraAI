@@ -139,17 +139,20 @@ class BatchItem:
 
 
 async def role_for(telegram_id: int) -> str | None:
-    settings=get_settings()
-    account=await repository.ensure_user_account(telegram_id)
-    if not account or str(account["account_status"]).lower()!="active":
+    settings = get_settings()
+    if telegram_id in settings.super_admin_ids:
+        return "super_admin"
+    account = await repository.ensure_user_account(telegram_id)
+    if not account or str(account["account_status"]).lower() != "active":
         return None
-    if telegram_id in settings.super_admin_ids:return "super_admin"
-    if await repository.is_reply_admin(telegram_id):return "admin"
-    legacy=await repository.get_access(telegram_id)
-    if legacy and not bool(legacy["active"]):return None
-    role=str(account["role"] or "user").strip().lower()
-    if role not in {"user","admin","super_admin"}:
-        logger.warning("[ACCESS] Invalid stored account role for Telegram ID %s: %s",telegram_id,role)
+    if await repository.is_reply_admin(telegram_id):
+        return "admin"
+    legacy = await repository.get_access(telegram_id)
+    if legacy and not bool(legacy["active"]):
+        return None
+    role = str(account["role"] or "user").strip().lower()
+    if role not in {"user", "admin", "super_admin"}:
+        logger.warning("[ACCESS] Invalid stored account role for Telegram ID %s: %s", telegram_id, role)
         return None
     return role
 
@@ -261,6 +264,13 @@ def _admin_panel_keyboard(
 ) -> InlineKeyboardMarkup:
 
     rows = [
+
+        [
+            InlineKeyboardButton(
+                text="Manage Users",
+                callback_data="reply_admin:users",
+            )
+        ],
 
         [
 
@@ -1590,6 +1600,75 @@ async def reply_admin_home(
 
 
 
+
+
+
+async def _show_user_management(call: CallbackQuery) -> None:
+    users = await repository.list_user_accounts(30)
+    lines = ["Noyra Users", "", "Latest 30 registered accounts."]
+    rows = []
+    for user in users:
+        uid = int(user["telegram_id"])
+        username = str(user.get("username") or "").strip()
+        name = str(user.get("display_name") or username or uid)
+        status = str(user["account_status"]).lower()
+        lines.append(
+            f"{name} (@{username})\nID: {uid} · {status}\n"
+            f"Today: {int(user.get('generations_today') or 0)} · "
+            f"Total: {int(user.get('generations_total') or 0)}"
+        )
+        if str(user["role"]).lower() == "user":
+            action = "active" if status == "suspended" else "suspend"
+            label = "Restore" if status == "suspended" else "Suspend"
+            rows.append([InlineKeyboardButton(
+                text=f"{label} {uid}",
+                callback_data=f"reply_admin:user_status:{uid}:{action}",
+            )])
+    if not users:
+        lines.append("No registered users yet.")
+    rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:home")])
+    await call.message.edit_text(
+        "\n\n".join(lines),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.callback_query(F.data == "reply_admin:users")
+async def reply_admin_users(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    await _show_user_management(call)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:user_status:"))
+async def reply_admin_user_status(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    parts = call.data.split(":")
+    if len(parts) != 4:
+        await call.answer("Invalid user selection.", show_alert=True)
+        return
+    try:
+        target_id = int(parts[2])
+    except ValueError:
+        await call.answer("Invalid user ID.", show_alert=True)
+        return
+    status = parts[3]
+    target = await repository.get_user_account(target_id)
+    if not target or str(target["role"]).lower() != "user":
+        await call.answer("Only ordinary user accounts can be changed.", show_alert=True)
+        return
+    changed = await repository.set_user_account_status(target_id, status)
+    if not changed:
+        await call.answer("Account status was not changed.", show_alert=True)
+        return
+    await call.answer("User restored." if status == "active" else "User suspended.")
+    await _show_user_management(call)
 
 
 @router.callback_query(
