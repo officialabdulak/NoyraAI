@@ -421,58 +421,141 @@ def _review_timer_keyboard(current: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _link_review_keyboard(items: dict[str, dict]) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text=f"Regenerate #{tweet_id[-6:]}", callback_data=f"link_review:regenerate:{tweet_id}"),
-            InlineKeyboardButton(text="Skip", callback_data=f"link_review:skip:{tweet_id}"),
-        ]
-        for tweet_id in items
-    ])
+def _link_review_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Regenerate Replies", callback_data="link_review:regenerate_all"),
+        InlineKeyboardButton(text="View Previous Replies", callback_data="link_review:view_previous"),
+    ]])
 
 
 async def _send_link_review_items(*, bot, chat_id: int, telegram_id: int, items: list[dict]) -> None:
     if not items:
         return
     timeout = await repository.get_link_review_timeout(telegram_id)
-    for start in range(0, len(items), 8):
-        chunk = items[start:start + 8]
-        mapping = {
-            str(item["tweet_id"]): {"url": str(item["url"]), "reason": str(item["reason"])}
-            for item in chunk
-        }
-        lines = ["<b>Links needing your decision</b>", "These links were not generated automatically:", ""]
-        for item in chunk:
-            lines.append(
-                f'• <a href="{html.escape(str(item["url"]))}">Open X post</a> — '
-                f"{html.escape(str(item['reason']))}"
-            )
-        lines.extend([
-            "",
-            "Choose <b>Regenerate</b> for a fresh reply, or <b>Skip</b> to leave it.",
-            f"This review expires in {timeout} minute(s).",
-        ])
-        sent = await bot.send_message(
-            chat_id=chat_id,
-            text="\n".join(lines),
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
-            reply_markup=_link_review_keyboard(mapping),
+    mapping = {str(x["tweet_id"]): {"url": str(x["url"]), "reason": str(x["reason"])} for x in items}
+    lines = ["<b>Previously generated / repeated links</b>",
+             "These links were held back so your new links could be processed first.", ""]
+    for n, item in enumerate(items, 1):
+        url = str(item["url"])
+        lines.append(f'{n}. <a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>')
+        lines.append(f'   <i>Reason: {html.escape(str(item["reason"]))}</i>')
+    lines.extend(["", "Choose what you want Noyra to do with this batch.",
+                  f"This message will be removed after {timeout} minute(s) if no option is selected."])
+    body = "\n".join(lines)
+    if len(body) > 4096:
+        await bot.send_message(chat_id=chat_id,
+            text="This batch is too large for one Telegram review message. Please resend the links in smaller batches.")
+        return
+    sent = await bot.send_message(chat_id=chat_id, text=body, parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True, reply_markup=_link_review_keyboard())
+    key = (chat_id, sent.message_id)
+    _pending_link_reviews[key] = {"telegram_id": telegram_id, "items": mapping}
+    asyncio.create_task(_expire_link_review(bot, key, timeout))
+
+
+def _history_result_block(url: str, reply_text: str, number: int) -> str:
+    return (f'{number}. <a href="{html.escape(url, quote=True)}"><b>Reply on 𝕏</b></a>\n\n'
+            f'<code>{html.escape(reply_text.strip())}</code>')
+
+
+async def _close_link_review(call: CallbackQuery, key: tuple[int, int]) -> None:
+    _pending_link_reviews.pop(key, None)
+    try:
+        await call.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+
+
+async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, dict]) -> None:
+    rows = await repository.get_user_delivered_replies(call.from_user.id, list(items))
+    latest = {str(row["tweet_id"]): row for row in rows}
+    blocks, missing = [], []
+    for tweet_id, item in items.items():
+        row = latest.get(str(tweet_id))
+        if row:
+            blocks.append(_history_result_block(str(item["url"]), str(row["reply_text"]), len(blocks) + 1))
+        else:
+            missing.append(str(item["url"]))
+    if blocks:
+        for chunk in _split_result_blocks(blocks):
+            await call.message.answer("<b>Your previous replies</b>\n\n" + chunk,
+                parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    if missing:
+        await call.message.answer(
+            f"{len(missing)} link(s) have no saved reply in your history. "
+            "They may have been repeated only within this submission."
         )
-        key = (chat_id, sent.message_id)
-        _pending_link_reviews[key] = {"telegram_id": telegram_id, "items": mapping}
-        asyncio.create_task(_expire_link_review(bot, key, timeout))
+
+
+async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict]) -> None:
+    telegram_id = call.from_user.id
+    failed, blocks = {}, []
+    await call.answer("Regenerating replies for this batch…")
+    try:
+        async with _generation_lock(telegram_id):
+            remaining = await _external_daily_remaining(role="user", telegram_id=telegram_id)
+            selected = list(items.items())
+            if remaining is not None:
+                selected = selected[:remaining]
+                failed.update(dict(list(items.items())[len(selected):]))
+            if not selected:
+                await call.message.answer("Your daily successful-reply allowance has been reached.")
+                return
+            resolved_rows = await resolve_tweet_links([item["url"] for _, item in selected], role="user")
+            for (tweet_id, item), resolved in zip(selected, resolved_rows):
+                if not isinstance(resolved, ResolvedTweet):
+                    failed[tweet_id] = item
+                    continue
+                try:
+                    generated = await generate_reply(telegram_id=telegram_id,
+                        tweet=resolved.as_dict(), role="user")
+                    blocks.append(_result_block(resolved, generated, number=len(blocks) + 1))
+                except Exception:
+                    logger.exception("[REVIEW] Regeneration failed for tweet %s", tweet_id)
+                    failed[tweet_id] = item
+    except Exception:
+        logger.exception("[REVIEW] Could not regenerate review batch")
+        await call.message.answer("Could not regenerate this batch right now. Please try again.")
+        return
+    if blocks:
+        for chunk in _split_result_blocks(blocks):
+            await call.message.answer(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    if failed:
+        await call.message.answer(f"{len(failed)} link(s) could not be regenerated or exceeded today's limit. "
+                                  "Please send those links again when ready.")
+    await _close_link_review(call, (call.message.chat.id, call.message.message_id))
 
 
 async def _expire_link_review(bot, key: tuple[int, int], timeout: int) -> None:
     await asyncio.sleep(timeout * 60)
-    pending = _pending_link_reviews.pop(key, None)
-    if pending is None:
+    if _pending_link_reviews.pop(key, None) is None:
         return
     try:
         await bot.delete_message(chat_id=key[0], message_id=key[1])
     except Exception:
         logger.debug("[REVIEW] Could not delete expired review message", exc_info=True)
+
+
+@router.callback_query(F.data.startswith("link_review:"))
+async def link_review_action(call: CallbackQuery):
+    key = (call.message.chat.id, call.message.message_id)
+    pending = _pending_link_reviews.get(key)
+    if not pending or int(pending["telegram_id"]) != int(call.from_user.id):
+        await call.answer("This review has expired. Send the links again.", show_alert=True)
+        return
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("Your account cannot use this action.", show_alert=True)
+        return
+    action = call.data.split(":", 1)[1]
+    items = dict(pending["items"])
+    if action == "view_previous":
+        await call.answer("Loading previous replies…")
+        await _send_previous_review_replies(call, items)
+        await _close_link_review(call, key)
+    elif action == "regenerate_all":
+        await _regenerate_review_batch(call, items)
+    else:
+        await call.answer("Unknown review action.", show_alert=True)
 
 
 @router.callback_query(F.data == "user_dashboard:open")
@@ -502,7 +585,7 @@ async def user_help_open(call: CallbackQuery):
         "1. Paste an X post link, with or without https://.\n"
         "2. Send several links together for batch replies.\n"
         "3. Choose Reply Style to set your preferred reply length.\n"
-        "4. For repeated or previously used links, choose Regenerate or Skip.\n\n"
+        "4. For previously generated links, choose Regenerate Replies or View Previous Replies.\n\n"
         "Noyra creates ready-to-copy replies. It does not publish them for you.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -1723,33 +1806,60 @@ async def reply_admin_home(
 
 
 async def _show_user_management(call: CallbackQuery) -> None:
-    users = await repository.list_user_accounts(30)
-    lines = ["Noyra Users", "", "Latest 30 registered accounts."]
-    rows = []
-    for user in users:
-        uid = int(user["telegram_id"])
-        username = str(user.get("username") or "").strip()
-        name = str(user.get("display_name") or username or uid)
-        status = str(user["account_status"]).lower()
-        lines.append(
-            f"{name} (@{username})\nID: {uid} · {status}\n"
-            f"Today: {int(user.get('generations_today') or 0)} · "
-            f"Total: {int(user.get('generations_total') or 0)}"
-        )
-        if str(user["role"]).lower() == "user":
-            action = "active" if status == "suspended" else "suspend"
-            label = "Restore" if status == "suspended" else "Suspend"
-            rows.append([InlineKeyboardButton(
-                text=f"{label} {uid}",
-                callback_data=f"reply_admin:user_status:{uid}:{action}",
-            )])
-    if not users:
-        lines.append("No registered users yet.")
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    rows = [[
+        InlineKeyboardButton(text="View All Users", callback_data="reply_admin:users_all"),
+        InlineKeyboardButton(text="Search Users", callback_data="reply_admin:user_search"),
+    ]]
+    if role == "super_admin":
+        rows.append([InlineKeyboardButton(text="Suspend User", callback_data="reply_admin:suspend_search")])
     rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:home")])
     await call.message.edit_text(
-        "\n\n".join(lines),
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        "<b>User Management</b>\n\nBrowse accounts or search by Noyra User ID, Telegram ID, or username."
+        + ("\nOnly Super Admin can change account status." if role != "super_admin" else ""),
+        parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
+
+
+async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
+    username = str(user.get("username") or "").strip()
+    display_name = str(user.get("display_name") or username or "Unknown")
+    status = str(user.get("account_status") or "active").lower()
+    user_id = str(user.get("user_id") or "Pending")
+    telegram_id = int(user["telegram_id"])
+    username_line = f"\nUsername: @{html.escape(username)}" if username else ""
+    body = (
+        "<b>Noyra User Profile</b>\n\n"
+        f"Name: {html.escape(display_name)}{username_line}\n"
+        f"Noyra User ID: <code>{html.escape(user_id)}</code>\n"
+        f"Telegram ID: <code>{telegram_id}</code>\n"
+        f"Registered: {html.escape(str(user.get('created_at') or 'Unknown'))}\n"
+        f"Status: <b>{html.escape(status.title())}</b>\n\n"
+        f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
+        f"Successful generations total: {int(user.get('generations_total') or 0)}"
+    )
+    rows = []
+    if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
+        label, action = ("Restore Account", "active") if status == "suspended" else ("Suspend Account", "suspended")
+        rows.append([InlineKeyboardButton(text=label,
+            callback_data=f"reply_admin:user_status:{telegram_id}:{action}")])
+    rows.append([InlineKeyboardButton(text="Back to User Management", callback_data="reply_admin:users")])
+    markup = InlineKeyboardMarkup(inline_keyboard=rows)
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+    else:
+        await target.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+async def _open_user_profile(target, identifier: str, *, viewer_role: str) -> None:
+    user = await repository.find_user_account(identifier)
+    if not user:
+        await target.answer("No matching user was found. Check the ID or username and try again.")
+        return
+    await _render_user_profile(target, dict(user), viewer_role=viewer_role)
 
 
 @router.callback_query(F.data == "reply_admin:users")
@@ -1762,11 +1872,91 @@ async def reply_admin_users(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data.startswith("reply_admin:user_status:"))
-async def reply_admin_user_status(call: CallbackQuery):
+@router.callback_query(F.data.startswith("reply_admin:users_all"))
+async def reply_admin_users_all(call: CallbackQuery):
     role = await role_for(call.from_user.id)
     if role not in {"admin", "super_admin"}:
         await call.answer("Admin access is required.", show_alert=True)
+        return
+    try:
+        offset = int(call.data.rsplit(":", 1)[1]) if call.data.count(":") > 1 else 0
+    except ValueError:
+        offset = 0
+    page_size = 20
+    users = await repository.list_user_accounts(page_size, offset)
+    rows, lines = [], ["<b>Registered Noyra Users</b>", "",
+                       f"Showing {offset + 1}–{offset + len(users)}"]
+    for user in users:
+        name = str(user.get("display_name") or user.get("username") or user["telegram_id"])
+        uid = str(user.get("user_id") or "NYR")
+        lines.append(f"\\n<b>{html.escape(name)}</b> · {html.escape(uid)} · "
+                     f"{html.escape(str(user['account_status']).title())}")
+        rows.append([InlineKeyboardButton(text=f"{name[:18]} · {uid}",
+            callback_data=f"reply_admin:user:{int(user['telegram_id'])}")])
+    if not users:
+        lines.append("\\nNo more registered users.")
+    navigation = []
+    if offset > 0:
+        navigation.append(InlineKeyboardButton(
+            text="← Previous", callback_data=f"reply_admin:users_all:{max(0, offset-page_size)}"))
+    if len(users) == page_size:
+        navigation.append(InlineKeyboardButton(
+            text="Next →", callback_data=f"reply_admin:users_all:{offset+page_size}"))
+    if navigation:
+        rows.append(navigation)
+    rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:users")])
+    await call.message.edit_text("\\n".join(lines), parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:user_search")
+async def reply_admin_user_search(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    _pending_admin_actions[call.from_user.id] = "user_search"
+    await call.message.edit_text("<b>Search Users</b>\n\nSend a Noyra User ID, Telegram ID, or username.",
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:suspend_search")
+async def reply_admin_suspend_search(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    _pending_admin_actions[call.from_user.id] = "user_suspend_search"
+    await call.message.edit_text("<b>Suspend User</b>\n\nSearch by Noyra User ID, Telegram ID, or username. "
+        "You will review the profile before changing its status.",
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:user:"))
+async def reply_admin_open_user(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    try:
+        target_id = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid user selection.", show_alert=True)
+        return
+    user = await repository.get_user_profile(target_id)
+    if not user:
+        await call.answer("User not found.", show_alert=True)
+        return
+    await _render_user_profile(call, dict(user), viewer_role=role)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:user_status:"))
+async def reply_admin_user_status(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only the Super Admin can suspend or restore users.", show_alert=True)
         return
     parts = call.data.split(":")
     if len(parts) != 4:
@@ -1782,12 +1972,12 @@ async def reply_admin_user_status(call: CallbackQuery):
     if not target or str(target["role"]).lower() != "user":
         await call.answer("Only ordinary user accounts can be changed.", show_alert=True)
         return
-    changed = await repository.set_user_account_status(target_id, status)
-    if not changed:
+    if not await repository.set_user_account_status(target_id, status):
         await call.answer("Account status was not changed.", show_alert=True)
         return
     await call.answer("User restored." if status == "active" else "User suspended.")
-    await _show_user_management(call)
+    updated = await repository.get_user_profile(target_id)
+    await _render_user_profile(call, dict(updated), viewer_role="super_admin")
 
 
 @router.callback_query(
@@ -2316,16 +2506,16 @@ async def _handle_pending_admin_action(
 
 
 
-    if role != "super_admin":
-
-        _pending_admin_actions.pop(
-
-            message.from_user.id,
-
-            None,
-
-        )
-
+    if action == "user_search":
+        if role not in {"admin", "super_admin"}:
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+    elif action == "user_suspend_search":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+    elif role != "super_admin":
+        _pending_admin_actions.pop(message.from_user.id, None)
         return False
 
 
@@ -2339,6 +2529,15 @@ async def _handle_pending_admin_action(
     ).strip()
 
 
+
+    if action in {"user_search", "user_suspend_search"}:
+        if not raw:
+            await message.answer("Send a Noyra User ID, Telegram ID, or username.")
+            return True
+        viewer_role = await role_for(message.from_user.id)
+        _pending_admin_actions.pop(message.from_user.id, None)
+        await _open_user_profile(message, raw, viewer_role=viewer_role)
+        return True
 
     if action == "beta_limit":
         if not raw.isdigit():
@@ -4315,7 +4514,7 @@ async def _handle_link_batch(
         links = [
             url
             for tweet_id, url in first_by_id.items()
-            if tweet_id not in previously_generated
+            if tweet_id not in previously_generated and tweet_id not in duplicate_reasons
         ]
 
         remaining = await _external_daily_remaining(

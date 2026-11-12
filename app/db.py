@@ -389,6 +389,21 @@ INSERT INTO bot_settings(key,value)
 VALUES('beta_daily_generation_limit','20')
 ON CONFLICT(key) DO NOTHING;
 
+
+-- Stable opaque Noyra User IDs; existing rows are safely backfilled.
+ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS user_id TEXT;
+UPDATE user_accounts
+SET user_id = 'NYR-' || upper(substr(md5(
+    random()::text || clock_timestamp()::text || telegram_id::text
+), 1, 12))
+WHERE user_id IS NULL;
+ALTER TABLE user_accounts
+ALTER COLUMN user_id SET DEFAULT (
+    'NYR-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 12))
+);
+ALTER TABLE user_accounts ALTER COLUMN user_id SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_accounts_user_id ON user_accounts(user_id);
+
 """
 
 
