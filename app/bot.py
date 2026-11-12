@@ -2655,6 +2655,7 @@ async def user_gift_confirm(call: CallbackQuery):
         [InlineKeyboardButton(text="Reverse Gift", callback_data=f"usergift:reverse:{gift_id}")]
     ])
     sender_name = html.escape(_display_name_from_user(call.from_user))
+    recipient_notified = True
     try:
         await call.bot.send_message(
             recipient_id,
@@ -2665,6 +2666,7 @@ async def user_gift_confirm(call: CallbackQuery):
             reply_markup=recipient_markup,
         )
     except Exception:
+        recipient_notified = False
         logger.warning("[GIFT] Recipient notification failed gift=%s recipient=%s", gift_id, recipient_id, exc_info=True)
     try:
         await call.bot.send_message(
@@ -2675,8 +2677,13 @@ async def user_gift_confirm(call: CallbackQuery):
         )
     except Exception:
         logger.warning("[GIFT] Sender notification failed gift=%s sender=%s", gift_id, call.from_user.id, exc_info=True)
+    notice = (
+        "The recipient has been notified."
+        if recipient_notified
+        else "Telegram could not deliver the recipient notification; you can reverse this pending gift below."
+    )
     await call.message.edit_text(
-        f"Gift request created: <b>{amount:,} credits</b>. The recipient has been notified.",
+        f"Gift request created: <b>{amount:,} credits</b>. {notice}",
         parse_mode=ParseMode.HTML,
     )
     await call.answer("Gift sent for claiming.")
