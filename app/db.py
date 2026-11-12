@@ -563,7 +563,7 @@ SET giftable_balance = GREATEST(0, COALESCE((
                 OR cl.reference LIKE 'admin-gift:%'
             ) THEN cl.amount
             WHEN cl.amount < 0 THEN
-                COALESCE((cl.metadata->>'giftable_credits_used')::bigint, 0)
+                COALESCE((cl.metadata->>'purchased_credits_used')::bigint, 0)
             ELSE 0
         END
     )
