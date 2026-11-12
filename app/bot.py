@@ -5600,6 +5600,32 @@ async def generate_from_text(
 
 ):
 
+    if message.text and await _handle_payment_method_add_input(message):
+        return
+
+    if message.text and message.from_user.id in _pending_credit_purchases:
+        raw = message.text.strip()
+        if raw.lower() == "/cancel":
+            _pending_credit_purchases.discard(message.from_user.id)
+            await message.answer("Credit purchase cancelled.")
+            return
+        if not raw.isdigit() or not 1 <= int(raw) <= 100_000_000:
+            await message.answer("Enter a whole number between 1 and 100,000,000 credits, or send /cancel.")
+            return
+        _pending_credit_purchases.discard(message.from_user.id)
+        if await role_for(message.from_user.id) != "user":
+            await message.answer("Purchases are available to user accounts only.")
+            return
+        credits = int(raw)
+        methods = await payment_service.list_methods(enabled_only=True)
+        if not methods:
+            await message.answer("No payment methods are currently available.")
+            return
+        rows = [[InlineKeyboardButton(text=f"{m['token_symbol']} · {m['network_name']}", callback_data=f"credits:method:{credits}:{m['id']}")] for m in methods]
+        rows.append([InlineKeyboardButton(text="Back to Credits", callback_data="credits:open")])
+        await message.answer(f"Choose a payment network for {credits:,} credits:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        return
+
     if message.text and message.from_user.id in _pending_persona_prompts:
         raw_prompt = message.text.strip()
         if raw_prompt.lower() == "/cancel":
