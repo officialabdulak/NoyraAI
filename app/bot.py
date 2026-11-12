@@ -345,6 +345,8 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="Explore Persona", callback_data="user_persona:open"),
             InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
+        ],
+        [
             InlineKeyboardButton(text="Review Timer", callback_data="review_timer:open"),
         ],
         [
