@@ -409,15 +409,6 @@ class PaymentService:
         existing = await conn.fetchrow("SELECT id FROM credit_ledger WHERE reference=$1", f"payment:{tx_hash}")
         if existing:
             return
-        await conn.execute(
-            """
-            INSERT INTO credit_accounts(telegram_id,balance)
-            VALUES($1,$2)
-            ON CONFLICT(telegram_id) DO UPDATE
-            SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
-            """,
-            int(intent["telegram_id"]), int(credits),
-        )
         payment_credit = await conn.fetchrow(
             """
             INSERT INTO credit_ledger(
@@ -431,6 +422,15 @@ class PaymentService:
                         "chain_id": chain_id, "token": symbol, "amount": str(amount)}),
         )
         if payment_credit:
+            await conn.execute(
+                """
+                INSERT INTO credit_accounts(telegram_id,balance)
+                VALUES($1,$2)
+                ON CONFLICT(telegram_id) DO UPDATE
+                SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
+                """,
+                int(intent["telegram_id"]), int(credits),
+            )
             referral = await conn.fetchrow(
                 "SELECT referred_by FROM user_onboarding WHERE telegram_id=$1",
                 int(intent["telegram_id"]),
