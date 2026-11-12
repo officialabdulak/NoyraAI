@@ -4382,7 +4382,7 @@ async def link_batch_action(call: CallbackQuery):
             await call.message.answer("I couldn't review this batch right now. Please try Review & Continue again.")
         return
 
-    await call.answer("Starting your confirmed batch…")
+    await call.answer("Checking balance and starting…")
     try:
         summary = await _link_batch_preflight(
             int(entry["telegram_id"]), list(entry["links"]), str(entry["role"])
@@ -4392,9 +4392,11 @@ async def link_batch_action(call: CallbackQuery):
                 if _pending_link_batches.get(key) is entry:
                     entry["status"] = "review"
             await _show_link_batch_review(entry, call.message)
-            await call.answer("Your available balance changed. Please top up first.", show_alert=True)
+            await call.message.answer("Your available balance changed. Please top up, then recheck the batch.")
             return
-        _pending_link_batches.pop(key, None)
+        async with _pending_link_batches_lock:
+            if _pending_link_batches.get(key) is entry:
+                _pending_link_batches.pop(key, None)
         await call.message.edit_text(
             f"Confirmed: {summary['eligible_count']} new link(s). Generating replies now…"
         )
