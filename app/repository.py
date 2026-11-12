@@ -459,7 +459,7 @@ async def set_user_account_status(telegram_id: int, account_status: str) -> bool
         return False
 
 
-async def list_user_accounts(limit: int = 100) -> list[dict]:
+async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
     rows = await pool().fetch(
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
@@ -471,9 +471,9 @@ async def list_user_accounts(limit: int = 100) -> list[dict]:
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
         GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                  tp.display_name, tp.username
-        ORDER BY ua.created_at DESC LIMIT $1
+        ORDER BY ua.created_at DESC LIMIT $1 OFFSET $2
         """,
-        max(1, min(int(limit), 500)),
+        max(1, min(int(limit), 100)), max(0, int(offset)),
     )
     return [dict(row) for row in rows]
 
