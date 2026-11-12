@@ -1872,24 +1872,40 @@ async def reply_admin_users(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data == "reply_admin:users_all")
+@router.callback_query(F.data.startswith("reply_admin:users_all"))
 async def reply_admin_users_all(call: CallbackQuery):
     role = await role_for(call.from_user.id)
     if role not in {"admin", "super_admin"}:
         await call.answer("Admin access is required.", show_alert=True)
         return
-    users = await repository.list_user_accounts(100)
-    rows, lines = [], ["<b>Registered Noyra Users</b>", "", f"Showing {len(users)} most recent accounts."]
+    try:
+        offset = int(call.data.rsplit(":", 1)[1]) if call.data.count(":") > 2 else 0
+    except ValueError:
+        offset = 0
+    page_size = 20
+    users = await repository.list_user_accounts(page_size, offset)
+    rows, lines = [], ["<b>Registered Noyra Users</b>", "",
+                       f"Showing {offset + 1}–{offset + len(users)}"]
     for user in users:
         name = str(user.get("display_name") or user.get("username") or user["telegram_id"])
         uid = str(user.get("user_id") or "NYR")
-        lines.append(f"\n<b>{html.escape(name)}</b> · {html.escape(uid)} · {html.escape(str(user['account_status']).title())}")
+        lines.append(f"\\n<b>{html.escape(name)}</b> · {html.escape(uid)} · "
+                     f"{html.escape(str(user['account_status']).title())}")
         rows.append([InlineKeyboardButton(text=f"{name[:18]} · {uid}",
             callback_data=f"reply_admin:user:{int(user['telegram_id'])}")])
     if not users:
-        lines.append("\nNo registered users yet.")
+        lines.append("\\nNo more registered users.")
+    navigation = []
+    if offset > 0:
+        navigation.append(InlineKeyboardButton(
+            text="← Previous", callback_data=f"reply_admin:users_all:{max(0, offset-page_size)}"))
+    if len(users) == page_size:
+        navigation.append(InlineKeyboardButton(
+            text="Next →", callback_data=f"reply_admin:users_all:{offset+page_size}"))
+    if navigation:
+        rows.append(navigation)
     rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:users")])
-    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
+    await call.message.edit_text("\\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
 
