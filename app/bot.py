@@ -2237,7 +2237,7 @@ async def _handle_pending_admin_action(
 
         if removed:
             await message.answer(
-                "Admin Removed\\n\\n"
+                "Admin Removed\n\n"
                 f"ID: <code>{target_id}</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_back_to_admin_keyboard(),
@@ -2250,9 +2250,9 @@ async def _handle_pending_admin_action(
                 safe_target_name = html.escape(target_name)
                 await message.bot.send_message(
                     target_id,
-                    f"Hello, <b>{safe_target_name}</b>.\\n\\n"
+                    f"Hello, <b>{safe_target_name}</b>.\n\n"
                     "Your Noyra admin access has been removed. "
-                    "Your account is now back to the standard user interface.\\n\\n"
+                    "Your account is now back to the standard user interface.\n\n"
                     "Send an X post link whenever you want to generate replies.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=_creator_home_keyboard(),
