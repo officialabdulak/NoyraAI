@@ -49,6 +49,7 @@ from .generator import (
 
 from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
+from .payments import PaymentError, payment_service
 
 
 
@@ -284,10 +285,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Bot Status", callback_data="reply_admin:status")],
     ]
     if is_super_admin:
-        rows.insert(
-            0,
-            [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")],
-        )
+        rows.insert(0, [InlineKeyboardButton(text="Payment Mode ON / OFF", callback_data="reply_admin:payment_mode")])
+        rows.insert(1, [InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments")])
+        rows.insert(1, [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")])
         rows.insert(
             1,
             [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
@@ -353,7 +353,9 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open"),
+            InlineKeyboardButton(text="Credits / Purchase", callback_data="credits:open"),
+        ],
+        [InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open"),
         ],
     ])
 
@@ -365,19 +367,27 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     limit = await repository.get_beta_daily_generation_limit()
     timeout = await repository.get_link_review_timeout(telegram_id)
+    balance = await repository.get_credit_balance(telegram_id)
+    payment_mode = await repository.get_payment_mode()
+    billing_line = (
+        f"<b>Credits:</b> {balance:,} available\n"
+        + (f"Paid mode is ON · {max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credits per successful reply\n\n"
+           if payment_mode else "Free beta mode is ON\n\n")
+    )
     return (
         f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
-        "<b>Your Noyra persona</b>\n"
-        f"{html.escape(persona['formality'].title())} · "
-        f"{html.escape(persona['rhythm'].title())}\n"
-        f"Opening: {html.escape(persona['opening_style'].title())}\n\n"
-        "<b>Reply length preference</b>\n"
-        f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
-        "<b>Today's activity</b>\n"
-        f"{today}/{limit} successful replies used\n\n"
-        "<b>Review message cleanup</b>\n"
-        f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
-        "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
+        + billing_line
+        + "<b>Your Noyra persona</b>\n"
+        + f"{html.escape(persona['formality'].title())} · "
+        + f"{html.escape(persona['rhythm'].title())}\n"
+        + f"Opening: {html.escape(persona['opening_style'].title())}\n\n"
+        + "<b>Reply length preference</b>\n"
+        + f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
+        + "<b>Today's activity</b>\n"
+        + (f"{today}/{limit} successful replies used\n\n" if not payment_mode else f"{today} successful replies generated today\n\n")
+        + "<b>Review message cleanup</b>\n"
+        + f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
+        + "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
     )
 
 
@@ -518,14 +528,21 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
     await call.answer("Regenerating replies for this batch…")
     try:
         async with _generation_lock(telegram_id):
-            # Only ordinary beta users have a daily cap. Admin roles are uncapped.
-            remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
+            payment_mode = await repository.get_payment_mode()
             selected = list(items.items())
-            if remaining is not None:
-                selected = selected[:remaining]
+            if payment_mode and role == "user":
+                balance = await repository.get_credit_balance(telegram_id)
+                credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
+                selected = selected[:balance // credit_cost]
                 failed.update(dict(list(items.items())[len(selected):]))
+            else:
+                remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
+                if remaining is not None:
+                    selected = selected[:remaining]
+                    failed.update(dict(list(items.items())[len(selected):]))
             if not selected:
-                await call.message.answer("Your daily successful-reply allowance has been reached.")
+                notice = "You're out of credits. Use /purchase to top up." if payment_mode and role == "user" else "Your daily successful-reply allowance has been reached."
+                await call.message.answer(notice)
                 return
             resolved_rows = await resolve_tweet_links(
                 [item["url"] for _, item in selected],
@@ -541,6 +558,13 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                         tweet=resolved.as_dict(),
                         role=role,
                     )
+                    if payment_mode and role == "user":
+                        charged = await repository.debit_credits(
+                            telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
+                        )
+                        if not charged:
+                            failed[tweet_id] = item
+                            continue
                     blocks.append(_result_block(resolved, generated, number=len(blocks) + 1))
                 except Exception:
                     logger.exception("[REVIEW] Regeneration failed for tweet %s", tweet_id)
@@ -553,8 +577,10 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
         for chunk in _split_result_blocks(blocks):
             await call.message.answer(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
     if failed:
-        await call.message.answer(f"{len(failed)} link(s) could not be regenerated or exceeded today's limit. "
-                                  "Please send those links again when ready.")
+        await call.message.answer(
+            f"{len(failed)} link(s) could not be regenerated or exceeded your available credits/allowance. "
+            "Use /purchase if you need more credits."
+        )
     await _close_link_review(call, (call.message.chat.id, call.message.message_id))
 
 
@@ -589,6 +615,347 @@ async def link_review_action(call: CallbackQuery):
         await _regenerate_review_batch(call, items, role=role)
     else:
         await call.answer("Unknown review action.", show_alert=True)
+
+
+
+def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="100 Credits · $0.10", callback_data="credits:package:100")],
+        [InlineKeyboardButton(text="500 Credits · $0.50", callback_data="credits:package:500")],
+        [InlineKeyboardButton(text="1,000 Credits · $1.00", callback_data="credits:package:1000")],
+        [InlineKeyboardButton(text="Custom Amount", callback_data="credits:custom")],
+        [InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")],
+    ])
+
+
+async def _show_credits(target, telegram_id: int) -> None:
+    balance = await repository.get_credit_balance(telegram_id)
+    mode = await repository.get_payment_mode()
+    mode_text = "Paid mode is active." if mode else "Free beta mode is active."
+    text = (
+        "<b>Noyra Credits</b>\n\n"
+        f"Available balance: <b>{balance:,}</b> credits\n"
+        f"{mode_text}\n\n"
+        "<b>Packages</b>\n"
+        "100 credits — $0.10\n"
+        "500 credits — $0.50\n"
+        "1,000 credits — $1.00\n"
+        "Custom amount: use /buy 2500\n\n"
+        "Rate: 1,000 credits = $1.00."
+    )
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=_credits_purchase_keyboard())
+    else:
+        await target.answer(text, parse_mode=ParseMode.HTML, reply_markup=_credits_purchase_keyboard())
+
+
+async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
+    methods = await payment_service.list_methods(enabled_only=True)
+    if not methods:
+        await call.answer("No payment methods are currently available.", show_alert=True)
+        return
+    rows = [[InlineKeyboardButton(
+        text=f"{m['token_symbol']} · {m['network_name']}",
+        callback_data=f"credits:method:{credits}:{m['id']}",
+    )] for m in methods]
+    rows.append([InlineKeyboardButton(text="Back", callback_data="credits:open")])
+    await call.message.edit_text(
+        f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.message(Command("credits"))
+async def credits_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Credits are available from standard user accounts.")
+        return
+    await _show_credits(message, message.from_user.id)
+
+
+@router.message(Command("purchase"))
+async def purchase_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Purchases are available from standard user accounts.")
+        return
+    await _show_credits(message, message.from_user.id)
+
+
+@router.callback_query(F.data == "credits:open")
+async def credits_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await _show_credits(call, call.from_user.id)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("credits:package:"))
+async def credits_package(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    try:
+        credits = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid package.", show_alert=True)
+        return
+    if credits not in {100, 500, 1000}:
+        await call.answer("Invalid package.", show_alert=True)
+        return
+    await _show_payment_methods(call, credits)
+    await call.answer()
+
+
+@router.callback_query(F.data == "credits:custom")
+async def credits_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await call.message.answer("For a custom purchase, send /buy followed by the credit amount. Example: /buy 2500")
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("credits:method:"))
+async def credits_method(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    try:
+        _, credits_text, method_text = call.data.split(":")[1:]
+        credits, method_id = int(credits_text), int(method_text)
+        intent = await payment_service.create_intent(call.from_user.id, credits, method_id)
+    except (ValueError, PaymentError) as exc:
+        await call.answer(str(exc) or "Could not create checkout.", show_alert=True)
+        return
+    method = intent["method"]
+    explorer = html.escape(str(method["explorer_url"]))
+    await call.message.edit_text(
+        "<b>Payment request created</b>\n\n"
+        f"Send exactly <b>{intent['expected_amount']} {html.escape(str(method['token_symbol']))}</b> "
+        f"on <b>{html.escape(str(method['network_name']))}</b> to:\n"
+        f"<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
+        f"Credits: <b>{int(intent['credits']):,}</b>\n"
+        f"Expires: <b>{intent['expires_at'].strftime('%Y-%m-%d %H:%M UTC')}</b>\n\n"
+        "After sending, submit:\n"
+        f"<code>/verify {intent['id']} YOUR_TRANSACTION_HASH</code>\n\n"
+        f'<a href="{explorer}">Open network explorer</a>\n'
+        "Only send the selected token on the selected network.",
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+    await call.answer("Payment request ready.")
+
+
+@router.message(Command("buy"))
+async def buy_credits_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Purchases are available from standard user accounts.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /buy 2500")
+        return
+    credits = int(parts[1])
+    if credits < 1 or credits > 100_000_000:
+        await message.answer("Choose between 1 and 100,000,000 credits.")
+        return
+    methods = await payment_service.list_methods(enabled_only=True)
+    rows = [[InlineKeyboardButton(
+        text=f"{m['token_symbol']} · {m['network_name']}",
+        callback_data=f"credits:method:{credits}:{m['id']}",
+    )] for m in methods]
+    if not rows:
+        await message.answer("No payment methods are currently available.")
+        return
+    await message.answer(
+        f"Choose a network for {credits:,} credits:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.message(Command("verify"))
+async def verify_payment_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Payment verification is available from standard user accounts.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Usage: /verify PAYMENT_ID TRANSACTION_HASH")
+        return
+    status = await message.answer("Checking your payment and processing the treasury sweep…")
+    try:
+        result = await payment_service.verify_and_credit(message.from_user.id, parts[1], parts[2])
+    except PaymentError as exc:
+        await status.edit_text(str(exc))
+        return
+    except Exception:
+        logger.exception("Payment verification failed for Telegram ID %s", message.from_user.id)
+        await status.edit_text("Payment processing needs attention. Your funds were not intentionally discarded; contact support with your payment ID.")
+        return
+    if result.get("already_paid"):
+        await status.edit_text("This purchase has already been credited.")
+        return
+    await status.edit_text(
+        f"Payment verified and swept. <b>{result['credits']:,} credits</b> have been added.\n"
+        f"Payment: <code>{html.escape(result['tx_hash'])}</code>\n"
+        f"Sweep: <code>{html.escape(result['sweep_tx_hash'])}</code>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data == "reply_admin:payments")
+async def admin_payments_home(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    methods = await payment_service.list_methods(enabled_only=False)
+    rows = await payment_service.list_payments(limit=15)
+    lines = ["<b>Payment Operations</b>", "", "<b>Methods</b>"]
+    for method in methods:
+        lines.append(
+            f"#{method['id']} {'ON' if method['enabled'] else 'OFF'} · "
+            f"{html.escape(method['display_name'])} · chain {method['chain_id']}"
+        )
+    lines.extend(["", "<b>Recent payments</b>"])
+    for payment in rows:
+        lines.append(
+            f"#{payment['id']} · {payment['status']} · {payment['credits']} credits · "
+            f"TG {payment['telegram_id']}"
+        )
+    lines.extend([
+        "", "Commands:",
+        "/payment_add code | name | network | chain | token | contract | decimals | rpc | explorer",
+        "/payment_enable ID · /payment_disable ID · /payment_remove ID",
+        "/payments · /sweep_retry PAYMENT_ID",
+    ])
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
+    await call.answer()
+
+
+@router.message(Command("payment_add"))
+async def admin_payment_add(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    parts = (message.text or "").partition(" ")[2].split("|")
+    parts = [part.strip() for part in parts]
+    if len(parts) != 9:
+        await message.answer(
+            "Format:\n/payment_add code | display name | network | chain ID | token | contract | decimals | RPC URL | explorer URL"
+        )
+        return
+    code, name, network, chain, symbol, contract, decimals, rpc, explorer = parts
+    try:
+        method_id = await payment_service.add_custom_method(
+            code=code, display_name=name, network_name=network, chain_id=int(chain),
+            token_symbol=symbol, token_address=contract, token_decimals=int(decimals),
+            rpc_url=rpc, explorer_url=explorer,
+        )
+    except (ValueError, PaymentError, Exception) as exc:
+        await message.answer(f"Could not add payment method: {html.escape(str(exc))}")
+        return
+    await message.answer(f"Payment method #{method_id} added and enabled.")
+
+
+@router.message(Command("payment_enable"))
+async def admin_payment_enable(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /payment_enable ID")
+        return
+    await payment_service.set_method_enabled(int(parts[1]), True)
+    await message.answer("Payment method enabled.")
+
+
+@router.message(Command("payment_disable"))
+async def admin_payment_disable(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /payment_disable ID")
+        return
+    await payment_service.set_method_enabled(int(parts[1]), False)
+    await message.answer("Payment method disabled.")
+
+
+@router.message(Command("payment_remove"))
+async def admin_payment_remove(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /payment_remove ID")
+        return
+    try:
+        removed = await payment_service.remove_method(int(parts[1]))
+    except PaymentError as exc:
+        await message.answer(str(exc))
+        return
+    await message.answer("Payment method removed." if removed else "Payment method not found.")
+
+
+@router.message(Command("payments"))
+async def admin_payments_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    rows = await payment_service.list_payments(limit=30)
+    if not rows:
+        await message.answer("No payments recorded yet.")
+        return
+    lines = ["Payment history:"]
+    for row in rows:
+        lines.append(f"#{row['id']} · {row['status']} · {row['credits']} credits · TG {row['telegram_id']}")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("sweep_retry"))
+async def admin_sweep_retry(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /sweep_retry PAYMENT_ID")
+        return
+    try:
+        result = await payment_service.retry_sweep(int(parts[1]))
+    except Exception as exc:
+        await message.answer(f"Sweep retry failed: {html.escape(str(exc))}")
+        return
+    await message.answer(
+        f"Sweep completed. {result['credits']:,} credits credited. "
+        f"Transaction: {result['sweep_tx_hash']}"
+    )
+
+
+@router.callback_query(F.data == "reply_admin:payment_mode")
+async def reply_admin_payment_mode(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    enabled = await repository.get_payment_mode()
+    try:
+        await payment_service.set_payment_mode(not enabled)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    new_state = not enabled
+    await call.message.edit_text(
+        f"Payment Mode is now {'ON' if new_state else 'OFF'}.\n\n"
+        + ("Users need credits for successful replies." if new_state
+           else "Users are back on the free beta allowance."),
+        reply_markup=_back_to_admin_keyboard(),
+    )
+    await call.answer("Payment mode updated.")
 
 
 @router.callback_query(F.data == "user_dashboard:open")
@@ -702,12 +1069,19 @@ async def link_review_action(call: CallbackQuery):
                         "This link remains here until you choose an action."
                     )
                 else:
-                    resolved_results = await resolve_tweet_links(
+                    payment_mode = await repository.get_payment_mode()
+                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
+                        await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
+                        resolved_results = []
+                    else:
+                        resolved_results = await resolve_tweet_links(
                         [item["url"]],
                         role="user",
                     )
                     resolved = resolved_results[0] if resolved_results else None
-                    if not isinstance(resolved, ResolvedTweet):
+                    if not resolved_results:
+                        pass
+                    elif not isinstance(resolved, ResolvedTweet):
                         await call.message.answer(
                             str(resolved or "This X post could not be retrieved. The option remains available.")
                         )
@@ -717,12 +1091,20 @@ async def link_review_action(call: CallbackQuery):
                             tweet=resolved.as_dict(),
                             role="user",
                         )
-                        await call.message.answer(
+                        if payment_mode:
+                            charged = await repository.debit_credits(
+                                call.from_user.id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
+                            )
+                            if not charged:
+                                await call.message.answer("Your credit balance changed. Please use /purchase.")
+                                generated = None
+                        if generated is not None:
+                            await call.message.answer(
                             _result_block(resolved, generated),
                             parse_mode=ParseMode.HTML,
                             disable_web_page_preview=True,
-                        )
-                        handled = True
+                            )
+                            handled = True
         except Exception:
             logger.exception(
                 "[REVIEW] Regeneration failed for Telegram ID %s",
@@ -3100,6 +3482,8 @@ async def _external_daily_remaining(
 
     if role != "user":
         return None
+    if await repository.get_payment_mode():
+        return None
     used=await repository.get_creator_daily_delivered_count(telegram_id)
     daily_limit=await repository.get_beta_daily_generation_limit()
 
@@ -3688,107 +4072,53 @@ async def _progress_loop(
 
 
 async def _handle_single_non_link(
-
     *,
-
     message: Message,
-
     status: Message,
-
     text: str,
-
     role: str,
-
     telegram_id: int,
-
 ) -> None:
+    """Generate a single quest-code reply with beta or credit billing."""
+    async with _generation_lock(telegram_id):
+        payment_mode = await repository.get_payment_mode()
+        if payment_mode and role == "user":
+            balance = await repository.get_credit_balance(telegram_id)
+            if balance < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
+                await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
+                return
 
-    """
-
-    Preserve single quest-code support while applying the external-mode
-
-    daily limit to creators.
-
-    """
-
-    async with _generation_lock(
-
-        telegram_id
-
-    ):
-
-        remaining = await _external_daily_remaining(
-
-            role=role,
-
-            telegram_id=telegram_id,
-
-        )
-
-
-
+        remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
         if remaining == 0:
-
-            daily_limit = (
-
-                await repository.get_beta_daily_generation_limit()
-
-            )
-
-
-
+            daily_limit = await repository.get_beta_daily_generation_limit()
             await status.edit_text(
-
                 "Daily reply limit reached.\n\n"
-
                 f"Your free beta allowance is {daily_limit} successful generations per day."
-
             )
-
             return
 
-
-
-        resolved = await resolve_input(
-
-            text,
-
-            role=role,
-
-        )
-
-
-
+        resolved = await resolve_input(text, role=role)
         generated = await generate_reply(
-
             telegram_id=telegram_id,
-
             tweet=resolved.as_dict(),
-
             role=role,
-
         )
 
-
+        if payment_mode and role == "user":
+            charged = await repository.debit_credits(
+                telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
+            )
+            if not charged:
+                await status.edit_text(
+                    "Your credit balance changed before delivery. Please use /purchase to add credits."
+                )
+                return
 
         await status.edit_text(
-
-            _result_block(
-
-                resolved,
-
-                generated,
-
-            ),
-
+            _result_block(resolved, generated),
             parse_mode=ParseMode.HTML,
-
             disable_web_page_preview=True,
-
         )
-
-
-
 
 
 def _is_permission_failure(error: str) -> bool:
@@ -4569,11 +4899,19 @@ async def _handle_link_batch(
 
 
 
-        process_links = list(
-
-            links
-
-        )
+        payment_mode = await repository.get_payment_mode()
+        credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode and role == "user" else None
+        process_links = list(links)
+        credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
+        if credit_balance is not None:
+            process_links = process_links[:credit_balance // credit_cost]
+            if not process_links:
+                await message.bot.send_message(chat_id=message.chat.id,
+                    text="You're out of credits. Use /purchase to top up your Noyra balance.")
+                await _send_retry_links(message=message, failed_links=[], not_processed_links=links)
+                await _send_link_review_items(bot=message.bot, chat_id=message.chat.id,
+                    telegram_id=telegram_id, items=review_items)
+                return
 
 
 
@@ -4586,33 +4924,27 @@ async def _handle_link_batch(
 
 
         if remaining is not None:
-
-            process_links = links[
-
-                :remaining
-
-            ]
-
-
-
-            daily_not_processed = links[
-
-                remaining:
-
-            ]
+            process_links = links[:remaining]
+            daily_not_processed = links[remaining:]
+        elif credit_balance is not None and len(links) > len(process_links):
+            daily_not_processed = links[len(process_links):]
 
 
 
         if not process_links:
             if daily_not_processed:
-                daily_limit = await repository.get_beta_daily_generation_limit()
-                await message.bot.send_message(
-                    chat_id=message.chat.id,
-                    text=(
+                if payment_mode and role == "user":
+                    notice = (
+                        f"Your current balance covers {credit_balance // credit_cost} more successful replies. "
+                        "Use /purchase to add credits."
+                    )
+                else:
+                    daily_limit = await repository.get_beta_daily_generation_limit()
+                    notice = (
                         "Daily reply limit reached.\n\n"
                         f"Your free beta allowance is {daily_limit} successful generations per day."
-                    ),
-                )
+                    )
+                await message.bot.send_message(chat_id=message.chat.id, text=notice)
                 await _send_retry_links(
                     message=message,
                     failed_links=[],
@@ -4948,14 +5280,20 @@ async def _handle_link_batch(
 
 
 
-            completed.sort(
-
-                key=lambda item: item[0]
-
-            )
-
-
-
+            completed.sort(key=lambda item: item[0])
+            if payment_mode and role == "user":
+                billable = []
+                for item in completed:
+                    _index, _resolved, generated_reply = item
+                    charged = await repository.debit_credits(
+                        telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated_reply.request_id}"
+                    )
+                    if charged:
+                        billable.append(item)
+                    else:
+                        logger.error("[CREDITS] Debit failed after generation request=%s user=%s",
+                                     generated_reply.request_id, telegram_id)
+                completed = billable
             blocks = [
 
                 _result_block(

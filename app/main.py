@@ -13,6 +13,7 @@ from .api import router as api_router
 from .bot import build_dispatcher
 from .config import get_settings
 from .db import close, connect
+from .payments import payment_service
 
 
 settings = get_settings()
@@ -41,6 +42,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    await payment_service.seed_default_methods()
 
     polling_task = asyncio.create_task(
         dp.start_polling(

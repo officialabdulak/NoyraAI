@@ -2991,3 +2991,97 @@ async def bot_status_counts() -> dict:
         "active_users": int(row["active_users"] if row else 0),
         "reply_admins": int(row["reply_admins"] if row else 0),
     }
+
+
+# Noyra credit wallet and immutable ledger.
+async def get_credit_balance(telegram_id: int) -> int:
+    row = await pool().fetchrow("SELECT balance FROM credit_accounts WHERE telegram_id=$1", int(telegram_id))
+    return int(row["balance"]) if row else 0
+
+
+async def add_credits(telegram_id: int, amount: int, *, reference: str,
+                      description: str = "Credit purchase", metadata: dict | None = None) -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                int(telegram_id), amount, str(reference), description, json.dumps(metadata or {}),
+            )
+            if not inserted:
+                return False
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,updated_at) VALUES($1,$2,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                int(telegram_id), amount,
+            )
+    return True
+
+
+async def debit_credits(telegram_id: int, amount: int, *, reference: str,
+                        description: str = "Successful reply generation") -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+            row = await conn.fetchrow(
+                "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            # Recheck after acquiring the account lock: a concurrent request
+            # may have committed this same idempotency reference meanwhile.
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+            if not row or int(row["balance"]) < amount:
+                return False
+            inserted = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description)
+                   VALUES($1,$2,'debit',$3,$4)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                int(telegram_id), -amount, str(reference), description,
+            )
+            if not inserted:
+                return True
+            await conn.execute(
+                "UPDATE credit_accounts SET balance=balance-$2,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), amount,
+            )
+    return True
+
+
+async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT amount,entry_type,reference,description,created_at
+           FROM credit_ledger WHERE telegram_id=$1 ORDER BY id DESC LIMIT $2""",
+        int(telegram_id), max(1, min(int(limit), 50)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_payment_mode() -> bool:
+    row = await pool().fetchrow("SELECT value FROM bot_settings WHERE key='payment_mode_enabled'")
+    return bool(row and str(row["value"]).lower() == "true")
+
+
+async def set_payment_mode(enabled: bool) -> None:
+    await pool().execute(
+        """INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_mode_enabled',$1,NOW())
+           ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()""",
+        "true" if enabled else "false",
+    )

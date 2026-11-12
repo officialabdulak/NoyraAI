@@ -1,0 +1,53 @@
+import asyncio
+import os
+
+os.environ.setdefault("BOT_TOKEN", "test-token")
+os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
+
+import pytest
+
+from app.payments import DEFAULT_METHODS, PaymentError, PaymentService
+
+
+def test_default_payment_methods_are_known_evm_stablecoins():
+    assert {method["code"] for method in DEFAULT_METHODS} == {
+        "usdc_base",
+        "usdc_arbitrum",
+        "usdc_ethereum",
+        "usdt_ethereum",
+    }
+    assert all(method["token_symbol"] in {"USDC", "USDT"} for method in DEFAULT_METHODS)
+    assert all(method["token_decimals"] == 6 for method in DEFAULT_METHODS)
+    assert all(method["rpc_url"].startswith("https://") for method in DEFAULT_METHODS)
+
+
+def test_custom_volatile_tokens_are_rejected_before_database_access():
+    service = PaymentService()
+    with pytest.raises(PaymentError, match="USD-pegged stablecoins"):
+        asyncio.run(service.add_custom_method(
+            code="volatile",
+            display_name="Volatile token",
+            network_name="Base",
+            chain_id=8453,
+            rpc_url="https://mainnet.base.org",
+            explorer_url="https://basescan.org",
+            token_symbol="ABC",
+            token_address="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            token_decimals=6,
+        ))
+
+
+def test_custom_method_rejects_invalid_decimals_before_database_access():
+    service = PaymentService()
+    with pytest.raises(PaymentError, match="decimals"):
+        asyncio.run(service.add_custom_method(
+            code="bad_decimals",
+            display_name="USDC",
+            network_name="Base",
+            chain_id=8453,
+            rpc_url="https://mainnet.base.org",
+            explorer_url="https://basescan.org",
+            token_symbol="USDC",
+            token_address="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            token_decimals=99,
+        ))
