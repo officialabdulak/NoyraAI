@@ -4248,35 +4248,36 @@ async def _handle_link_batch(
         else:
             first_by_id[tweet_id] = parsed.url
 
-    previously_generated = await repository.get_user_delivered_tweet_ids(
-        telegram_id,
-        list(first_by_id),
-    )
-    for tweet_id in previously_generated:
-        duplicate_reasons.setdefault(tweet_id, set()).add(
-            "A reply was already generated for your account"
-        )
-
-    review_items = [
-        {
-            "tweet_id": tweet_id,
-            "url": first_by_id[tweet_id],
-            "reason": " · ".join(sorted(reasons)),
-        }
-        for tweet_id, reasons in duplicate_reasons.items()
-        if tweet_id in first_by_id
-    ]
-    links = [
-        url
-        for tweet_id, url in first_by_id.items()
-        if tweet_id not in previously_generated
-    ]
-
     async with _generation_lock(
-
+ 
         telegram_id
-
+ 
     ):
+        # Recheck inside the per-user lock so simultaneous submissions cannot
+        # both generate a reply for the same previously unused post.
+        previously_generated = await repository.get_user_delivered_tweet_ids(
+            telegram_id,
+            list(first_by_id),
+        )
+        for tweet_id in previously_generated:
+            duplicate_reasons.setdefault(tweet_id, set()).add(
+                "A reply was already generated for your account"
+            )
+
+        review_items = [
+            {
+                "tweet_id": tweet_id,
+                "url": first_by_id[tweet_id],
+                "reason": " · ".join(sorted(reasons)),
+            }
+            for tweet_id, reasons in duplicate_reasons.items()
+            if tweet_id in first_by_id
+        ]
+        links = [
+            url
+            for tweet_id, url in first_by_id.items()
+            if tweet_id not in previously_generated
+        ]
 
         remaining = await _external_daily_remaining(
 
