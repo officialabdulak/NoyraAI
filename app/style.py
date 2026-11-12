@@ -45,7 +45,7 @@ CERTAINTY = [
     "measured",
     "measured",
     "confident but not absolute",
-    "curious",
+    "carefully stated",
 ]
 
 PUNCTUATION = [
