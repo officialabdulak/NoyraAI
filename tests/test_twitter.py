@@ -30,6 +30,9 @@ def test_extract_links_can_preserve_duplicates_for_review():
     )
     assert len(extract_tweet_links(source)) == 1
     assert len(extract_tweet_links(source, include_duplicates=True)) == 2
+    assert extract_tweet_links("x.com/i/status/123456789") == [
+        "https://x.com/i/status/123456789"
+    ]
 
 
 def test_reject_invalid():
