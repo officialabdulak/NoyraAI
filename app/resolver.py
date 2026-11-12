@@ -337,7 +337,7 @@ async def resolve_tweet_links(
                     item.tweet_id
                 ] = (
                     "PERMISSION: This tweet is not from "
-                    "an active Korvex client."
+                    "an eligible X account."
                 )
                 continue
 
@@ -463,7 +463,7 @@ async def resolve_tweet_links(
                         item.tweet_id
                     ] = (
                         "PERMISSION: This tweet is not from "
-                        "an active Korvex client."
+                        "an eligible X account."
                     )
                     continue
 
