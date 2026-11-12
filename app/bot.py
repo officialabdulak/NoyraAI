@@ -441,7 +441,7 @@ async def _send_link_review_items(*, bot, chat_id: int, telegram_id: int, items:
         lines.append(f'   <i>Reason: {html.escape(str(item["reason"]))}</i>')
     lines.extend(["", "Choose what you want Noyra to do with this batch.",
                   f"This message will be removed after {timeout} minute(s) if no option is selected."])
-    body = "\\n".join(lines)
+    body = "\n".join(lines)
     if len(body) > 4096:
         await bot.send_message(chat_id=chat_id,
             text="This batch is too large for one Telegram review message. Please resend the links in smaller batches.")
@@ -454,7 +454,7 @@ async def _send_link_review_items(*, bot, chat_id: int, telegram_id: int, items:
 
 
 def _history_result_block(url: str, reply_text: str, number: int) -> str:
-    return (f'{number}. <a href="{html.escape(url, quote=True)}"><b>Reply on 𝕏</b></a>\\n\\n'
+    return (f'{number}. <a href="{html.escape(url, quote=True)}"><b>Reply on 𝕏</b></a>\n\n'
             f'<code>{html.escape(reply_text.strip())}</code>')
 
 
@@ -478,7 +478,7 @@ async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, di
             missing.append(str(item["url"]))
     if blocks:
         for chunk in _split_result_blocks(blocks):
-            await call.message.answer("<b>Your previous replies</b>\\n\\n" + chunk,
+            await call.message.answer("<b>Your previous replies</b>\n\n" + chunk,
                 parse_mode=ParseMode.HTML, disable_web_page_preview=True)
     if missing:
         await call.message.answer(
@@ -1818,8 +1818,8 @@ async def _show_user_management(call: CallbackQuery) -> None:
         rows.append([InlineKeyboardButton(text="Suspend User", callback_data="reply_admin:suspend_search")])
     rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:home")])
     await call.message.edit_text(
-        "<b>User Management</b>\\n\\nBrowse accounts or search by Noyra User ID, Telegram ID, or username."
-        + ("\\nOnly Super Admin can change account status." if role != "super_admin" else ""),
+        "<b>User Management</b>\n\nBrowse accounts or search by Noyra User ID, Telegram ID, or username."
+        + ("\nOnly Super Admin can change account status." if role != "super_admin" else ""),
         parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
 
@@ -1830,15 +1830,15 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     status = str(user.get("account_status") or "active").lower()
     user_id = str(user.get("user_id") or "Pending")
     telegram_id = int(user["telegram_id"])
-    username_line = f"\\nUsername: @{html.escape(username)}" if username else ""
+    username_line = f"\nUsername: @{html.escape(username)}" if username else ""
     body = (
-        "<b>Noyra User Profile</b>\\n\\n"
-        f"Name: {html.escape(display_name)}{username_line}\\n"
-        f"Noyra User ID: <code>{html.escape(user_id)}</code>\\n"
-        f"Telegram ID: <code>{telegram_id}</code>\\n"
-        f"Registered: {html.escape(str(user.get('created_at') or 'Unknown'))}\\n"
-        f"Status: <b>{html.escape(status.title())}</b>\\n\\n"
-        f"Successful generations today: {int(user.get('generations_today') or 0)}\\n"
+        "<b>Noyra User Profile</b>\n\n"
+        f"Name: {html.escape(display_name)}{username_line}\n"
+        f"Noyra User ID: <code>{html.escape(user_id)}</code>\n"
+        f"Telegram ID: <code>{telegram_id}</code>\n"
+        f"Registered: {html.escape(str(user.get('created_at') or 'Unknown'))}\n"
+        f"Status: <b>{html.escape(status.title())}</b>\n\n"
+        f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
         f"Successful generations total: {int(user.get('generations_total') or 0)}"
     )
     rows = []
@@ -1883,13 +1883,13 @@ async def reply_admin_users_all(call: CallbackQuery):
     for user in users:
         name = str(user.get("display_name") or user.get("username") or user["telegram_id"])
         uid = str(user.get("user_id") or "NYR")
-        lines.append(f"\\n<b>{html.escape(name)}</b> · {html.escape(uid)} · {html.escape(str(user['account_status']).title())}")
+        lines.append(f"\n<b>{html.escape(name)}</b> · {html.escape(uid)} · {html.escape(str(user['account_status']).title())}")
         rows.append([InlineKeyboardButton(text=f"{name[:18]} · {uid}",
             callback_data=f"reply_admin:user:{int(user['telegram_id'])}")])
     if not users:
-        lines.append("\\nNo registered users yet.")
+        lines.append("\nNo registered users yet.")
     rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:users")])
-    await call.message.edit_text("\\n".join(lines), parse_mode=ParseMode.HTML,
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
 
@@ -1901,7 +1901,7 @@ async def reply_admin_user_search(call: CallbackQuery):
         await call.answer("Admin access is required.", show_alert=True)
         return
     _pending_admin_actions[call.from_user.id] = "user_search"
-    await call.message.edit_text("<b>Search Users</b>\\n\\nSend a Noyra User ID, Telegram ID, or username.",
+    await call.message.edit_text("<b>Search Users</b>\n\nSend a Noyra User ID, Telegram ID, or username.",
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
     await call.answer()
 
@@ -1912,7 +1912,7 @@ async def reply_admin_suspend_search(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_admin_actions[call.from_user.id] = "user_suspend_search"
-    await call.message.edit_text("<b>Suspend User</b>\\n\\nSearch by Noyra User ID, Telegram ID, or username. "
+    await call.message.edit_text("<b>Suspend User</b>\n\nSearch by Noyra User ID, Telegram ID, or username. "
         "You will review the profile before changing its status.",
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
     await call.answer()
@@ -4498,7 +4498,7 @@ async def _handle_link_batch(
         links = [
             url
             for tweet_id, url in first_by_id.items()
-            if tweet_id not in previously_generated
+            if tweet_id not in previously_generated and tweet_id not in duplicate_reasons
         ]
 
         remaining = await _external_daily_remaining(
