@@ -2145,20 +2145,8 @@ async def reply_style_back(
         )
 
     else:
-        safe_name = html.escape(
-            _display_name_from_user(
-                call.from_user
-            )
-        )
-
-        await call.message.edit_text(
-            await _user_dashboard_text(
-                call.from_user.id,
-                _display_name_from_user(call.from_user),
-            ),
-            parse_mode=ParseMode.HTML,
-            reply_markup=_creator_home_keyboard(),
-        )
+        await user_persona_open(call)
+        return
 
     await call.answer()
 
