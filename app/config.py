@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     CREDITS_PER_USD: int = 1000
     CREDITS_PER_SUCCESSFUL_REPLY: int = 1
     BASE_RPC_URL: str = "https://mainnet.base.org"
+    ARBITRUM_RPC_URL: str = "https://arb1.arbitrum.io/rpc"
+    ETHEREUM_RPC_URL: str = "https://ethereum-rpc.publicnode.com"
     PAYMENT_CONFIRMATIONS: int = 12
 
     # Logging
