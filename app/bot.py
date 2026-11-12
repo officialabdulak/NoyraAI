@@ -4147,6 +4147,42 @@ def _link_batch_result_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
+
+async def _send_link_batch_summary(
+    *,
+    bot,
+    chat_id: int,
+    role: str,
+    total_links: int,
+    done_count: int,
+    credits_before: int | None,
+    credits_after: int | None,
+    failed_count: int,
+    duplicated_count: int,
+) -> None:
+    lines = [
+        "<b>Batch complete</b>",
+        f"Total links: {total_links}",
+        f"Done: {done_count}",
+    ]
+    if role == "user":
+        lines.extend([
+            f"Credits before: {int(credits_before or 0):,}",
+            f"Credits after: {int(credits_after if credits_after is not None else credits_before or 0):,}",
+        ])
+    lines.extend([
+        f"Failed: {failed_count}",
+        f"Duplicated: {duplicated_count}",
+    ])
+    await bot.send_message(
+        chat_id=chat_id,
+        text="\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=_link_batch_result_keyboard() if role == "user" else None,
+        disable_web_page_preview=True,
+    )
+
+
 def _link_batch_review_keyboard(*, affordable: bool) -> InlineKeyboardMarkup:
     rows = []
     if affordable:
@@ -4403,147 +4439,40 @@ async def link_batch_action(call: CallbackQuery):
 
 
 async def _progress_loop(
-
     status: Message,
-
     total: int,
-
     state: dict,
-
     done: asyncio.Event,
-
 ) -> None:
-
-    """
-
-    Animate the same Telegram status message while replies are generated.
-
-
-
-    Example:
-
-        Generating replies >
-
-        12/100
-
-
-
-        Generating replies >>
-
-        13/100
-
-
-
-        Generating replies >>>
-
-        14/100
-
-    """
-
+    """Show a live, animated stage and progress bar for a reply batch."""
+    frames = ("◐", "◓", "◑", "◒")
+    last_text: str | None = None
     frame = 0
 
-    last_text: str | None = None
-
-
-
     while not done.is_set():
-
-        completed = min(
-
-            total,
-
-            max(
-
-                0,
-
-                int(
-
-                    state.get(
-
-                        "completed",
-
-                        0,
-
-                    )
-
-                ),
-
-            ),
-
-        )
-
-
-
-        arrows = ">" * (
-
-            (
-
-                frame
-
-                % 3
-
-            )
-
-            + 1
-
-        )
-
-
-
+        completed = min(total, max(0, int(state.get("completed", 0))))
+        stage = str(state.get("stage") or "Preparing your batch")
+        percent = int((completed / total) * 100) if total else 100
+        filled = min(10, int((completed / total) * 10)) if total else 10
+        bar = "█" * filled + "░" * (10 - filled)
         text = (
-
-            f"Generating replies {arrows}\n"
-
-            f"{completed}/{total}"
-
+            f"{frames[frame % len(frames)]} <b>Noyra is working</b>\n"
+            f"{stage}\n"
+            f"<code>{bar}</code>  {completed}/{total} · {percent}%"
         )
-
-
 
         if text != last_text:
-
             try:
-
-                await status.edit_text(
-
-                    text
-
-                )
-
+                await status.edit_text(text, parse_mode=ParseMode.HTML)
                 last_text = text
-
             except Exception:
-
-                logger.debug(
-
-                    "[BATCH] Progress edit failed",
-
-                    exc_info=True,
-
-                )
-
-
+                logger.debug("[BATCH] Progress edit failed", exc_info=True)
 
         frame += 1
-
-
-
         try:
-
-            await asyncio.wait_for(
-
-                done.wait(),
-
-                timeout=PROGRESS_INTERVAL_SECONDS,
-
-            )
-
+            await asyncio.wait_for(done.wait(), timeout=1.2)
         except asyncio.TimeoutError:
-
             pass
-
-
-
 
 
 async def _handle_single_non_link(
@@ -5309,13 +5238,8 @@ async def _handle_link_batch(
 
 ) -> None:
 
-    submitted_total = len(
-
-        links
-
-    )
-
-
+    submitted_total = len(links)
+    invalid_link_count = sum(1 for link in links if not parse_tweet_url(link))
 
     if submitted_total <= 0:
         return
@@ -5390,12 +5314,16 @@ async def _handle_link_batch(
                     "No replies were generated. Use /purchase, then submit the batch again."
                 ),
             )
-            await message.bot.send_message(
+            await _send_link_batch_summary(
+                bot=message.bot,
                 chat_id=message.chat.id,
-                text="\n".join(summary_lines),
-                parse_mode=ParseMode.HTML,
-                reply_markup=_link_batch_result_keyboard() if role == "user" else None,
-                disable_web_page_preview=True,
+                role=role,
+                total_links=submitted_total,
+                done_count=0,
+                credits_before=int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else None,
+                credits_after=credit_balance,
+                failed_count=invalid_link_count,
+                duplicated_count=len(review_items),
             )
             return
 
@@ -5442,6 +5370,18 @@ async def _handle_link_batch(
                 telegram_id=telegram_id,
                 items=review_items,
             )
+            balances_after_empty = await repository.get_credit_balances(telegram_id) if payment_mode else None
+            await _send_link_batch_summary(
+                bot=message.bot,
+                chat_id=message.chat.id,
+                role=role,
+                total_links=submitted_total,
+                done_count=0,
+                credits_before=int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else None,
+                credits_after=int(balances_after_empty["total"]) if balances_after_empty else None,
+                failed_count=len(daily_not_processed) + invalid_link_count,
+                duplicated_count=len(review_items),
+            )
             return
 
         process_total = len(
@@ -5456,22 +5396,16 @@ async def _handle_link_batch(
 
             chat_id=message.chat.id,
 
-            text=(
-
-                "Generating replies >\n"
-
-                f"0/{process_total}"
-
-            ),
+            text="<b>◐ Noyra is working</b>\nPreparing your batch…",
+            parse_mode=ParseMode.HTML,
 
         )
 
 
 
         state = {
-
             "completed": 0,
-
+            "stage": "Checking X posts",
         }
 
 
@@ -5500,6 +5434,7 @@ async def _handle_link_batch(
 
         try:
 
+            state["stage"] = "Checking X posts"
             resolved_results = (
 
                 await _resolve_links_with_retries(
@@ -5708,6 +5643,7 @@ async def _handle_link_batch(
 
 
 
+            state["stage"] = "Generating replies"
             if valid:
 
                 (
@@ -5780,6 +5716,7 @@ async def _handle_link_batch(
                         logger.error("[CREDITS] Debit failed after generation request=%s user=%s",
                                      generated_reply.request_id, telegram_id)
                 completed = billable
+            state["stage"] = "Delivering replies"
             blocks = [
 
                 _result_block(
@@ -5952,21 +5889,8 @@ async def _handle_link_batch(
 
             balances_after = await repository.get_credit_balances(telegram_id) if payment_mode else None
             before_total = int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else 0
-            after_total = int((balances_after or {}).get("total", before_total)) if payment_mode else 0
-            failed_total = failed_count + not_processed_count
-            summary_lines = [
-                f"<b>Total links:</b> {submitted_total}",
-                f"<b>Done:</b> {success_count}",
-            ]
-            if payment_mode:
-                summary_lines.extend([
-                    f"<b>Credits before:</b> {before_total:,}",
-                    f"<b>Credits after:</b> {after_total:,}",
-                ])
-            summary_lines.extend([
-                f"<b>Failed:</b> {failed_total}",
-                f"<b>Duplicated:</b> {len(review_items)}",
-            ])
+            after_total = int((balances_after or {}).get("total", before_total)) if payment_mode else None
+            failed_total = failed_count + not_processed_count + invalid_link_count
 
             for chunk in _split_result_blocks(
 
@@ -5999,6 +5923,18 @@ async def _handle_link_batch(
                 chat_id=message.chat.id,
                 telegram_id=telegram_id,
                 items=review_items,
+            )
+
+            await _send_link_batch_summary(
+                bot=message.bot,
+                chat_id=message.chat.id,
+                role=role,
+                total_links=submitted_total,
+                done_count=success_count,
+                credits_before=before_total if payment_mode else None,
+                credits_after=after_total,
+                failed_count=failed_total,
+                duplicated_count=len(review_items),
             )
 
 
