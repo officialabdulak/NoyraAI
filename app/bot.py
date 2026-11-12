@@ -462,7 +462,7 @@ async def user_help_open(call: CallbackQuery):
         "<b>How to use Noyra</b>\n\n"
         "1. Paste an X post link, with or without https://.\n"
         "2. Send several links together for batch replies.\n"
-        "3. Choose Reply Persona to set your preferred reply length.\n"
+        "3. Choose Reply Style to set your preferred reply length.\n"
         "4. For repeated or previously used links, choose Regenerate or Skip.\n\n"
         "Noyra creates ready-to-copy replies. It does not publish them for you.",
         parse_mode=ParseMode.HTML,
