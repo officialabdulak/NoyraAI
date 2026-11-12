@@ -2410,61 +2410,62 @@ async def add_reply_admin(
 
 
 
-async def remove_reply_admin(
-
-    telegram_id: int,
-
-) -> bool:
-
-    result = await pool().execute(
-
+async def demote_user_account_to_user(telegram_id: int) -> None:
+    """Remove stale database admin roles without touching account history."""
+    await pool().execute(
         """
-
-        UPDATE reply_admins
-
-        SET
-
-            active=FALSE,
-
-            updated_at=NOW()
-
-        WHERE telegram_id=$1
-
-          AND active=TRUE
-
+        UPDATE user_accounts
+        SET role='user', updated_at=NOW()
+        WHERE telegram_id=$1 AND role='admin'
         """,
-
         int(telegram_id),
-
     )
 
 
+async def remove_reply_admin(
+    telegram_id: int,
+) -> bool:
+    """Revoke admin grants and atomically restore the ordinary user role."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            admin_result = await conn.execute(
+                """
+                UPDATE reply_admins
+                SET active=FALSE, updated_at=NOW()
+                WHERE telegram_id=$1 AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            legacy_result = await conn.execute(
+                """
+                UPDATE access_users
+                SET active=FALSE, updated_at=NOW()
+                WHERE telegram_id=$1
+                  AND role='admin'
+                  AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            account_result = await conn.execute(
+                """
+                UPDATE user_accounts
+                SET role='user', updated_at=NOW()
+                WHERE telegram_id=$1 AND role='admin'
+                """,
+                int(telegram_id),
+            )
 
-    try:
+    def _changed(result: str) -> bool:
+        try:
+            return int(str(result).split()[-1]) > 0
+        except (TypeError, ValueError, IndexError):
+            return False
 
-        changed = int(
-
-            str(result).split()[-1]
-
-        )
-
-    except (
-
-        TypeError,
-
-        ValueError,
-
-        IndexError,
-
-    ):
-
-        changed = 0
-
-
-
-    return changed > 0
-
-
+    return any(_changed(result) for result in (
+        admin_result,
+        legacy_result,
+        account_result,
+    ))
 
 
 
