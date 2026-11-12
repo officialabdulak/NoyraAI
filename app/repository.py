@@ -396,12 +396,19 @@ async def ensure_user_account(telegram_id: int):
     )
 
 
+async def get_user_account(telegram_id: int):
+    return await pool().fetchrow(
+        "SELECT telegram_id, role, account_status, created_at FROM user_accounts WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
 async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
     status=str(account_status or "").strip().lower()
     if status not in {"active","suspended"}:
         raise ValueError("Account status must be active or suspended")
     result=await pool().execute(
-        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1",
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
         int(telegram_id),status,
     )
     try:
