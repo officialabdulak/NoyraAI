@@ -526,6 +526,18 @@ CREATE TABLE IF NOT EXISTS launch_reward_claims (
 CREATE INDEX IF NOT EXISTS ix_user_onboarding_referrer
 ON user_onboarding(referred_by);
 
+-- Accumulate fractional referral commissions across purchases so the lifetime
+-- credited amount remains exactly 5% rounded down, rather than rounding each
+-- small purchase independently.
+CREATE TABLE IF NOT EXISTS referral_commission_state (
+    referrer_telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    referred_telegram_id BIGINT NOT NULL UNIQUE REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    purchased_credits BIGINT NOT NULL DEFAULT 0 CHECK (purchased_credits >= 0),
+    credited_commission BIGINT NOT NULL DEFAULT 0 CHECK (credited_commission >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(referrer_telegram_id,referred_telegram_id)
+);
+
 -- Daily free credits are separate from the permanent purchased / gifted wallet.
 CREATE TABLE IF NOT EXISTS daily_credit_allowances (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
