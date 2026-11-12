@@ -79,6 +79,11 @@ def credits_for_deposit(amount: Decimal, credits_per_usd: int) -> int:
     return int((amount * Decimal(credits_per_usd)).to_integral_value(rounding=ROUND_DOWN))
 
 
+def referral_commission_for_credits(credits: int) -> int:
+    """Return the whole-credit 5% referral commission for a settled purchase."""
+    return max(0, int(credits)) * 5 // 100
+
+
 class PaymentService:
     """Noyra's EVM stablecoin checkout and verified-crediting service.
 
@@ -431,7 +436,7 @@ class PaymentService:
                 int(intent["telegram_id"]),
             )
             referrer_id = int(referral["referred_by"]) if referral and referral["referred_by"] else None
-            commission = (int(credits) * 5) // 100
+            commission = referral_commission_for_credits(int(credits))
             if referrer_id and commission > 0:
                 referral_credit = await conn.fetchrow(
                     """
