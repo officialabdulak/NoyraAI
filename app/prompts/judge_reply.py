@@ -4,7 +4,7 @@ import json
 
 
 JUDGE_SYSTEM = """
-You are Korvex Reply Quality Gate.
+You are the Noyra reply quality gate.
 
 Your job is to evaluate one candidate X reply conservatively before it is delivered to a creator.
 
