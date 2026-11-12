@@ -82,6 +82,7 @@ class PaymentService:
 
     def __init__(self) -> None:
         settings = get_settings()
+        self.settings = settings
         key = settings.WALLET_ENCRYPTION_KEY.strip()
         self.fernet = Fernet(key.encode()) if key else None
         self.credits_per_usd = max(1, int(settings.CREDITS_PER_USD))
@@ -104,11 +105,14 @@ class PaymentService:
                             explorer_url,token_symbol,token_address,token_decimals,
                             enabled,is_custom
                         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,TRUE,FALSE)
-                        ON CONFLICT(code) DO NOTHING
+                        ON CONFLICT(code) DO UPDATE SET rpc_url=EXCLUDED.rpc_url,updated_at=NOW()
                         """,
                         method["code"], method["display_name"],
                         method["network_name"], method["chain_id"],
-                        method["rpc_url"], method["explorer_url"],
+                        (self.settings.BASE_RPC_URL if method["code"] == "usdc_base" else
+                         self.settings.ARBITRUM_RPC_URL if method["code"] == "usdc_arbitrum" else
+                         self.settings.ETHEREUM_RPC_URL if method["code"] in {"usdc_ethereum", "usdt_ethereum"} else method["rpc_url"]),
+                        method["explorer_url"],
                         method["token_symbol"], Web3.to_checksum_address(method["token_address"]),
                         method["token_decimals"],
                     )
@@ -598,7 +602,7 @@ class PaymentService:
             raise
 
     async def list_payments(self, status: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
-        allowed = {"sweep_pending", "sweep_failed", "swept"}
+        allowed = {"sweep_pending", "sweeping", "sweep_failed", "swept"}
         if status is not None and status not in allowed:
             raise PaymentError("Invalid payment status filter.")
         where = "WHERE p.status=$1" if status else ""
