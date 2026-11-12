@@ -405,7 +405,7 @@ async def user_persona_open(call: CallbackQuery):
         "\n".join(details),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")
+            InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")
         ]]),
     )
     await call.answer()
@@ -419,7 +419,7 @@ def _review_timer_keyboard(current: int) -> InlineKeyboardMarkup:
             text=f"{minutes} minute(s){marker}",
             callback_data=f"review_timer:set:{minutes}",
         )])
-    rows.append([InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")])
+    rows.append([InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -614,7 +614,7 @@ async def user_help_open(call: CallbackQuery):
         "Noyra creates ready-to-copy replies. It does not publish them for you.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")
+            InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")
         ]]),
     )
     await call.answer()
@@ -648,7 +648,7 @@ async def review_timer_set(call: CallbackQuery):
     await call.message.edit_text(
         f"Review timer updated: {minutes} minute(s).",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")
+            InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")
         ]]),
     )
     await call.answer("Timer updated.")
@@ -1871,7 +1871,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         label, action = ("Restore Account", "active") if status == "suspended" else ("Suspend Account", "suspended")
         rows.append([InlineKeyboardButton(text=label,
             callback_data=f"reply_admin:user_status:{telegram_id}:{action}")])
-    rows.append([InlineKeyboardButton(text="Back to User Management", callback_data="reply_admin:users")])
+    rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:users")])
     markup = InlineKeyboardMarkup(inline_keyboard=rows)
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
