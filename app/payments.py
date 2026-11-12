@@ -430,10 +430,12 @@ class PaymentService:
         if payment_credit:
             await conn.execute(
                 """
-                INSERT INTO credit_accounts(telegram_id,balance)
-                VALUES($1,$2)
+                INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                VALUES($1,$2,$2)
                 ON CONFLICT(telegram_id) DO UPDATE
-                SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
+                SET balance=credit_accounts.balance+EXCLUDED.balance,
+                    giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                    updated_at=NOW()
                 """,
                 int(intent["telegram_id"]), int(credits),
             )

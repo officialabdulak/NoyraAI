@@ -8,6 +8,8 @@ import html
 import io
 
 import logging
+import uuid
+from datetime import timezone
 
 from dataclasses import dataclass
 
@@ -110,6 +112,7 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 
 _pending_admin_actions: dict[int, str] = {}
 _pending_credit_gifts: dict[int, dict] = {}
+_pending_user_gifts: dict[int, dict] = {}
 _pending_broadcasts: dict[int, dict] = {}
 _pending_persona_prompts: set[int] = set()
 _pending_credit_purchases: set[int] = set()
@@ -132,6 +135,38 @@ _pending_link_batches_lock = asyncio.Lock()
 # external daily limit.
 
 _user_generation_locks: dict[int, asyncio.Lock] = {}
+
+
+
+async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None:
+    settings = get_settings()
+    profile = await repository.get_user_profile(int(user.id))
+    if not profile:
+        return
+    created_at = profile.get("created_at")
+    if created_at and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    created_label = created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if created_at else "Unavailable"
+    username = f"@{user.username}" if getattr(user, "username", None) else "Not set"
+    bonus = int(onboarding.get("signup_bonus") or 0)
+    referrer = onboarding.get("referrer_telegram_id")
+    body = (
+        "🆕 <b>New Noyra Signup</b>\n\n"
+        f"<b>Name:</b> {html.escape(_display_name_from_user(user))}\n"
+        f"<b>Username:</b> {html.escape(username)}\n"
+        f"<b>Noyra ID:</b> <code>{html.escape(str(profile.get('user_id') or 'Unavailable'))}</code>\n"
+        f"<b>Telegram ID:</b> <code>{int(user.id)}</code>\n"
+        f"<b>Signup time:</b> <code>{created_label}</code>\n"
+        f"<b>Launch bonus claimed:</b> {bonus:,} credits\n"
+        f"<b>Referred by:</b> {int(referrer) if referrer else 'No referral'}"
+    )
+    for admin_id in settings.super_admin_ids:
+        try:
+            await bot.send_message(admin_id, body, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.warning("[SIGNUP] Could not notify Super Admin %s", admin_id, exc_info=True)
+
+
 
 
 
@@ -369,8 +404,9 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     balances = await repository.get_credit_balances(telegram_id)
     billing_line = (
         f"<b>Credits:</b> {balances['total']:,} available\n"
-        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight WAT)\n"
+        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight UTC)\n"
         f"<b>Purchased / bonus:</b> {balances['purchased']:,} credits\n"
+        f"<b>Giftable:</b> {await repository.get_giftable_balance(telegram_id):,} credits\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
     )
     return (
@@ -657,10 +693,11 @@ async def _show_credits(target, telegram_id: int) -> None:
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
-        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight WAT)\n"
+        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight UTC)\n"
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
+        f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
-        + "Choose how many credits you want to purchase.\n\n"
+        + "Choose how many credits you want to purchase, or use /gift to send credits.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
     if isinstance(target, CallbackQuery):
@@ -2004,6 +2041,7 @@ async def start(message: Message):
                     f"🎉 Your launch reward is ready: <b>{signup_bonus:,} credits</b> have been added to your Noyra balance!",
                     parse_mode=ParseMode.HTML,
                 )
+            await _notify_super_admin_new_signup(bot=message.bot, user=message.from_user, onboarding=onboarding)
             invited_by = onboarding.get("referrer_telegram_id")
             if invited_by and onboarding.get("referrer_reward"):
                 try:
@@ -2499,6 +2537,205 @@ async def reply_admin_user_status(call: CallbackQuery):
     updated = await repository.get_user_profile(target_id)
     await _render_user_profile(call, dict(updated), viewer_role="super_admin")
 
+
+
+@router.message(Command("gift"))
+async def user_gift_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Credit gifting is available to standard user accounts.")
+        return
+    _pending_user_gifts[message.from_user.id] = {"step": "recipient"}
+    await message.answer(
+        "<b>Gift Credits</b>\n\nSend a friend's Noyra ID, Telegram username, or Telegram ID.\n/cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def _handle_user_gift_input(message: Message) -> bool:
+    sender_id = int(message.from_user.id)
+    pending = _pending_user_gifts.get(sender_id)
+    if not pending:
+        return False
+    if await role_for(sender_id) != "user":
+        _pending_user_gifts.pop(sender_id, None)
+        return False
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        _pending_user_gifts.pop(sender_id, None)
+        await message.answer("Gift cancelled.")
+        return True
+
+    if pending.get("step") == "recipient":
+        user = await repository.find_user_account(raw)
+        if not user or str(user.get("role", "user")).lower() != "user":
+            await message.answer("I couldn't find that active Noyra user. Try another ID or /cancel.")
+            return True
+        recipient_id = int(user["telegram_id"])
+        if recipient_id == sender_id:
+            await message.answer("You can't gift credits to yourself. Send another recipient or /cancel.")
+            return True
+        pending["recipient_id"] = recipient_id
+        pending["user"] = dict(user)
+        pending["step"] = "amount"
+        name = html.escape(str(user.get("display_name") or user.get("username") or recipient_id))
+        available = await repository.get_giftable_balance(sender_id)
+        await message.answer(
+            f"<b>Recipient:</b> {name}\n"
+            f"<b>Noyra ID:</b> <code>{html.escape(str(user.get('user_id') or ''))}</code>\n\n"
+            f"How many credits? <b>{available:,}</b> transferable credits available.",
+            parse_mode=ParseMode.HTML,
+        )
+        return True
+
+    if pending.get("step") == "amount":
+        if not raw.isdigit() or int(raw) < 1:
+            await message.answer("Enter a positive whole credit amount, or /cancel.")
+            return True
+        amount = int(raw)
+        available = await repository.get_giftable_balance(sender_id)
+        if amount > available:
+            await message.answer(
+                f"You can gift up to {available:,} credits. Launch/referral bonuses and daily free credits aren't transferable."
+            )
+            return True
+        pending["amount"] = amount
+        pending["step"] = "confirm"
+        user = pending["user"]
+        name = html.escape(str(user.get("display_name") or user.get("username") or pending["recipient_id"]))
+        await message.answer(
+            "<b>Confirm Gift</b>\n\n"
+            f"To: {name}\n"
+            f"Credits: <b>{amount:,}</b>\n"
+            f"Giftable balance after: <b>{available - amount:,}</b>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="Confirm Gift", callback_data="usergift:confirm")],
+                [InlineKeyboardButton(text="Cancel", callback_data="usergift:cancel")],
+            ]),
+        )
+        return True
+    return False
+
+
+@router.callback_query(F.data == "usergift:cancel")
+async def user_gift_cancel(call: CallbackQuery):
+    _pending_user_gifts.pop(call.from_user.id, None)
+    await call.message.edit_text("Gift cancelled.")
+    await call.answer()
+
+
+@router.callback_query(F.data == "usergift:confirm")
+async def user_gift_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("Standard user access is required.", show_alert=True)
+        return
+    pending = _pending_user_gifts.get(call.from_user.id)
+    if not pending or pending.get("step") != "confirm":
+        await call.answer("This gift request expired. Start /gift again.", show_alert=True)
+        return
+    amount = int(pending["amount"])
+    recipient_id = int(pending["recipient_id"])
+    gift_id = str(uuid.uuid4())
+    try:
+        await repository.create_credit_gift(
+            call.from_user.id, recipient_id, amount, gift_id=gift_id
+        )
+    except ValueError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    except Exception:
+        logger.exception("[GIFT] Could not create user gift sender=%s recipient=%s", call.from_user.id, recipient_id)
+        await call.answer("Gift could not be created. Your credits were not transferred.", show_alert=True)
+        return
+    _pending_user_gifts.pop(call.from_user.id, None)
+    recipient_markup = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Claim Gift", callback_data=f"usergift:claim:{gift_id}")]
+    ])
+    sender_markup = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Reverse Gift", callback_data=f"usergift:reverse:{gift_id}")]
+    ])
+    sender_name = html.escape(_display_name_from_user(call.from_user))
+    recipient_notified = True
+    try:
+        await call.bot.send_message(
+            recipient_id,
+            "🎁 <b>You received a Noyra credit gift!</b>\n\n"
+            f"<b>{sender_name}</b> sent you <b>{amount:,} credits</b>.\n"
+            "Claim it to add the credits to your transferable wallet.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=recipient_markup,
+        )
+    except Exception:
+        recipient_notified = False
+        logger.warning("[GIFT] Recipient notification failed gift=%s recipient=%s", gift_id, recipient_id, exc_info=True)
+    try:
+        await call.bot.send_message(
+            call.from_user.id,
+            f"🎁 Gift of <b>{amount:,} credits</b> sent. It is pending until claimed.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=sender_markup,
+        )
+    except Exception:
+        logger.warning("[GIFT] Sender notification failed gift=%s sender=%s", gift_id, call.from_user.id, exc_info=True)
+    notice = (
+        "The recipient has been notified."
+        if recipient_notified
+        else "Telegram could not deliver the recipient notification; you can reverse this pending gift below."
+    )
+    await call.message.edit_text(
+        f"Gift request created: <b>{amount:,} credits</b>. {notice}",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer("Gift sent for claiming.")
+
+
+@router.callback_query(F.data.startswith("usergift:claim:"))
+async def user_gift_claim(call: CallbackQuery):
+    gift_id = call.data.rsplit(":", 1)[-1]
+    result = await repository.claim_credit_gift(gift_id, call.from_user.id)
+    if not result:
+        await call.answer("This gift isn't assigned to your account.", show_alert=True)
+        return
+    if result["status"] != "claimed":
+        await call.answer(f"This gift is already {result['status']}.", show_alert=True)
+        return
+    await call.message.edit_reply_markup(reply_markup=None)
+    balance = await repository.get_credit_balance(call.from_user.id)
+    await call.message.answer(
+        f"🎉 <b>Gift claimed!</b> {int(result['amount']):,} credits added. Your available balance is {balance:,}.",
+        parse_mode=ParseMode.HTML,
+    )
+    try:
+        await call.bot.send_message(
+            int(result["sender_telegram_id"]),
+            f"Your gift of <b>{int(result['amount']):,} credits</b> has been claimed.",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        logger.info("[GIFT] Sender claim notification failed", exc_info=True)
+    await call.answer("Gift claimed.")
+
+
+@router.callback_query(F.data.startswith("usergift:reverse:"))
+async def user_gift_reverse(call: CallbackQuery):
+    gift_id = call.data.rsplit(":", 1)[-1]
+    result = await repository.reverse_credit_gift(gift_id, call.from_user.id)
+    if not result:
+        await call.answer("Only the sender can reverse this gift.", show_alert=True)
+        return
+    if result["status"] != "reversed":
+        await call.answer(f"This gift is already {result['status']}.", show_alert=True)
+        return
+    await call.message.edit_reply_markup(reply_markup=None)
+    await call.message.edit_text("Gift reversed. Your credits have been returned.")
+    try:
+        await call.bot.send_message(
+            int(result["recipient_telegram_id"]),
+            "This pending Noyra credit gift was reversed by the sender.",
+        )
+    except Exception:
+        logger.info("[GIFT] Recipient reversal notification failed", exc_info=True)
+    await call.answer("Gift reversed.")
 
 
 @router.callback_query(F.data == "reply_admin:gift")
@@ -3135,7 +3372,7 @@ async def reply_admin_status(
     payment_mode = await repository.get_payment_mode()
     text = (
         "<b>System / Bot Status</b>\n\n"
-        "Daily Free Plan: 10 credits per user (resets at midnight WAT)\n"
+        "Daily Free Plan: 10 credits per user (resets at midnight UTC)\n"
         f"Active Users: {counts['active_users']}\n"
         f"Admins: {counts['reply_admins']}\n"
         f"Paid Mode: {'ON' if payment_mode else 'OFF'}"
@@ -5916,6 +6153,10 @@ async def generate_from_text(
     message: Message,
 
 ):
+
+    if message.text and message.from_user.id in _pending_user_gifts:
+        if await _handle_user_gift_input(message):
+            return
 
     if message.text and await _handle_payment_method_add_input(message):
         return

@@ -545,6 +545,50 @@ CREATE TABLE IF NOT EXISTS daily_credit_allowances (
     remaining BIGINT NOT NULL DEFAULT 10 CHECK (remaining BETWEEN 0 AND 10),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- UTC is the canonical application/database timezone.
+ALTER TABLE credit_accounts
+ADD COLUMN IF NOT EXISTS giftable_balance BIGINT NOT NULL DEFAULT 0
+CHECK (giftable_balance >= 0);
+
+-- Existing verified purchases and Super Admin gifts are transferable.
+-- Launch rewards, referral rewards, and daily allowances are deliberately excluded.
+UPDATE credit_accounts ca
+SET giftable_balance = GREATEST(0, COALESCE((
+    SELECT SUM(
+        CASE
+            WHEN cl.amount > 0 AND (
+                cl.reference LIKE 'payment:%'
+                OR cl.metadata->>'source' IN ('admin_gift','user_gift')
+                OR cl.reference LIKE 'admin-gift:%'
+            ) THEN cl.amount
+            WHEN cl.amount < 0 THEN
+                COALESCE((cl.metadata->>'giftable_credits_used')::bigint,
+                         (cl.metadata->>'purchased_credits_used')::bigint, 0)
+            ELSE 0
+        END
+    )
+    FROM credit_ledger cl
+    WHERE cl.telegram_id = ca.telegram_id
+), 0))
+WHERE ca.giftable_balance = 0;
+
+CREATE TABLE IF NOT EXISTS credit_gifts (
+    id UUID PRIMARY KEY,
+    sender_telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id),
+    recipient_telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id),
+    amount BIGINT NOT NULL CHECK (amount > 0),
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','claimed','reversed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ,
+    CHECK (sender_telegram_id <> recipient_telegram_id)
+);
+CREATE INDEX IF NOT EXISTS ix_credit_gifts_sender_created
+ON credit_gifts(sender_telegram_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_credit_gifts_recipient_created
+ON credit_gifts(recipient_telegram_id, created_at DESC);
+
 """
 
 
@@ -557,6 +601,7 @@ async def connect(database_url: str) -> asyncpg.Pool:
             min_size=1,
             max_size=10,
             command_timeout=30,
+            server_settings={"timezone": "UTC"},
         )
 
         async with _pool.acquire() as conn:
