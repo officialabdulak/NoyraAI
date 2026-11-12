@@ -342,7 +342,7 @@ REPLY_STYLE_META = {
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="Reply Persona", callback_data="reply_style:open"),
+            InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
             InlineKeyboardButton(text="Review Timer", callback_data="review_timer:open"),
         ],
         [
@@ -360,7 +360,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     timeout = await repository.get_link_review_timeout(telegram_id)
     return (
         f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
-        "<b>Your reply persona</b>\n"
+        "<b>Your reply style</b>\n"
         f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
         "<b>Today's activity</b>\n"
         f"{today}/{limit} successful replies used\n\n"
@@ -405,7 +405,7 @@ async def _send_link_review_items(*, bot, chat_id: int, telegram_id: int, items:
         lines = ["<b>Links needing your decision</b>", "These links were not generated automatically:", ""]
         for item in chunk:
             lines.append(
-                f"• <a href=\\\"{html.escape(str(item['url']))}\\\">Open X post</a> — "
+                f'• <a href="{html.escape(str(item["url"]))}">Open X post</a> — '
                 f"{html.escape(str(item['reason']))}"
             )
         lines.extend([
@@ -514,11 +514,13 @@ async def link_review_action(call: CallbackQuery):
     except ValueError:
         await call.answer("Invalid review action.", show_alert=True)
         return
+
     key = (call.message.chat.id, call.message.message_id)
     pending = _pending_link_reviews.get(key)
     if not pending or int(pending["telegram_id"]) != int(call.from_user.id):
         await call.answer("This review has expired. Send the link again.", show_alert=True)
         return
+
     item = pending["items"].get(tweet_id)
     if not item:
         await call.answer("This link was already handled.", show_alert=True)
@@ -531,18 +533,29 @@ async def link_review_action(call: CallbackQuery):
         pending["items"].pop(tweet_id, None)
         await call.answer("Skipped.")
     elif action == "regenerate":
-        pending["items"].pop(tweet_id, None)
         await call.answer("Generating a fresh reply…")
+        handled = False
         try:
             async with _generation_lock(call.from_user.id):
-                remaining = await _external_daily_remaining(role="user", telegram_id=call.from_user.id)
+                remaining = await _external_daily_remaining(
+                    role="user",
+                    telegram_id=call.from_user.id,
+                )
                 if remaining == 0:
-                    await call.message.answer("Your daily successful-reply allowance has been reached.")
+                    await call.message.answer(
+                        "Your daily successful-reply allowance has been reached. "
+                        "This link remains here until you choose an action."
+                    )
                 else:
-                    resolved_results = await resolve_tweet_links([item["url"]], role="user")
+                    resolved_results = await resolve_tweet_links(
+                        [item["url"]],
+                        role="user",
+                    )
                     resolved = resolved_results[0] if resolved_results else None
                     if not isinstance(resolved, ResolvedTweet):
-                        await call.message.answer(str(resolved or "This X post could not be retrieved."))
+                        await call.message.answer(
+                            str(resolved or "This X post could not be retrieved. The option remains available.")
+                        )
                     else:
                         generated = await generate_reply(
                             telegram_id=call.from_user.id,
@@ -554,15 +567,25 @@ async def link_review_action(call: CallbackQuery):
                             parse_mode=ParseMode.HTML,
                             disable_web_page_preview=True,
                         )
+                        handled = True
         except Exception:
-            logger.exception("[REVIEW] Regeneration failed for Telegram ID %s", call.from_user.id)
-            await call.message.answer("Could not regenerate this reply right now. Please send the link again.")
+            logger.exception(
+                "[REVIEW] Regeneration failed for Telegram ID %s",
+                call.from_user.id,
+            )
+            await call.message.answer(
+                "Could not regenerate this reply right now. The option remains available."
+            )
+        if handled:
+            pending["items"].pop(tweet_id, None)
     else:
         await call.answer("Unknown action.", show_alert=True)
         return
 
     if pending["items"]:
-        await call.message.edit_reply_markup(reply_markup=_link_review_keyboard(pending["items"]))
+        await call.message.edit_reply_markup(
+            reply_markup=_link_review_keyboard(pending["items"])
+        )
     else:
         _pending_link_reviews.pop(key, None)
         await call.message.edit_reply_markup(reply_markup=None)
