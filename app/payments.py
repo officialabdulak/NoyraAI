@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from typing import Any
 
 from cryptography.fernet import Fernet
 from eth_account import Account
 from web3 import Web3
+from web3.logs import DISCARD
 
 from .config import get_settings
 from .db import pool
@@ -252,7 +255,7 @@ class PaymentService:
                         "SELECT tx_hash FROM payments WHERE intent_id=$1", intent_uuid
                     )
                     return {"already_paid": True, "tx_hash": existing["tx_hash"] if existing else None}
-                if intent["status"] != "pending" or intent["expires_at"] <= __import__("datetime").datetime.now(__import__("datetime").timezone.utc):
+                if intent["status"] != "pending" or intent["expires_at"] <= datetime.now(timezone.utc):
                     raise PaymentError("This purchase request has expired. Create a new one.")
                 duplicate = await conn.fetchrow("SELECT id FROM payments WHERE tx_hash=$1", tx_hash)
                 if duplicate:
@@ -275,7 +278,7 @@ class PaymentService:
                     abi=TRANSFER_ABI,
                 )
                 events = await asyncio.to_thread(
-                    lambda: contract.events.Transfer().process_receipt(receipt, errors=__import__("web3").logs.DISCARD)
+                    lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
                 )
                 expected_raw = int(
                     Decimal(str(intent["expected_amount"])) *
@@ -329,7 +332,7 @@ class PaymentService:
                     """,
                     int(telegram_id), int(intent["credits"]), f"payment:{tx_hash}",
                     f"Purchased {intent['credits']} Noyra credits",
-                    __import__("json").dumps({
+                    json.dumps({
                         "intent_id": str(intent_uuid), "tx_hash": tx_hash,
                         "chain_id": int(intent["chain_id"]),
                         "token": str(intent["method_symbol"]),
