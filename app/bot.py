@@ -359,13 +359,13 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     limit = await repository.get_beta_daily_generation_limit()
     timeout = await repository.get_link_review_timeout(telegram_id)
     return (
-        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\\n\\n"
-        "<b>Your reply persona</b>\\n"
-        f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\\n\\n"
-        "<b>Today's activity</b>\\n"
-        f"{today}/{limit} successful replies used\\n\\n"
-        "<b>Review message cleanup</b>\\n"
-        f"Unanswered link reviews are removed after {timeout} minute(s).\\n\\n"
+        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
+        "<b>Your reply persona</b>\n"
+        f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
+        "<b>Today's activity</b>\n"
+        f"{today}/{limit} successful replies used\n\n"
+        "<b>Review message cleanup</b>\n"
+        f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
         "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
     )
 
@@ -415,7 +415,7 @@ async def _send_link_review_items(*, bot, chat_id: int, telegram_id: int, items:
         ])
         sent = await bot.send_message(
             chat_id=chat_id,
-            text="\\n".join(lines),
+            text="\n".join(lines),
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
             reply_markup=_link_review_keyboard(mapping),
@@ -459,11 +459,11 @@ async def user_help_open(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>How to use Noyra</b>\\n\\n"
-        "1. Paste an X post link, with or without https://.\\n"
-        "2. Send several links together for batch replies.\\n"
-        "3. Choose Reply Persona to set your preferred reply length.\\n"
-        "4. For repeated or previously used links, choose Regenerate or Skip.\\n\\n"
+        "<b>How to use Noyra</b>\n\n"
+        "1. Paste an X post link, with or without https://.\n"
+        "2. Send several links together for batch replies.\n"
+        "3. Choose Reply Persona to set your preferred reply length.\n"
+        "4. For repeated or previously used links, choose Regenerate or Skip.\n\n"
         "Noyra creates ready-to-copy replies. It does not publish them for you.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -480,7 +480,7 @@ async def review_timer_open(call: CallbackQuery):
         return
     current = await repository.get_link_review_timeout(call.from_user.id)
     await call.message.edit_text(
-        "<b>Review message timer</b>\\n\\nChoose how long unanswered duplicate/reused-link reviews remain available.",
+        "<b>Review message timer</b>\n\nChoose how long unanswered duplicate/reused-link reviews remain available.",
         parse_mode=ParseMode.HTML,
         reply_markup=_review_timer_keyboard(current),
     )
@@ -568,7 +568,7 @@ async def link_review_action(call: CallbackQuery):
         await call.message.edit_reply_markup(reply_markup=None)
         try:
             await call.message.edit_text(
-                (call.message.text or "") + "\\n\\n<b>All review choices completed.</b>",
+                (call.message.text or "") + "\n\n<b>All review choices completed.</b>",
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True,
             )
@@ -4305,7 +4305,7 @@ async def _handle_link_batch(
                 await message.bot.send_message(
                     chat_id=message.chat.id,
                     text=(
-                        "Daily reply limit reached.\\n\\n"
+                        "Daily reply limit reached.\n\n"
                         f"Your free beta allowance is {daily_limit} successful generations per day."
                     ),
                 )
