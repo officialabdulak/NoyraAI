@@ -358,10 +358,9 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     limit = await repository.get_beta_daily_generation_limit()
     timeout = await repository.get_link_review_timeout(telegram_id)
     balance = await repository.get_credit_balance(telegram_id)
-    payment_mode = await repository.get_payment_mode()
     billing_line = (
         f"<b>Credits:</b> {balance:,} available\n"
-        + (f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n" if payment_mode else "\n")
+        f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
     )
     return (
         f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
@@ -644,11 +643,10 @@ def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
 
 async def _show_credits(target, telegram_id: int) -> None:
     balance = await repository.get_credit_balance(telegram_id)
-    mode = await repository.get_payment_mode()
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available balance: <b>{balance:,}</b> credits\n"
-        + (f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n" if mode else "\n")
+        f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
         + "Choose how many credits you want to purchase.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
@@ -831,13 +829,13 @@ async def admin_payments_home(call: CallbackQuery):
         lines.append("No payments recorded yet.")
     for payment in payments:
         lines.append(f"#{payment['id']} · {html.escape(str(payment['status']))} · {int(payment['credits']):,} credits · TG {payment['telegram_id']}")
-        if payment["status"] in {"sweep_failed", "sweeping"}:
+        if payment["status"] == "sweep_failed":
             rows.append([InlineKeyboardButton(text=f"Retry sweep #{payment['id']}", callback_data=f"reply_admin:sweep_retry:{payment['id']}")])
     rows.extend([
         [InlineKeyboardButton(text="Add Payment Method", callback_data="reply_admin:payment_method_add")],
         [InlineKeyboardButton(text="Back to System / Bot Status", callback_data="reply_admin:status")],
     ])
-    await call.message.edit_text("\\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
 
 
@@ -889,7 +887,7 @@ async def admin_payment_method_add_start(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_payment_method_add[call.from_user.id] = {"step": "0"}
-    await call.message.answer("<b>Add Payment Method</b>\\n\\n" + _PAYMENT_METHOD_FIELDS[0][1] + "\\nSend /cancel to stop.", parse_mode=ParseMode.HTML)
+    await call.message.answer("<b>Add Payment Method</b>\n\n" + _PAYMENT_METHOD_FIELDS[0][1] + "\nSend /cancel to stop.", parse_mode=ParseMode.HTML)
     await call.answer()
 
 
@@ -942,7 +940,7 @@ async def admin_sweep_retry_button(call: CallbackQuery):
     except Exception as exc:
         await call.message.answer(f"Sweep retry failed: {html.escape(str(exc))}")
         return
-    await call.message.answer(f"Sweep completed. <b>{int(result['credits']):,} credits</b> credited.\\nTransaction: <code>{html.escape(str(result['sweep_tx_hash']))}</code>", parse_mode=ParseMode.HTML)
+    await call.message.answer(f"Sweep completed. <b>{int(result['credits']):,} credits</b> credited.\nTransaction: <code>{html.escape(str(result['sweep_tx_hash']))}</code>", parse_mode=ParseMode.HTML)
     await admin_payments_home(call)
 
 
