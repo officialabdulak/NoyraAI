@@ -2588,8 +2588,8 @@ async def _handle_user_gift_input(message: Message) -> bool:
         return True
 
     if pending.get("step") == "amount":
-        if not raw.isdigit() or not 1 <= int(raw) <= 1_000_000_000:
-            await message.answer("Enter a whole credit amount, or /cancel.")
+        if not raw.isdigit() or int(raw) < 1:
+            await message.answer("Enter a positive whole credit amount, or /cancel.")
             return True
         amount = int(raw)
         available = await repository.get_giftable_balance(sender_id)
