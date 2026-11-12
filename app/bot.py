@@ -4165,14 +4165,18 @@ async def _send_link_batch_summary(
     not_completed = max(0, int(failed_count))
     generated = max(0, int(done_count))
     lines = [
-        "📊 <b>NOYRA · BATCH REPORT</b>",
+        "<b>NOYRA · BATCH REPORT</b>",
         "",
-        f"📥 <b>Links submitted:</b> {int(total_links):,}",
-        f"✅ <b>Replies generated:</b> {generated:,}",
-        f"⚠️ <b>Could not process:</b> {not_completed:,}",
-        f"🔁 <b>Repeated / previously used:</b> {int(duplicated_count):,}",
-        f"🚫 <b>Invalid links:</b> {int(invalid_count):,}",
+        f"<b>Links submitted:</b> {int(total_links):,}",
+        f"<b>Replies completed:</b> {generated:,}",
     ]
+    if not_completed > 0:
+        lines.append(f"<b>Could not process:</b> {not_completed:,}")
+    if int(duplicated_count) > 0:
+        lines.append(f"<b>Repeated / previously used:</b> {int(duplicated_count):,}")
+    if int(invalid_count) > 0:
+        lines.append(f"<b>Invalid links:</b> {int(invalid_count):,}")
+
     if role == "user":
         before = max(0, int(credits_before or 0))
         after = max(0, int(credits_after if credits_after is not None else before))
@@ -4180,23 +4184,29 @@ async def _send_link_batch_summary(
         per_reply = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
         lines.extend([
             "",
-            "💳 <b>CREDIT BREAKDOWN</b>",
+            "<b>CREDIT BREAKDOWN</b>",
             f"Starting balance: <code>{before:,}</code>",
             f"Credits used: <code>{spent:,}</code>",
             f"Cost per reply: <code>{per_reply:,}</code>",
             f"Remaining balance: <code>{after:,}</code>",
         ])
-    lines.extend([
-        "",
-        (
-            status_note
-            or (
-                "🎉 Batch completed. All eligible links were processed."
-                if not_completed == 0 and invalid_count == 0 and generated > 0
-                else "📝 Some links need attention. Check the retry and duplicate messages above."
-            )
-        ),
-    ])
+
+    if status_note:
+        closing = status_note
+    elif not_completed > 0:
+        closing = (
+            f"{generated} {'reply' if generated == 1 else 'replies'} completed. "
+            f"{not_completed} {'link' if not_completed == 1 else 'links'} could not be processed."
+        )
+    elif generated > 0:
+        closing = (
+            f"{generated} {'reply' if generated == 1 else 'replies'} completed. "
+            "All eligible links were processed."
+        )
+    else:
+        closing = "No new replies were generated."
+
+    lines.extend(["", closing])
     await bot.send_message(
         chat_id=chat_id,
         text="\n".join(lines),
@@ -4502,13 +4512,13 @@ async def _progress_loop(
     bar = "█" * filled + "░" * (10 - filled)
     if finished:
         final_text = (
-            "✅ <b>Batch processing complete</b>\n"
+            "<b>Batch processing complete</b>\n"
             "All replies and the batch report have been delivered.\n"
             f"<code>{bar}</code>  {total}/{total} · 100%"
         )
     else:
         final_text = (
-            "⚠️ <b>Batch processing stopped</b>\n"
+            "<b>Batch processing stopped</b>\n"
             "See the latest message for details or retry options.\n"
             f"<code>{bar}</code>  {completed}/{total} · {percent}%"
         )
