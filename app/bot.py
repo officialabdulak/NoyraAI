@@ -302,27 +302,7 @@ def _admin_panel_keyboard(
 
     if is_super_admin:
 
-        rows.insert(
-
-            0,
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Creator Reply Access",
-
-                    callback_data="reply_admin:creator_access",
-
-                )
-
-            ],
-
-        )
-
-
-
-        rows.insert(
+rows.insert(
 
             1,
 
@@ -389,92 +369,6 @@ def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
                 )
 
             ]
-
-        ]
-
-    )
-
-
-
-
-
-async def _creator_access_keyboard() -> InlineKeyboardMarkup:
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    return InlineKeyboardMarkup(
-
-        inline_keyboard=[
-
-            [
-
-                InlineKeyboardButton(
-
-                    text=(
-
-                        "[✓] Client Tweets Only"
-
-                        if not external_allowed
-
-                        else "[ ] Client Tweets Only"
-
-                    ),
-
-                    callback_data="reply_admin:creator_mode:client",
-
-                )
-
-            ],
-
-            [
-
-                InlineKeyboardButton(
-
-                    text=(
-
-                        "[✓] Any X Tweet"
-
-                        if external_allowed
-
-                        else "[ ] Any X Tweet"
-
-                    ),
-
-                    callback_data="reply_admin:creator_mode:any",
-
-                )
-
-            ],
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Creator Daily Limit",
-
-                    callback_data="reply_admin:creator_limit",
-
-                )
-
-            ],
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Back",
-
-                    callback_data="reply_admin:home",
-
-                )
-
-            ],
 
         ]
 
@@ -1807,290 +1701,22 @@ async def reply_admin_analytics(
 
 
 
-@router.callback_query(
 
-    F.data == "reply_admin:creator_access"
-
-)
-
-async def reply_admin_creator_access(
-
-    call: CallbackQuery,
-
-):
-
-    role = await role_for(
-
-        call.from_user.id
-
-    )
-
-
-
+@router.callback_query(F.data == "reply_admin:beta_limit")
+async def reply_admin_beta_limit(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
     if role != "super_admin":
-
-        await call.answer(
-
-            "Super Admin access is required.",
-
-            show_alert=True,
-
-        )
-
+        await call.answer("Super Admin access is required.", show_alert=True)
         return
-
-
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    mode = (
-
-        "Any X Tweet"
-
-        if external_allowed
-
-        else "Client Tweets Only"
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
+    current_limit = await repository.get_beta_daily_generation_limit()
+    _pending_admin_actions[call.from_user.id] = "beta_limit"
     await call.message.edit_text(
-
-        "Creator Reply Access\n\n"
-
-        f"Current mode: {mode}\n"
-
-        f"Any X Tweet daily limit: {daily_limit}\n\n"
-
-        "The daily limit applies only while creators can reply to Any X Tweet. "
-
-        "Client Tweets Only remains unlimited. "
-
-        "Admins and Super Admins remain unlimited.",
-
-        reply_markup=(
-
-            await _creator_access_keyboard()
-
-        ),
-
+        "Free Beta Daily Limit\n\n"
+        f"Current limit: {current_limit} successful generations per user per day.\n\n"
+        "Send the new limit as a whole number.",
+        reply_markup=_back_to_admin_keyboard(),
     )
-
-
-
     await call.answer()
-
-
-
-
-
-@router.callback_query(
-
-    F.data.startswith(
-
-        "reply_admin:creator_mode:"
-
-    )
-
-)
-
-async def reply_admin_creator_mode(
-
-    call: CallbackQuery,
-
-):
-
-    role = await role_for(
-
-        call.from_user.id
-
-    )
-
-
-
-    if role != "super_admin":
-
-        await call.answer(
-
-            "Super Admin access is required.",
-
-            show_alert=True,
-
-        )
-
-        return
-
-
-
-    mode = call.data.rsplit(
-
-        ":",
-
-        1,
-
-    )[-1]
-
-
-
-    enabled = (
-
-        mode == "any"
-
-    )
-
-
-
-    await repository.set_creator_external_replies_allowed(
-
-        enabled
-
-    )
-
-
-
-    current = (
-
-        "Any X Tweet"
-
-        if enabled
-
-        else "Client Tweets Only"
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
-    await call.message.edit_text(
-
-        "Creator Reply Access\n\n"
-
-        f"Current mode: {current}\n"
-
-        f"Any X Tweet daily limit: {daily_limit}\n\n"
-
-        "The daily limit applies only while creators can reply to Any X Tweet. "
-
-        "Client Tweets Only remains unlimited. "
-
-        "Admins and Super Admins remain unlimited.",
-
-        reply_markup=(
-
-            await _creator_access_keyboard()
-
-        ),
-
-    )
-
-
-
-    await call.answer(
-
-        "Creator reply access updated."
-
-    )
-
-
-
-
-
-@router.callback_query(
-
-    F.data == "reply_admin:creator_limit"
-
-)
-
-async def reply_admin_creator_limit(
-
-    call: CallbackQuery,
-
-):
-
-    role = await role_for(
-
-        call.from_user.id
-
-    )
-
-
-
-    if role != "super_admin":
-
-        await call.answer(
-
-            "Super Admin access is required.",
-
-            show_alert=True,
-
-        )
-
-        return
-
-
-
-    current_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
-    _pending_admin_actions[
-
-        call.from_user.id
-
-    ] = "creator_limit"
-
-
-
-    await call.message.edit_text(
-
-        "Creator Daily Limit\n\n"
-
-        f"Current limit: {current_limit} replies per day.\n\n"
-
-        "Send the new daily limit as a whole number.\n"
-
-        "Example: 100, 250, 500",
-
-        reply_markup=(
-
-            _back_to_admin_keyboard()
-
-        ),
-
-    )
-
-
-
-    await call.answer()
-
-
-
 
 
 @router.callback_query(
@@ -2408,53 +2034,13 @@ async def reply_admin_status(
 
 
     counts = await repository.bot_status_counts()
-
-
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    creator_mode = (
-
-        "Any X Tweet"
-
-        if external_allowed
-
-        else "Client Tweets Only"
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
+    daily_limit = await repository.get_beta_daily_generation_limit()
     text = (
-
-        "Bot Status\n\n"
-
-        f"Creator Reply Access: {creator_mode}\n"
-
-        f"Any X Tweet Daily Limit: {daily_limit}\n"
-
-        f"Active Creators: {counts['active_creators']}\n"
-
-        f"Active Clients: {counts['active_clients']}\n"
-
-        f"Reply Bot Admins: {counts['reply_admins']}"
-
+        "Noyra Status\n\n"
+        f"Free Beta Daily Limit: {daily_limit} successful generations per user\n"
+        f"Active Users: {counts['active_users']}\n"
+        f"Admins: {counts['reply_admins']}"
     )
-
 
 
     await call.message.edit_text(
@@ -2529,9 +2115,25 @@ async def _handle_pending_admin_action(
 
 
 
-    if action == "creator_limit":
-
+    if action == "beta_limit":
         if not raw.isdigit():
+            await message.answer("Send a valid whole-number daily limit.")
+            return True
+        new_limit = int(raw)
+        if new_limit < 1 or new_limit > 1000:
+            await message.answer("Daily limit must be between 1 and 1000.")
+            return True
+        await repository.set_beta_daily_generation_limit(new_limit)
+        _pending_admin_actions.pop(message.from_user.id, None)
+        await message.answer(
+            "Free Beta Daily Limit Updated\n\n"
+            f"{new_limit} successful generations per user per day.",
+            reply_markup=_back_to_admin_keyboard(),
+        )
+        return True
+
+
+    if not raw.isdigit():
 
             await message.answer(
 
