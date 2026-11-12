@@ -3208,10 +3208,14 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                 return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
 
             claim = await conn.fetchrow(
-                "INSERT INTO launch_reward_claims(telegram_id) VALUES($1) RETURNING position",
-                telegram_id,
+                "UPDATE launch_reward_state SET next_position=next_position+1 "
+                "WHERE id=TRUE RETURNING next_position-1 AS position"
             )
             position = int(claim["position"])
+            await conn.execute(
+                "INSERT INTO launch_reward_claims(position,telegram_id) VALUES($1,$2)",
+                position, telegram_id,
+            )
             bonus = launch_reward_for_position(position)
 
             if bonus:
