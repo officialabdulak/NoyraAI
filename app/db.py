@@ -494,6 +494,8 @@ ON payments(telegram_id, created_at DESC);
 ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_status_check;
 ALTER TABLE payments ADD CONSTRAINT payments_status_check
 CHECK (status IN ('verified','sweep_pending','sweeping','swept','sweep_failed'));
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS credits_per_usd BIGINT NOT NULL DEFAULT 1000;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS credited_credits BIGINT NOT NULL DEFAULT 0;
 INSERT INTO bot_settings(key,value) VALUES('payment_checkout_ready','false') ON CONFLICT(key) DO NOTHING;
 """
 
