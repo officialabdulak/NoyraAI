@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     CREDITS_PER_USD: int = 1000
     CREDITS_PER_SUCCESSFUL_REPLY: int = 1
     BASE_RPC_URL: str = "https://mainnet.base.org"
+    PAYMENT_CONFIRMATIONS: int = 12
 
     # Logging
     LOG_LEVEL: str = "INFO"
