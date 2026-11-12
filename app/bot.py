@@ -1879,7 +1879,7 @@ async def reply_admin_users_all(call: CallbackQuery):
         await call.answer("Admin access is required.", show_alert=True)
         return
     try:
-        offset = int(call.data.rsplit(":", 1)[1]) if call.data.count(":") > 2 else 0
+        offset = int(call.data.rsplit(":", 1)[1]) if call.data.count(":") > 1 else 0
     except ValueError:
         offset = 0
     page_size = 20
