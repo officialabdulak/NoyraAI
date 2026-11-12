@@ -7,7 +7,8 @@ os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/tes
 
 import pytest
 
-from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit
+from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due
+from app.repository import launch_reward_for_position
 
 
 def test_default_payment_methods_are_known_evm_stablecoins():
@@ -63,3 +64,40 @@ def test_overpayment_credits_are_based_on_actual_confirmed_deposit():
 def test_fractional_credit_remainders_are_rounded_down():
     assert credits_for_deposit(Decimal("0.0019"), 1000) == 1
     assert credits_for_deposit(Decimal("0.0009"), 1000) == 0
+
+
+@pytest.mark.parametrize(
+    ("position", "expected"),
+    [
+        (1, 500),
+        (50, 500),
+        (51, 250),
+        (100, 250),
+        (101, 100),
+        (200, 100),
+        (201, 0),
+    ],
+)
+def test_launch_signup_reward_tiers(position, expected):
+    assert launch_reward_for_position(position) == expected
+
+
+@pytest.mark.parametrize(
+    ("purchased_before", "commission_before", "purchase_credits", "expected_commission"),
+    [
+        (0, 0, 1000, 50),
+        (0, 0, 500, 25),
+        (0, 0, 100, 5),
+        (0, 0, 19, 0),
+        (10, 0, 10, 1),
+        (19, 0, 1, 1),
+        (1000, 50, 500, 25),
+        (1500, 75, 0, 0),
+    ],
+)
+def test_referral_commission_accumulates_fractional_credits(
+    purchased_before, commission_before, purchase_credits, expected_commission
+):
+    assert referral_commission_due(
+        purchased_before, commission_before, purchase_credits
+    ) == expected_commission

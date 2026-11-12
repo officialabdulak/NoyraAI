@@ -3034,9 +3034,44 @@ async def count_broadcast_recipients() -> int:
 
 
 # Noyra credit wallet and immutable ledger.
+async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
+    await conn.execute(
+        """
+        INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+        VALUES($1,(NOW() AT TIME ZONE 'Africa/Lagos')::date,10)
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            allowance_date=EXCLUDED.allowance_date,
+            remaining=10,
+            updated_at=NOW()
+        WHERE daily_credit_allowances.allowance_date <> EXCLUDED.allowance_date
+        """,
+        int(telegram_id),
+    )
+
+
+async def get_credit_balances(telegram_id: int) -> dict[str, int]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await _ensure_daily_allowance(conn, telegram_id)
+            row = await conn.fetchrow(
+                """
+                SELECT COALESCE(c.balance,0) AS purchased,
+                       COALESCE(d.remaining,10) AS daily
+                FROM user_accounts u
+                LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
+                LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
+                WHERE u.telegram_id=$1
+                """,
+                int(telegram_id),
+            )
+    purchased = int(row["purchased"]) if row else 0
+    daily = int(row["daily"]) if row else 0
+    return {"daily": daily, "purchased": purchased, "total": daily + purchased}
+
+
 async def get_credit_balance(telegram_id: int) -> int:
-    row = await pool().fetchrow("SELECT balance FROM credit_accounts WHERE telegram_id=$1", int(telegram_id))
-    return int(row["balance"]) if row else 0
+    balances = await get_credit_balances(telegram_id)
+    return int(balances["total"])
 
 
 async def add_credits(telegram_id: int, amount: int, *, reference: str,
@@ -3076,33 +3111,176 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
             )
             if prior:
                 return int(prior["telegram_id"]) == int(telegram_id)
-            row = await conn.fetchrow(
-                "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+
+            await _ensure_daily_allowance(conn, telegram_id)
+            daily = await conn.fetchrow(
+                "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
-            # Recheck after acquiring the account lock: a concurrent request
-            # may have committed this same idempotency reference meanwhile.
+            daily_available = int(daily["remaining"]) if daily else 0
+            daily_used = min(daily_available, amount)
+            purchased_needed = amount - daily_used
+
+            account = None
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                if not account or int(account["balance"]) < purchased_needed:
+                    return False
+
+            # Recheck the idempotency key after acquiring both balance locks.
             prior = await conn.fetchrow(
                 "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
                 str(reference),
             )
             if prior:
                 return int(prior["telegram_id"]) == int(telegram_id)
-            if not row or int(row["balance"]) < amount:
-                return False
-            inserted = await conn.fetchrow(
-                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description)
-                   VALUES($1,$2,'debit',$3,$4)
-                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
-                int(telegram_id), -amount, str(reference), description,
-            )
-            if not inserted:
-                return True
+
+            if daily_used:
+                await conn.execute(
+                    "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), daily_used,
+                )
+            if purchased_needed:
+                await conn.execute(
+                    "UPDATE credit_accounts SET balance=balance-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), purchased_needed,
+                )
             await conn.execute(
-                "UPDATE credit_accounts SET balance=balance-$2,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), amount,
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING""",
+                int(telegram_id), -amount, str(reference), description,
+                json.dumps({"daily_credits_used": daily_used, "purchased_credits_used": purchased_needed}),
             )
     return True
+
+
+def launch_reward_for_position(position: int) -> int:
+    position = int(position)
+    if position <= 0:
+        return 0
+    if position <= 50:
+        return 500
+    if position <= 100:
+        return 250
+    if position <= 200:
+        return 100
+    return 0
+
+
+async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
+    """Register one new account, allocate launch reward and credit a valid referrer once."""
+    telegram_id = int(telegram_id)
+    referrer = int(referrer_telegram_id) if referrer_telegram_id else None
+    if referrer == telegram_id:
+        referrer = None
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                "SELECT referred_by,signup_bonus FROM user_onboarding WHERE telegram_id=$1 FOR UPDATE",
+                telegram_id,
+            )
+            if existing:
+                return {
+                    "is_new": False,
+                    "signup_bonus": int(existing["signup_bonus"] or 0),
+                    "referrer_reward": 0,
+                    "launch_position": None,
+                }
+
+            if referrer:
+                valid = await conn.fetchrow(
+                    "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active'",
+                    referrer,
+                )
+                if not valid:
+                    referrer = None
+
+            inserted = await conn.fetchrow(
+                "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id",
+                telegram_id, referrer,
+            )
+            if not inserted:
+                return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
+
+            claim = await conn.fetchrow(
+                "UPDATE launch_reward_state SET next_position=next_position+1 "
+                "WHERE id=TRUE RETURNING next_position-1 AS position"
+            )
+            position = int(claim["position"])
+            await conn.execute(
+                "INSERT INTO launch_reward_claims(position,telegram_id) VALUES($1,$2)",
+                position, telegram_id,
+            )
+            bonus = launch_reward_for_position(position)
+
+            if bonus:
+                await conn.execute(
+                    "UPDATE user_onboarding SET signup_bonus=$2 WHERE telegram_id=$1",
+                    telegram_id, bonus,
+                )
+                ref = f"launch-signup:{telegram_id}"
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, bonus, ref, f"Launch signup reward #{position}",
+                    json.dumps({"launch_position": position}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, bonus,
+                    )
+
+            referrer_reward = 0
+            if referrer:
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    referrer, f"referral-signup:{telegram_id}",
+                    json.dumps({"referred_user_id": telegram_id}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        referrer,
+                    )
+                    referrer_reward = 50
+
+    return {
+        "is_new": True,
+        "signup_bonus": bonus,
+        "referrer_reward": referrer_reward,
+        "referrer_telegram_id": referrer,
+        "launch_position": position,
+    }
+
+
+async def get_referral_stats(telegram_id: int) -> dict[str, int]:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM user_onboarding WHERE referred_by=$1) AS referrals,
+            (SELECT COALESCE(SUM(amount),0) FROM credit_ledger
+             WHERE telegram_id=$1 AND entry_type='credit'
+               AND reference LIKE 'referral-%') AS rewards
+        """,
+        int(telegram_id),
+    )
+    return {
+        "referrals": int(row["referrals"] if row else 0),
+        "rewards": int(row["rewards"] if row else 0),
+    }
 
 
 async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
