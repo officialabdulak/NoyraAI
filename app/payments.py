@@ -72,6 +72,13 @@ class PaymentError(RuntimeError):
     pass
 
 
+def credits_for_deposit(amount: Decimal, credits_per_usd: int) -> int:
+    """Convert a confirmed USD-pegged token deposit into whole credits, rounding down."""
+    if credits_per_usd < 1 or amount <= 0:
+        return 0
+    return int((amount * Decimal(credits_per_usd)).to_integral_value(rounding=ROUND_DOWN))
+
+
 class PaymentService:
     """Noyra's EVM stablecoin checkout and verified-crediting service.
 
@@ -580,7 +587,7 @@ class PaymentService:
                 raise PaymentError("The transaction does not contain enough matching tokens sent to your deposit wallet.")
             sender = Web3.to_checksum_address(matching[0]["args"]["from"])
             paid_amount = Decimal(paid_raw) / (Decimal(10) ** int(intent["token_decimals"]))
-            credited_credits = int((paid_amount * Decimal(int(intent["credits_per_usd"]))).to_integral_value(rounding=ROUND_DOWN))
+            credited_credits = credits_for_deposit(paid_amount, int(intent["credits_per_usd"]))
             if credited_credits < int(intent["credits"]):
                 raise PaymentError("The confirmed deposit is below the requested credit value.")
             async with pool().acquire() as conn:
