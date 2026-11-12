@@ -393,6 +393,15 @@ async def ensure_user_account(telegram_id: int):
 
 
 async def get_user_account(telegram_id: int):
+    # Lightweight lookup used by role_for() on every incoming update.
+    return await pool().fetchrow(
+        "SELECT telegram_id, user_id, role, account_status, created_at "
+        "FROM user_accounts WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
+async def get_user_profile(telegram_id: int):
     return await pool().fetchrow(
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
