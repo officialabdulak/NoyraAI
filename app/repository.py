@@ -3404,6 +3404,13 @@ async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | 
                 return {"status": str(gift["status"]), "amount": int(gift["amount"]),
                         "sender_telegram_id": int(gift["sender_telegram_id"])}
             recipient = int(recipient_telegram_id)
+            active = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not active:
+                return {"status": "inactive", "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
             await conn.execute(
                 """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
                    VALUES($1,$2,$2,NOW())
