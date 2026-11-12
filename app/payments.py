@@ -482,11 +482,7 @@ class PaymentService:
                 if block_times[block_number] < created_timestamp:
                     continue
                 try:
-                    event = w3.codec.decode(
-                        ["address", "address", "uint256"],
-                        bytes(log["data"]),
-                    )
-                    amount_raw = int(event[2])
+                    amount_raw = int.from_bytes(bytes(log["data"]), "big")
                 except Exception:
                     continue
                 if amount_raw >= expected_raw:
