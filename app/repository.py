@@ -24,7 +24,7 @@ def norm_quest_code(quest_code: str | int) -> str:
 
     """
 
-    Normalize Korvex quest identifiers to the production format.
+    Normalize imported quest identifiers to the stored format.
 
 
 
@@ -334,7 +334,7 @@ async def save_stream_tweet(data) -> None:
 
             # Keep quest lookup separate from the one-row-per-tweet cache.
 
-            # Multiple Korvex quest codes may legitimately point to the same
+            # Multiple quest codes may legitimately point to the same
 
             # X tweet, so every quest gets its own durable mapping.
 
