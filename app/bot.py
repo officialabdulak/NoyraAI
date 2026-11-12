@@ -3133,7 +3133,7 @@ async def reply_admin_status(
 
     counts = await repository.bot_status_counts()
     daily_limit = await repository.get_beta_daily_generation_limit()
-    payment_mode = role == "user"
+    payment_mode = await repository.get_payment_mode()
     text = (
         "<b>System / Bot Status</b>\n\n"
         f"Free Beta Daily Limit: {daily_limit} successful generations per user\n"
@@ -5231,8 +5231,8 @@ async def _handle_link_batch(
 
 
 
-        payment_mode = await repository.get_payment_mode()
-        credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode and role == "user" else None
+        payment_mode = role == "user"
+        credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode else None
         process_links = list(links)
         credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
         if credit_balance is not None:
