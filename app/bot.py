@@ -3341,7 +3341,7 @@ async def _flush_collected_link_batch(
 
         logger.exception(
 
-            "[KORVEX REPLY] Collected batch failed "
+            "[NOYRA] Collected batch failed "
 
             "for Telegram ID %s",
 
@@ -3383,7 +3383,7 @@ async def _flush_collected_link_batch(
 
             logger.exception(
 
-                "[KORVEX REPLY] Could not return unprocessed links "
+                "[NOYRA] Could not return unprocessed links "
 
                 "for Telegram ID %s",
 
@@ -5399,7 +5399,7 @@ async def generate_from_text(
 
         logger.exception(
 
-            "[KORVEX REPLY] Reply generation failed "
+            "[NOYRA] Reply generation failed "
 
             "for Telegram ID %s",
 
