@@ -330,7 +330,6 @@ class PaymentService:
             {"inputs":[{"name":"to","type":"address"},{"name":"value","type":"uint256"}],"name":"transfer","outputs":[{"type":"bool"}],"stateMutability":"nonpayable","type":"function"},
         ])
         amount = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
-        treasury_before = await asyncio.to_thread(contract.functions.balanceOf(treasury).call)
         if int(amount) <= 0:
             raise PaymentError("Deposit wallet has no token balance to sweep.")
         encrypted = await pool().fetchrow(
@@ -380,9 +379,17 @@ class PaymentService:
         if int(receipt.get("status", 0)) != 1:
             raise PaymentError("Token sweep failed on-chain.")
         deposit_after = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
-        treasury_after = await asyncio.to_thread(contract.functions.balanceOf(treasury).call)
-        if int(deposit_after) != 0 or int(treasury_after) - int(treasury_before) < int(amount):
-            raise PaymentError("Sweep receipt succeeded but token balance reconciliation failed; manual review required.")
+        sweep_events = await asyncio.to_thread(
+            lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
+        )
+        swept_raw = sum(
+            int(event["args"]["value"]) for event in sweep_events
+            if Web3.to_checksum_address(event["address"]) == token_address
+            and Web3.to_checksum_address(event["args"]["from"]) == deposit
+            and Web3.to_checksum_address(event["args"]["to"]) == treasury
+        )
+        if int(deposit_after) != 0 or swept_raw < int(amount):
+            raise PaymentError("Sweep receipt succeeded but token transfer reconciliation failed; manual review required.")
         return tx_hash.hex(), gas_tx_hash
 
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
@@ -439,8 +446,8 @@ class PaymentService:
                     return {"already_paid": True, "tx_hash": old["tx_hash"] if old else None}
                 if intent["status"] == "sweeping":
                     raise PaymentError("Payment is already being processed. Please retry shortly.")
-                if intent["status"] != "pending" or intent["expires_at"] <= datetime.now(timezone.utc):
-                    raise PaymentError("This purchase request has expired. Create a new one.")
+                if intent["status"] != "pending":
+                    raise PaymentError("This purchase request is no longer active. Create a new one or contact support if you already sent funds.")
                 duplicate = await conn.fetchrow("SELECT id FROM payments WHERE tx_hash=$1", tx_hash)
                 if duplicate:
                     raise PaymentError("This transaction has already been used.")
@@ -567,8 +574,14 @@ class PaymentService:
                         and Web3.to_checksum_address(event["args"]["from"]) == deposit
                         and Web3.to_checksum_address(event["args"]["to"]) == treasury
                     )
-                    if swept_raw <= 0:
-                        raise PaymentError("Stored sweep transaction has no matching deposit-to-treasury transfer; manual review required.")
+                    deposit_after = await asyncio.to_thread(
+                        contract.functions.balanceOf(deposit).call
+                    )
+                    expected_raw = int(
+                        Decimal(str(row["expected_amount"])) * (Decimal(10) ** int(row["token_decimals"]))
+                    )
+                    if int(deposit_after) != 0 or swept_raw < expected_raw:
+                        raise PaymentError("Stored sweep transaction cannot be reconciled to the full deposit; manual review required.")
                 else:
                     await pool().execute(
                         "UPDATE payments SET sweep_tx_hash=NULL WHERE id=$1",
