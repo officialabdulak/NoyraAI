@@ -284,10 +284,8 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Bot Status", callback_data="reply_admin:status")],
     ]
     if is_super_admin:
-        rows.insert(
-            0,
-            [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")],
-        )
+        rows.insert(0, [InlineKeyboardButton(text="Payment Mode ON / OFF", callback_data="reply_admin:payment_mode")])
+        rows.insert(1, [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")])
         rows.insert(
             1,
             [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
@@ -353,7 +351,9 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open"),
+            InlineKeyboardButton(text="Credits / Purchase", callback_data="credits:open"),
+        ],
+        [InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open"),
         ],
     ])
 
@@ -365,8 +365,15 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     limit = await repository.get_beta_daily_generation_limit()
     timeout = await repository.get_link_review_timeout(telegram_id)
+    balance = await repository.get_credit_balance(telegram_id)
+    payment_mode = await repository.get_payment_mode()
+    billing_line = (
+        f"<b>Credits:</b> {balance:,} available\\n"
+        + ("Paid mode is ON · 1 credit per successful reply\\n\\n" if payment_mode else "Free beta mode is ON\\n\\n")
+    )
     return (
-        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
+        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\\n\\n"
+        + billing_line
         "<b>Your Noyra persona</b>\n"
         f"{html.escape(persona['formality'].title())} · "
         f"{html.escape(persona['rhythm'].title())}\n"
@@ -589,6 +596,104 @@ async def link_review_action(call: CallbackQuery):
         await _regenerate_review_batch(call, items, role=role)
     else:
         await call.answer("Unknown review action.", show_alert=True)
+
+
+
+def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="100 Credits · $0.10", callback_data="credits:package:100")],
+        [InlineKeyboardButton(text="500 Credits · $0.50", callback_data="credits:package:500")],
+        [InlineKeyboardButton(text="1,000 Credits · $1.00", callback_data="credits:package:1000")],
+        [InlineKeyboardButton(text="Custom Amount", callback_data="credits:custom")],
+        [InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")],
+    ])
+
+
+async def _show_credits(target, telegram_id: int) -> None:
+    balance = await repository.get_credit_balance(telegram_id)
+    mode = await repository.get_payment_mode()
+    mode_text = "Paid mode is currently active." if mode else "Free beta mode is currently active."
+    text = (
+        "<b>Noyra Credits</b>\\n\\n"
+        f"Available balance: <b>{balance:,}</b> credits\\n"
+        f"{mode_text}\\n\\n"
+        "<b>Packages</b>\\n"
+        "100 credits — $0.10\\n"
+        "500 credits — $0.50\\n"
+        "1,000 credits — $1.00\\n"
+        "Custom amount available at checkout.\\n\\n"
+        "Proposed rate: 1,000 credits = $1.00. "
+        "Checkout is not active yet; no payment is being requested."
+    )
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=_credits_purchase_keyboard())
+    else:
+        await target.answer(text, parse_mode=ParseMode.HTML, reply_markup=_credits_purchase_keyboard())
+
+
+@router.message(Command("credits"))
+async def credits_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Credits are available from standard user accounts.")
+        return
+    await _show_credits(message, message.from_user.id)
+
+
+@router.message(Command("purchase"))
+async def purchase_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Purchases are available from standard user accounts.")
+        return
+    await _show_credits(message, message.from_user.id)
+
+
+@router.callback_query(F.data == "credits:open")
+async def credits_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await _show_credits(call, call.from_user.id)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("credits:package:"))
+async def credits_package(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    try:
+        amount = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid package.", show_alert=True)
+        return
+    if amount not in {100, 500, 1000}:
+        await call.answer("Invalid package.", show_alert=True)
+        return
+    await call.answer("Checkout is not active yet. No payment has been requested.", show_alert=True)
+
+
+@router.callback_query(F.data == "credits:custom")
+async def credits_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await call.answer("Custom checkout will be available when payment setup is complete.", show_alert=True)
+
+
+@router.callback_query(F.data == "reply_admin:payment_mode")
+async def reply_admin_payment_mode(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    enabled = await repository.get_payment_mode()
+    await repository.set_payment_mode(not enabled)
+    await call.message.edit_text(
+        f"Payment Mode is now {'OFF' if enabled else 'ON'}.\\n\\n"
+        + ("Users are back on the free beta allowance." if enabled
+           else "Users need credits for successful replies."),
+        reply_markup=_back_to_admin_keyboard(),
+    )
+    await call.answer("Payment mode updated.")
 
 
 @router.callback_query(F.data == "user_dashboard:open")
@@ -3100,6 +3205,8 @@ async def _external_daily_remaining(
 
     if role != "user":
         return None
+    if await repository.get_payment_mode():
+        return None
     used=await repository.get_creator_daily_delivered_count(telegram_id)
     daily_limit=await repository.get_beta_daily_generation_limit()
 
@@ -3717,6 +3824,11 @@ async def _handle_single_non_link(
 
     ):
 
+        payment_mode = await repository.get_payment_mode()
+        balance = await repository.get_credit_balance(telegram_id) if role == "user" else 0
+        if payment_mode and role == "user" and balance < 1:
+            await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
+            return
         remaining = await _external_daily_remaining(
 
             role=role,
@@ -3737,7 +3849,14 @@ async def _handle_single_non_link(
 
 
 
-            await status.edit_text(
+            if payment_mode and role == "user":
+            charged = await repository.debit_credits(
+                telegram_id, 1, reference=f"reply:{generated.request_id}"
+            )
+            if not charged:
+                await status.edit_text("Your credit balance changed before delivery. Please use /purchase to add credits.")
+                return
+        await status.edit_text(
 
                 "Daily reply limit reached.\n\n"
 
@@ -4569,11 +4688,18 @@ async def _handle_link_batch(
 
 
 
-        process_links = list(
-
-            links
-
-        )
+        payment_mode = await repository.get_payment_mode()
+        credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode and role == "user" else None
+        process_links = list(links)
+        if credit_balance is not None:
+            process_links = process_links[:credit_balance]
+            if not process_links:
+                await message.bot.send_message(chat_id=message.chat.id,
+                    text="You're out of credits. Use /purchase to top up your Noyra balance.")
+                await _send_retry_links(message=message, failed_links=[], not_processed_links=links)
+                await _send_link_review_items(bot=message.bot, chat_id=message.chat.id,
+                    telegram_id=telegram_id, items=review_items)
+                return
 
 
 
@@ -4586,20 +4712,10 @@ async def _handle_link_batch(
 
 
         if remaining is not None:
-
-            process_links = links[
-
-                :remaining
-
-            ]
-
-
-
-            daily_not_processed = links[
-
-                remaining:
-
-            ]
+            process_links = links[:remaining]
+            daily_not_processed = links[remaining:]
+        elif credit_balance is not None and len(links) > len(process_links):
+            daily_not_processed = links[len(process_links):]
 
 
 
@@ -4948,14 +5064,20 @@ async def _handle_link_batch(
 
 
 
-            completed.sort(
-
-                key=lambda item: item[0]
-
-            )
-
-
-
+            completed.sort(key=lambda item: item[0])
+            if payment_mode and role == "user":
+                billable = []
+                for item in completed:
+                    _index, _resolved, generated_reply = item
+                    charged = await repository.debit_credits(
+                        telegram_id, 1, reference=f"reply:{generated_reply.request_id}"
+                    )
+                    if charged:
+                        billable.append(item)
+                    else:
+                        logger.error("[CREDITS] Debit failed after generation request=%s user=%s",
+                                     generated_reply.request_id, telegram_id)
+                completed = billable
             blocks = [
 
                 _result_block(
