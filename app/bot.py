@@ -860,14 +860,13 @@ async def admin_payment_method_toggle(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     try:
-        _, _, _, method_id, enabled_text = call.data.split(":")
+        _, _, method_id, enabled_text = call.data.split(":")
         method_id = int(method_id)
         enabled = enabled_text == "1"
         changed = await payment_service.set_method_enabled(method_id, enabled)
     except (ValueError, PaymentError) as exc:
         await call.answer(str(exc) or "Invalid payment method.", show_alert=True)
         return
-    await call.answer("Payment method updated." if changed else "Payment method not found.")
     await admin_payments_home(call)
 
 
@@ -1499,7 +1498,6 @@ async def _resolve_admin_identity(
         )
 
 
-
         username = (
 
             str(
@@ -1797,7 +1795,6 @@ async def _admin_list_text(
             or str(telegram_id)
 
         )
-
 
 
         username_line = (
@@ -3297,7 +3294,6 @@ async def _delete_user_message(
 
 
 
-
 def _tweet_url(
 
     resolved: ResolvedTweet,
@@ -3998,55 +3994,3 @@ async def _progress_loop(
 ) -> None:
 
     """
-
-    Animate the same Telegram status message while replies are generated.
-
-
-
-    Example:
-
-        Generating replies >
-
-        12/100
-
-
-
-        Generating replies >>
-
-        13/100
-
-
-
-        Generating replies >>>
-
-        14/100
-
-    """
-
-    frame = 0
-
-    last_text: str | None = None
-
-
-
-    while not done.is_set():
-
-        completed = min(
-
-            total,
-
-            max(
-
-                0,
-
-                int(
-
-                    state.get(
-
-                        "completed",
-
-                        0,
-
-                    )
-
-                ),
