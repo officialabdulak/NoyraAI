@@ -649,7 +649,8 @@ async def _show_credits(target, telegram_id: int) -> None:
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available balance: <b>{balance:,}</b> credits\n"
-        "<b>Packages</b>\n"
+        + (f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n" if mode else "\n")
+        + "<b>Packages</b>\n"
         "100 credits — $0.10\n"
         "500 credits — $0.50\n"
         "1,000 credits — $1.00\n"
