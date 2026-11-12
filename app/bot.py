@@ -1328,7 +1328,7 @@ async def reply_style_open(
 
     if role is None:
         await call.answer(
-            "Reply Bot access is not active.",
+            "Your Noyra account is currently suspended. Please contact support.",
             show_alert=True,
         )
         return
@@ -1371,7 +1371,7 @@ async def reply_style_set(
 
     if role is None:
         await call.answer(
-            "Reply Bot access is not active.",
+            "Your Noyra account is currently suspended. Please contact support.",
             show_alert=True,
         )
         return
@@ -1421,7 +1421,7 @@ async def reply_style_back(
 
     if role is None:
         await call.answer(
-            "Reply Bot access is not active.",
+            "Your Noyra account is currently suspended. Please contact support.",
             show_alert=True,
         )
         return
@@ -1745,7 +1745,7 @@ async def reply_admin_analytics(
 
     text = (
 
-        "Reply Bot Analytics\n\n"
+        "Noyra Analytics\n\n"
 
         "Users\n"
 
@@ -1771,11 +1771,11 @@ async def reply_admin_analytics(
 
         "Usage\n"
 
-        f"Creators Generating Today: {stats['generators_today']:,}\n"
+        f"Users Generating Today: {stats['generators_today']:,}\n"
 
-        f"Creators Generating 7 Days: {stats['generators_7d']:,}\n"
+        f"Users Generating 7 Days: {stats['generators_7d']:,}\n"
 
-        f"Creators Generating 30 Days: {stats['generators_30d']:,}\n"
+        f"Users Generating 30 Days: {stats['generators_30d']:,}\n"
 
         f"Tweets Replied To Today: {stats['tweets_today']:,}\n"
 
@@ -2267,7 +2267,7 @@ async def reply_admin_remove_admin_prompt(
 
         "Remove Admin\n\n"
 
-        "Send the Telegram ID of the Reply Bot admin you want to remove.",
+        "Send the Telegram ID of the Noyra admin you want to remove.",
 
         reply_markup=(
 
