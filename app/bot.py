@@ -109,6 +109,7 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 # the pending action while the user sends a Telegram ID.
 
 _pending_admin_actions: dict[int, str] = {}
+_pending_persona_prompts: set[int] = set()
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -358,8 +359,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     payment_mode = await repository.get_payment_mode()
     billing_line = (
         f"<b>Credits:</b> {balance:,} available\n"
-        + (f"Paid mode is ON · {max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credits per successful reply\n\n"
-           if payment_mode else "Free beta mode is ON\n\n")
+        + (f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n" if payment_mode else "\n")
     )
     return (
         f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
@@ -397,16 +397,44 @@ async def user_persona_open(call: CallbackQuery):
         "",
         "This stable voice profile helps keep your replies recognizably consistent. "
         "Reply Style separately controls preferred reply length.",
+        "",
+        f"<b>Custom reply instructions:</b> {html.escape((await repository.get_creator_custom_prompt(call.from_user.id)) or 'Not set')}",
     ]
     await call.message.edit_text(
         "\n".join(details),
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")
-        ]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Set Custom Reply Prompt", callback_data="user_persona:prompt")],
+            [InlineKeyboardButton(text="Reset Custom Prompt", callback_data="user_persona:prompt_reset")],
+            [InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")],
+        ]),
     )
     await call.answer()
 
+
+@router.callback_query(F.data == "user_persona:prompt")
+async def user_persona_prompt_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    _pending_persona_prompts.add(call.from_user.id)
+    current = await repository.get_creator_custom_prompt(call.from_user.id)
+    await call.message.answer(
+        "Send the instructions you want Noyra to follow when writing replies.\n\n"
+        "Describe your voice, tone, preferred wording, or things to avoid. "
+        "Keep it under 1,200 characters. Send /cancel to leave it unchanged.\n\n"
+        + (f"Current prompt:\n{current}" if current else "No custom prompt is saved yet.")
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "user_persona:prompt_reset")
+async def user_persona_prompt_reset(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await repository.set_creator_custom_prompt(call.from_user.id, "")
+    await user_persona_open(call)
 
 def _review_timer_keyboard(current: int) -> InlineKeyboardMarkup:
     rows = []
@@ -618,11 +646,9 @@ def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
 async def _show_credits(target, telegram_id: int) -> None:
     balance = await repository.get_credit_balance(telegram_id)
     mode = await repository.get_payment_mode()
-    mode_text = "Paid mode is active." if mode else "Free beta mode is active."
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available balance: <b>{balance:,}</b> credits\n"
-        f"{mode_text}\n\n"
         "<b>Packages</b>\n"
         "100 credits — $0.10\n"
         "500 credits — $0.50\n"
@@ -720,7 +746,7 @@ async def credits_method(call: CallbackQuery):
     explorer = html.escape(str(method["explorer_url"]))
     await call.message.edit_text(
         "<b>Payment request created</b>\n\n"
-        f"Send exactly <b>{intent['expected_amount']} {html.escape(str(method['token_symbol']))}</b> "
+        f"Send exactly <b>{html.escape(str(intent['display_amount']))} {html.escape(str(method['token_symbol']))}</b> "
         f"on <b>{html.escape(str(method['network_name']))}</b> to:\n"
         f"<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
         f"Credits: <b>{int(intent['credits']):,}</b>\n"
@@ -5652,18 +5678,25 @@ async def generate_from_text(
 
 ):
 
-    if (
+    if message.text and message.from_user.id in _pending_persona_prompts:
+        raw_prompt = message.text.strip()
+        if raw_prompt.lower() == "/cancel":
+            _pending_persona_prompts.discard(message.from_user.id)
+            await message.answer("Custom reply prompt left unchanged.")
+            return
+        if not raw_prompt or len(raw_prompt) > 1200:
+            await message.answer("Your custom prompt must be between 1 and 1,200 characters. Try again or send /cancel.")
+            return
+        if await role_for(message.from_user.id) != "user":
+            _pending_persona_prompts.discard(message.from_user.id)
+            await message.answer("This option is for user accounts.")
+            return
+        await repository.set_creator_custom_prompt(message.from_user.id, raw_prompt)
+        _pending_persona_prompts.discard(message.from_user.id)
+        await message.answer("Your custom reply prompt has been saved. It will guide future replies.")
+        return
 
-        message.text
-
-        and await _handle_pending_admin_action(
-
-            message
-
-        )
-
-    ):
-
+    if message.text and await _handle_pending_admin_action(message):
         return
 
 
