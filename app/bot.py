@@ -4159,20 +4159,43 @@ async def _send_link_batch_summary(
     credits_after: int | None,
     failed_count: int,
     duplicated_count: int,
+    invalid_count: int = 0,
+    status_note: str | None = None,
 ) -> None:
+    not_completed = max(0, int(failed_count))
+    generated = max(0, int(done_count))
     lines = [
-        "<b>Batch complete</b>",
-        f"Total links: {total_links}",
-        f"Done: {done_count}",
+        "📊 <b>NOYRA · BATCH REPORT</b>",
+        "",
+        f"📥 <b>Links submitted:</b> {int(total_links):,}",
+        f"✅ <b>Replies generated:</b> {generated:,}",
+        f"⚠️ <b>Could not process:</b> {not_completed:,}",
+        f"🔁 <b>Repeated / previously used:</b> {int(duplicated_count):,}",
+        f"🚫 <b>Invalid links:</b> {int(invalid_count):,}",
     ]
     if role == "user":
+        before = max(0, int(credits_before or 0))
+        after = max(0, int(credits_after if credits_after is not None else before))
+        spent = max(0, before - after)
+        per_reply = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
         lines.extend([
-            f"Credits before: {int(credits_before or 0):,}",
-            f"Credits after: {int(credits_after if credits_after is not None else credits_before or 0):,}",
+            "",
+            "💳 <b>CREDIT BREAKDOWN</b>",
+            f"Starting balance: <code>{before:,}</code>",
+            f"Credits used: <code>{spent:,}</code>",
+            f"Cost per reply: <code>{per_reply:,}</code>",
+            f"Remaining balance: <code>{after:,}</code>",
         ])
     lines.extend([
-        f"Failed: {failed_count}",
-        f"Duplicated: {duplicated_count}",
+        "",
+        (
+            status_note
+            or (
+                "🎉 Batch completed. All eligible links were processed."
+                if not_completed == 0 and invalid_count == 0 and generated > 0
+                else "📝 Some links need attention. Check the retry and duplicate messages above."
+            )
+        ),
     ])
     await bot.send_message(
         chat_id=chat_id,
@@ -4444,7 +4467,7 @@ async def _progress_loop(
     state: dict,
     done: asyncio.Event,
 ) -> None:
-    """Show a live, animated stage and progress bar for a reply batch."""
+    """Animate batch progress, then leave an explicit terminal state."""
     frames = ("◐", "◓", "◑", "◒")
     last_text: str | None = None
     frame = 0
@@ -4460,19 +4483,39 @@ async def _progress_loop(
             f"{stage}\n"
             f"<code>{bar}</code>  {completed}/{total} · {percent}%"
         )
-
         if text != last_text:
             try:
                 await status.edit_text(text, parse_mode=ParseMode.HTML)
                 last_text = text
             except Exception:
                 logger.debug("[BATCH] Progress edit failed", exc_info=True)
-
         frame += 1
         try:
             await asyncio.wait_for(done.wait(), timeout=1.2)
         except asyncio.TimeoutError:
             pass
+
+    finished = bool(state.get("finished"))
+    completed = total if finished else min(total, max(0, int(state.get("completed", 0))))
+    percent = 100 if finished or not total else int((completed / total) * 100)
+    filled = 10 if finished else (min(10, int((completed / total) * 10)) if total else 10)
+    bar = "█" * filled + "░" * (10 - filled)
+    if finished:
+        final_text = (
+            "✅ <b>Batch processing complete</b>\n"
+            "All replies and the batch report have been delivered.\n"
+            f"<code>{bar}</code>  {total}/{total} · 100%"
+        )
+    else:
+        final_text = (
+            "⚠️ <b>Batch processing stopped</b>\n"
+            "See the latest message for details or retry options.\n"
+            f"<code>{bar}</code>  {completed}/{total} · {percent}%"
+        )
+    try:
+        await status.edit_text(final_text, parse_mode=ParseMode.HTML)
+    except Exception:
+        logger.debug("[BATCH] Final progress edit failed", exc_info=True)
 
 
 async def _handle_single_non_link(
@@ -5322,8 +5365,10 @@ async def _handle_link_batch(
                 done_count=0,
                 credits_before=int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else None,
                 credits_after=credit_balance,
-                failed_count=invalid_link_count,
+                failed_count=0,
                 duplicated_count=len(review_items),
+                invalid_count=invalid_link_count,
+                status_note="⛔ Batch not started: insufficient credits. No replies were generated.",
             )
             return
 
@@ -5379,8 +5424,14 @@ async def _handle_link_batch(
                 done_count=0,
                 credits_before=int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else None,
                 credits_after=int(balances_after_empty["total"]) if balances_after_empty else None,
-                failed_count=len(daily_not_processed) + invalid_link_count,
+                failed_count=len(daily_not_processed),
                 duplicated_count=len(review_items),
+                invalid_count=invalid_link_count,
+                status_note=(
+                    "⏸️ Daily allowance reached. The remaining links were not processed."
+                    if daily_not_processed
+                    else "ℹ️ No new eligible links were found. Repeated and previously used links were excluded."
+                ),
             )
             return
 
@@ -5849,20 +5900,6 @@ async def _handle_link_batch(
 
 
 
-            done.set()
-
-
-
-            try:
-
-                await progress_task
-
-            except asyncio.CancelledError:
-
-                pass
-
-
-
             success_count = len(
 
                 completed
@@ -5933,30 +5970,23 @@ async def _handle_link_batch(
                 done_count=success_count,
                 credits_before=before_total if payment_mode else None,
                 credits_after=after_total,
-                failed_count=failed_total,
+                failed_count=failed_count + not_processed_count,
                 duplicated_count=len(review_items),
+                invalid_count=invalid_link_count,
             )
 
-
+            state["finished"] = True
+            done.set()
+            await progress_task
 
         finally:
-
-            done.set()
-
-
-
+            if not done.is_set():
+                state["stage"] = "Processing stopped"
+                done.set()
             if not progress_task.done():
-
-                progress_task.cancel()
-
-
-
                 try:
-
                     await progress_task
-
                 except asyncio.CancelledError:
-
                     pass
 
 
