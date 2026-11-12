@@ -447,7 +447,7 @@ class PaymentService:
                         """
                         INSERT INTO payments(intent_id,telegram_id,payment_method_id,tx_hash,
                           sender_address,recipient_address,amount,block_number,confirmations,status)
-                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'sweep_pending') RETURNING id
+                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'sweeping') RETURNING id
                         """,
                         intent_uuid, int(telegram_id), int(intent["payment_method_id"]), tx_hash,
                         sender, recipient, paid_amount, int(receipt["blockNumber"]), confirmations,
