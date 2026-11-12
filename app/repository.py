@@ -3040,6 +3040,14 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
+            # Recheck after acquiring the account lock: a concurrent request
+            # may have committed this same idempotency reference meanwhile.
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
             if not row or int(row["balance"]) < amount:
                 return False
             inserted = await conn.fetchrow(
