@@ -640,8 +640,22 @@ class PaymentService:
                 raise PaymentError("Set WALLET_ENCRYPTION_KEY, GAS_WALLET_PRIVATE_KEY and TREASURY_ADDRESS before enabling paid mode.")
             if not Web3.is_address(settings.TREASURY_ADDRESS):
                 raise PaymentError("TREASURY_ADDRESS is not a valid EVM address.")
-            if not await self.list_methods(enabled_only=True):
+            self._require_encryption()
+            try:
+                gas_account = Account.from_key(settings.GAS_WALLET_PRIVATE_KEY.strip())
+            except Exception as exc:
+                raise PaymentError("GAS_WALLET_PRIVATE_KEY is not a valid EVM private key.") from exc
+            methods = await self.list_methods(enabled_only=True)
+            if not methods:
                 raise PaymentError("At least one payment method must be enabled.")
+            for method in methods:
+                w3 = await self._web3_for_method(method)
+                gas_balance = await asyncio.to_thread(w3.eth.get_balance, gas_account.address)
+                if int(gas_balance) <= 0:
+                    raise PaymentError(
+                        f"Gas wallet has no native gas funds on {method['network_name']}. "
+                        "Disable unused networks or fund the gas wallet on each enabled chain."
+                    )
             await pool().execute(
                 "INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_checkout_ready','true',NOW()) ON CONFLICT(key) DO UPDATE SET value='true',updated_at=NOW()"
             )
