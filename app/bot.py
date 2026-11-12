@@ -279,24 +279,11 @@ async def _remember_user(
 
 
 def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
-    rows = [
+    return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users")],
         [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
-        [InlineKeyboardButton(text="Bot Status", callback_data="reply_admin:status")],
-    ]
-    if is_super_admin:
-        rows.insert(0, [InlineKeyboardButton(text="Payment Mode ON / OFF", callback_data="reply_admin:payment_mode")])
-        rows.insert(1, [InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments")])
-        rows.insert(1, [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")])
-        rows.insert(
-            1,
-            [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
-        )
-        rows.insert(
-            2,
-            [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
-        )
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+        [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
+    ])
 
 
 def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
@@ -738,12 +725,16 @@ async def credits_method(call: CallbackQuery):
         f"<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
         f"Credits: <b>{int(intent['credits']):,}</b>\n"
         f"Expires: <b>{intent['expires_at'].strftime('%Y-%m-%d %H:%M UTC')}</b>\n\n"
-        "After sending, submit:\n"
-        f"<code>/verify {intent['id']} YOUR_TRANSACTION_HASH</code>\n\n"
+        "After sending the exact amount, tap <b>I've Paid — Check Payment</b> below. "
+        "Noyra will search the selected network automatically.\n\n"
         f'<a href="{explorer}">Open network explorer</a>\n'
         "Only send the selected token on the selected network.",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="I've Paid — Check Payment", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(text="Back to Credits", callback_data="credits:open")],
+        ]),
     )
     await call.answer("Payment request ready.")
 
@@ -775,34 +766,48 @@ async def buy_credits_command(message: Message):
     )
 
 
-@router.message(Command("verify"))
-async def verify_payment_command(message: Message):
-    if await role_for(message.from_user.id) != "user":
-        await message.answer("Payment verification is available from standard user accounts.")
+@router.callback_query(F.data.startswith("credits:check:"))
+async def credits_check_payment(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
-    parts = (message.text or "").split()
-    if len(parts) != 3:
-        await message.answer("Usage: /verify PAYMENT_ID TRANSACTION_HASH")
-        return
-    status = await message.answer("Checking your payment and processing the treasury sweep…")
+    intent_id = call.data.rsplit(":", 1)[-1]
+    await call.answer("Checking the selected network…")
     try:
-        result = await payment_service.verify_and_credit(message.from_user.id, parts[1], parts[2])
+        result = await payment_service.check_payment(call.from_user.id, intent_id)
     except PaymentError as exc:
-        await status.edit_text(str(exc))
+        await call.message.answer(html.escape(str(exc)))
         return
     except Exception:
-        logger.exception("Payment verification failed for Telegram ID %s", message.from_user.id)
-        await status.edit_text("Payment processing needs attention. Your funds were not intentionally discarded; contact support with your payment ID.")
+        logger.exception("Automatic payment check failed for Telegram ID %s", call.from_user.id)
+        await call.message.answer(
+            "Noyra couldn't complete the network check right now. Your payment has not been credited. "
+            "Please wait a moment and tap the check button again."
+        )
         return
+
     if result.get("already_paid"):
-        await status.edit_text("This purchase has already been credited.")
-        return
-    await status.edit_text(
-        f"Payment verified and swept. <b>{result['credits']:,} credits</b> have been added.\n"
-        f"Payment: <code>{html.escape(result['tx_hash'])}</code>\n"
-        f"Sweep: <code>{html.escape(result['sweep_tx_hash'])}</code>",
-        parse_mode=ParseMode.HTML,
-    )
+        await call.message.edit_text(
+            f"Payment already confirmed. <b>{int(result.get('credits', 0)):,} credits</b> were added.",
+            parse_mode=ParseMode.HTML,
+        )
+    elif result.get("pending_confirmations"):
+        await call.message.answer(
+            "Payment detected. It's waiting for the required network confirmations. "
+            "Tap <b>I've Paid — Check Payment</b> again shortly.",
+            parse_mode=ParseMode.HTML,
+        )
+    elif result.get("found") and result.get("sweep_tx_hash"):
+        await call.message.edit_text(
+            f"Payment confirmed and transferred to the Noyra treasury. "
+            f"<b>{int(result['credits']):,} credits</b> have been added.",
+            parse_mode=ParseMode.HTML,
+        )
+    else:
+        await call.message.answer(
+            "I couldn't find the matching transfer yet. Make sure you sent the exact amount "
+            "on the selected network to the address above, then tap the button again."
+        )
 
 
 @router.callback_query(F.data == "reply_admin:payments")
@@ -830,7 +835,63 @@ async def admin_payments_home(call: CallbackQuery):
         "/payment_enable ID · /payment_disable ID · /payment_remove ID",
         "/payments · /sweep_retry PAYMENT_ID",
     ])
-    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
+    method_rows = []
+    for method in methods:
+        next_state = "0" if method["enabled"] else "1"
+        action = "Disable" if method["enabled"] else "Enable"
+        method_rows.append([InlineKeyboardButton(
+            text=f"{action} #{method['id']} · {method['token_symbol']} {method['network_name']}",
+            callback_data=f"reply_admin:payment_method_toggle:{method['id']}:{next_state}",
+        )])
+    method_rows.extend([
+        [InlineKeyboardButton(text="Payment Commands / Add Method", callback_data="reply_admin:payment_commands")],
+        [InlineKeyboardButton(text="Back to System / Bot Status", callback_data="reply_admin:status")],
+    ])
+    await call.message.edit_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=method_rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:payment_method_toggle:"))
+async def admin_payment_method_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        _, _, method_id, enabled_text = call.data.split(":")
+        method_id = int(method_id)
+        enabled = enabled_text == "1"
+        await payment_service.set_method_enabled(method_id, enabled)
+    except (ValueError, PaymentError) as exc:
+        await call.answer(str(exc) or "Invalid payment method.", show_alert=True)
+        return
+    await admin_payments_home(call)
+
+
+@router.callback_query(F.data == "reply_admin:payment_commands")
+async def admin_payment_commands_panel(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Payment Administration</b>\n\n"
+        "Add a stablecoin method:\n"
+        "<code>/payment_add code | name | network | chain | token | contract | decimals | rpc | explorer</code>\n\n"
+        "Other commands:\n"
+        "<code>/payment_enable ID</code>\n"
+        "<code>/payment_disable ID</code>\n"
+        "<code>/payment_remove ID</code>\n"
+        "<code>/payments</code>\n"
+        "<code>/sweep_retry PAYMENT_ID</code>\n\n"
+        "Only Super Admin can use these operations.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Back to Payment Methods", callback_data="reply_admin:payments")
+        ]]),
+    )
     await call.answer()
 
 
@@ -2870,24 +2931,28 @@ async def reply_admin_status(
 
     counts = await repository.bot_status_counts()
     daily_limit = await repository.get_beta_daily_generation_limit()
+    payment_mode = await repository.get_payment_mode()
     text = (
-        "Noyra Status\n\n"
+        "<b>System / Bot Status</b>\n\n"
         f"Free Beta Daily Limit: {daily_limit} successful generations per user\n"
         f"Active Users: {counts['active_users']}\n"
-        f"Admins: {counts['reply_admins']}"
+        f"Admins: {counts['reply_admins']}\n"
+        f"Paid Mode: {'ON' if payment_mode else 'OFF'}"
     )
-
-
+    rows = []
+    if role == "super_admin":
+        rows.extend([
+            [InlineKeyboardButton(text="Payment Mode ON / OFF", callback_data="reply_admin:payment_mode")],
+            [InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments")],
+            [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
+            [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")],
+            [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
+        ])
+    rows.append([InlineKeyboardButton(text="Back to Admin Panel", callback_data="reply_admin:home")])
     await call.message.edit_text(
-
         text,
-
-        reply_markup=(
-
-            _back_to_admin_keyboard()
-
-        ),
-
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
 
 
