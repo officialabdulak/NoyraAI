@@ -404,6 +404,28 @@ ALTER COLUMN user_id SET DEFAULT (
 ALTER TABLE user_accounts ALTER COLUMN user_id SET NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_accounts_user_id ON user_accounts(user_id);
 
+
+-- Noyra credit wallet. Append-only ledger with globally unique references.
+CREATE TABLE IF NOT EXISTS credit_accounts (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    balance BIGINT NOT NULL DEFAULT 0 CHECK (balance >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS credit_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    amount BIGINT NOT NULL CHECK (amount <> 0),
+    entry_type TEXT NOT NULL CHECK (entry_type IN ('credit','debit','adjustment')),
+    reference TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_credit_ledger_user_created
+ON credit_ledger(telegram_id, created_at DESC);
+INSERT INTO bot_settings(key,value) VALUES('payment_mode_enabled','false') ON CONFLICT(key) DO NOTHING;
+INSERT INTO bot_settings(key,value) VALUES('credits_per_reply','1') ON CONFLICT(key) DO NOTHING;
+INSERT INTO bot_settings(key,value) VALUES('credits_per_usd','1000') ON CONFLICT(key) DO NOTHING;
 """
 
 
