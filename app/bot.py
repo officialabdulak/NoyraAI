@@ -368,23 +368,24 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     balance = await repository.get_credit_balance(telegram_id)
     payment_mode = await repository.get_payment_mode()
     billing_line = (
-        f"<b>Credits:</b> {balance:,} available\\n"
-        + ("Paid mode is ON · 1 credit per successful reply\\n\\n" if payment_mode else "Free beta mode is ON\\n\\n")
+        f"<b>Credits:</b> {balance:,} available\n"
+        + ("Paid mode is ON · 1 credit per successful reply\n\n"
+           if payment_mode else "Free beta mode is ON\n\n")
     )
     return (
-        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\\n\\n"
+        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
         + billing_line
-        "<b>Your Noyra persona</b>\n"
-        f"{html.escape(persona['formality'].title())} · "
-        f"{html.escape(persona['rhythm'].title())}\n"
-        f"Opening: {html.escape(persona['opening_style'].title())}\n\n"
-        "<b>Reply length preference</b>\n"
-        f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
-        "<b>Today's activity</b>\n"
-        f"{today}/{limit} successful replies used\n\n"
-        "<b>Review message cleanup</b>\n"
-        f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
-        "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
+        + "<b>Your Noyra persona</b>\n"
+        + f"{html.escape(persona['formality'].title())} · "
+        + f"{html.escape(persona['rhythm'].title())}\n"
+        + f"Opening: {html.escape(persona['opening_style'].title())}\n\n"
+        + "<b>Reply length preference</b>\n"
+        + f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
+        + "<b>Today's activity</b>\n"
+        + (f"{today}/{limit} successful replies used\n\n" if not payment_mode else f"{today} successful replies generated today\n\n")
+        + "<b>Review message cleanup</b>\n"
+        + f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
+        + "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
     )
 
 
@@ -3795,119 +3796,53 @@ async def _progress_loop(
 
 
 async def _handle_single_non_link(
-
     *,
-
     message: Message,
-
     status: Message,
-
     text: str,
-
     role: str,
-
     telegram_id: int,
-
 ) -> None:
-
-    """
-
-    Preserve single quest-code support while applying the external-mode
-
-    daily limit to creators.
-
-    """
-
-    async with _generation_lock(
-
-        telegram_id
-
-    ):
-
+    """Generate a single quest-code reply with beta or credit billing."""
+    async with _generation_lock(telegram_id):
         payment_mode = await repository.get_payment_mode()
-        balance = await repository.get_credit_balance(telegram_id) if role == "user" else 0
-        if payment_mode and role == "user" and balance < 1:
-            await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
+        if payment_mode and role == "user":
+            balance = await repository.get_credit_balance(telegram_id)
+            if balance < 1:
+                await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
+                return
+
+        remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
+        if remaining == 0:
+            daily_limit = await repository.get_beta_daily_generation_limit()
+            await status.edit_text(
+                "Daily reply limit reached.\n\n"
+                f"Your free beta allowance is {daily_limit} successful generations per day."
+            )
             return
-        remaining = await _external_daily_remaining(
 
-            role=role,
-
+        resolved = await resolve_input(text, role=role)
+        generated = await generate_reply(
             telegram_id=telegram_id,
-
+            tweet=resolved.as_dict(),
+            role=role,
         )
 
-
-
-        if remaining == 0:
-
-            daily_limit = (
-
-                await repository.get_beta_daily_generation_limit()
-
-            )
-
-
-
-            if payment_mode and role == "user":
+        if payment_mode and role == "user":
             charged = await repository.debit_credits(
                 telegram_id, 1, reference=f"reply:{generated.request_id}"
             )
             if not charged:
-                await status.edit_text("Your credit balance changed before delivery. Please use /purchase to add credits.")
+                await status.edit_text(
+                    "Your credit balance changed before delivery. Please use /purchase to add credits."
+                )
                 return
-        await status.edit_text(
-
-                "Daily reply limit reached.\n\n"
-
-                f"Your free beta allowance is {daily_limit} successful generations per day."
-
-            )
-
-            return
-
-
-
-        resolved = await resolve_input(
-
-            text,
-
-            role=role,
-
-        )
-
-
-
-        generated = await generate_reply(
-
-            telegram_id=telegram_id,
-
-            tweet=resolved.as_dict(),
-
-            role=role,
-
-        )
-
-
 
         await status.edit_text(
-
-            _result_block(
-
-                resolved,
-
-                generated,
-
-            ),
-
+            _result_block(resolved, generated),
             parse_mode=ParseMode.HTML,
-
             disable_web_page_preview=True,
-
         )
-
-
-
 
 
 def _is_permission_failure(error: str) -> bool:
