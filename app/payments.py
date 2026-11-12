@@ -471,32 +471,48 @@ class PaymentService:
             raise PaymentError(f"Payment was detected but processing needs attention: {exc}") from exc
 
     async def retry_sweep(self, payment_id: int) -> dict[str, Any]:
-        row = await pool().fetchrow(
-            """
-            SELECT p.*,pi.id AS intent_uuid,pi.credits,pi.expected_amount,pi.token_symbol,
-                   pi.token_decimals,pi.deposit_address,pi.telegram_id,
-                   pm.chain_id,pm.rpc_url,pm.explorer_url,pm.token_address,
-                   pm.token_symbol AS method_symbol
-            FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
-            JOIN payment_methods pm ON pm.id=p.payment_method_id
-            WHERE p.id=$1 AND p.status='sweep_failed'
-            """, int(payment_id)
-        )
-        if not row:
-            raise PaymentError("No failed sweep found for that payment ID.")
-        intent = dict(row)
-        sweep_hash, gas_hash = await self._sweep_deposit(intent, intent)
         async with pool().acquire() as conn:
             async with conn.transaction():
-                await conn.execute("UPDATE payments SET status='swept',sweep_tx_hash=$2,updated_at=NOW() WHERE id=$1",
-                                   int(payment_id), sweep_hash)
-                await conn.execute("UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
-                                   row["intent_uuid"])
-                await self._credit_verified_payment(
-                    conn, {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": row["credits"]},
-                    str(row["tx_hash"]), Decimal(str(row["amount"])), int(row["chain_id"]), str(row["method_symbol"])
+                row = await conn.fetchrow(
+                    """
+                    SELECT p.*,pi.id AS intent_uuid,pi.credits,pi.expected_amount,pi.token_symbol,
+                           pi.token_decimals,pi.deposit_address,pi.telegram_id,
+                           pm.chain_id,pm.rpc_url,pm.explorer_url,pm.token_address,
+                           pm.token_symbol AS method_symbol
+                    FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+                    JOIN payment_methods pm ON pm.id=p.payment_method_id
+                    WHERE p.id=$1 AND p.status='sweep_failed'
+                    FOR UPDATE OF p
+                    """, int(payment_id)
                 )
-        return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credits"])}
+                if not row:
+                    raise PaymentError("No failed sweep found for that payment ID.")
+                await conn.execute("UPDATE payments SET status='sweeping',updated_at=NOW() WHERE id=$1",
+                                   int(payment_id))
+        intent = dict(row)
+        try:
+            sweep_hash, gas_hash = await self._sweep_deposit(intent, intent)
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(
+                        "UPDATE payments SET status='swept',sweep_tx_hash=$2,updated_at=NOW() WHERE id=$1",
+                        int(payment_id), sweep_hash,
+                    )
+                    await conn.execute(
+                        "UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
+                        row["intent_uuid"],
+                    )
+                    await self._credit_verified_payment(
+                        conn, {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": row["credits"]},
+                        str(row["tx_hash"]), Decimal(str(row["amount"])), int(row["chain_id"]), str(row["method_symbol"])
+                    )
+            return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credits"])}
+        except Exception:
+            await pool().execute(
+                "UPDATE payments SET status='sweep_failed',updated_at=NOW() WHERE id=$1 AND status='sweeping'",
+                int(payment_id),
+            )
+            raise
 
     async def list_payments(self, status: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         allowed = {"sweep_pending", "sweep_failed", "swept"}
