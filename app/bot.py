@@ -4902,8 +4902,9 @@ async def _handle_link_batch(
         payment_mode = await repository.get_payment_mode()
         credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode and role == "user" else None
         process_links = list(links)
+        credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
         if credit_balance is not None:
-            process_links = process_links[:credit_balance]
+            process_links = process_links[:credit_balance // credit_cost]
             if not process_links:
                 await message.bot.send_message(chat_id=message.chat.id,
                     text="You're out of credits. Use /purchase to top up your Noyra balance.")
@@ -4932,14 +4933,18 @@ async def _handle_link_batch(
 
         if not process_links:
             if daily_not_processed:
-                daily_limit = await repository.get_beta_daily_generation_limit()
-                await message.bot.send_message(
-                    chat_id=message.chat.id,
-                    text=(
+                if payment_mode and role == "user":
+                    notice = (
+                        f"Your current balance covers {credit_balance // credit_cost} more successful replies. "
+                        "Use /purchase to add credits."
+                    )
+                else:
+                    daily_limit = await repository.get_beta_daily_generation_limit()
+                    notice = (
                         "Daily reply limit reached.\n\n"
                         f"Your free beta allowance is {daily_limit} successful generations per day."
-                    ),
-                )
+                    )
+                await message.bot.send_message(chat_id=message.chat.id, text=notice)
                 await _send_retry_links(
                     message=message,
                     failed_links=[],
