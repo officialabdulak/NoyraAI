@@ -339,6 +339,10 @@ class PaymentService:
         receipt = await asyncio.to_thread(w3.eth.wait_for_transaction_receipt, tx_hash, 240)
         if int(receipt.get("status", 0)) != 1:
             raise PaymentError("Token sweep failed on-chain.")
+        deposit_after = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
+        treasury_after = await asyncio.to_thread(contract.functions.balanceOf(treasury).call)
+        if int(deposit_after) != 0 or int(treasury_after) < int(amount):
+            raise PaymentError("Sweep receipt succeeded but token balance reconciliation failed; manual review required.")
         return tx_hash.hex(), gas_tx_hash
 
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
