@@ -49,6 +49,7 @@ async def lifespan(app: FastAPI):
         BotCommand(command="credits", description="View your credits and daily free allowance"),
         BotCommand(command="purchase", description="Buy Noyra credits"),
         BotCommand(command="referral", description="Get your referral link and rewards"),
+        BotCommand(command="gift", description="Gift transferable credits to a friend"),
     ])
 
     polling_task = asyncio.create_task(
