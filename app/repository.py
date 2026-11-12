@@ -3030,6 +3030,12 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
         raise ValueError("A positive credit amount and unique reference are required.")
     async with pool().acquire() as conn:
         async with conn.transaction():
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
             row = await conn.fetchrow(
                 "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
