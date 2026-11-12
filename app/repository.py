@@ -506,7 +506,7 @@ async def get_tweets_by_ids(
 
     """
 
-    Bulk tweet-cache lookup for batch Reply Bot requests.
+    Bulk tweet-cache lookup for batch Noyra requests.
 
     Returns {tweet_id: asyncpg.Record}.
 
@@ -2583,7 +2583,7 @@ async def get_reply_bot_analytics() -> dict:
 
     """
 
-    Aggregate Reply Bot usage analytics.
+    Aggregate Noyra usage analytics.
 
 
 
