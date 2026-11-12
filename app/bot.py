@@ -284,13 +284,19 @@ async def _remember_user(
 
 
 def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+    rows = [
         [InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users")],
-        [InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift")],
-        [InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast")],
+    ]
+    if is_super_admin:
+        rows.extend([
+            [InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift")],
+            [InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast")],
+        ])
+    rows.extend([
         [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
         [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
     ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
@@ -2464,6 +2470,9 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     try:
         amount = int(call.data.rsplit(":", 1)[-1])
         target_id = int(pending["target_id"])
+        if amount != int(pending.get("amount", 0)):
+            await call.answer("Gift amount does not match the confirmed request.", show_alert=True)
+            return
         user = pending["user"]
     except (ValueError, KeyError, TypeError):
         await call.answer("Invalid gift request.", show_alert=True)
@@ -2562,14 +2571,14 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
     )
 
 
-@router.callback_query(F.data == "reply_admin:broadcast_cancel")
+@router.callback_query(F.data.in_({"reply_admin:broadcast_cancel", "reply_admin:gift_cancel"}))
 async def reply_admin_broadcast_cancel(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_broadcasts.pop(call.from_user.id, None)
     _pending_admin_actions.pop(call.from_user.id, None)
-    await call.message.edit_text("Broadcast cancelled.", reply_markup=_back_to_admin_keyboard())
+    await call.message.edit_text("Action cancelled.", reply_markup=_back_to_admin_keyboard())
     await call.answer()
 
 
@@ -3164,6 +3173,7 @@ async def _handle_pending_admin_action(
                 await message.answer("Gift session expired. Start Send Credit again.")
                 return True
             amount = int(raw)
+            pending["amount"] = amount
             user = pending["user"]
             name = html.escape(str(user.get("display_name") or user.get("username") or pending["target_id"]))
             balance = await repository.get_credit_balance(int(pending["target_id"]))
@@ -3177,7 +3187,7 @@ async def _handle_pending_admin_action(
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="Confirm & Send Credits", callback_data=f"reply_admin:gift_confirm:{amount}")],
-                    [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:broadcast_cancel")],
+                    [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:gift_cancel")],
                 ]),
             )
             return True
