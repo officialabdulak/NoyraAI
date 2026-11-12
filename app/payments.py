@@ -85,7 +85,7 @@ class PaymentService:
         key = settings.WALLET_ENCRYPTION_KEY.strip()
         self.fernet = Fernet(key.encode()) if key else None
         self.credits_per_usd = max(1, int(settings.CREDITS_PER_USD))
-        self.confirmations_required = 12
+        self.confirmations_required = max(1, int(settings.PAYMENT_CONFIRMATIONS))
         self._gas_lock = asyncio.Lock()
 
     def _require_encryption(self) -> Fernet:
@@ -126,6 +126,8 @@ class PaymentService:
         chain_id: int, rpc_url: str, explorer_url: str,
         token_symbol: str, token_address: str, token_decimals: int,
     ) -> int:
+        if token_symbol.upper().strip() not in {"USDC", "USDT", "DAI", "USDE", "FDUSD", "USDP", "PYUSD", "USD1"}:
+            raise PaymentError("Custom methods must be USD-pegged stablecoins; volatile tokens need a price oracle first.")
         if not (1 <= int(chain_id) <= 2**63 - 1):
             raise PaymentError("Invalid EVM chain ID.")
         if not (0 <= int(token_decimals) <= 36):
@@ -194,6 +196,13 @@ class PaymentService:
         )
         if not method:
             raise PaymentError("That payment method is unavailable.")
+        active = await pool().fetchrow(
+            """SELECT id FROM payment_intents WHERE telegram_id=$1 AND payment_method_id=$2
+               AND status IN ('pending','verifying','sweeping') LIMIT 1""",
+            int(telegram_id), int(method_id),
+        )
+        if active:
+            raise PaymentError("You already have an active purchase for this payment method. Verify it or wait for it to expire.")
         address = await self.ensure_deposit_wallet(telegram_id)
         amount_usd = Decimal(credits) / Decimal(self.credits_per_usd)
         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
@@ -509,6 +518,8 @@ class PaymentService:
     async def set_payment_mode(self, enabled: bool) -> None:
         if enabled:
             settings = get_settings()
+            if not settings.PAYMENT_MODE_ENABLED:
+                raise PaymentError("Paid mode is locked. Set PAYMENT_MODE_ENABLED=true in Railway only after live payment and sweep testing.")
             if not settings.TREASURY_ADDRESS.strip() or not settings.GAS_WALLET_PRIVATE_KEY.strip() or not settings.WALLET_ENCRYPTION_KEY.strip():
                 raise PaymentError("Set WALLET_ENCRYPTION_KEY, GAS_WALLET_PRIVATE_KEY and TREASURY_ADDRESS before enabling paid mode.")
             if not Web3.is_address(settings.TREASURY_ADDRESS):
