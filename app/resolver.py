@@ -83,7 +83,7 @@ async def resolve_input(
 
         if not row:
             raise ValueError(
-                "Quest not found in Korvex Reply records."
+                "Quest code not found in Noyra records."
             )
 
         if clean_role == "creator" and not creator_external_allowed:
