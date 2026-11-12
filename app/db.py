@@ -497,6 +497,35 @@ CHECK (status IN ('verified','sweep_pending','sweeping','swept','sweep_failed'))
 ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS credits_per_usd BIGINT NOT NULL DEFAULT 1000;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS credited_credits BIGINT NOT NULL DEFAULT 0;
 INSERT INTO bot_settings(key,value) VALUES('payment_checkout_ready','false') ON CONFLICT(key) DO NOTHING;
+
+-- Launch cohort and referral attribution. Existing accounts are pre-seeded so
+-- only accounts created after this migration can claim launch rewards.
+CREATE TABLE IF NOT EXISTS user_onboarding (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    referred_by BIGINT REFERENCES user_accounts(telegram_id) ON DELETE SET NULL,
+    signup_bonus BIGINT NOT NULL DEFAULT 0 CHECK (signup_bonus >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (referred_by IS NULL OR referred_by <> telegram_id)
+);
+INSERT INTO user_onboarding(telegram_id)
+SELECT telegram_id FROM user_accounts
+ON CONFLICT(telegram_id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS launch_reward_claims (
+    position BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL UNIQUE REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_user_onboarding_referrer
+ON user_onboarding(referred_by);
+
+-- Daily free credits are separate from the permanent purchased / gifted wallet.
+CREATE TABLE IF NOT EXISTS daily_credit_allowances (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    allowance_date DATE NOT NULL,
+    remaining BIGINT NOT NULL DEFAULT 10 CHECK (remaining BETWEEN 0 AND 10),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 """
 
 
