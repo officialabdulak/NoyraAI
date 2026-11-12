@@ -280,7 +280,7 @@ class PaymentService:
             raise PaymentError("Gas top-up transaction failed on-chain.")
         return tx_hash.hex()
 
-    async def _sweep_deposit(self, intent: dict[str, Any], method: dict[str, Any]) -> tuple[str, str | None]:
+    async def _sweep_deposit(self, intent: dict[str, Any], method: dict[str, Any], payment_id: int) -> tuple[str, str | None]:
         settings = get_settings()
         if not settings.TREASURY_ADDRESS.strip():
             raise PaymentError("Treasury address is not configured. Payment remains pending sweep.")
@@ -295,6 +295,7 @@ class PaymentService:
             {"inputs":[{"name":"to","type":"address"},{"name":"value","type":"uint256"}],"name":"transfer","outputs":[{"type":"bool"}],"stateMutability":"nonpayable","type":"function"},
         ])
         amount = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
+        treasury_before = await asyncio.to_thread(contract.functions.balanceOf(treasury).call)
         if int(amount) <= 0:
             raise PaymentError("Deposit wallet has no token balance to sweep.")
         encrypted = await pool().fetchrow(
@@ -336,12 +337,16 @@ class PaymentService:
         )
         signed = deposit_account.sign_transaction(tx)
         tx_hash = await asyncio.to_thread(w3.eth.send_raw_transaction, signed.raw_transaction)
+        await pool().execute(
+            "UPDATE payments SET sweep_tx_hash=$2,updated_at=NOW() WHERE id=$1 AND status='sweeping'",
+            int(payment_id), tx_hash.hex(),
+        )
         receipt = await asyncio.to_thread(w3.eth.wait_for_transaction_receipt, tx_hash, 240)
         if int(receipt.get("status", 0)) != 1:
             raise PaymentError("Token sweep failed on-chain.")
         deposit_after = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
         treasury_after = await asyncio.to_thread(contract.functions.balanceOf(treasury).call)
-        if int(deposit_after) != 0 or int(treasury_after) < int(amount):
+        if int(deposit_after) != 0 or int(treasury_after) - int(treasury_before) < int(amount):
             raise PaymentError("Sweep receipt succeeded but token balance reconciliation failed; manual review required.")
         return tx_hash.hex(), gas_tx_hash
 
@@ -438,17 +443,17 @@ class PaymentService:
                     locked = await conn.fetchrow("SELECT status FROM payment_intents WHERE id=$1 FOR UPDATE", intent_uuid)
                     if not locked or locked["status"] != "verifying":
                         raise PaymentError("Purchase state changed; contact support if funds were sent.")
-                    await conn.execute(
+                    payment_row = await conn.fetchrow(
                         """
                         INSERT INTO payments(intent_id,telegram_id,payment_method_id,tx_hash,
                           sender_address,recipient_address,amount,block_number,confirmations,status)
-                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'sweep_pending')
+                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'sweep_pending') RETURNING id
                         """,
                         intent_uuid, int(telegram_id), int(intent["payment_method_id"]), tx_hash,
                         sender, recipient, paid_amount, int(receipt["blockNumber"]), confirmations,
                     )
                     await conn.execute("UPDATE payment_intents SET status='sweeping',updated_at=NOW() WHERE id=$1", intent_uuid)
-            sweep_hash, gas_hash = await self._sweep_deposit(dict(intent), method)
+            sweep_hash, gas_hash = await self._sweep_deposit(dict(intent), method, int(payment_row['id']))
             async with pool().acquire() as conn:
                 async with conn.transaction():
                     await conn.execute(
@@ -501,7 +506,7 @@ class PaymentService:
                                    int(payment_id))
         intent = dict(row)
         try:
-            sweep_hash, gas_hash = await self._sweep_deposit(intent, intent)
+            sweep_hash, gas_hash = await self._sweep_deposit(intent, intent, int(payment_id))
             async with pool().acquire() as conn:
                 async with conn.transaction():
                     await conn.execute(
