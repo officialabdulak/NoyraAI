@@ -7,7 +7,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/tes
 
 import pytest
 
-from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_for_credits
+from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due
 from app.repository import launch_reward_for_position
 
 
@@ -83,16 +83,21 @@ def test_launch_signup_reward_tiers(position, expected):
 
 
 @pytest.mark.parametrize(
-    ("purchase_credits", "expected_commission"),
+    ("purchased_before", "commission_before", "purchase_credits", "expected_commission"),
     [
-        (1000, 50),
-        (500, 25),
-        (100, 5),
-        (19, 0),
-        (0, 0),
+        (0, 0, 1000, 50),
+        (0, 0, 500, 25),
+        (0, 0, 100, 5),
+        (0, 0, 19, 0),
+        (10, 0, 10, 1),
+        (19, 0, 1, 1),
+        (1000, 50, 500, 25),
+        (1500, 75, 0, 0),
     ],
 )
-def test_referral_purchase_commission_is_five_percent_in_whole_credits(
-    purchase_credits, expected_commission
+def test_referral_commission_accumulates_fractional_credits(
+    purchased_before, commission_before, purchase_credits, expected_commission
 ):
-    assert referral_commission_for_credits(purchase_credits) == expected_commission
+    assert referral_commission_due(
+        purchased_before, commission_before, purchase_credits
+    ) == expected_commission
