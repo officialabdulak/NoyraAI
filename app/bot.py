@@ -87,7 +87,6 @@ GENERATION_CONCURRENCY = 8
 
 # Collect consecutive link messages briefly and process them as one batch.
 
-BATCH_COLLECTION_SECONDS = 0  # Manual Review & Continue controls batch submission.
 MAX_BATCH_LINKS = 200
 
 
