@@ -79,9 +79,15 @@ def credits_for_deposit(amount: Decimal, credits_per_usd: int) -> int:
     return int((amount * Decimal(credits_per_usd)).to_integral_value(rounding=ROUND_DOWN))
 
 
-def referral_commission_for_credits(credits: int) -> int:
-    """Return the whole-credit 5% referral commission for a settled purchase."""
-    return max(0, int(credits)) * 5 // 100
+def referral_commission_due(
+    purchased_before: int,
+    commission_credited_before: int,
+    purchase_credits: int,
+) -> int:
+    """Accumulate fractional commissions and pay each whole credit once earned."""
+    cumulative_purchases = max(0, int(purchased_before)) + max(0, int(purchase_credits))
+    earned_total = cumulative_purchases * 5 // 100
+    return max(0, earned_total - max(0, int(commission_credited_before)))
 
 
 class PaymentService:
@@ -436,34 +442,70 @@ class PaymentService:
                 int(intent["telegram_id"]),
             )
             referrer_id = int(referral["referred_by"]) if referral and referral["referred_by"] else None
-            commission = referral_commission_for_credits(int(credits))
-            if referrer_id and commission > 0:
-                referral_credit = await conn.fetchrow(
+            if referrer_id:
+                referred_id = int(intent["telegram_id"])
+                await conn.execute(
                     """
-                    INSERT INTO credit_ledger(
-                        telegram_id,amount,entry_type,reference,description,metadata
-                    ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
-                    ON CONFLICT(reference) DO NOTHING RETURNING id
+                    INSERT INTO referral_commission_state(
+                        referrer_telegram_id,referred_telegram_id
+                    ) VALUES($1,$2)
+                    ON CONFLICT(referred_telegram_id) DO NOTHING
                     """,
-                    referrer_id, commission, f"referral-purchase:{tx_hash}",
-                    f"5% referral commission from {int(credits)} purchased credits",
-                    json.dumps({
-                        "referred_user_id": int(intent["telegram_id"]),
-                        "purchase_credits": int(credits),
-                        "payment_tx_hash": tx_hash,
-                        "commission_percent": 5,
-                    }),
+                    referrer_id, referred_id,
                 )
-                if referral_credit:
+                commission_state = await conn.fetchrow(
+                    """
+                    SELECT purchased_credits,credited_commission
+                    FROM referral_commission_state
+                    WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
+                    FOR UPDATE
+                    """,
+                    referrer_id, referred_id,
+                )
+                if commission_state:
+                    commission = referral_commission_due(
+                        int(commission_state["purchased_credits"]),
+                        int(commission_state["credited_commission"]),
+                        int(credits),
+                    )
+                    new_purchased_total = int(commission_state["purchased_credits"]) + int(credits)
+                    new_commission_total = int(commission_state["credited_commission"]) + commission
                     await conn.execute(
                         """
-                        INSERT INTO credit_accounts(telegram_id,balance)
-                        VALUES($1,$2)
-                        ON CONFLICT(telegram_id) DO UPDATE
-                        SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
+                        UPDATE referral_commission_state
+                        SET purchased_credits=$3,credited_commission=$4,updated_at=NOW()
+                        WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
                         """,
-                        referrer_id, commission,
+                        referrer_id, referred_id, new_purchased_total, new_commission_total,
                     )
+                    if commission > 0:
+                        referral_credit = await conn.fetchrow(
+                            """
+                            INSERT INTO credit_ledger(
+                                telegram_id,amount,entry_type,reference,description,metadata
+                            ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                            ON CONFLICT(reference) DO NOTHING RETURNING id
+                            """,
+                            referrer_id, commission, f"referral-purchase:{tx_hash}",
+                            f"5% referral commission from {int(credits)} purchased credits",
+                            json.dumps({
+                                "referred_user_id": referred_id,
+                                "purchase_credits": int(credits),
+                                "cumulative_purchase_credits": new_purchased_total,
+                                "commission_percent": 5,
+                                "payment_tx_hash": tx_hash,
+                            }),
+                        )
+                        if referral_credit:
+                            await conn.execute(
+                                """
+                                INSERT INTO credit_accounts(telegram_id,balance)
+                                VALUES($1,$2)
+                                ON CONFLICT(telegram_id) DO UPDATE
+                                SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
+                                """,
+                                referrer_id, commission,
+                            )
 
     async def check_payment(self, telegram_id: int, intent_id: str) -> dict[str, Any]:
         """Find the user's matching stablecoin transfer from chain logs; no hash entry needed."""
