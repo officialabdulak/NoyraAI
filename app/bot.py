@@ -1929,7 +1929,7 @@ async def reply_admin_open_user(call: CallbackQuery):
     except ValueError:
         await call.answer("Invalid user selection.", show_alert=True)
         return
-    user = await repository.get_user_account(target_id)
+    user = await repository.get_user_profile(target_id)
     if not user:
         await call.answer("User not found.", show_alert=True)
         return
@@ -1960,7 +1960,7 @@ async def reply_admin_user_status(call: CallbackQuery):
         await call.answer("Account status was not changed.", show_alert=True)
         return
     await call.answer("User restored." if status == "active" else "User suspended.")
-    updated = await repository.get_user_account(target_id)
+    updated = await repository.get_user_profile(target_id)
     await _render_user_profile(call, dict(updated), viewer_role="super_admin")
 
 
