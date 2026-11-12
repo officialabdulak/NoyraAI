@@ -2311,37 +2311,15 @@ async def get_user_delivered_tweet_ids(
 
 
 async def get_link_review_timeout(telegram_id: int) -> int:
-    value = await pool().fetchval(
-        """
-        SELECT CASE
-            WHEN COALESCE(style_json->>'link_review_timeout_minutes', '5') IN ('1','5','10')
-            THEN (style_json->>'link_review_timeout_minutes')::integer
-            ELSE 5
-        END
-        FROM creator_profiles
-        WHERE telegram_id=$1
-        """,
-        int(telegram_id),
-    )
-    return int(value or 5)
+    # Review messages now use one fixed expiry for every account.
+    return 5
 
 
 async def set_link_review_timeout(telegram_id: int, minutes: int) -> None:
-    value = int(minutes)
-    if value not in {1, 5, 10}:
-        raise ValueError("Review timer must be 1, 5, or 10 minutes")
-    await pool().execute(
-        """
-        INSERT INTO creator_profiles(telegram_id, style_json, updated_at)
-        VALUES($1, jsonb_build_object('link_review_timeout_minutes', $2::integer), NOW())
-        ON CONFLICT(telegram_id) DO UPDATE SET
-            style_json=COALESCE(creator_profiles.style_json, '{}'::jsonb)
-                || jsonb_build_object('link_review_timeout_minutes', $2::integer),
-            updated_at=NOW()
-        """,
-        int(telegram_id),
-        value,
-    )
+    # Retain this compatibility helper for older callers, but never persist
+    # per-user review timer preferences.
+    if int(minutes) != 5:
+        raise ValueError("Link review expiry is fixed at 5 minutes.")
 
 
 async def upsert_telegram_profile(
