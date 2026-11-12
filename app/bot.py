@@ -109,6 +109,8 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 # the pending action while the user sends a Telegram ID.
 
 _pending_admin_actions: dict[int, str] = {}
+_pending_credit_gifts: dict[int, dict] = {}
+_pending_broadcasts: dict[int, dict] = {}
 _pending_persona_prompts: set[int] = set()
 _pending_credit_purchases: set[int] = set()
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
@@ -284,6 +286,8 @@ async def _remember_user(
 def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users")],
+        [InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift")],
+        [InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast")],
         [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
         [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
     ])
@@ -2252,6 +2256,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     user_id = str(user.get("user_id") or "Pending")
     telegram_id = int(user["telegram_id"])
     username_line = f"\nUsername: @{html.escape(username)}" if username else ""
+    credit_balance = await repository.get_credit_balance(telegram_id)
     body = (
         "<b>Noyra User Profile</b>\n\n"
         f"Name: {html.escape(display_name)}{username_line}\n"
@@ -2260,9 +2265,12 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"Registered: {html.escape(str(user.get('created_at') or 'Unknown'))}\n"
         f"Status: <b>{html.escape(status.title())}</b>\n\n"
         f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
-        f"Successful generations total: {int(user.get('generations_total') or 0)}"
+        f"Successful generations total: {int(user.get('generations_total') or 0)}\n"
+        f"Credit balance: <b>{credit_balance:,}</b>"
     )
     rows = []
+    if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
+        rows.append([InlineKeyboardButton(text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}")])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         label, action = ("Restore Account", "active") if status == "suspended" else ("Suspend Account", "suspended")
         rows.append([InlineKeyboardButton(text=label,
@@ -2404,6 +2412,166 @@ async def reply_admin_user_status(call: CallbackQuery):
     await call.answer("User restored." if status == "active" else "User suspended.")
     updated = await repository.get_user_profile(target_id)
     await _render_user_profile(call, dict(updated), viewer_role="super_admin")
+
+
+
+@router.callback_query(F.data == "reply_admin:gift")
+async def reply_admin_gift_prompt(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    _pending_admin_actions[call.from_user.id] = "gift_target"
+    await call.message.edit_text(
+        "<b>Send Credit</b>\n\nSend the recipient's Noyra User ID, Telegram username, or Telegram ID.\n\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:gift_user:"))
+async def reply_admin_gift_user(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        target_id = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid recipient.", show_alert=True)
+        return
+    user = await repository.get_user_profile(target_id)
+    if not user or str(user.get("role", "user")).lower() != "user":
+        await call.answer("Only registered user accounts can receive gifts.", show_alert=True)
+        return
+    _pending_credit_gifts[call.from_user.id] = {"target_id": target_id, "user": dict(user)}
+    _pending_admin_actions[call.from_user.id] = "gift_amount"
+    name = html.escape(str(user.get("display_name") or user.get("username") or target_id))
+    await call.message.edit_text(
+        f"<b>Send Credit</b>\n\nRecipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{target_id}</code>\n\nSend the number of credits to gift.\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:gift_confirm:"))
+async def reply_admin_gift_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    pending = _pending_credit_gifts.get(call.from_user.id)
+    if not pending:
+        await call.answer("This gift request expired. Start again.", show_alert=True)
+        return
+    try:
+        amount = int(call.data.rsplit(":", 1)[-1])
+        target_id = int(pending["target_id"])
+        user = pending["user"]
+    except (ValueError, KeyError, TypeError):
+        await call.answer("Invalid gift request.", show_alert=True)
+        return
+    if amount < 1 or amount > 1_000_000_000:
+        await call.answer("Invalid credit amount.", show_alert=True)
+        return
+    reference = f"admin-gift:{call.from_user.id}:{target_id}:{__import__('uuid').uuid4().hex}"
+    try:
+        granted = await repository.add_credits(
+            target_id, amount, reference=reference,
+            description="Manual credit gift",
+            metadata={"source": "admin_gift", "admin_telegram_id": call.from_user.id},
+        )
+    except Exception:
+        logger.exception("Admin credit gift failed: admin=%s target=%s", call.from_user.id, target_id)
+        await call.answer("Credit gift failed. No success was recorded.", show_alert=True)
+        return
+    if not granted:
+        await call.answer("This gift was already processed.", show_alert=True)
+        return
+    _pending_credit_gifts.pop(call.from_user.id, None)
+    _pending_admin_actions.pop(call.from_user.id, None)
+    new_balance = await repository.get_credit_balance(target_id)
+    notified = True
+    try:
+        await call.bot.send_message(
+            target_id,
+            "🎁 <b>Noyra Credit Gift Received!</b>\n\n"
+            f"You have received <b>{amount:,} credits</b> from the Noyra team.\n"
+            f"Your new balance is <b>{new_balance:,} credits</b>.\n\n"
+            "Enjoy creating with Noyra!",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        notified = False
+        logger.info("Credit gift notification could not be delivered: target=%s", target_id, exc_info=True)
+    name = html.escape(str(user.get("display_name") or user.get("username") or target_id))
+    await call.message.edit_text(
+        "<b>Credit Gift Completed</b>\n\n"
+        f"Recipient: {name}\nTelegram ID: <code>{target_id}</code>\n"
+        f"Gifted: <b>{amount:,} credits</b>\n"
+        f"New balance: <b>{new_balance:,} credits</b>\n"
+        f"User notification: {'Sent' if notified else 'Could not be delivered'}",
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+    )
+    await call.answer("Credits gifted.")
+
+
+@router.callback_query(F.data == "reply_admin:broadcast")
+async def reply_admin_broadcast_prompt(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    _pending_admin_actions[call.from_user.id] = "broadcast_content"
+    await call.message.edit_text(
+        "<b>Broadcast Announcement</b>\n\nSend the announcement you want delivered to all active Noyra user accounts. Text, photos, videos, and documents with captions are supported.\n\nYou will review and confirm before anything is sent. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:broadcast_confirm")
+async def reply_admin_broadcast_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    pending = _pending_broadcasts.get(call.from_user.id)
+    if not pending:
+        await call.answer("This broadcast draft expired. Start again.", show_alert=True)
+        return
+    _pending_broadcasts.pop(call.from_user.id, None)
+    _pending_admin_actions.pop(call.from_user.id, None)
+    await call.answer("Broadcast started.")
+    recipients = await repository.list_broadcast_recipients()
+    delivered = 0
+    failed = 0
+    for recipient_id in recipients:
+        try:
+            await call.bot.copy_message(
+                chat_id=int(recipient_id),
+                from_chat_id=int(pending["chat_id"]),
+                message_id=int(pending["message_id"]),
+            )
+            delivered += 1
+        except Exception:
+            failed += 1
+            logger.debug("Broadcast delivery failed for user %s", recipient_id, exc_info=True)
+        await asyncio.sleep(0.04)
+    await call.message.edit_text(
+        "<b>Broadcast Finished</b>\n\n"
+        f"Recipients: <b>{len(recipients):,}</b>\n"
+        f"Delivered: <b>{delivered:,}</b>\n"
+        f"Failed / unreachable: <b>{failed:,}</b>",
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+    )
+
+
+@router.callback_query(F.data == "reply_admin:broadcast_cancel")
+async def reply_admin_broadcast_cancel(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    _pending_broadcasts.pop(call.from_user.id, None)
+    _pending_admin_actions.pop(call.from_user.id, None)
+    await call.message.edit_text("Broadcast cancelled.", reply_markup=_back_to_admin_keyboard())
+    await call.answer()
+
 
 
 @router.callback_query(
@@ -2957,6 +3125,83 @@ async def _handle_pending_admin_action(
         or ""
 
     ).strip()
+
+    if action in {"gift_target", "gift_amount", "broadcast_content"}:
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            _pending_credit_gifts.pop(message.from_user.id, None)
+            _pending_broadcasts.pop(message.from_user.id, None)
+            return False
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            _pending_credit_gifts.pop(message.from_user.id, None)
+            _pending_broadcasts.pop(message.from_user.id, None)
+            await message.answer("Action cancelled.", reply_markup=_back_to_admin_keyboard())
+            return True
+        if action == "gift_target":
+            if not raw:
+                await message.answer("Send a Noyra User ID, Telegram username, or Telegram ID.")
+                return True
+            user = await repository.find_user_account(raw)
+            if not user or str(user.get("role", "user")).lower() != "user":
+                await message.answer("No ordinary Noyra user matched that identifier. Try again or /cancel.")
+                return True
+            _pending_credit_gifts[message.from_user.id] = {"target_id": int(user["telegram_id"]), "user": dict(user)}
+            _pending_admin_actions[message.from_user.id] = "gift_amount"
+            name = html.escape(str(user.get("display_name") or user.get("username") or user["telegram_id"]))
+            await message.answer(
+                f"<b>Recipient Found</b>\n\nName: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{int(user['telegram_id'])}</code>\n\nNow send the number of credits to gift.",
+                parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+            )
+            return True
+        if action == "gift_amount":
+            if not raw.isdigit() or not 1 <= int(raw) <= 1_000_000_000:
+                await message.answer("Enter a whole number from 1 to 1,000,000,000 credits, or /cancel.")
+                return True
+            pending = _pending_credit_gifts.get(message.from_user.id)
+            if not pending:
+                _pending_admin_actions.pop(message.from_user.id, None)
+                await message.answer("Gift session expired. Start Send Credit again.")
+                return True
+            amount = int(raw)
+            user = pending["user"]
+            name = html.escape(str(user.get("display_name") or user.get("username") or pending["target_id"]))
+            balance = await repository.get_credit_balance(int(pending["target_id"]))
+            await message.answer(
+                "<b>Confirm Credit Gift</b>\n\n"
+                f"Recipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\n"
+                f"Telegram ID: <code>{int(pending['target_id'])}</code>\n"
+                f"Credits to gift: <b>{amount:,}</b>\n"
+                f"Current balance: <b>{balance:,}</b>\n"
+                f"New balance: <b>{balance + amount:,}</b>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="Confirm & Send Credits", callback_data=f"reply_admin:gift_confirm:{amount}")],
+                    [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:broadcast_cancel")],
+                ]),
+            )
+            return True
+        if action == "broadcast_content":
+            if not (message.text or message.caption or message.photo or message.video or message.document):
+                await message.answer("Send a text message, photo, video, or document (optionally with a caption).")
+                return True
+            _pending_broadcasts[message.from_user.id] = {
+                "chat_id": int(message.chat.id),
+                "message_id": int(message.message_id),
+            }
+            _pending_admin_actions.pop(message.from_user.id, None)
+            recipients = await repository.count_broadcast_recipients()
+            await message.answer(
+                "<b>Review Broadcast</b>\n\n"
+                f"Active user accounts: <b>{recipients:,}</b>\n\n"
+                "This will copy your announcement to every active ordinary user. Nothing is sent until you confirm.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="Confirm & Broadcast", callback_data="reply_admin:broadcast_confirm")],
+                    [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:broadcast_cancel")],
+                ]),
+            )
+            return True
 
 
 
@@ -5589,7 +5834,7 @@ async def _handle_link_batch(
 
 
 
-@router.message(F.text | F.caption)
+@router.message(F.text | F.caption | F.photo | F.video | F.document)
 
 async def generate_from_text(
 
@@ -5641,7 +5886,7 @@ async def generate_from_text(
         await message.answer("Your custom reply prompt has been saved. It will guide future replies.")
         return
 
-    if message.text and await _handle_pending_admin_action(message):
+    if (message.text or message.caption or message.photo or message.video or message.document) and await _handle_pending_admin_action(message):
         return
 
 
