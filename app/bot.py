@@ -8,6 +8,8 @@ import html
 import io
 
 import logging
+import uuid
+from datetime import timezone
 
 from dataclasses import dataclass
 
@@ -110,6 +112,7 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 
 _pending_admin_actions: dict[int, str] = {}
 _pending_credit_gifts: dict[int, dict] = {}
+_pending_user_gifts: dict[int, dict] = {}
 _pending_broadcasts: dict[int, dict] = {}
 _pending_persona_prompts: set[int] = set()
 _pending_credit_purchases: set[int] = set()
@@ -132,6 +135,38 @@ _pending_link_batches_lock = asyncio.Lock()
 # external daily limit.
 
 _user_generation_locks: dict[int, asyncio.Lock] = {}
+
+
+
+async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None:
+    settings = get_settings()
+    profile = await repository.get_user_profile(int(user.id))
+    if not profile:
+        return
+    created_at = profile.get("created_at")
+    if created_at and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    created_label = created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if created_at else "Unavailable"
+    username = f"@{user.username}" if getattr(user, "username", None) else "Not set"
+    bonus = int(onboarding.get("signup_bonus") or 0)
+    referrer = onboarding.get("referrer_telegram_id")
+    body = (
+        "🆕 <b>New Noyra Signup</b>\n\n"
+        f"<b>Name:</b> {html.escape(_display_name_from_user(user))}\n"
+        f"<b>Username:</b> {html.escape(username)}\n"
+        f"<b>Noyra ID:</b> <code>{html.escape(str(profile.get('user_id') or 'Unavailable'))}</code>\n"
+        f"<b>Telegram ID:</b> <code>{int(user.id)}</code>\n"
+        f"<b>Signup time:</b> <code>{created_label}</code>\n"
+        f"<b>Launch bonus claimed:</b> {bonus:,} credits\n"
+        f"<b>Referred by:</b> {int(referrer) if referrer else 'No referral'}"
+    )
+    for admin_id in settings.super_admin_ids:
+        try:
+            await bot.send_message(admin_id, body, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.warning("[SIGNUP] Could not notify Super Admin %s", admin_id, exc_info=True)
+
+
 
 
 
@@ -369,8 +404,9 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     balances = await repository.get_credit_balances(telegram_id)
     billing_line = (
         f"<b>Credits:</b> {balances['total']:,} available\n"
-        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight WAT)\n"
+        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight UTC)\n"
         f"<b>Purchased / bonus:</b> {balances['purchased']:,} credits\n"
+        f"<b>Giftable:</b> {await repository.get_giftable_balance(telegram_id):,} credits\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
     )
     return (
@@ -659,8 +695,9 @@ async def _show_credits(target, telegram_id: int) -> None:
         f"Available: <b>{balances['total']:,}</b> credits\n"
         f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight WAT)\n"
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
+        f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
-        + "Choose how many credits you want to purchase.\n\n"
+        + "Choose how many credits you want to purchase, or use /gift to send credits.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
     if isinstance(target, CallbackQuery):
@@ -2004,6 +2041,7 @@ async def start(message: Message):
                     f"🎉 Your launch reward is ready: <b>{signup_bonus:,} credits</b> have been added to your Noyra balance!",
                     parse_mode=ParseMode.HTML,
                 )
+            await _notify_super_admin_new_signup(bot=message.bot, user=message.from_user, onboarding=onboarding)
             invited_by = onboarding.get("referrer_telegram_id")
             if invited_by and onboarding.get("referrer_reward"):
                 try:
@@ -3135,7 +3173,7 @@ async def reply_admin_status(
     payment_mode = await repository.get_payment_mode()
     text = (
         "<b>System / Bot Status</b>\n\n"
-        "Daily Free Plan: 10 credits per user (resets at midnight WAT)\n"
+        "Daily Free Plan: 10 credits per user (resets at midnight UTC)\n"
         f"Active Users: {counts['active_users']}\n"
         f"Admins: {counts['reply_admins']}\n"
         f"Paid Mode: {'ON' if payment_mode else 'OFF'}"
