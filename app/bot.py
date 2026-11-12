@@ -4160,6 +4160,7 @@ async def _send_link_batch_summary(
     failed_count: int,
     duplicated_count: int,
     invalid_count: int = 0,
+    status_note: str | None = None,
 ) -> None:
     not_completed = max(0, int(failed_count))
     generated = max(0, int(done_count))
@@ -4188,9 +4189,12 @@ async def _send_link_batch_summary(
     lines.extend([
         "",
         (
-            "🎉 Batch completed. All eligible links were processed."
-            if not_completed == 0 and invalid_count == 0
-            else "📝 Some links need attention. Check the retry and duplicate messages above."
+            status_note
+            or (
+                "🎉 Batch completed. All eligible links were processed."
+                if not_completed == 0 and invalid_count == 0 and generated > 0
+                else "📝 Some links need attention. Check the retry and duplicate messages above."
+            )
         ),
     ])
     await bot.send_message(
@@ -5364,6 +5368,7 @@ async def _handle_link_batch(
                 failed_count=0,
                 duplicated_count=len(review_items),
                 invalid_count=invalid_link_count,
+                status_note="⛔ Batch not started: insufficient credits. No replies were generated.",
             )
             return
 
@@ -5422,6 +5427,11 @@ async def _handle_link_batch(
                 failed_count=len(daily_not_processed),
                 duplicated_count=len(review_items),
                 invalid_count=invalid_link_count,
+                status_note=(
+                    "⏸️ Daily allowance reached. The remaining links were not processed."
+                    if daily_not_processed
+                    else "ℹ️ No new eligible links were found. Repeated and previously used links were excluded."
+                ),
             )
             return
 
