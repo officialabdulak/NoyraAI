@@ -3018,6 +3018,21 @@ async def bot_status_counts() -> dict:
     }
 
 
+
+async def list_broadcast_recipients() -> list[int]:
+    rows = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE role='user' AND account_status='active' ORDER BY telegram_id"
+    )
+    return [int(row["telegram_id"]) for row in rows]
+
+
+async def count_broadcast_recipients() -> int:
+    row = await pool().fetchrow(
+        "SELECT COUNT(*) AS total FROM user_accounts WHERE role='user' AND account_status='active'"
+    )
+    return int(row["total"] if row else 0)
+
+
 # Noyra credit wallet and immutable ledger.
 async def get_credit_balance(telegram_id: int) -> int:
     row = await pool().fetchrow("SELECT balance FROM credit_accounts WHERE telegram_id=$1", int(telegram_id))
