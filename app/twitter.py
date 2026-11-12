@@ -11,8 +11,9 @@ from .config import get_settings
 
 
 TWEET_RE = re.compile(
-    r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/"
-    r"(?P<username>[A-Za-z0-9_]+)/status(?:es)?/(?P<tweet_id>\d+)",
+    r"(?<![A-Za-z0-9@])(?:https?://)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/"
+    r"(?:(?P<username>[A-Za-z0-9_]+)/status(?:es)?/(?P<tweet_id>\d+)|"
+    r"i/status/(?P<tweet_id_only>\d+))",
     re.IGNORECASE,
 )
 
@@ -69,13 +70,9 @@ def parse_tweet_url(
     if not match:
         return None
 
-    username = match.group(
-        "username"
-    )
+    username = match.group("username") or ""
 
-    tweet_id = match.group(
-        "tweet_id"
-    )
+    tweet_id = match.group("tweet_id") or match.group("tweet_id_only")
 
     return ParsedTweetUrl(
         username=username,
@@ -89,6 +86,8 @@ def parse_tweet_url(
 
 def extract_tweet_links(
     text: str,
+    *,
+    include_duplicates: bool = False,
 ) -> list[str]:
     """
     Extract every X/Twitter status link from arbitrary Telegram text.
@@ -110,11 +109,9 @@ def extract_tweet_links(
     for match in TWEET_RE.finditer(
         source
     ):
-        tweet_id = match.group(
-            "tweet_id"
-        )
+        tweet_id = match.group("tweet_id") or match.group("tweet_id_only")
 
-        if tweet_id in seen_ids:
+        if tweet_id in seen_ids and not include_duplicates:
             continue
 
         seen_ids.add(
@@ -123,9 +120,7 @@ def extract_tweet_links(
 
         output.append(
             canonical_tweet_url(
-                match.group(
-                    "username"
-                ),
+                match.group("username") or "",
                 tweet_id,
             )
         )

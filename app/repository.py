@@ -2206,6 +2206,59 @@ async def set_creator_reply_style(
     )
 
 
+async def get_user_delivered_tweet_ids(
+    telegram_id: int,
+    tweet_ids: list[str],
+) -> set[str]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return set()
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT tweet_id
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        """,
+        int(telegram_id),
+        ids,
+    )
+    return {str(row["tweet_id"]) for row in rows}
+
+
+async def get_link_review_timeout(telegram_id: int) -> int:
+    value = await pool().fetchval(
+        """
+        SELECT CASE
+            WHEN COALESCE(style_json->>'link_review_timeout_minutes', '5') IN ('1','5','10')
+            THEN (style_json->>'link_review_timeout_minutes')::integer
+            ELSE 5
+        END
+        FROM creator_profiles
+        WHERE telegram_id=$1
+        """,
+        int(telegram_id),
+    )
+    return int(value or 5)
+
+
+async def set_link_review_timeout(telegram_id: int, minutes: int) -> None:
+    value = int(minutes)
+    if value not in {1, 5, 10}:
+        raise ValueError("Review timer must be 1, 5, or 10 minutes")
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(telegram_id, style_json, updated_at)
+        VALUES($1, jsonb_build_object('link_review_timeout_minutes', $2::integer), NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(creator_profiles.style_json, '{}'::jsonb)
+                || jsonb_build_object('link_review_timeout_minutes', $2::integer),
+            updated_at=NOW()
+        """,
+        int(telegram_id),
+        value,
+    )
+
+
 async def upsert_telegram_profile(
 
     telegram_id: int,
