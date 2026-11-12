@@ -70,6 +70,15 @@ class Settings(BaseSettings):
     OPENING_WORD_COUNT: int = 3
     MAX_OPENING_REUSE: int = 2
 
+    # On-chain credit payments. Secrets must only be set in Railway variables.
+    PAYMENT_MODE_ENABLED: bool = False
+    WALLET_ENCRYPTION_KEY: str = ""
+    GAS_WALLET_PRIVATE_KEY: str = ""
+    TREASURY_ADDRESS: str = ""
+    CREDITS_PER_USD: int = 1000
+    CREDITS_PER_SUCCESSFUL_REPLY: int = 1
+    BASE_RPC_URL: str = "https://mainnet.base.org"
+
     # Logging
     LOG_LEVEL: str = "INFO"
 
