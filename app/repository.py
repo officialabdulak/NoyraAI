@@ -3405,9 +3405,12 @@ async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | 
                         "sender_telegram_id": int(gift["sender_telegram_id"])}
             recipient = int(recipient_telegram_id)
             await conn.execute(
-                """UPDATE credit_accounts
-                   SET balance=balance+$2,giftable_balance=giftable_balance+$2,updated_at=NOW()
-                   WHERE telegram_id=$1""",
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$2,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
                 recipient, int(gift["amount"]),
             )
             await conn.execute(
