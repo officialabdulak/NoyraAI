@@ -24,4 +24,4 @@ jobs:
       - name: Compile application
         run: python -m compileall -q app tests
       - name: Run tests
-        run: pytest -q
+        run: python -m pytest -q
