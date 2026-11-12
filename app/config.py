@@ -21,7 +21,6 @@ class Settings(BaseSettings):
 
     SUPER_ADMIN_IDS: str = ""
     PUBLIC_BASE_URL: str = ""
-    BETA_DAILY_GENERATION_LIMIT: int = 20
 
     # AI routing
     REPLY_GENERATOR_PROVIDER: str = "deepseek"
