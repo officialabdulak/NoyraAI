@@ -142,18 +142,35 @@ async def role_for(telegram_id: int) -> str | None:
     settings = get_settings()
     if telegram_id in settings.super_admin_ids:
         return "super_admin"
+
     account = await repository.ensure_user_account(telegram_id)
     if not account or str(account["account_status"]).lower() != "active":
         return None
+
+    # Dedicated admin grants are authoritative for admins added in Noyra.
     if await repository.is_reply_admin(telegram_id):
         return "admin"
+
     legacy = await repository.get_access(telegram_id)
     if legacy and not bool(legacy["active"]):
         return None
+
     role = str(account["role"] or "user").strip().lower()
     if role not in {"user", "admin", "super_admin"}:
         logger.warning("[ACCESS] Invalid stored account role for Telegram ID %s: %s", telegram_id, role)
         return None
+
+    # Older migrations copied admin roles into user_accounts. Clean up stale
+    # admin roles after the corresponding active admin grant has been revoked.
+    legacy_admin = bool(
+        legacy
+        and bool(legacy["active"])
+        and str(legacy["role"] or "").strip().lower() == "admin"
+    )
+    if role == "admin" and not legacy_admin:
+        await repository.demote_user_account_to_user(telegram_id)
+        return "user"
+
     return role
 
 
@@ -2219,23 +2236,33 @@ async def _handle_pending_admin_action(
 
 
         if removed:
-
             await message.answer(
-
                 "Admin Removed\n\n"
-
                 f"ID: <code>{target_id}</code>",
-
                 parse_mode=ParseMode.HTML,
-
-                reply_markup=(
-
-                    _back_to_admin_keyboard()
-
-                ),
-
+                reply_markup=_back_to_admin_keyboard(),
             )
-
+            try:
+                target_profile = await repository.get_telegram_profile(target_id)
+                target_name = str(
+                    (target_profile["display_name"] if target_profile else None) or "there"
+                ).strip()
+                safe_target_name = html.escape(target_name)
+                await message.bot.send_message(
+                    target_id,
+                    f"Hello, <b>{safe_target_name}</b>.\n\n"
+                    "Your Noyra admin access has been removed. "
+                    "Your account is now back to the standard user interface.\n\n"
+                    "Send an X post link whenever you want to generate replies.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_creator_home_keyboard(),
+                )
+            except Exception:
+                logger.info(
+                    "[ADMIN] Could not send role-change notice to Telegram ID %s",
+                    target_id,
+                    exc_info=True,
+                )
         else:
 
             await message.answer(
