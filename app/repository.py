@@ -2439,7 +2439,7 @@ async def remove_reply_admin(
             legacy_result = await conn.execute(
                 """
                 UPDATE access_users
-                SET active=FALSE, updated_at=NOW()
+                SET role='creator', active=TRUE, updated_at=NOW()
                 WHERE telegram_id=$1
                   AND role='admin'
                   AND active=TRUE
