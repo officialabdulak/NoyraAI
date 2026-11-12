@@ -3352,6 +3352,12 @@ async def create_credit_gift(
 
     async with pool().acquire() as conn:
         async with conn.transaction():
+            sender_account = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                sender,
+            )
+            if not sender_account:
+                raise ValueError("Your Noyra account is not active.")
             target = await conn.fetchrow(
                 "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
                 recipient,
