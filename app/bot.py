@@ -693,7 +693,7 @@ async def _show_credits(target, telegram_id: int) -> None:
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
-        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight WAT)\n"
+        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight UTC)\n"
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
         f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
@@ -2664,6 +2664,9 @@ async def user_gift_confirm(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=recipient_markup,
         )
+    except Exception:
+        logger.warning("[GIFT] Recipient notification failed gift=%s recipient=%s", gift_id, recipient_id, exc_info=True)
+    try:
         await call.bot.send_message(
             call.from_user.id,
             f"🎁 Gift of <b>{amount:,} credits</b> sent. It is pending until claimed.",
@@ -2671,7 +2674,7 @@ async def user_gift_confirm(call: CallbackQuery):
             reply_markup=sender_markup,
         )
     except Exception:
-        logger.exception("[GIFT] Notification delivery failed gift=%s", gift_id)
+        logger.warning("[GIFT] Sender notification failed gift=%s sender=%s", gift_id, call.from_user.id, exc_info=True)
     await call.message.edit_text(
         f"Gift request created: <b>{amount:,} credits</b>. The recipient has been notified.",
         parse_mode=ParseMode.HTML,
