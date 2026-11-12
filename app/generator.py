@@ -174,7 +174,7 @@ def _is_usable_fallback(
 
     make the whole user request fail. A candidate can be used as a fallback
 
-    when it is non-empty and still respects the hard Korvex length limits.
+    when it is non-empty and still respects the configured reply length limits.
 
     """
 
@@ -373,9 +373,9 @@ async def generate_reply(
     role: str,
 ) -> GeneratedReply:
     """
-    Generate one Korvex reply.
+    Generate one Noyra reply.
 
-    Korvex client tweets always stay inside campaign rules and never exceed
+    Replies for legacy campaign tweets remain within campaign rules and never exceed
     10 words. External tweets use the user's saved Reply Style:
     Balanced 4-7, Standard 7-11, Detailed 11-15.
     """
@@ -891,13 +891,13 @@ async def generate_reply(
                 reply_text=emergency_text,
                 normalized_hash=emergency_hash,
                 angle="emergency_fallback",
-                provider="korvex_fallback",
+                provider="noyra_fallback",
             )
 
             return GeneratedReply(
                 text=emergency_text,
                 request_id=request_id,
-                provider="korvex_fallback",
+                provider="noyra_fallback",
                 model="local",
                 angle="emergency_fallback",
             )
