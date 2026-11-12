@@ -328,6 +328,9 @@ class PaymentService:
 
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
                                         amount: Decimal, chain_id: int, symbol: str) -> None:
+        existing = await conn.fetchrow("SELECT id FROM credit_ledger WHERE reference=$1", f"payment:{tx_hash}")
+        if existing:
+            return
         await conn.execute(
             """
             INSERT INTO credit_accounts(telegram_id,balance)
