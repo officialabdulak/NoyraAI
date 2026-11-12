@@ -1915,13 +1915,11 @@ async def reply_admin_users_all(call: CallbackQuery):
         "",
     ]
     for user in users:
-        name = str(user.get("display_name") or user.get("username") or "Unknown")
-        username = str(user.get("username") or "")
+        name = str(user.get("display_name") or "Unknown")
         user_id = str(user.get("user_id") or "Pending")
         status = str(user.get("account_status") or "active").title()
-        label = f"{name} (@{username})" if username else name
         lines.append(
-            f"<b>{html.escape(label)}</b> · <code>{html.escape(user_id)}</code> · {html.escape(status)}"
+            f"<b>{html.escape(name)}</b> · <code>{html.escape(user_id)}</code> · {html.escape(status)}"
         )
     if not users:
         lines.append("No more registered users.")
