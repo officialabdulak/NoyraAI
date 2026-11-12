@@ -409,12 +409,8 @@ async def generate_reply(
         "client_id"
     )
 
-    # Public beta users are not bound by legacy client-campaign policies.
-    is_client_tweet = bool(
-        client_id is not None
-        and str(client_id).strip()
-        and str(role or "").strip().lower() == "creator"
-    )
+    # Public beta generation is not restricted by legacy client policies.
+    is_client_tweet = False
 
     if not tweet_id:
         raise ValueError(
