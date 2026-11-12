@@ -194,6 +194,9 @@ def _is_usable_fallback(
 
 
 
+    if "curious" in clean.lower().split():
+        return False
+
     count = len(
 
         words(
@@ -448,6 +451,7 @@ async def generate_reply(
         own_recent,
         policy,
         reply_style,
+        custom_prompt,
     ) = await asyncio.gather(
         repository.get_previous_replies(
             tweet_id
@@ -462,6 +466,9 @@ async def generate_reply(
             client_id if is_client_tweet else None
         ),
         repository.get_creator_reply_style(
+            telegram_id
+        ),
+        repository.get_creator_custom_prompt(
             telegram_id
         ),
     )
@@ -482,6 +489,7 @@ async def generate_reply(
         style = {
             **style,
             "reply_style": reply_style,
+            "custom_instructions": custom_prompt,
         }
     else:
         style = {
@@ -806,11 +814,9 @@ async def generate_reply(
         )
 
     emergency_pool = (
-        "Curious where this goes next.",
         "That could change the conversation quickly.",
         "The next move matters more here.",
         "There is still plenty to watch here.",
-        "Curious to see how people respond to this next.",
         "The next step could tell us much more here.",
         "There is still plenty to learn from what follows.",
         "The response to this should reveal a lot over time.",

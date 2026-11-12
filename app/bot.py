@@ -109,6 +109,9 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 # the pending action while the user sends a Telegram ID.
 
 _pending_admin_actions: dict[int, str] = {}
+_pending_persona_prompts: set[int] = set()
+_pending_credit_purchases: set[int] = set()
+_pending_payment_method_add: dict[int, dict[str, str]] = {}
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -355,11 +358,9 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     limit = await repository.get_beta_daily_generation_limit()
     timeout = await repository.get_link_review_timeout(telegram_id)
     balance = await repository.get_credit_balance(telegram_id)
-    payment_mode = await repository.get_payment_mode()
     billing_line = (
         f"<b>Credits:</b> {balance:,} available\n"
-        + (f"Paid mode is ON · {max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credits per successful reply\n\n"
-           if payment_mode else "Free beta mode is ON\n\n")
+        f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
     )
     return (
         f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
@@ -397,16 +398,44 @@ async def user_persona_open(call: CallbackQuery):
         "",
         "This stable voice profile helps keep your replies recognizably consistent. "
         "Reply Style separately controls preferred reply length.",
+        "",
+        f"<b>Custom reply instructions:</b> {html.escape((await repository.get_creator_custom_prompt(call.from_user.id)) or 'Not set')}",
     ]
     await call.message.edit_text(
         "\n".join(details),
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")
-        ]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Set Custom Reply Prompt", callback_data="user_persona:prompt")],
+            [InlineKeyboardButton(text="Reset Custom Prompt", callback_data="user_persona:prompt_reset")],
+            [InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")],
+        ]),
     )
     await call.answer()
 
+
+@router.callback_query(F.data == "user_persona:prompt")
+async def user_persona_prompt_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    _pending_persona_prompts.add(call.from_user.id)
+    current = await repository.get_creator_custom_prompt(call.from_user.id)
+    await call.message.answer(
+        "Send the instructions you want Noyra to follow when writing replies.\n\n"
+        "Describe your voice, tone, preferred wording, or things to avoid. "
+        "Keep it under 1,200 characters. Send /cancel to leave it unchanged.\n\n"
+        + (f"Current prompt:\n{current}" if current else "No custom prompt is saved yet.")
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "user_persona:prompt_reset")
+async def user_persona_prompt_reset(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await repository.set_creator_custom_prompt(call.from_user.id, "")
+    await user_persona_open(call)
 
 def _review_timer_keyboard(current: int) -> InlineKeyboardMarkup:
     rows = []
@@ -607,27 +636,18 @@ async def link_review_action(call: CallbackQuery):
 
 def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="100 Credits · $0.10", callback_data="credits:package:100")],
-        [InlineKeyboardButton(text="500 Credits · $0.50", callback_data="credits:package:500")],
-        [InlineKeyboardButton(text="1,000 Credits · $1.00", callback_data="credits:package:1000")],
-        [InlineKeyboardButton(text="Custom Amount", callback_data="credits:custom")],
+        [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom")],
         [InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")],
     ])
 
 
 async def _show_credits(target, telegram_id: int) -> None:
     balance = await repository.get_credit_balance(telegram_id)
-    mode = await repository.get_payment_mode()
-    mode_text = "Paid mode is active." if mode else "Free beta mode is active."
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available balance: <b>{balance:,}</b> credits\n"
-        f"{mode_text}\n\n"
-        "<b>Packages</b>\n"
-        "100 credits — $0.10\n"
-        "500 credits — $0.50\n"
-        "1,000 credits — $1.00\n"
-        "Custom amount: use /buy 2500\n\n"
+        f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
+        + "Choose how many credits you want to purchase.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
     if isinstance(target, CallbackQuery):
@@ -700,7 +720,8 @@ async def credits_custom(call: CallbackQuery):
     if await role_for(call.from_user.id) != "user":
         await call.answer("This option is for user accounts.", show_alert=True)
         return
-    await call.message.answer("For a custom purchase, send /buy followed by the credit amount. Example: /buy 2500")
+    _pending_credit_purchases.add(call.from_user.id)
+    await call.message.answer("How many credits would you like to buy?\n\nEnter any whole number from 1 to 100,000,000. Send /cancel to stop.")
     await call.answer()
 
 
@@ -720,12 +741,13 @@ async def credits_method(call: CallbackQuery):
     explorer = html.escape(str(method["explorer_url"]))
     await call.message.edit_text(
         "<b>Payment request created</b>\n\n"
-        f"Send exactly <b>{intent['expected_amount']} {html.escape(str(method['token_symbol']))}</b> "
+        f"Send exactly <b>{html.escape(str(intent['display_amount']))} {html.escape(str(method['token_symbol']))}</b> "
         f"on <b>{html.escape(str(method['network_name']))}</b> to:\n"
         f"<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
         f"Credits: <b>{int(intent['credits']):,}</b>\n"
         f"Expires: <b>{intent['expires_at'].strftime('%Y-%m-%d %H:%M UTC')}</b>\n\n"
-        "After sending the exact amount, tap <b>I've Paid — Check Payment</b> below. "
+        "Send at least the requested amount. If you send more, Noyra credits you for the full confirmed deposit. "
+        "After sending, tap <b>I've Paid — Check Payment</b> below. "
         "Noyra will search the selected network automatically.\n\n"
         f'<a href="{explorer}">Open network explorer</a>\n'
         "Only send the selected token on the selected network.",
@@ -737,33 +759,6 @@ async def credits_method(call: CallbackQuery):
         ]),
     )
     await call.answer("Payment request ready.")
-
-
-@router.message(Command("buy"))
-async def buy_credits_command(message: Message):
-    if await role_for(message.from_user.id) != "user":
-        await message.answer("Purchases are available from standard user accounts.")
-        return
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
-        await message.answer("Usage: /buy 2500")
-        return
-    credits = int(parts[1])
-    if credits < 1 or credits > 100_000_000:
-        await message.answer("Choose between 1 and 100,000,000 credits.")
-        return
-    methods = await payment_service.list_methods(enabled_only=True)
-    rows = [[InlineKeyboardButton(
-        text=f"{m['token_symbol']} · {m['network_name']}",
-        callback_data=f"credits:method:{credits}:{m['id']}",
-    )] for m in methods]
-    if not rows:
-        await message.answer("No payment methods are currently available.")
-        return
-    await message.answer(
-        f"Choose a network for {credits:,} credits:",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
-    )
 
 
 @router.callback_query(F.data.startswith("credits:check:"))
@@ -800,12 +795,12 @@ async def credits_check_payment(call: CallbackQuery):
     elif result.get("found") and result.get("sweep_tx_hash"):
         await call.message.edit_text(
             f"Payment confirmed and transferred to the Noyra treasury. "
-            f"<b>{int(result['credits']):,} credits</b> have been added.",
+            f"<b>{int(result['credits']):,} credits</b> have been added for <b>{html.escape(str(result.get('amount', '')))} {html.escape(str(result.get('symbol', '')))}</b>.",
             parse_mode=ParseMode.HTML,
         )
     else:
         await call.message.answer(
-            "I couldn't find the matching transfer yet. Make sure you sent the exact amount "
+            "I couldn't find the matching transfer yet. Make sure you sent at least the requested amount "
             "on the selected network to the address above, then tap the button again."
         )
 
@@ -816,42 +811,31 @@ async def admin_payments_home(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     methods = await payment_service.list_methods(enabled_only=False)
-    rows = await payment_service.list_payments(limit=15)
-    lines = ["<b>Payment Operations</b>", "", "<b>Methods</b>"]
+    payments = await payment_service.list_payments(limit=12)
+    lines = ["<b>Payment Operations</b>", "", "<b>Payment methods</b>"]
+    if not methods:
+        lines.append("No methods configured.")
+    rows = []
     for method in methods:
-        lines.append(
-            f"#{method['id']} {'ON' if method['enabled'] else 'OFF'} · "
-            f"{html.escape(method['display_name'])} · chain {method['chain_id']}"
-        )
-    lines.extend(["", "<b>Recent payments</b>"])
-    for payment in rows:
-        lines.append(
-            f"#{payment['id']} · {payment['status']} · {payment['credits']} credits · "
-            f"TG {payment['telegram_id']}"
-        )
-    lines.extend([
-        "", "Commands:",
-        "/payment_add code | name | network | chain | token | contract | decimals | rpc | explorer",
-        "/payment_enable ID · /payment_disable ID · /payment_remove ID",
-        "/payments · /sweep_retry PAYMENT_ID",
-    ])
-    method_rows = []
-    for method in methods:
-        next_state = "0" if method["enabled"] else "1"
-        action = "Disable" if method["enabled"] else "Enable"
-        method_rows.append([InlineKeyboardButton(
-            text=f"{action} #{method['id']} · {method['token_symbol']} {method['network_name']}",
-            callback_data=f"reply_admin:payment_method_toggle:{method['id']}:{next_state}",
+        lines.append(f"#{method['id']} {'ENABLED' if method['enabled'] else 'DISABLED'} · {html.escape(method['display_name'])} · chain {method['chain_id']}")
+        rows.append([InlineKeyboardButton(
+            text=f"{'Disable' if method['enabled'] else 'Enable'} #{method['id']} · {method['token_symbol']} {method['network_name']}",
+            callback_data=f"reply_admin:payment_method_toggle:{method['id']}:{'0' if method['enabled'] else '1'}",
         )])
-    method_rows.extend([
-        [InlineKeyboardButton(text="Payment Commands / Add Method", callback_data="reply_admin:payment_commands")],
+        if method["is_custom"]:
+            rows.append([InlineKeyboardButton(text=f"Remove custom method #{method['id']}", callback_data=f"reply_admin:payment_method_remove:{method['id']}")])
+    lines.extend(["", "<b>Recent payments</b>"])
+    if not payments:
+        lines.append("No payments recorded yet.")
+    for payment in payments:
+        lines.append(f"#{payment['id']} · {html.escape(str(payment['status']))} · {int(payment['credits']):,} credits · TG {payment['telegram_id']}")
+        if payment["status"] == "sweep_failed":
+            rows.append([InlineKeyboardButton(text=f"Retry sweep #{payment['id']}", callback_data=f"reply_admin:sweep_retry:{payment['id']}")])
+    rows.extend([
+        [InlineKeyboardButton(text="Add Payment Method", callback_data="reply_admin:payment_method_add")],
         [InlineKeyboardButton(text="Back to System / Bot Status", callback_data="reply_admin:status")],
     ])
-    await call.message.edit_text(
-        "\n".join(lines),
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=method_rows),
-    )
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
 
 
@@ -862,140 +846,102 @@ async def admin_payment_method_toggle(call: CallbackQuery):
         return
     try:
         _, _, method_id, enabled_text = call.data.split(":")
-        method_id = int(method_id)
-        enabled = enabled_text == "1"
-        await payment_service.set_method_enabled(method_id, enabled)
+        await payment_service.set_method_enabled(int(method_id), enabled_text == "1")
     except (ValueError, PaymentError) as exc:
         await call.answer(str(exc) or "Invalid payment method.", show_alert=True)
         return
     await admin_payments_home(call)
 
 
-@router.callback_query(F.data == "reply_admin:payment_commands")
-async def admin_payment_commands_panel(call: CallbackQuery):
+@router.callback_query(F.data.startswith("reply_admin:payment_method_remove:"))
+async def admin_payment_method_remove(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    await call.message.edit_text(
-        "<b>Payment Administration</b>\n\n"
-        "Add a stablecoin method:\n"
-        "<code>/payment_add code | name | network | chain | token | contract | decimals | rpc | explorer</code>\n\n"
-        "Other commands:\n"
-        "<code>/payment_enable ID</code>\n"
-        "<code>/payment_disable ID</code>\n"
-        "<code>/payment_remove ID</code>\n"
-        "<code>/payments</code>\n"
-        "<code>/sweep_retry PAYMENT_ID</code>\n\n"
-        "Only Super Admin can use these operations.",
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Back to Payment Methods", callback_data="reply_admin:payments")
-        ]]),
-    )
+    method_id = int(call.data.rsplit(":", 1)[-1])
+    try:
+        removed = await payment_service.remove_method(method_id)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    await call.answer("Method removed." if removed else "Method not found.", show_alert=True)
+    await admin_payments_home(call)
+
+
+_PAYMENT_METHOD_FIELDS = [
+    ("code", "Enter a unique method code (example: usdc_base_alt)."),
+    ("display_name", "Enter the display name (example: USDC · Base)."),
+    ("network_name", "Enter the network name (example: Base)."),
+    ("chain_id", "Enter the EVM chain ID (example: 8453)."),
+    ("token_symbol", "Enter the token symbol (USDC, USDT, DAI, etc.)."),
+    ("token_address", "Enter the token contract address."),
+    ("token_decimals", "Enter the token decimals (usually 6 or 18)."),
+    ("rpc_url", "Enter the HTTPS RPC endpoint."),
+    ("explorer_url", "Enter the HTTPS block explorer URL."),
+]
+
+
+@router.callback_query(F.data == "reply_admin:payment_method_add")
+async def admin_payment_method_add_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    _pending_payment_method_add[call.from_user.id] = {"step": "0"}
+    await call.message.answer("<b>Add Payment Method</b>\n\n" + _PAYMENT_METHOD_FIELDS[0][1] + "\nSend /cancel to stop.", parse_mode=ParseMode.HTML)
     await call.answer()
 
 
-@router.message(Command("payment_add"))
-async def admin_payment_add(message: Message):
-    if await role_for(message.from_user.id) != "super_admin":
-        await message.answer("Super Admin access is required.")
-        return
-    parts = (message.text or "").partition(" ")[2].split("|")
-    parts = [part.strip() for part in parts]
-    if len(parts) != 9:
-        await message.answer(
-            "Format:\n/payment_add code | display name | network | chain ID | token | contract | decimals | RPC URL | explorer URL"
-        )
-        return
-    code, name, network, chain, symbol, contract, decimals, rpc, explorer = parts
+async def _handle_payment_method_add_input(message: Message) -> bool:
+    user_id = message.from_user.id
+    state = _pending_payment_method_add.get(user_id)
+    if not state:
+        return False
+    value = (message.text or "").strip()
+    if value.lower() == "/cancel":
+        _pending_payment_method_add.pop(user_id, None)
+        await message.answer("Payment method setup cancelled.")
+        return True
+    step = int(state["step"])
+    field, _ = _PAYMENT_METHOD_FIELDS[step]
+    if not value or len(value) > 1000:
+        await message.answer("That value is empty or too long. Please try again.")
+        return True
+    state[field] = value
+    step += 1
+    if step < len(_PAYMENT_METHOD_FIELDS):
+        state["step"] = str(step)
+        await message.answer(_PAYMENT_METHOD_FIELDS[step][1])
+        return True
+    _pending_payment_method_add.pop(user_id, None)
     try:
         method_id = await payment_service.add_custom_method(
-            code=code, display_name=name, network_name=network, chain_id=int(chain),
-            token_symbol=symbol, token_address=contract, token_decimals=int(decimals),
-            rpc_url=rpc, explorer_url=explorer,
+            code=state["code"], display_name=state["display_name"], network_name=state["network_name"],
+            chain_id=int(state["chain_id"]), token_symbol=state["token_symbol"], token_address=state["token_address"],
+            token_decimals=int(state["token_decimals"]), rpc_url=state["rpc_url"], explorer_url=state["explorer_url"],
         )
-    except (ValueError, PaymentError, Exception) as exc:
-        await message.answer(f"Could not add payment method: {html.escape(str(exc))}")
-        return
-    await message.answer(f"Payment method #{method_id} added and enabled.")
-
-
-@router.message(Command("payment_enable"))
-async def admin_payment_enable(message: Message):
-    if await role_for(message.from_user.id) != "super_admin":
-        await message.answer("Super Admin access is required.")
-        return
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
-        await message.answer("Usage: /payment_enable ID")
-        return
-    await payment_service.set_method_enabled(int(parts[1]), True)
-    await message.answer("Payment method enabled.")
-
-
-@router.message(Command("payment_disable"))
-async def admin_payment_disable(message: Message):
-    if await role_for(message.from_user.id) != "super_admin":
-        await message.answer("Super Admin access is required.")
-        return
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
-        await message.answer("Usage: /payment_disable ID")
-        return
-    await payment_service.set_method_enabled(int(parts[1]), False)
-    await message.answer("Payment method disabled.")
-
-
-@router.message(Command("payment_remove"))
-async def admin_payment_remove(message: Message):
-    if await role_for(message.from_user.id) != "super_admin":
-        await message.answer("Super Admin access is required.")
-        return
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
-        await message.answer("Usage: /payment_remove ID")
-        return
-    try:
-        removed = await payment_service.remove_method(int(parts[1]))
-    except PaymentError as exc:
-        await message.answer(str(exc))
-        return
-    await message.answer("Payment method removed." if removed else "Payment method not found.")
-
-
-@router.message(Command("payments"))
-async def admin_payments_command(message: Message):
-    if await role_for(message.from_user.id) != "super_admin":
-        await message.answer("Super Admin access is required.")
-        return
-    rows = await payment_service.list_payments(limit=30)
-    if not rows:
-        await message.answer("No payments recorded yet.")
-        return
-    lines = ["Payment history:"]
-    for row in rows:
-        lines.append(f"#{row['id']} · {row['status']} · {row['credits']} credits · TG {row['telegram_id']}")
-    await message.answer("\n".join(lines))
-
-
-@router.message(Command("sweep_retry"))
-async def admin_sweep_retry(message: Message):
-    if await role_for(message.from_user.id) != "super_admin":
-        await message.answer("Super Admin access is required.")
-        return
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
-        await message.answer("Usage: /sweep_retry PAYMENT_ID")
-        return
-    try:
-        result = await payment_service.retry_sweep(int(parts[1]))
     except Exception as exc:
-        await message.answer(f"Sweep retry failed: {html.escape(str(exc))}")
+        logger.exception("Payment method creation failed for Super Admin %s", user_id)
+        await message.answer(f"Could not add method: {html.escape(str(exc))}")
+        return True
+    await message.answer(f"Payment method <b>#{method_id}</b> was validated and added enabled.", parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Payment Operations", callback_data="reply_admin:payments")]]))
+    return True
+
+
+@router.callback_query(F.data.startswith("reply_admin:sweep_retry:"))
+async def admin_sweep_retry_button(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
         return
-    await message.answer(
-        f"Sweep completed. {result['credits']:,} credits credited. "
-        f"Transaction: {result['sweep_tx_hash']}"
-    )
+    payment_id = int(call.data.rsplit(":", 1)[-1])
+    await call.answer("Reconciling and retrying sweep…")
+    try:
+        result = await payment_service.retry_sweep(payment_id)
+    except Exception as exc:
+        await call.message.answer(f"Sweep retry failed: {html.escape(str(exc))}")
+        return
+    await call.message.answer(f"Sweep completed. <b>{int(result['credits']):,} credits</b> credited.\nTransaction: <code>{html.escape(str(result['sweep_tx_hash']))}</code>", parse_mode=ParseMode.HTML)
+    await admin_payments_home(call)
 
 
 @router.callback_query(F.data == "reply_admin:payment_mode")
@@ -5652,18 +5598,51 @@ async def generate_from_text(
 
 ):
 
-    if (
+    if message.text and await _handle_payment_method_add_input(message):
+        return
 
-        message.text
+    if message.text and message.from_user.id in _pending_credit_purchases:
+        raw = message.text.strip()
+        if raw.lower() == "/cancel":
+            _pending_credit_purchases.discard(message.from_user.id)
+            await message.answer("Credit purchase cancelled.")
+            return
+        if not raw.isdigit() or not 1 <= int(raw) <= 100_000_000:
+            await message.answer("Enter a whole number between 1 and 100,000,000 credits, or send /cancel.")
+            return
+        _pending_credit_purchases.discard(message.from_user.id)
+        if await role_for(message.from_user.id) != "user":
+            await message.answer("Purchases are available to user accounts only.")
+            return
+        credits = int(raw)
+        methods = await payment_service.list_methods(enabled_only=True)
+        if not methods:
+            await message.answer("No payment methods are currently available.")
+            return
+        rows = [[InlineKeyboardButton(text=f"{m['token_symbol']} · {m['network_name']}", callback_data=f"credits:method:{credits}:{m['id']}")] for m in methods]
+        rows.append([InlineKeyboardButton(text="Back to Credits", callback_data="credits:open")])
+        await message.answer(f"Choose a payment network for {credits:,} credits:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        return
 
-        and await _handle_pending_admin_action(
+    if message.text and message.from_user.id in _pending_persona_prompts:
+        raw_prompt = message.text.strip()
+        if raw_prompt.lower() == "/cancel":
+            _pending_persona_prompts.discard(message.from_user.id)
+            await message.answer("Custom reply prompt left unchanged.")
+            return
+        if not raw_prompt or len(raw_prompt) > 1200:
+            await message.answer("Your custom prompt must be between 1 and 1,200 characters. Try again or send /cancel.")
+            return
+        if await role_for(message.from_user.id) != "user":
+            _pending_persona_prompts.discard(message.from_user.id)
+            await message.answer("This option is for user accounts.")
+            return
+        await repository.set_creator_custom_prompt(message.from_user.id, raw_prompt)
+        _pending_persona_prompts.discard(message.from_user.id)
+        await message.answer("Your custom reply prompt has been saved. It will guide future replies.")
+        return
 
-            message
-
-        )
-
-    ):
-
+    if message.text and await _handle_pending_admin_action(message):
         return
 
 

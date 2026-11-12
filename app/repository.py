@@ -2250,6 +2250,31 @@ async def set_creator_reply_style(
     )
 
 
+async def get_creator_custom_prompt(telegram_id: int) -> str:
+    value = await pool().fetchval(
+        "SELECT style_json->>'custom_prompt' FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    return str(value or "").strip()
+
+
+async def set_creator_custom_prompt(telegram_id: int, prompt: str) -> None:
+    clean = str(prompt or "").strip()
+    if len(clean) > 1200:
+        raise ValueError("Custom prompt cannot exceed 1,200 characters.")
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(telegram_id, style_json, updated_at)
+        VALUES($1, jsonb_build_object('custom_prompt', $2::text), NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(creator_profiles.style_json, '{}'::jsonb)
+                || jsonb_build_object('custom_prompt', $2::text),
+            updated_at=NOW()
+        """,
+        int(telegram_id), clean,
+    )
+
+
 async def get_user_delivered_replies(telegram_id: int, tweet_ids: list[str]) -> list[dict]:
     ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
     if not ids:

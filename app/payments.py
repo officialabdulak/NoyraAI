@@ -72,6 +72,13 @@ class PaymentError(RuntimeError):
     pass
 
 
+def credits_for_deposit(amount: Decimal, credits_per_usd: int) -> int:
+    """Convert a confirmed USD-pegged token deposit into whole credits, rounding down."""
+    if credits_per_usd < 1 or amount <= 0:
+        return 0
+    return int((amount * Decimal(credits_per_usd)).to_integral_value(rounding=ROUND_DOWN))
+
+
 class PaymentService:
     """Noyra's EVM stablecoin checkout and verified-crediting service.
 
@@ -255,14 +262,14 @@ class PaymentService:
             """
             INSERT INTO payment_intents(
                 id,telegram_id,payment_method_id,deposit_address,credits,
-                expected_amount,token_symbol,token_decimals,expires_at
-            ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NOW()+INTERVAL '30 minutes')
+                expected_amount,token_symbol,token_decimals,credits_per_usd,expires_at
+            ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()+INTERVAL '30 minutes')
             RETURNING *
             """,
             intent_id, int(telegram_id), int(method_id), address, credits,
-            amount, method["token_symbol"], method["token_decimals"],
+            amount, method["token_symbol"], method["token_decimals"], self.credits_per_usd,
         )
-        return {**dict(row), "method": dict(method)}
+        return {**dict(row), "method": dict(method), "display_amount": format(amount.normalize(), "f")}
 
     async def _web3_for_method(self, method: dict[str, Any]) -> Web3:
         w3 = Web3(Web3.HTTPProvider(
@@ -393,7 +400,7 @@ class PaymentService:
         return tx_hash.hex(), gas_tx_hash
 
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
-                                        amount: Decimal, chain_id: int, symbol: str) -> None:
+                                        amount: Decimal, credits: int, chain_id: int, symbol: str) -> None:
         existing = await conn.fetchrow("SELECT id FROM credit_ledger WHERE reference=$1", f"payment:{tx_hash}")
         if existing:
             return
@@ -404,7 +411,7 @@ class PaymentService:
             ON CONFLICT(telegram_id) DO UPDATE
             SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
             """,
-            int(intent["telegram_id"]), int(intent["credits"]),
+            int(intent["telegram_id"]), int(credits),
         )
         await conn.execute(
             """
@@ -413,8 +420,8 @@ class PaymentService:
             ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
             ON CONFLICT(reference) DO NOTHING
             """,
-            int(intent["telegram_id"]), int(intent["credits"]), f"payment:{tx_hash}",
-            f"Purchased {intent['credits']} Noyra credits",
+            int(intent["telegram_id"]), int(credits), f"payment:{tx_hash}",
+            f"Purchased {credits} Noyra credits",
             json.dumps({"intent_id": str(intent["id"]), "tx_hash": tx_hash,
                         "chain_id": chain_id, "token": symbol, "amount": str(amount)}),
         )
@@ -439,7 +446,15 @@ class PaymentService:
         if not intent:
             raise PaymentError("Payment request not found.")
         if intent["status"] in {"completed", "paid"}:
-            return {"already_paid": True, "credits": int(intent["credits"])}
+            paid = await pool().fetchrow(
+                "SELECT credited_credits,amount FROM payments WHERE intent_id=$1",
+                intent_uuid,
+            )
+            return {
+                "already_paid": True,
+                "credits": int((paid["credited_credits"] if paid else 0) or intent["credits"]),
+                "amount": str(paid["amount"]) if paid else str(intent["expected_amount"]),
+            }
         if intent["status"] == "sweeping":
             raise PaymentError("Your payment has already been detected and is being processed. Please check again shortly.")
         if intent["status"] != "pending":
@@ -529,8 +544,13 @@ class PaymentService:
                 if not intent:
                     raise PaymentError("Purchase request not found.")
                 if intent["status"] in {"completed", "paid"}:
-                    old = await conn.fetchrow("SELECT tx_hash FROM payments WHERE intent_id=$1", intent_uuid)
-                    return {"already_paid": True, "tx_hash": old["tx_hash"] if old else None}
+                    old = await conn.fetchrow("SELECT tx_hash,credited_credits,amount FROM payments WHERE intent_id=$1", intent_uuid)
+                    return {
+                        "already_paid": True,
+                        "credits": int((old["credited_credits"] if old else 0) or intent["credits"]),
+                        "amount": str(old["amount"]) if old else str(intent["expected_amount"]),
+                        "tx_hash": old["tx_hash"] if old else None,
+                    }
                 if intent["status"] == "sweeping":
                     raise PaymentError("Payment is already being processed. Please retry shortly.")
                 if intent["status"] != "pending":
@@ -567,6 +587,9 @@ class PaymentService:
                 raise PaymentError("The transaction does not contain enough matching tokens sent to your deposit wallet.")
             sender = Web3.to_checksum_address(matching[0]["args"]["from"])
             paid_amount = Decimal(paid_raw) / (Decimal(10) ** int(intent["token_decimals"]))
+            credited_credits = credits_for_deposit(paid_amount, int(intent["credits_per_usd"]))
+            if credited_credits < int(intent["credits"]):
+                raise PaymentError("The confirmed deposit is below the requested credit value.")
             async with pool().acquire() as conn:
                 async with conn.transaction():
                     locked = await conn.fetchrow("SELECT status FROM payment_intents WHERE id=$1 FOR UPDATE", intent_uuid)
@@ -575,11 +598,11 @@ class PaymentService:
                     payment_row = await conn.fetchrow(
                         """
                         INSERT INTO payments(intent_id,telegram_id,payment_method_id,tx_hash,
-                          sender_address,recipient_address,amount,block_number,confirmations,status)
-                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'sweeping') RETURNING id
+                          sender_address,recipient_address,amount,block_number,confirmations,credited_credits,status)
+                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'sweeping') RETURNING id
                         """,
                         intent_uuid, int(telegram_id), int(intent["payment_method_id"]), tx_hash,
-                        sender, recipient, paid_amount, int(receipt["blockNumber"]), confirmations,
+                        sender, recipient, paid_amount, int(receipt["blockNumber"]), confirmations, credited_credits,
                     )
                     await conn.execute("UPDATE payment_intents SET status='sweeping',updated_at=NOW() WHERE id=$1", intent_uuid)
             sweep_hash, gas_hash = await self._sweep_deposit(dict(intent), method, int(payment_row['id']))
@@ -593,9 +616,9 @@ class PaymentService:
                         "UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
                         intent_uuid,
                     )
-                    await self._credit_verified_payment(conn, dict(intent), tx_hash, paid_amount,
+                    await self._credit_verified_payment(conn, dict(intent), tx_hash, paid_amount, credited_credits,
                                                         int(intent["chain_id"]), str(intent["method_symbol"]))
-            return {"already_paid": False, "credits": int(intent["credits"]), "amount": str(paid_amount),
+            return {"already_paid": False, "credits": credited_credits, "requested_credits": int(intent["credits"]), "amount": str(paid_amount),
                     "symbol": str(intent["method_symbol"]), "tx_hash": tx_hash,
                     "sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash,
                     "explorer_url": str(intent["explorer_url"])}
@@ -689,11 +712,11 @@ class PaymentService:
                     )
                     await self._credit_verified_payment(
                         conn,
-                        {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": row["credits"]},
-                        str(row["tx_hash"]), Decimal(str(row["amount"])),
+                        {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": int(row["credited_credits"] or row["credits"])},
+                        str(row["tx_hash"]), Decimal(str(row["amount"])), int(row["credited_credits"] or row["credits"]),
                         int(row["chain_id"]), str(row["method_symbol"]),
                     )
-            return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credits"])}
+            return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credited_credits"] or row["credits"])}
         except Exception:
             await pool().execute(
                 "UPDATE payments SET status='sweep_failed',updated_at=NOW() WHERE id=$1 AND status='sweeping'",
@@ -710,7 +733,7 @@ class PaymentService:
         rows = await pool().fetch(
             f"""
             SELECT p.id,p.telegram_id,p.tx_hash,p.amount,p.status,p.sweep_tx_hash,p.created_at,
-                   pi.credits,pm.display_name,pm.explorer_url
+                   COALESCE(NULLIF(p.credited_credits,0),pi.credits) AS credits,pm.display_name,pm.explorer_url
             FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
             JOIN payment_methods pm ON pm.id=p.payment_method_id
             {where} ORDER BY p.id DESC LIMIT ${"2" if status else "1"}

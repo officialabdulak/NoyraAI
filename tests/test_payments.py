@@ -1,12 +1,13 @@
 import asyncio
 import os
+from decimal import Decimal
 
 os.environ.setdefault("BOT_TOKEN", "test-token")
 os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
 
 import pytest
 
-from app.payments import DEFAULT_METHODS, PaymentError, PaymentService
+from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit
 
 
 def test_default_payment_methods_are_known_evm_stablecoins():
@@ -51,3 +52,14 @@ def test_custom_method_rejects_invalid_decimals_before_database_access():
             token_address="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
             token_decimals=99,
         ))
+
+
+def test_overpayment_credits_are_based_on_actual_confirmed_deposit():
+    assert credits_for_deposit(Decimal("1.00"), 1000) == 1000
+    assert credits_for_deposit(Decimal("1.05"), 1000) == 1050
+    assert credits_for_deposit(Decimal("1.10"), 1000) == 1100
+
+
+def test_fractional_credit_remainders_are_rounded_down():
+    assert credits_for_deposit(Decimal("0.0019"), 1000) == 1
+    assert credits_for_deposit(Decimal("0.0009"), 1000) == 0

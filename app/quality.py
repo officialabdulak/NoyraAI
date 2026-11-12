@@ -677,6 +677,12 @@ def deterministic_check(
             "empty_reply",
         )
 
+    if "curious" in candidate_norm.split():
+        return QualityResult(
+            False,
+            "banned_word:curious",
+        )
+
     if word_count < clean_min_words:
         return QualityResult(
             False,

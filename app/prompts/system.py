@@ -48,6 +48,7 @@ Do not use empty praise or filler such as:
 Avoid replies whose main purpose is only praise, congratulations, or enthusiasm.
 
 AVOID MODEL-LIKE WRITING
+Never use the word "curious" in a generated reply, including "curious to see" and "I'm curious".
 Avoid recurring AI-style constructions and obvious templates, including:
 - what stands out
 - the real value
