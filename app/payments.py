@@ -196,6 +196,12 @@ class PaymentService:
         )
         if not method:
             raise PaymentError("That payment method is unavailable.")
+        await pool().execute(
+            """UPDATE payment_intents SET status='expired',updated_at=NOW()
+               WHERE telegram_id=$1 AND payment_method_id=$2
+               AND status='pending' AND expires_at<=NOW()""",
+            int(telegram_id), int(method_id),
+        )
         active = await pool().fetchrow(
             """SELECT id FROM payment_intents WHERE telegram_id=$1 AND payment_method_id=$2
                AND status IN ('pending','verifying','sweeping') LIMIT 1""",
