@@ -3038,7 +3038,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-        VALUES($1,(NOW() AT TIME ZONE 'Africa/Lagos')::date,10)
+        VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
         ON CONFLICT(telegram_id) DO UPDATE SET
             allowance_date=EXCLUDED.allowance_date,
             remaining=10,
@@ -3201,7 +3201,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     referrer = None
 
             inserted = await conn.fetchrow(
-                "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id",
+                "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id, created_at",
                 telegram_id, referrer,
             )
             if not inserted:
@@ -3263,6 +3263,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
         "referrer_reward": referrer_reward,
         "referrer_telegram_id": referrer,
         "launch_position": position,
+        "signup_at": inserted["created_at"],
     }
 
 

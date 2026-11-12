@@ -8,6 +8,7 @@ import html
 import io
 
 import logging
+from datetime import timezone
 
 from dataclasses import dataclass
 
@@ -369,7 +370,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     balances = await repository.get_credit_balances(telegram_id)
     billing_line = (
         f"<b>Credits:</b> {balances['total']:,} available\n"
-        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight WAT)\n"
+        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight UTC)\n"
         f"<b>Purchased / bonus:</b> {balances['purchased']:,} credits\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
     )
@@ -657,7 +658,7 @@ async def _show_credits(target, telegram_id: int) -> None:
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
-        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight WAT)\n"
+        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight UTC)\n"
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
         + "Choose how many credits you want to purchase.\n\n"
@@ -1999,6 +2000,47 @@ async def start(message: Message):
         )
         if onboarding.get("is_new"):
             signup_bonus = int(onboarding.get("signup_bonus") or 0)
+            signup_at = onboarding.get("signup_at")
+            signup_time_utc = (
+                signup_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                if signup_at else "Unavailable"
+            )
+            account = await repository.get_user_account(telegram_id)
+            noyra_user_id = str(account["user_id"]) if account and account["user_id"] else "Unavailable"
+            username = getattr(message.from_user, "username", None)
+            username_label = f"@{username}" if username else "Not set"
+            display_name = _display_name_from_user(message.from_user)
+            reward_status = (
+                f"{signup_bonus:,} credits credited"
+                if signup_bonus else "0 credits (not eligible for a launch reward)"
+            )
+
+            # Notify every configured Super Admin once, immediately after the
+            # onboarding transaction has committed its signup reward.
+            admin_notice = (
+                "🆕 <b>New Noyra Signup</b>\n\n"
+                f"<b>Name:</b> {html.escape(display_name)}\n"
+                f"<b>Username:</b> {html.escape(username_label)}\n"
+                f"<b>Noyra ID:</b> <code>{html.escape(noyra_user_id)}</code>\n"
+                f"<b>Telegram ID:</b> <code>{telegram_id}</code>\n"
+                f"<b>Signup time:</b> {signup_time_utc}\n"
+                f"<b>Launch credits:</b> {reward_status}\n"
+                f"<b>Credit claim time:</b> {signup_time_utc if signup_bonus else 'Not claimed'}"
+            )
+            for admin_id in get_settings().super_admin_ids:
+                try:
+                    await message.bot.send_message(
+                        admin_id,
+                        admin_notice,
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[SIGNUP] Could not notify Super Admin %s about new user %s",
+                        admin_id,
+                        telegram_id,
+                    )
+
             if signup_bonus:
                 await message.answer(
                     f"🎉 Your launch reward is ready: <b>{signup_bonus:,} credits</b> have been added to your Noyra balance!",
@@ -3135,7 +3177,7 @@ async def reply_admin_status(
     payment_mode = await repository.get_payment_mode()
     text = (
         "<b>System / Bot Status</b>\n\n"
-        "Daily Free Plan: 10 credits per user (resets at midnight WAT)\n"
+        "Daily Free Plan: 10 credits per user (resets at midnight UTC)\n"
         f"Active Users: {counts['active_users']}\n"
         f"Admins: {counts['reply_admins']}\n"
         f"Paid Mode: {'ON' if payment_mode else 'OFF'}"
