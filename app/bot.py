@@ -3132,11 +3132,10 @@ async def reply_admin_status(
 
 
     counts = await repository.bot_status_counts()
-    daily_limit = await repository.get_beta_daily_generation_limit()
     payment_mode = await repository.get_payment_mode()
     text = (
         "<b>System / Bot Status</b>\n\n"
-        f"Free Beta Daily Limit: {daily_limit} successful generations per user\n"
+        "Daily Free Plan: 10 credits per user (resets at midnight WAT)\n"
         f"Active Users: {counts['active_users']}\n"
         f"Admins: {counts['reply_admins']}\n"
         f"Paid Mode: {'ON' if payment_mode else 'OFF'}"
@@ -3147,7 +3146,6 @@ async def reply_admin_status(
             [InlineKeyboardButton(text="Payment Mode ON / OFF", callback_data="reply_admin:payment_mode")],
             [InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments")],
             [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
-            [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")],
             [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
         ])
     rows.append([InlineKeyboardButton(text="Back to Admin Panel", callback_data="reply_admin:home")])
