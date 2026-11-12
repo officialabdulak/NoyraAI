@@ -13,7 +13,7 @@ class ProviderResult:
 
 class AIProvider(ABC):
     """
-    Common interface for all Korvex Reply AI providers.
+    Common interface for all Noyra AI providers.
     """
 
     name: str

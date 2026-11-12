@@ -139,83 +139,22 @@ class BatchItem:
 
 
 async def role_for(telegram_id: int) -> str | None:
-
     settings = get_settings()
-
-
-
     if telegram_id in settings.super_admin_ids:
-
         return "super_admin"
-
-
-
-    if await repository.is_reply_admin(
-
-        telegram_id
-
-    ):
-
+    account = await repository.ensure_user_account(telegram_id)
+    if not account or str(account["account_status"]).lower() != "active":
+        return None
+    if await repository.is_reply_admin(telegram_id):
         return "admin"
-
-
-
-    row = await repository.get_access(
-
-        telegram_id
-
-    )
-
-
-
-    if not row:
-
+    legacy = await repository.get_access(telegram_id)
+    if legacy and not bool(legacy["active"]):
         return None
-
-
-
-    if not bool(row["active"]):
-
+    role = str(account["role"] or "user").strip().lower()
+    if role not in {"user", "admin", "super_admin"}:
+        logger.warning("[ACCESS] Invalid stored account role for Telegram ID %s: %s", telegram_id, role)
         return None
-
-
-
-    role = str(
-
-        row["role"]
-
-    ).strip().lower()
-
-
-
-    if role not in {
-
-        "creator",
-
-        "admin",
-
-        "super_admin",
-
-    }:
-
-        logger.warning(
-
-            "[ACCESS] Invalid stored role for Telegram ID %s: %s",
-
-            telegram_id,
-
-            role,
-
-        )
-
-        return None
-
-
-
     return role
-
-
-
 
 
 def _display_name_from_user(
@@ -316,114 +255,26 @@ async def _remember_user(
 
 
 
-def _admin_panel_keyboard(
-
-    *,
-
-    is_super_admin: bool,
-
-) -> InlineKeyboardMarkup:
-
+def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
     rows = [
-
-        [
-
-            InlineKeyboardButton(
-
-                text="Reply Style",
-
-                callback_data="reply_style:open",
-
-            )
-
-        ],
-
-        [
-
-            InlineKeyboardButton(
-
-                text="Bot Status",
-
-                callback_data="reply_admin:status",
-
-            )
-
-        ],
-
+        [InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users")],
+        [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
+        [InlineKeyboardButton(text="Bot Status", callback_data="reply_admin:status")],
     ]
-
-
-
     if is_super_admin:
-
         rows.insert(
-
             0,
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Creator Reply Access",
-
-                    callback_data="reply_admin:creator_access",
-
-                )
-
-            ],
-
+            [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")],
         )
-
-
-
         rows.insert(
-
             1,
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Analytics",
-
-                    callback_data="reply_admin:analytics",
-
-                )
-
-            ],
-
+            [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
         )
-
-
-
         rows.insert(
-
             2,
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Manage Admins",
-
-                    callback_data="reply_admin:manage_admins",
-
-                )
-
-            ],
-
+            [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
         )
-
-
-
-    return InlineKeyboardMarkup(
-
-        inline_keyboard=rows
-
-    )
-
-
-
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
@@ -443,92 +294,6 @@ def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
                 )
 
             ]
-
-        ]
-
-    )
-
-
-
-
-
-async def _creator_access_keyboard() -> InlineKeyboardMarkup:
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    return InlineKeyboardMarkup(
-
-        inline_keyboard=[
-
-            [
-
-                InlineKeyboardButton(
-
-                    text=(
-
-                        "[✓] Client Tweets Only"
-
-                        if not external_allowed
-
-                        else "[ ] Client Tweets Only"
-
-                    ),
-
-                    callback_data="reply_admin:creator_mode:client",
-
-                )
-
-            ],
-
-            [
-
-                InlineKeyboardButton(
-
-                    text=(
-
-                        "[✓] Any X Tweet"
-
-                        if external_allowed
-
-                        else "[ ] Any X Tweet"
-
-                    ),
-
-                    callback_data="reply_admin:creator_mode:any",
-
-                )
-
-            ],
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Creator Daily Limit",
-
-                    callback_data="reply_admin:creator_limit",
-
-                )
-
-            ],
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Back",
-
-                    callback_data="reply_admin:home",
-
-                )
-
-            ],
 
         ]
 
@@ -610,7 +375,7 @@ def _reply_style_text(
     lines.extend(
         [
             "",
-            "Client tweets always follow Korvex campaign rules.",
+            "Replies follow your selected style and the post's context.",
         ]
     )
 
@@ -758,7 +523,7 @@ async def _render_admin_home(
 
     panel_text = (
 
-        "Korvex Reply Admin\n\n"
+        "Noyra Admin\n\n"
 
         + (
 
@@ -1297,13 +1062,9 @@ async def start(message: Message):
 
 
     if role is None:
-
         await message.answer(
-
-            "Access is not active for this Korvex Reply Bot account."
-
+            "Your Noyra account is currently suspended. Please contact support."
         )
-
         return
 
 
@@ -1354,13 +1115,15 @@ async def start(message: Message):
 
 
 
-    # Keep the creator welcome intentionally short.
+    # First-time users are registered automatically on /start.
 
     await message.answer(
 
-        f"Welcome back, <b>{safe_name}</b>.\n\n"
+        f"Welcome to Noyra, <b>{safe_name}</b>!\n\n"
 
-        "Send a quest code or paste one or multiple X tweet links.",
+        "Your free beta account is ready. Send an X post link to generate replies.\n"
+
+        "You can also send multiple X post links in one message.",
 
         parse_mode=ParseMode.HTML,
 
@@ -1384,7 +1147,7 @@ async def reply_style_open(
 
     if role is None:
         await call.answer(
-            "Reply Bot access is not active.",
+            "Your Noyra account is currently suspended. Please contact support.",
             show_alert=True,
         )
         return
@@ -1427,7 +1190,7 @@ async def reply_style_set(
 
     if role is None:
         await call.answer(
-            "Reply Bot access is not active.",
+            "Your Noyra account is currently suspended. Please contact support.",
             show_alert=True,
         )
         return
@@ -1477,7 +1240,7 @@ async def reply_style_back(
 
     if role is None:
         await call.answer(
-            "Reply Bot access is not active.",
+            "Your Noyra account is currently suspended. Please contact support.",
             show_alert=True,
         )
         return
@@ -1658,6 +1421,75 @@ async def reply_admin_home(
 
 
 
+
+async def _show_user_management(call: CallbackQuery) -> None:
+    users = await repository.list_user_accounts(30)
+    lines = ["Noyra Users", "", "Latest 30 registered accounts."]
+    rows = []
+    for user in users:
+        uid = int(user["telegram_id"])
+        username = str(user.get("username") or "").strip()
+        name = str(user.get("display_name") or username or uid)
+        status = str(user["account_status"]).lower()
+        lines.append(
+            f"{name} (@{username})\nID: {uid} · {status}\n"
+            f"Today: {int(user.get('generations_today') or 0)} · "
+            f"Total: {int(user.get('generations_total') or 0)}"
+        )
+        if str(user["role"]).lower() == "user":
+            action = "active" if status == "suspended" else "suspend"
+            label = "Restore" if status == "suspended" else "Suspend"
+            rows.append([InlineKeyboardButton(
+                text=f"{label} {uid}",
+                callback_data=f"reply_admin:user_status:{uid}:{action}",
+            )])
+    if not users:
+        lines.append("No registered users yet.")
+    rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:home")])
+    await call.message.edit_text(
+        "\n\n".join(lines),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.callback_query(F.data == "reply_admin:users")
+async def reply_admin_users(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    await _show_user_management(call)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:user_status:"))
+async def reply_admin_user_status(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    parts = call.data.split(":")
+    if len(parts) != 4:
+        await call.answer("Invalid user selection.", show_alert=True)
+        return
+    try:
+        target_id = int(parts[2])
+    except ValueError:
+        await call.answer("Invalid user ID.", show_alert=True)
+        return
+    status = parts[3]
+    target = await repository.get_user_account(target_id)
+    if not target or str(target["role"]).lower() != "user":
+        await call.answer("Only ordinary user accounts can be changed.", show_alert=True)
+        return
+    changed = await repository.set_user_account_status(target_id, status)
+    if not changed:
+        await call.answer("Account status was not changed.", show_alert=True)
+        return
+    await call.answer("User restored." if status == "active" else "User suspended.")
+    await _show_user_management(call)
+
+
 @router.callback_query(
 
     F.data == "reply_admin:analytics"
@@ -1732,7 +1564,7 @@ async def reply_admin_analytics(
 
     text = (
 
-        "Reply Bot Analytics\n\n"
+        "Noyra Analytics\n\n"
 
         "Users\n"
 
@@ -1758,11 +1590,11 @@ async def reply_admin_analytics(
 
         "Usage\n"
 
-        f"Creators Generating Today: {stats['generators_today']:,}\n"
+        f"Users Generating Today: {stats['generators_today']:,}\n"
 
-        f"Creators Generating 7 Days: {stats['generators_7d']:,}\n"
+        f"Users Generating 7 Days: {stats['generators_7d']:,}\n"
 
-        f"Creators Generating 30 Days: {stats['generators_30d']:,}\n"
+        f"Users Generating 30 Days: {stats['generators_30d']:,}\n"
 
         f"Tweets Replied To Today: {stats['tweets_today']:,}\n"
 
@@ -1794,290 +1626,22 @@ async def reply_admin_analytics(
 
 
 
-@router.callback_query(
 
-    F.data == "reply_admin:creator_access"
-
-)
-
-async def reply_admin_creator_access(
-
-    call: CallbackQuery,
-
-):
-
-    role = await role_for(
-
-        call.from_user.id
-
-    )
-
-
-
+@router.callback_query(F.data == "reply_admin:beta_limit")
+async def reply_admin_beta_limit(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
     if role != "super_admin":
-
-        await call.answer(
-
-            "Super Admin access is required.",
-
-            show_alert=True,
-
-        )
-
+        await call.answer("Super Admin access is required.", show_alert=True)
         return
-
-
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    mode = (
-
-        "Any X Tweet"
-
-        if external_allowed
-
-        else "Client Tweets Only"
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
+    current_limit = await repository.get_beta_daily_generation_limit()
+    _pending_admin_actions[call.from_user.id] = "beta_limit"
     await call.message.edit_text(
-
-        "Creator Reply Access\n\n"
-
-        f"Current mode: {mode}\n"
-
-        f"Any X Tweet daily limit: {daily_limit}\n\n"
-
-        "The daily limit applies only while creators can reply to Any X Tweet. "
-
-        "Client Tweets Only remains unlimited. "
-
-        "Admins and Super Admins remain unlimited.",
-
-        reply_markup=(
-
-            await _creator_access_keyboard()
-
-        ),
-
+        "Free Beta Daily Limit\n\n"
+        f"Current limit: {current_limit} successful generations per user per day.\n\n"
+        "Send the new limit as a whole number.",
+        reply_markup=_back_to_admin_keyboard(),
     )
-
-
-
     await call.answer()
-
-
-
-
-
-@router.callback_query(
-
-    F.data.startswith(
-
-        "reply_admin:creator_mode:"
-
-    )
-
-)
-
-async def reply_admin_creator_mode(
-
-    call: CallbackQuery,
-
-):
-
-    role = await role_for(
-
-        call.from_user.id
-
-    )
-
-
-
-    if role != "super_admin":
-
-        await call.answer(
-
-            "Super Admin access is required.",
-
-            show_alert=True,
-
-        )
-
-        return
-
-
-
-    mode = call.data.rsplit(
-
-        ":",
-
-        1,
-
-    )[-1]
-
-
-
-    enabled = (
-
-        mode == "any"
-
-    )
-
-
-
-    await repository.set_creator_external_replies_allowed(
-
-        enabled
-
-    )
-
-
-
-    current = (
-
-        "Any X Tweet"
-
-        if enabled
-
-        else "Client Tweets Only"
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
-    await call.message.edit_text(
-
-        "Creator Reply Access\n\n"
-
-        f"Current mode: {current}\n"
-
-        f"Any X Tweet daily limit: {daily_limit}\n\n"
-
-        "The daily limit applies only while creators can reply to Any X Tweet. "
-
-        "Client Tweets Only remains unlimited. "
-
-        "Admins and Super Admins remain unlimited.",
-
-        reply_markup=(
-
-            await _creator_access_keyboard()
-
-        ),
-
-    )
-
-
-
-    await call.answer(
-
-        "Creator reply access updated."
-
-    )
-
-
-
-
-
-@router.callback_query(
-
-    F.data == "reply_admin:creator_limit"
-
-)
-
-async def reply_admin_creator_limit(
-
-    call: CallbackQuery,
-
-):
-
-    role = await role_for(
-
-        call.from_user.id
-
-    )
-
-
-
-    if role != "super_admin":
-
-        await call.answer(
-
-            "Super Admin access is required.",
-
-            show_alert=True,
-
-        )
-
-        return
-
-
-
-    current_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
-    _pending_admin_actions[
-
-        call.from_user.id
-
-    ] = "creator_limit"
-
-
-
-    await call.message.edit_text(
-
-        "Creator Daily Limit\n\n"
-
-        f"Current limit: {current_limit} replies per day.\n\n"
-
-        "Send the new daily limit as a whole number.\n"
-
-        "Example: 100, 250, 500",
-
-        reply_markup=(
-
-            _back_to_admin_keyboard()
-
-        ),
-
-    )
-
-
-
-    await call.answer()
-
-
-
 
 
 @router.callback_query(
@@ -2254,7 +1818,7 @@ async def reply_admin_remove_admin_prompt(
 
         "Remove Admin\n\n"
 
-        "Send the Telegram ID of the Reply Bot admin you want to remove.",
+        "Send the Telegram ID of the Noyra admin you want to remove.",
 
         reply_markup=(
 
@@ -2395,53 +1959,13 @@ async def reply_admin_status(
 
 
     counts = await repository.bot_status_counts()
-
-
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    creator_mode = (
-
-        "Any X Tweet"
-
-        if external_allowed
-
-        else "Client Tweets Only"
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
-
-
-
+    daily_limit = await repository.get_beta_daily_generation_limit()
     text = (
-
-        "Bot Status\n\n"
-
-        f"Creator Reply Access: {creator_mode}\n"
-
-        f"Any X Tweet Daily Limit: {daily_limit}\n"
-
-        f"Active Creators: {counts['active_creators']}\n"
-
-        f"Active Clients: {counts['active_clients']}\n"
-
-        f"Reply Bot Admins: {counts['reply_admins']}"
-
+        "Noyra Status\n\n"
+        f"Free Beta Daily Limit: {daily_limit} successful generations per user\n"
+        f"Active Users: {counts['active_users']}\n"
+        f"Admins: {counts['reply_admins']}"
     )
-
 
 
     await call.message.edit_text(
@@ -2516,89 +2040,25 @@ async def _handle_pending_admin_action(
 
 
 
-    if action == "creator_limit":
-
+    if action == "beta_limit":
         if not raw.isdigit():
-
-            await message.answer(
-
-                "Send a valid whole-number daily limit."
-
-            )
-
+            await message.answer("Send a valid whole-number daily limit.")
             return True
-
-
-
-        new_limit = int(
-
-            raw
-
-        )
-
-
-
-        if (
-
-            new_limit < 1
-
-            or new_limit > 100000
-
-        ):
-
-            await message.answer(
-
-                "Daily limit must be between 1 and 100000."
-
-            )
-
+        new_limit = int(raw)
+        if new_limit < 1 or new_limit > 1000:
+            await message.answer("Daily limit must be between 1 and 1000.")
             return True
-
-
-
-        await repository.set_creator_external_daily_limit(
-
-            new_limit
-
-        )
-
-
-
-        _pending_admin_actions.pop(
-
-            message.from_user.id,
-
-            None,
-
-        )
-
-
-
+        await repository.set_beta_daily_generation_limit(new_limit)
+        _pending_admin_actions.pop(message.from_user.id, None)
         await message.answer(
-
-            "Creator Daily Limit Updated\n\n"
-
-            f"Any X Tweet limit: {new_limit} replies per creator per day.\n\n"
-
-            "Client Tweets Only remains unlimited.",
-
-            reply_markup=(
-
-                _back_to_admin_keyboard()
-
-            ),
-
+            "Free Beta Daily Limit Updated\n\n"
+            f"{new_limit} successful generations per user per day.",
+            reply_markup=_back_to_admin_keyboard(),
         )
-
         return True
 
-
-
     if not raw.isdigit():
-
-        await message.answer(
-
-            "Send a valid numeric Telegram ID."
+        await message.answer("Send a valid numeric Telegram ID."
 
         )
 
@@ -2780,9 +2240,7 @@ async def _handle_pending_admin_action(
 
             await message.answer(
 
-                "That ID is not a removable Reply Bot admin. "
-
-                "Production-managed admins must be changed from Korvex Production.",
+                "That ID is not an active removable Noyra admin.",
 
                 reply_markup=(
 
@@ -3088,49 +2546,15 @@ async def _external_daily_remaining(
 
     """
 
-    None means no daily cap applies:
-
-    - Client Tweets Only mode
-
-    - Admin
-
-    - Super Admin
+    Free beta users have a daily successful-generation cap.
+    Administrators and Super Administrators are not capped.
 
     """
 
-    if role != "creator":
-
+    if role != "user":
         return None
-
-
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    if not external_allowed:
-
-        return None
-
-
-
-    used = await repository.get_creator_daily_delivered_count(
-
-        telegram_id
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
+    used=await repository.get_creator_daily_delivered_count(telegram_id)
+    daily_limit=await repository.get_beta_daily_generation_limit()
 
 
 
@@ -3364,7 +2788,7 @@ async def _flush_collected_link_batch(
 
         logger.exception(
 
-            "[KORVEX REPLY] Collected batch failed "
+            "[NOYRA] Collected batch failed "
 
             "for Telegram ID %s",
 
@@ -3406,7 +2830,7 @@ async def _flush_collected_link_batch(
 
             logger.exception(
 
-                "[KORVEX REPLY] Could not return unprocessed links "
+                "[NOYRA] Could not return unprocessed links "
 
                 "for Telegram ID %s",
 
@@ -3762,7 +3186,7 @@ async def _handle_single_non_link(
 
             daily_limit = (
 
-                await repository.get_creator_external_daily_limit()
+                await repository.get_beta_daily_generation_limit()
 
             )
 
@@ -3772,9 +3196,7 @@ async def _handle_single_non_link(
 
                 "Daily reply limit reached.\n\n"
 
-                f"You can generate up to {daily_limit} replies per day "
-
-                "while Creator Reply Access is set to Any X Tweet."
+                f"Your free beta allowance is {daily_limit} successful generations per day."
 
             )
 
@@ -4604,7 +4026,7 @@ async def _handle_link_batch(
 
             daily_limit = (
 
-                await repository.get_creator_external_daily_limit()
+                await repository.get_beta_daily_generation_limit()
 
             )
 
@@ -4618,9 +4040,7 @@ async def _handle_link_batch(
 
                     "Daily reply limit reached.\n\n"
 
-                    f"You can generate up to {daily_limit} replies per day "
-
-                    "while Creator Reply Access is set to Any X Tweet."
+                    f"Your free beta allowance is {daily_limit} successful generations per day."
 
                 ),
 
@@ -5302,7 +4722,7 @@ async def generate_from_text(
 
         await message.answer(
 
-            "Your Korvex Reply Bot access is not active."
+            "Your Noyra account is currently suspended. Please contact support."
 
         )
 
@@ -5310,7 +4730,7 @@ async def generate_from_text(
 
 
 
-    # Every real Reply Bot interaction refreshes user analytics activity.
+    # Every real Noyra interaction refreshes user analytics activity.
 
     await _remember_user(
 
@@ -5426,7 +4846,7 @@ async def generate_from_text(
 
         logger.exception(
 
-            "[KORVEX REPLY] Reply generation failed "
+            "[NOYRA] Reply generation failed "
 
             "for Telegram ID %s",
 

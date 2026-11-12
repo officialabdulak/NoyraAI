@@ -38,7 +38,7 @@ polling_task: asyncio.Task | None = None
 async def lifespan(app: FastAPI):
     global polling_task
 
-    logger.info("Starting Korvex Reply Bot...")
+    logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
 
@@ -47,16 +47,16 @@ async def lifespan(app: FastAPI):
             bot,
             handle_signals=False,
         ),
-        name="korvex-reply-telegram-polling",
+        name="noyra-telegram-polling",
     )
 
-    logger.info("Korvex Reply Bot polling started")
+    logger.info("Noyra AI polling started")
 
     try:
         yield
 
     finally:
-        logger.info("Stopping Korvex Reply Bot...")
+        logger.info("Stopping Noyra AI...")
 
         if polling_task and not polling_task.done():
             polling_task.cancel()
@@ -86,11 +86,11 @@ async def lifespan(app: FastAPI):
                 "Failed to close database pool cleanly"
             )
 
-        logger.info("Korvex Reply Bot stopped")
+        logger.info("Noyra AI stopped")
 
 
 app = FastAPI(
-    title="Korvex Reply Bot",
+    title="Noyra AI",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -102,7 +102,7 @@ app.include_router(api_router)
 async def health():
     return {
         "ok": True,
-        "service": "korvex-reply-bot",
+        "service": "noyra-ai",
     }
 
 

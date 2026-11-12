@@ -54,14 +54,8 @@ def _clean_role(
         or ""
     ).strip().lower()
 
-    if clean not in {
-        "creator",
-        "admin",
-        "super_admin",
-    }:
-        raise PermissionError(
-            "Invalid Reply Bot access role."
-        )
+    if clean not in {"user","creator","admin","super_admin"}:
+        raise PermissionError("Invalid Noyra account role.")
 
     return clean
 
@@ -75,10 +69,8 @@ async def resolve_input(
         role
     )
 
-    creator_external_allowed = (
-        clean_role == "creator"
-        and await repository.get_creator_external_replies_allowed()
-    )
+    # Open beta users may resolve public X posts without client authorization.
+    creator_external_allowed = True
 
     quest_code = parse_quest_code(
         text
@@ -91,7 +83,7 @@ async def resolve_input(
 
         if not row:
             raise ValueError(
-                "Quest not found in Korvex Reply records."
+                "Quest code not found in Noyra records."
             )
 
         if clean_role == "creator" and not creator_external_allowed:
@@ -183,10 +175,8 @@ async def resolve_tweet_links(
         role
     )
 
-    creator_external_allowed = (
-        clean_role == "creator"
-        and await repository.get_creator_external_replies_allowed()
-    )
+    # Open beta users may resolve public X posts without client authorization.
+    creator_external_allowed = True
 
     parsed_items = []
 
@@ -347,7 +337,7 @@ async def resolve_tweet_links(
                     item.tweet_id
                 ] = (
                     "PERMISSION: This tweet is not from "
-                    "an active Korvex client."
+                    "an eligible X account."
                 )
                 continue
 
@@ -473,7 +463,7 @@ async def resolve_tweet_links(
                         item.tweet_id
                     ] = (
                         "PERMISSION: This tweet is not from "
-                        "an active Korvex client."
+                        "an eligible X account."
                     )
                     continue
 

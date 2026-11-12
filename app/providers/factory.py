@@ -41,7 +41,7 @@ def build_provider(
     Build one configured AI provider.
 
     Generator and judge providers are selected independently elsewhere,
-    so Korvex Reply can use combinations such as:
+    so Noyra can use combinations such as:
 
         generator = DeepSeek
         judge     = OpenAI

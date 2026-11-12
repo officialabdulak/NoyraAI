@@ -15,7 +15,7 @@ class OpenAICompatibleProvider(AIProvider):
     """
     Generic adapter for OpenAI-compatible chat-completions APIs.
 
-    Used by Korvex Reply for providers such as:
+    Used by Noyra for providers such as:
     - DeepSeek
     - OpenAI-compatible endpoints
     - xAI / Grok
@@ -169,7 +169,7 @@ class OpenAICompatibleProvider(AIProvider):
         OpenAI-compatible chat-completions response.
 
         Reasoning/thinking fields are intentionally ignored because
-        Korvex Reply only needs the final user-facing reply text.
+        Noyra only needs the final user-facing reply text.
         """
         if not isinstance(
             data,

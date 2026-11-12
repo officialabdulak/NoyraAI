@@ -123,13 +123,13 @@ def build_generation_prompt(
     )
 
     context_label = (
-        "KORVEX CLIENT TWEET"
+        "LEGACY CAMPAIGN TWEET"
         if is_client_tweet
         else "EXTERNAL X TWEET"
     )
 
     style_label = (
-        "Korvex campaign rules"
+        "legacy campaign rules"
         if is_client_tweet
         else reply_style.title()
     )

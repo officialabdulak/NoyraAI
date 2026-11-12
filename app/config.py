@@ -17,7 +17,6 @@ class Settings(BaseSettings):
     # Core service
     BOT_TOKEN: str
     DATABASE_URL: str
-    INTERNAL_BRIDGE_SECRET: str
 
     SUPER_ADMIN_IDS: str = ""
     PUBLIC_BASE_URL: str = ""

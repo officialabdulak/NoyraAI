@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS client_feedback (
 
 MIGRATIONS = r"""
 
--- Reply Bot administrative controls.
+-- Noyra administrative controls.
 CREATE TABLE IF NOT EXISTS bot_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -237,7 +237,7 @@ CREATE TABLE IF NOT EXISTS reply_admins (
 CREATE INDEX IF NOT EXISTS ix_reply_admins_active
 ON reply_admins(active);
 
--- Keep older Reply Bot databases compatible with the current stream payload.
+-- Keep existing databases compatible with the current stream payload.
 --
 -- CREATE TABLE IF NOT EXISTS only creates a missing table. It does NOT add
 -- newly introduced columns to a table that already exists, so every stream
@@ -356,6 +356,39 @@ WHERE quest_code IS NOT NULL
 ON CONFLICT(quest_code) DO UPDATE SET
     tweet_id=EXCLUDED.tweet_id,
     updated_at=NOW();
+
+-- Independent open-beta accounts. Preserve existing administrator roles and inactive states.
+CREATE TABLE IF NOT EXISTS user_accounts (
+ telegram_id BIGINT PRIMARY KEY,
+ role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','admin','super_admin')),
+ account_status TEXT NOT NULL DEFAULT 'active' CHECK (account_status IN ('active','suspended')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO user_accounts(telegram_id,role,account_status,created_at,updated_at)
+SELECT telegram_id,
+ CASE WHEN role IN ('admin','super_admin') THEN role ELSE 'user' END,
+ CASE WHEN active THEN 'active' ELSE 'suspended' END,
+ COALESCE(updated_at,NOW()), COALESCE(updated_at,NOW())
+FROM access_users
+ON CONFLICT(telegram_id) DO NOTHING;
+
+-- Preserve accounts that were previously granted administrator access through
+-- the dedicated admin table, even when they have no legacy access_users row.
+INSERT INTO user_accounts(telegram_id, role, account_status)
+SELECT telegram_id, 'admin', 'active'
+FROM reply_admins
+WHERE active=TRUE
+ON CONFLICT (telegram_id) DO UPDATE SET
+    role=CASE
+        WHEN user_accounts.role='super_admin' THEN 'super_admin'
+        ELSE 'admin'
+    END;
+
+INSERT INTO bot_settings(key,value)
+VALUES('beta_daily_generation_limit','20')
+ON CONFLICT(key) DO NOTHING;
+
 """
 
 

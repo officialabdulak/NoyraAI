@@ -24,7 +24,7 @@ def norm_quest_code(quest_code: str | int) -> str:
 
     """
 
-    Normalize Korvex quest identifiers to the production format.
+    Normalize imported quest identifiers to the stored format.
 
 
 
@@ -334,7 +334,7 @@ async def save_stream_tweet(data) -> None:
 
             # Keep quest lookup separate from the one-row-per-tweet cache.
 
-            # Multiple Korvex quest codes may legitimately point to the same
+            # Multiple quest codes may legitimately point to the same
 
             # X tweet, so every quest gets its own durable mapping.
 
@@ -380,6 +380,58 @@ async def save_stream_tweet(data) -> None:
 
 
 
+
+
+async def ensure_user_account(telegram_id: int):
+    """Create an active beta account on first contact without overwriting status."""
+    await pool().execute(
+        """
+        INSERT INTO user_accounts(telegram_id,role,account_status)
+        VALUES($1,'user','active') ON CONFLICT(telegram_id) DO NOTHING
+        """, int(telegram_id),
+    )
+    return await pool().fetchrow(
+        "SELECT telegram_id,role,account_status,created_at FROM user_accounts WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
+async def get_user_account(telegram_id: int):
+    return await pool().fetchrow(
+        "SELECT telegram_id, role, account_status, created_at FROM user_accounts WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
+async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
+    status=str(account_status or "").strip().lower()
+    if status not in {"active","suspended"}:
+        raise ValueError("Account status must be active or suspended")
+    result=await pool().execute(
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
+        int(telegram_id),status,
+    )
+    try:
+        return int(str(result).split()[-1])>0
+    except (TypeError,ValueError,IndexError):
+        return False
+
+
+async def list_user_accounts(limit: int=100) -> list[dict]:
+    rows=await pool().fetch(
+        """
+        SELECT ua.telegram_id,ua.role,ua.account_status,ua.created_at,
+               tp.display_name,tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at>=date_trunc('day',NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        GROUP BY ua.telegram_id,ua.role,ua.account_status,ua.created_at,tp.display_name,tp.username
+        ORDER BY ua.created_at DESC LIMIT $1
+        """,max(1,min(int(limit),500)),
+    )
+    return [dict(row) for row in rows]
 
 
 async def get_access(
@@ -454,7 +506,7 @@ async def get_tweets_by_ids(
 
     """
 
-    Bulk tweet-cache lookup for batch Reply Bot requests.
+    Bulk tweet-cache lookup for batch Noyra requests.
 
     Returns {tweet_id: asyncpg.Record}.
 
@@ -1780,6 +1832,35 @@ async def get_creator_daily_delivered_count(
 
 
 
+async def get_beta_daily_generation_limit() -> int:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'"
+    )
+    if not row:
+        return 20
+    try:
+        value = int(str(row["value"]).strip())
+    except (TypeError, ValueError):
+        return 20
+    return max(1, min(value, 1000))
+
+
+async def set_beta_daily_generation_limit(limit: int) -> None:
+    clean_limit = int(limit)
+    if clean_limit < 1 or clean_limit > 1000:
+        raise ValueError("Beta daily generation limit must be between 1 and 1000")
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key, value, updated_at)
+        VALUES('beta_daily_generation_limit', $1, NOW())
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        str(clean_limit),
+    )
+
+
 async def get_creator_external_daily_limit() -> int:
 
     row = await pool().fetchrow(
@@ -2523,7 +2604,7 @@ async def get_reply_bot_analytics() -> dict:
 
     """
 
-    Aggregate Reply Bot usage analytics.
+    Aggregate Noyra usage analytics.
 
 
 
@@ -2780,83 +2861,19 @@ async def get_reply_bot_analytics() -> dict:
 
 
 async def bot_status_counts() -> dict:
-
     row = await pool().fetchrow(
-
         """
-
         SELECT
-
             (
-
-                SELECT COUNT(*)
-
-                FROM access_users
-
-                WHERE active=TRUE
-
-                  AND role='creator'
-
-            ) AS active_creators,
-
+                SELECT COUNT(*) FROM user_accounts
+                WHERE account_status='active' AND role='user'
+            ) AS active_users,
             (
-
-                SELECT COUNT(*)
-
-                FROM clients
-
-                WHERE active=TRUE
-
-                  AND reply_bot_enabled=TRUE
-
-            ) AS active_clients,
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM reply_admins
-
-                WHERE active=TRUE
-
+                SELECT COUNT(*) FROM reply_admins WHERE active=TRUE
             ) AS reply_admins
-
         """
-
     )
-
-
-
     return {
-
-        "active_creators": int(
-
-            row["active_creators"]
-
-            if row
-
-            else 0
-
-        ),
-
-        "active_clients": int(
-
-            row["active_clients"]
-
-            if row
-
-            else 0
-
-        ),
-
-        "reply_admins": int(
-
-            row["reply_admins"]
-
-            if row
-
-            else 0
-
-        ),
-
+        "active_users": int(row["active_users"] if row else 0),
+        "reply_admins": int(row["reply_admins"] if row else 0),
     }
