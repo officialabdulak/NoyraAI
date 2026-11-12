@@ -834,7 +834,64 @@ async def admin_payments_home(call: CallbackQuery):
         "/payment_enable ID · /payment_disable ID · /payment_remove ID",
         "/payments · /sweep_retry PAYMENT_ID",
     ])
-    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
+    method_rows = []
+    for method in methods:
+        next_state = "0" if method["enabled"] else "1"
+        action = "Disable" if method["enabled"] else "Enable"
+        method_rows.append([InlineKeyboardButton(
+            text=f"{action} #{method['id']} · {method['token_symbol']} {method['network_name']}",
+            callback_data=f"reply_admin:payment_method_toggle:{method['id']}:{next_state}",
+        )])
+    method_rows.extend([
+        [InlineKeyboardButton(text="Payment Commands / Add Method", callback_data="reply_admin:payment_commands")],
+        [InlineKeyboardButton(text="Back to System / Bot Status", callback_data="reply_admin:status")],
+    ])
+    await call.message.edit_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=method_rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:payment_method_toggle:"))
+async def admin_payment_method_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        _, _, _, method_id, enabled_text = call.data.split(":")
+        method_id = int(method_id)
+        enabled = enabled_text == "1"
+        changed = await payment_service.set_method_enabled(method_id, enabled)
+    except (ValueError, PaymentError) as exc:
+        await call.answer(str(exc) or "Invalid payment method.", show_alert=True)
+        return
+    await call.answer("Payment method updated." if changed else "Payment method not found.")
+    await admin_payments_home(call)
+
+
+@router.callback_query(F.data == "reply_admin:payment_commands")
+async def admin_payment_commands_panel(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Payment Administration</b>\n\n"
+        "Add a stablecoin method:\n"
+        "<code>/payment_add code | name | network | chain | token | contract | decimals | rpc | explorer</code>\n\n"
+        "Other commands:\n"
+        "<code>/payment_enable ID</code>\n"
+        "<code>/payment_disable ID</code>\n"
+        "<code>/payment_remove ID</code>\n"
+        "<code>/payments</code>\n"
+        "<code>/sweep_retry PAYMENT_ID</code>\n\n"
+        "Only Super Admin can use these operations.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Back to Payment Methods", callback_data="reply_admin:payments")
+        ]]),
+    )
     await call.answer()
 
 
@@ -2099,7 +2156,6 @@ async def admin_cmd(
     )
 
 
-
     role = await role_for(
 
         message.from_user.id
@@ -2998,7 +3054,6 @@ async def _handle_pending_admin_action(
     )
 
 
-
     settings = get_settings()
 
 
@@ -3294,7 +3349,6 @@ def _tweet_url(
         f"{resolved.tweet_id}"
 
     )
-
 
 
 
@@ -3897,7 +3951,6 @@ async def _queue_link_batch(
                 0,
 
             )
-
         ) + 1
 
 
@@ -3997,8 +4050,3 @@ async def _progress_loop(
                     )
 
                 ),
-
-            ),
-
-        )
-
