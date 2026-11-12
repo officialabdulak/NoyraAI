@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import html
+import io
 
 import logging
 
@@ -18,7 +19,7 @@ from aiogram.enums import ParseMode
 
 from aiogram.filters import Command, CommandStart
 
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 
 
@@ -84,6 +85,7 @@ GENERATION_CONCURRENCY = 8
 # Collect consecutive link messages briefly and process them as one batch.
 
 BATCH_COLLECTION_SECONDS = 1.5
+MAX_BATCH_LINKS = 200
 
 
 
@@ -433,21 +435,44 @@ async def _send_link_review_items(*, bot, chat_id: int, telegram_id: int, items:
         return
     timeout = await repository.get_link_review_timeout(telegram_id)
     mapping = {str(x["tweet_id"]): {"url": str(x["url"]), "reason": str(x["reason"])} for x in items}
-    lines = ["<b>Previously generated / repeated links</b>",
-             "These links were held back so your new links could be processed first.", ""]
+    lines = [
+        "<b>Previously generated / repeated links</b>",
+        "These links were held back so your new links could be processed first.",
+        "",
+    ]
     for n, item in enumerate(items, 1):
         url = str(item["url"])
         lines.append(f'{n}. <a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>')
         lines.append(f'   <i>Reason: {html.escape(str(item["reason"]))}</i>')
-    lines.extend(["", "Choose what you want Noyra to do with this batch.",
-                  f"This message will be removed after {timeout} minute(s) if no option is selected."])
+    lines.extend([
+        "",
+        "Choose what you want Noyra to do with this batch.",
+        f"This review expires in {timeout} minute(s) if no option is selected.",
+    ])
     body = "\n".join(lines)
-    if len(body) > 4096:
-        await bot.send_message(chat_id=chat_id,
-            text="This batch is too large for one Telegram review message. Please resend the links in smaller batches.")
-        return
-    sent = await bot.send_message(chat_id=chat_id, text=body, parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True, reply_markup=_link_review_keyboard())
+    markup = _link_review_keyboard()
+    if len(body) <= 3900:
+        sent = await bot.send_message(
+            chat_id=chat_id,
+            text=body,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+            reply_markup=markup,
+        )
+    else:
+        # Telegram text messages are limited to 4096 characters. Keep all
+        # duplicate links together in one review item by attaching a text file.
+        document = BufferedInputFile(
+            body.encode("utf-8"),
+            filename="noyra-previous-links.txt",
+        )
+        sent = await bot.send_document(
+            chat_id=chat_id,
+            document=document,
+            caption=f"Previously generated / repeated links: {len(items)} links. "
+                    f"Choose an action below. Expires in {timeout} minute(s).",
+            reply_markup=markup,
+        )
     key = (chat_id, sent.message_id)
     _pending_link_reviews[key] = {"telegram_id": telegram_id, "items": mapping}
     asyncio.create_task(_expire_link_review(bot, key, timeout))
@@ -1884,17 +1909,22 @@ async def reply_admin_users_all(call: CallbackQuery):
         offset = 0
     page_size = 20
     users = await repository.list_user_accounts(page_size, offset)
-    rows, lines = [], ["<b>Registered Noyra Users</b>", "",
-                       f"Showing {offset + 1}–{offset + len(users)}"]
+    lines = [
+        "<b>Registered Noyra Users</b>",
+        f"Showing {offset + 1}–{offset + len(users)}",
+        "",
+    ]
     for user in users:
-        name = str(user.get("display_name") or user.get("username") or user["telegram_id"])
-        uid = str(user.get("user_id") or "NYR")
-        lines.append(f"\\n<b>{html.escape(name)}</b> · {html.escape(uid)} · "
-                     f"{html.escape(str(user['account_status']).title())}")
-        rows.append([InlineKeyboardButton(text=f"{name[:18]} · {uid}",
-            callback_data=f"reply_admin:user:{int(user['telegram_id'])}")])
+        name = str(user.get("display_name") or user.get("username") or "Unknown")
+        username = str(user.get("username") or "")
+        user_id = str(user.get("user_id") or "Pending")
+        status = str(user.get("account_status") or "active").title()
+        label = f"{name} (@{username})" if username else name
+        lines.append(
+            f"<b>{html.escape(label)}</b> · <code>{html.escape(user_id)}</code> · {html.escape(status)}"
+        )
     if not users:
-        lines.append("\\nNo more registered users.")
+        lines.append("No more registered users.")
     navigation = []
     if offset > 0:
         navigation.append(InlineKeyboardButton(
@@ -1902,11 +1932,13 @@ async def reply_admin_users_all(call: CallbackQuery):
     if len(users) == page_size:
         navigation.append(InlineKeyboardButton(
             text="Next →", callback_data=f"reply_admin:users_all:{offset+page_size}"))
-    if navigation:
-        rows.append(navigation)
+    rows = [navigation] if navigation else []
     rows.append([InlineKeyboardButton(text="Back", callback_data="reply_admin:users")])
-    await call.message.edit_text("\\n".join(lines), parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await call.message.edit_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
     await call.answer()
 
 
@@ -3391,6 +3423,8 @@ async def _queue_link_batch(
 
 
 
+    overflow = 0
+
     async with _pending_link_batches_lock:
 
         entry = _pending_link_batches.get(
@@ -3449,17 +3483,12 @@ async def _queue_link_batch(
 
 
 
-            entry["seen"].add(
+            if len(entry["links"]) >= MAX_BATCH_LINKS:
+                overflow += 1
+                continue
 
-                clean
-
-            )
-
-            entry["links"].append(
-
-                clean
-
-            )
+            entry["seen"].add(clean)
+            entry["links"].append(clean)
 
 
 
@@ -3484,6 +3513,13 @@ async def _queue_link_batch(
         )
 
 
+
+    if overflow:
+        await message.bot.send_message(
+            chat_id=message.chat.id,
+            text=f"Noyra accepts up to {MAX_BATCH_LINKS} links per batch. "
+                 f"{overflow} extra link(s) were not added.",
+        )
 
     asyncio.create_task(
 
