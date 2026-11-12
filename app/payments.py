@@ -419,6 +419,97 @@ class PaymentService:
                         "chain_id": chain_id, "token": symbol, "amount": str(amount)}),
         )
 
+    async def check_payment(self, telegram_id: int, intent_id: str) -> dict[str, Any]:
+        """Find the user's matching stablecoin transfer from chain logs; no hash entry needed."""
+        try:
+            intent_uuid = uuid.UUID(str(intent_id))
+        except (TypeError, ValueError) as exc:
+            raise PaymentError("This payment request is invalid.") from exc
+
+        intent = await pool().fetchrow(
+            """
+            SELECT pi.*,pm.chain_id,pm.rpc_url,pm.explorer_url,pm.token_address,
+                   pm.token_symbol AS method_symbol
+            FROM payment_intents pi
+            JOIN payment_methods pm ON pm.id=pi.payment_method_id
+            WHERE pi.id=$1 AND pi.telegram_id=$2
+            """,
+            intent_uuid, int(telegram_id),
+        )
+        if not intent:
+            raise PaymentError("Payment request not found.")
+        if intent["status"] in {"completed", "paid"}:
+            return {"already_paid": True, "credits": int(intent["credits"])}
+        if intent["status"] == "sweeping":
+            raise PaymentError("Your payment has already been detected and is being processed. Please check again shortly.")
+        if intent["status"] != "pending":
+            raise PaymentError("This payment request is no longer active. Contact support if you already sent the funds.")
+
+        method = dict(intent)
+        w3 = await self._web3_for_method(method)
+        latest = int(await asyncio.to_thread(lambda: w3.eth.block_number))
+        # The checkout expires after 30 minutes. A 5,000-block window covers
+        # that period on supported networks, with bounded RPC log requests.
+        first_block = max(0, latest - 5000)
+        recipient = Web3.to_checksum_address(str(intent["deposit_address"]))
+        token = Web3.to_checksum_address(str(intent["token_address"]))
+        topic_to = "0x" + ("0" * 24) + recipient[2:].lower()
+        transfer_topic = Web3.to_hex(Web3.keccak(text="Transfer(address,address,uint256)"))
+        expected_raw = int(
+            Decimal(str(intent["expected_amount"])) * (Decimal(10) ** int(intent["token_decimals"]))
+        )
+        created_at = intent["created_at"]
+        created_timestamp = created_at.replace(tzinfo=timezone.utc).timestamp() if created_at.tzinfo is None else created_at.timestamp()
+        matching_hashes: list[str] = []
+        block_times: dict[int, int] = {}
+
+        for start in range(first_block, latest + 1, 1000):
+            end = min(latest, start + 999)
+            logs = await asyncio.to_thread(
+                w3.eth.get_logs,
+                {
+                    "fromBlock": start,
+                    "toBlock": end,
+                    "address": token,
+                    "topics": [transfer_topic, None, topic_to],
+                },
+            )
+            for log in logs:
+                block_number = int(log["blockNumber"])
+                if block_number not in block_times:
+                    block = await asyncio.to_thread(w3.eth.get_block, block_number)
+                    block_times[block_number] = int(block["timestamp"])
+                if block_times[block_number] < created_timestamp:
+                    continue
+                try:
+                    event = w3.codec.decode(
+                        ["address", "address", "uint256"],
+                        bytes(log["data"]),
+                    )
+                    amount_raw = int(event[2])
+                except Exception:
+                    continue
+                if amount_raw >= expected_raw:
+                    tx_hash = Web3.to_hex(log["transactionHash"])
+                    if tx_hash not in matching_hashes:
+                        matching_hashes.append(tx_hash)
+
+        if not matching_hashes:
+            return {"found": False, "credits": int(intent["credits"])}
+
+        # Oldest qualifying payment first; verify_and_credit performs receipt,
+        # confirmation, token, recipient, amount, replay, and sweep checks.
+        for tx_hash in matching_hashes:
+            try:
+                result = await self.verify_and_credit(telegram_id, str(intent_uuid), tx_hash)
+                return {"found": True, **result}
+            except PaymentError as exc:
+                message = str(exc)
+                if "confirmations" in message.lower() or "already being processed" in message.lower():
+                    return {"found": True, "pending_confirmations": True, "message": message}
+                raise
+        return {"found": False, "credits": int(intent["credits"])}
+
     async def verify_and_credit(self, telegram_id: int, intent_id: str, tx_hash: str) -> dict[str, Any]:
         try:
             intent_uuid = uuid.UUID(str(intent_id))
