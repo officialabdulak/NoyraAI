@@ -4165,8 +4165,6 @@ async def _send_link_batch_summary(
     not_completed = max(0, int(failed_count))
     generated = max(0, int(done_count))
     lines = [
-        "<b>NOYRA · BATCH REPORT</b>",
-        "",
         f"<b>Links submitted:</b> {int(total_links):,}",
         f"<b>Replies completed:</b> {generated:,}",
     ]
@@ -4184,7 +4182,6 @@ async def _send_link_batch_summary(
         per_reply = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
         lines.extend([
             "",
-            "<b>CREDIT BREAKDOWN</b>",
             f"Starting balance: <code>{before:,}</code>",
             f"Credits used: <code>{spent:,}</code>",
             f"Cost per reply: <code>{per_reply:,}</code>",
@@ -4455,7 +4452,9 @@ async def link_batch_action(call: CallbackQuery):
             if _pending_link_batches.get(key) is entry:
                 _pending_link_batches.pop(key, None)
         balances_before = await repository.get_credit_balances(int(entry["telegram_id"])) if str(entry["role"]) == "user" else None
-        await call.message.edit_text(f"Generating {len(entry['links'])} link(s)…")
+        link_count = len(entry["links"])
+        link_label = "link" if link_count == 1 else "links"
+        await call.message.edit_text(f"Generating {link_count} {link_label}…")
         await _handle_link_batch(
             message=entry["message"],
             role=str(entry["role"]),
