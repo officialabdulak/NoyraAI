@@ -556,7 +556,7 @@ def _reply_style_text(
     lines.extend(
         [
             "",
-            "Client tweets always follow Korvex campaign rules.",
+            "Replies follow your selected style and the post's context.",
         ]
     )
 
@@ -704,7 +704,7 @@ async def _render_admin_home(
 
     panel_text = (
 
-        "Korvex Reply Admin\n\n"
+        "Noyra Admin\n\n"
 
         + (
 
@@ -2793,9 +2793,7 @@ async def _handle_pending_admin_action(
 
             await message.answer(
 
-                "That ID is not a removable Reply Bot admin. "
-
-                "Production-managed admins must be changed from Korvex Production.",
+                "That ID is not an active removable Noyra admin.",
 
                 reply_markup=(
 
@@ -5277,7 +5275,7 @@ async def generate_from_text(
 
         await message.answer(
 
-            "Your Korvex Reply Bot access is not active."
+            "Your Noyra account is currently suspended. Please contact support."
 
         )
 
