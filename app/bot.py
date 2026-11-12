@@ -5389,15 +5389,23 @@ async def _handle_link_batch(
         credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode else None
         process_links = list(links)
         credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
-        if credit_balance is not None:
-            process_links = process_links[:credit_balance // credit_cost]
-            if not process_links:
-                await message.bot.send_message(chat_id=message.chat.id,
-                    text="You're out of credits. Use /purchase to top up your Noyra balance.")
-                await _send_retry_links(message=message, failed_links=[], not_processed_links=links)
-                await _send_link_review_items(bot=message.bot, chat_id=message.chat.id,
-                    telegram_id=telegram_id, items=review_items)
-                return
+        if credit_balance is not None and credit_balance < len(process_links) * credit_cost:
+            required = len(process_links) * credit_cost
+            shortfall = required - credit_balance
+            await message.bot.send_message(
+                chat_id=message.chat.id,
+                text=(
+                    f"This entire batch needs {required:,} credits, but your current balance is "
+                    f"{credit_balance:,}. You're short by {shortfall:,} credits. "
+                    "No replies were generated. Use /purchase, then submit the batch again."
+                ),
+            )
+            await _send_retry_links(message=message, failed_links=[], not_processed_links=links)
+            await _send_link_review_items(
+                bot=message.bot, chat_id=message.chat.id,
+                telegram_id=telegram_id, items=review_items,
+            )
+            return
 
 
 
