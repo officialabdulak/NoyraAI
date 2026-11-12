@@ -448,6 +448,7 @@ async def generate_reply(
         own_recent,
         policy,
         reply_style,
+        custom_prompt,
     ) = await asyncio.gather(
         repository.get_previous_replies(
             tweet_id
@@ -462,6 +463,9 @@ async def generate_reply(
             client_id if is_client_tweet else None
         ),
         repository.get_creator_reply_style(
+            telegram_id
+        ),
+        repository.get_creator_custom_prompt(
             telegram_id
         ),
     )
@@ -482,6 +486,7 @@ async def generate_reply(
         style = {
             **style,
             "reply_style": reply_style,
+            "custom_instructions": custom_prompt,
         }
     else:
         style = {
