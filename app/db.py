@@ -511,8 +511,15 @@ INSERT INTO user_onboarding(telegram_id)
 SELECT telegram_id FROM user_accounts
 ON CONFLICT(telegram_id) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS launch_reward_state (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    next_position BIGINT NOT NULL DEFAULT 1 CHECK (next_position >= 1)
+);
+INSERT INTO launch_reward_state(id,next_position) VALUES(TRUE,1)
+ON CONFLICT(id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS launch_reward_claims (
-    position BIGSERIAL PRIMARY KEY,
+    position BIGINT PRIMARY KEY,
     telegram_id BIGINT NOT NULL UNIQUE REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
