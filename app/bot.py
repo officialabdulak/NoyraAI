@@ -4147,6 +4147,42 @@ def _link_batch_result_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
+
+async def _send_link_batch_summary(
+    *,
+    bot,
+    chat_id: int,
+    role: str,
+    total_links: int,
+    done_count: int,
+    credits_before: int | None,
+    credits_after: int | None,
+    failed_count: int,
+    duplicated_count: int,
+) -> None:
+    lines = [
+        "<b>Batch complete</b>",
+        f"Total links: {total_links}",
+        f"Done: {done_count}",
+    ]
+    if role == "user":
+        lines.extend([
+            f"Credits before: {int(credits_before or 0):,}",
+            f"Credits after: {int(credits_after if credits_after is not None else credits_before or 0):,}",
+        ])
+    lines.extend([
+        f"Failed: {failed_count}",
+        f"Duplicated: {duplicated_count}",
+    ])
+    await bot.send_message(
+        chat_id=chat_id,
+        text="\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=_link_batch_result_keyboard() if role == "user" else None,
+        disable_web_page_preview=True,
+    )
+
+
 def _link_batch_review_keyboard(*, affordable: bool) -> InlineKeyboardMarkup:
     rows = []
     if affordable:
@@ -4403,147 +4439,40 @@ async def link_batch_action(call: CallbackQuery):
 
 
 async def _progress_loop(
-
     status: Message,
-
     total: int,
-
     state: dict,
-
     done: asyncio.Event,
-
 ) -> None:
-
-    """
-
-    Animate the same Telegram status message while replies are generated.
-
-
-
-    Example:
-
-        Generating replies >
-
-        12/100
-
-
-
-        Generating replies >>
-
-        13/100
-
-
-
-        Generating replies >>>
-
-        14/100
-
-    """
-
+    """Show a live, animated stage and progress bar for a reply batch."""
+    frames = ("◐", "◓", "◑", "◒")
+    last_text: str | None = None
     frame = 0
 
-    last_text: str | None = None
-
-
-
     while not done.is_set():
-
-        completed = min(
-
-            total,
-
-            max(
-
-                0,
-
-                int(
-
-                    state.get(
-
-                        "completed",
-
-                        0,
-
-                    )
-
-                ),
-
-            ),
-
-        )
-
-
-
-        arrows = ">" * (
-
-            (
-
-                frame
-
-                % 3
-
-            )
-
-            + 1
-
-        )
-
-
-
+        completed = min(total, max(0, int(state.get("completed", 0))))
+        stage = str(state.get("stage") or "Preparing your batch")
+        percent = int((completed / total) * 100) if total else 100
+        filled = min(10, int((completed / total) * 10)) if total else 10
+        bar = "█" * filled + "░" * (10 - filled)
         text = (
-
-            f"Generating replies {arrows}\n"
-
-            f"{completed}/{total}"
-
+            f"{frames[frame % len(frames)]} <b>Noyra is working</b>\n"
+            f"{stage}\n"
+            f"<code>{bar}</code>  {completed}/{total} · {percent}%"
         )
-
-
 
         if text != last_text:
-
             try:
-
-                await status.edit_text(
-
-                    text
-
-                )
-
+                await status.edit_text(text, parse_mode=ParseMode.HTML)
                 last_text = text
-
             except Exception:
-
-                logger.debug(
-
-                    "[BATCH] Progress edit failed",
-
-                    exc_info=True,
-
-                )
-
-
+                logger.debug("[BATCH] Progress edit failed", exc_info=True)
 
         frame += 1
-
-
-
         try:
-
-            await asyncio.wait_for(
-
-                done.wait(),
-
-                timeout=PROGRESS_INTERVAL_SECONDS,
-
-            )
-
+            await asyncio.wait_for(done.wait(), timeout=1.2)
         except asyncio.TimeoutError:
-
             pass
-
-
-
 
 
 async def _handle_single_non_link(
