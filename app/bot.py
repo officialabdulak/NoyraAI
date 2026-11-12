@@ -526,14 +526,20 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
     await call.answer("Regenerating replies for this batch…")
     try:
         async with _generation_lock(telegram_id):
-            # Only ordinary beta users have a daily cap. Admin roles are uncapped.
-            remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
+            payment_mode = await repository.get_payment_mode()
             selected = list(items.items())
-            if remaining is not None:
-                selected = selected[:remaining]
+            if payment_mode and role == "user":
+                balance = await repository.get_credit_balance(telegram_id)
+                selected = selected[:balance]
                 failed.update(dict(list(items.items())[len(selected):]))
+            else:
+                remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
+                if remaining is not None:
+                    selected = selected[:remaining]
+                    failed.update(dict(list(items.items())[len(selected):]))
             if not selected:
-                await call.message.answer("Your daily successful-reply allowance has been reached.")
+                notice = "You're out of credits. Use /purchase to top up." if payment_mode and role == "user" else "Your daily successful-reply allowance has been reached."
+                await call.message.answer(notice)
                 return
             resolved_rows = await resolve_tweet_links(
                 [item["url"] for _, item in selected],
@@ -549,6 +555,13 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                         tweet=resolved.as_dict(),
                         role=role,
                     )
+                    if payment_mode and role == "user":
+                        charged = await repository.debit_credits(
+                            telegram_id, 1, reference=f"reply:{generated.request_id}"
+                        )
+                        if not charged:
+                            failed[tweet_id] = item
+                            continue
                     blocks.append(_result_block(resolved, generated, number=len(blocks) + 1))
                 except Exception:
                     logger.exception("[REVIEW] Regeneration failed for tweet %s", tweet_id)
@@ -561,8 +574,10 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
         for chunk in _split_result_blocks(blocks):
             await call.message.answer(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
     if failed:
-        await call.message.answer(f"{len(failed)} link(s) could not be regenerated or exceeded today's limit. "
-                                  "Please send those links again when ready.")
+        await call.message.answer(
+            f"{len(failed)} link(s) could not be regenerated or exceeded your available credits/allowance. "
+            "Use /purchase if you need more credits."
+        )
     await _close_link_review(call, (call.message.chat.id, call.message.message_id))
 
 
@@ -687,7 +702,13 @@ async def reply_admin_payment_mode(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     enabled = await repository.get_payment_mode()
-    await repository.set_payment_mode(not enabled)
+    if not enabled:
+        await call.answer(
+            "Payment checkout is not connected yet. Paid mode cannot be enabled safely.",
+            show_alert=True,
+        )
+        return
+    await repository.set_payment_mode(False)
     await call.message.edit_text(
         f"Payment Mode is now {'OFF' if enabled else 'ON'}.\\n\\n"
         + ("Users are back on the free beta allowance." if enabled
@@ -808,12 +829,19 @@ async def link_review_action(call: CallbackQuery):
                         "This link remains here until you choose an action."
                     )
                 else:
-                    resolved_results = await resolve_tweet_links(
+                    payment_mode = await repository.get_payment_mode()
+                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < 1:
+                        await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
+                        resolved_results = []
+                    else:
+                        resolved_results = await resolve_tweet_links(
                         [item["url"]],
                         role="user",
                     )
                     resolved = resolved_results[0] if resolved_results else None
-                    if not isinstance(resolved, ResolvedTweet):
+                    if not resolved_results:
+                        pass
+                    elif not isinstance(resolved, ResolvedTweet):
                         await call.message.answer(
                             str(resolved or "This X post could not be retrieved. The option remains available.")
                         )
@@ -823,12 +851,20 @@ async def link_review_action(call: CallbackQuery):
                             tweet=resolved.as_dict(),
                             role="user",
                         )
-                        await call.message.answer(
+                        if payment_mode:
+                            charged = await repository.debit_credits(
+                                call.from_user.id, 1, reference=f"reply:{generated.request_id}"
+                            )
+                            if not charged:
+                                await call.message.answer("Your credit balance changed. Please use /purchase.")
+                                generated = None
+                        if generated is not None:
+                            await call.message.answer(
                             _result_block(resolved, generated),
                             parse_mode=ParseMode.HTML,
                             disable_web_page_preview=True,
-                        )
-                        handled = True
+                            )
+                            handled = True
         except Exception:
             logger.exception(
                 "[REVIEW] Regeneration failed for Telegram ID %s",
