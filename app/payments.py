@@ -86,6 +86,7 @@ class PaymentService:
         self.fernet = Fernet(key.encode()) if key else None
         self.credits_per_usd = max(1, int(settings.CREDITS_PER_USD))
         self.confirmations_required = 12
+        self._gas_lock = asyncio.Lock()
 
     def _require_encryption(self) -> Fernet:
         if self.fernet is None:
@@ -226,6 +227,129 @@ class PaymentService:
             raise PaymentError("The RPC returned the wrong chain ID; payment was not credited.")
         return w3
 
+    async def _fee_fields(self, w3: Web3) -> dict[str, int]:
+        latest = await asyncio.to_thread(w3.eth.get_block, "latest")
+        base_fee = latest.get("baseFeePerGas")
+        if base_fee is not None:
+            try:
+                priority = await asyncio.to_thread(lambda: w3.eth.max_priority_fee)
+            except Exception:
+                priority = w3.to_wei(0.001, "gwei")
+            return {"type": 2, "maxFeePerGas": int(base_fee) * 2 + int(priority),
+                    "maxPriorityFeePerGas": int(priority)}
+        price = await asyncio.to_thread(lambda: w3.eth.gas_price)
+        return {"gasPrice": int(Decimal(price) * Decimal("1.20"))}
+
+    async def _send_native_gas(self, w3: Web3, target: str, amount: int, chain_id: int) -> str:
+        settings = get_settings()
+        if not settings.GAS_WALLET_PRIVATE_KEY.strip():
+            raise PaymentError("Gas wallet is not configured. Payment is recorded for admin recovery.")
+        gas_account = Account.from_key(settings.GAS_WALLET_PRIVATE_KEY.strip())
+        fee_fields = await self._fee_fields(w3)
+        async with self._gas_lock:
+            nonce = await asyncio.to_thread(w3.eth.get_transaction_count, gas_account.address, "pending")
+            draft = {"from": gas_account.address, "to": target, "value": int(amount),
+                     "nonce": nonce, "chainId": int(chain_id), **fee_fields}
+            gas_limit = await asyncio.to_thread(w3.eth.estimate_gas, draft)
+            tx = {**draft, "gas": max(21000, int(Decimal(gas_limit) * Decimal("1.20")))}
+            required = int(amount) + int(tx["gas"]) * int(
+                tx.get("maxFeePerGas", tx.get("gasPrice", 0))
+            )
+            balance = await asyncio.to_thread(w3.eth.get_balance, gas_account.address)
+            if balance < required:
+                raise PaymentError("Gas wallet has insufficient native balance for funding and fees.")
+            signed = gas_account.sign_transaction(tx)
+            tx_hash = await asyncio.to_thread(w3.eth.send_raw_transaction, signed.raw_transaction)
+        receipt = await asyncio.to_thread(w3.eth.wait_for_transaction_receipt, tx_hash, 180)
+        if int(receipt.get("status", 0)) != 1:
+            raise PaymentError("Gas top-up transaction failed on-chain.")
+        return tx_hash.hex()
+
+    async def _sweep_deposit(self, intent: dict[str, Any], method: dict[str, Any]) -> tuple[str, str | None]:
+        settings = get_settings()
+        if not settings.TREASURY_ADDRESS.strip():
+            raise PaymentError("Treasury address is not configured. Payment remains pending sweep.")
+        if not settings.GAS_WALLET_PRIVATE_KEY.strip():
+            raise PaymentError("Gas wallet is not configured. Payment remains pending sweep.")
+        w3 = await self._web3_for_method(method)
+        deposit = Web3.to_checksum_address(str(intent["deposit_address"]))
+        treasury = Web3.to_checksum_address(settings.TREASURY_ADDRESS.strip())
+        token_address = Web3.to_checksum_address(str(method["token_address"]))
+        contract = w3.eth.contract(address=token_address, abi=[
+            {"inputs":[{"name":"owner","type":"address"}],"name":"balanceOf","outputs":[{"type":"uint256"}],"stateMutability":"view","type":"function"},
+            {"inputs":[{"name":"to","type":"address"},{"name":"value","type":"uint256"}],"name":"transfer","outputs":[{"type":"bool"}],"stateMutability":"nonpayable","type":"function"},
+        ])
+        amount = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
+        if int(amount) <= 0:
+            raise PaymentError("Deposit wallet has no token balance to sweep.")
+        encrypted = await pool().fetchrow(
+            "SELECT encrypted_private_key FROM user_payment_wallets WHERE telegram_id=$1",
+            int(intent["telegram_id"]),
+        )
+        if not encrypted:
+            raise PaymentError("Encrypted deposit wallet key is missing.")
+        try:
+            private_key = self._require_encryption().decrypt(
+                str(encrypted["encrypted_private_key"]).encode()
+            ).decode()
+        except Exception as exc:
+            raise PaymentError("Could not decrypt deposit wallet key. Check WALLET_ENCRYPTION_KEY.") from exc
+        deposit_account = Account.from_key(private_key)
+        if deposit_account.address.lower() != deposit.lower():
+            raise PaymentError("Deposit wallet key/address mismatch; sweep aborted.")
+
+        fee_fields = await self._fee_fields(w3)
+        transfer = contract.functions.transfer(treasury, int(amount))
+        base = {"from": deposit, "chainId": int(method["chain_id"]), **fee_fields}
+        try:
+            estimate = await asyncio.to_thread(transfer.estimate_gas, base)
+            gas_limit = max(50000, int(Decimal(estimate) * Decimal("1.30")))
+        except Exception as exc:
+            raise PaymentError(f"Could not safely estimate token sweep gas: {exc}") from exc
+        max_fee = int(fee_fields.get("maxFeePerGas", fee_fields.get("gasPrice", 0)))
+        needed = gas_limit * max_fee
+        native_balance = await asyncio.to_thread(w3.eth.get_balance, deposit)
+        gas_tx_hash = None
+        if int(native_balance) < needed:
+            gas_tx_hash = await self._send_native_gas(
+                w3, deposit, int(needed - native_balance + needed // 5), int(method["chain_id"])
+            )
+        nonce = await asyncio.to_thread(w3.eth.get_transaction_count, deposit, "pending")
+        tx = await asyncio.to_thread(
+            transfer.build_transaction,
+            {**base, "nonce": nonce, "gas": gas_limit},
+        )
+        signed = deposit_account.sign_transaction(tx)
+        tx_hash = await asyncio.to_thread(w3.eth.send_raw_transaction, signed.raw_transaction)
+        receipt = await asyncio.to_thread(w3.eth.wait_for_transaction_receipt, tx_hash, 240)
+        if int(receipt.get("status", 0)) != 1:
+            raise PaymentError("Token sweep failed on-chain.")
+        return tx_hash.hex(), gas_tx_hash
+
+    async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
+                                        amount: Decimal, chain_id: int, symbol: str) -> None:
+        await conn.execute(
+            """
+            INSERT INTO credit_accounts(telegram_id,balance)
+            VALUES($1,$2)
+            ON CONFLICT(telegram_id) DO UPDATE
+            SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
+            """,
+            int(intent["telegram_id"]), int(intent["credits"]),
+        )
+        await conn.execute(
+            """
+            INSERT INTO credit_ledger(
+                telegram_id,amount,entry_type,reference,description,metadata
+            ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+            ON CONFLICT(reference) DO NOTHING
+            """,
+            int(intent["telegram_id"]), int(intent["credits"]), f"payment:{tx_hash}",
+            f"Purchased {intent['credits']} Noyra credits",
+            json.dumps({"intent_id": str(intent["id"]), "tx_hash": tx_hash,
+                        "chain_id": chain_id, "token": symbol, "amount": str(amount)}),
+        )
+
     async def verify_and_credit(self, telegram_id: int, intent_id: str, tx_hash: str) -> dict[str, Any]:
         try:
             intent_uuid = uuid.UUID(str(intent_id))
@@ -235,122 +359,170 @@ class PaymentService:
         except Exception as exc:
             raise PaymentError("Invalid payment reference or transaction hash.") from exc
 
+        # Claim the intent briefly; never hold a database lock while calling an RPC.
         async with pool().acquire() as conn:
             async with conn.transaction():
                 intent = await conn.fetchrow(
                     """
-                    SELECT pi.*,pm.chain_id,pm.rpc_url,pm.explorer_url,
-                           pm.token_address,pm.token_symbol AS method_symbol
-                    FROM payment_intents pi
-                    JOIN payment_methods pm ON pm.id=pi.payment_method_id
-                    WHERE pi.id=$1 AND pi.telegram_id=$2
-                    FOR UPDATE OF pi
-                    """,
-                    intent_uuid, int(telegram_id),
+                    SELECT pi.*,pm.chain_id,pm.rpc_url,pm.explorer_url,pm.token_address,
+                           pm.token_symbol AS method_symbol
+                    FROM payment_intents pi JOIN payment_methods pm ON pm.id=pi.payment_method_id
+                    WHERE pi.id=$1 AND pi.telegram_id=$2 FOR UPDATE OF pi
+                    """, intent_uuid, int(telegram_id)
                 )
                 if not intent:
                     raise PaymentError("Purchase request not found.")
-                if intent["status"] in {"paid", "sweeping", "completed"}:
-                    existing = await conn.fetchrow(
-                        "SELECT tx_hash FROM payments WHERE intent_id=$1", intent_uuid
-                    )
-                    return {"already_paid": True, "tx_hash": existing["tx_hash"] if existing else None}
+                if intent["status"] in {"completed", "paid"}:
+                    old = await conn.fetchrow("SELECT tx_hash FROM payments WHERE intent_id=$1", intent_uuid)
+                    return {"already_paid": True, "tx_hash": old["tx_hash"] if old else None}
+                if intent["status"] == "sweeping":
+                    raise PaymentError("Payment is already being processed. Please retry shortly.")
                 if intent["status"] != "pending" or intent["expires_at"] <= datetime.now(timezone.utc):
                     raise PaymentError("This purchase request has expired. Create a new one.")
                 duplicate = await conn.fetchrow("SELECT id FROM payments WHERE tx_hash=$1", tx_hash)
                 if duplicate:
                     raise PaymentError("This transaction has already been used.")
+                await conn.execute("UPDATE payment_intents SET status='verifying',updated_at=NOW() WHERE id=$1", intent_uuid)
 
-                method = dict(intent)
-                w3 = await self._web3_for_method(method)
-                receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, tx_hash)
-                if int(receipt.get("status", 0)) != 1:
-                    raise PaymentError("The transaction failed on-chain.")
-                latest_block = await asyncio.to_thread(lambda: w3.eth.block_number)
-                confirmations = int(latest_block) - int(receipt["blockNumber"]) + 1
-                if confirmations < self.confirmations_required:
-                    raise PaymentError(
-                        f"Not enough confirmations yet ({confirmations}/{self.confirmations_required})."
+        method = dict(intent)
+        try:
+            w3 = await self._web3_for_method(method)
+            receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, tx_hash)
+            if int(receipt.get("status", 0)) != 1:
+                raise PaymentError("The transaction failed on-chain.")
+            latest = await asyncio.to_thread(lambda: w3.eth.block_number)
+            confirmations = int(latest) - int(receipt["blockNumber"]) + 1
+            if confirmations < self.confirmations_required:
+                raise PaymentError(f"Not enough confirmations yet ({confirmations}/{self.confirmations_required}).")
+            contract_address = Web3.to_checksum_address(str(intent["token_address"]))
+            contract = w3.eth.contract(address=contract_address, abi=TRANSFER_ABI)
+            events = await asyncio.to_thread(
+                lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
+            )
+            expected_raw = int(Decimal(str(intent["expected_amount"])) * (Decimal(10) ** int(intent["token_decimals"])))
+            recipient = Web3.to_checksum_address(str(intent["deposit_address"]))
+            matching = [
+                event for event in events
+                if Web3.to_checksum_address(event["address"]) == contract_address
+                and Web3.to_checksum_address(event["args"]["to"]) == recipient
+            ]
+            paid_raw = sum(int(event["args"]["value"]) for event in matching)
+            if paid_raw < expected_raw:
+                raise PaymentError("The transaction does not contain enough matching tokens sent to your deposit wallet.")
+            sender = Web3.to_checksum_address(matching[0]["args"]["from"])
+            paid_amount = Decimal(paid_raw) / (Decimal(10) ** int(intent["token_decimals"]))
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    locked = await conn.fetchrow("SELECT status FROM payment_intents WHERE id=$1 FOR UPDATE", intent_uuid)
+                    if not locked or locked["status"] != "verifying":
+                        raise PaymentError("Purchase state changed; contact support if funds were sent.")
+                    await conn.execute(
+                        """
+                        INSERT INTO payments(intent_id,telegram_id,payment_method_id,tx_hash,
+                          sender_address,recipient_address,amount,block_number,confirmations,status)
+                        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'sweep_pending')
+                        """,
+                        intent_uuid, int(telegram_id), int(intent["payment_method_id"]), tx_hash,
+                        sender, recipient, paid_amount, int(receipt["blockNumber"]), confirmations,
                     )
-
-                contract = w3.eth.contract(
-                    address=Web3.to_checksum_address(str(intent["token_address"])),
-                    abi=TRANSFER_ABI,
-                )
-                events = await asyncio.to_thread(
-                    lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
-                )
-                expected_raw = int(
-                    Decimal(str(intent["expected_amount"])) *
-                    (Decimal(10) ** int(intent["token_decimals"]))
-                )
-                recipient = Web3.to_checksum_address(str(intent["deposit_address"]))
-                matched = None
-                for event in events:
-                    args = event["args"]
-                    # Do not accept a same-signature event emitted by a different contract.
-                    if Web3.to_checksum_address(event["address"]) != Web3.to_checksum_address(str(intent["token_address"])):
-                        continue
-                    if (
-                        Web3.to_checksum_address(args["to"]) == recipient
-                        and int(args["value"]) >= expected_raw
-                    ):
-                        matched = event
-                        break
-                if matched is None:
-                    raise PaymentError(
-                        "No matching token transfer to this deposit wallet was found in that transaction."
+                    await conn.execute("UPDATE payment_intents SET status='sweeping',updated_at=NOW() WHERE id=$1", intent_uuid)
+            sweep_hash, gas_hash = await self._sweep_deposit(dict(intent), method)
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(
+                        "UPDATE payments SET status='swept',sweep_tx_hash=$2,updated_at=NOW() WHERE intent_id=$1",
+                        intent_uuid, sweep_hash,
                     )
-                sender = Web3.to_checksum_address(matched["args"]["from"])
-                paid_amount = Decimal(int(matched["args"]["value"])) / (
-                    Decimal(10) ** int(intent["token_decimals"])
-                )
+                    await conn.execute(
+                        "UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
+                        intent_uuid,
+                    )
+                    await self._credit_verified_payment(conn, dict(intent), tx_hash, paid_amount,
+                                                        int(intent["chain_id"]), str(intent["method_symbol"]))
+            return {"already_paid": False, "credits": int(intent["credits"]), "amount": str(paid_amount),
+                    "symbol": str(intent["method_symbol"]), "tx_hash": tx_hash,
+                    "sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash,
+                    "explorer_url": str(intent["explorer_url"])}
+        except Exception as exc:
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    current = await conn.fetchrow("SELECT status FROM payment_intents WHERE id=$1 FOR UPDATE", intent_uuid)
+                    if current and current["status"] == "verifying":
+                        await conn.execute("UPDATE payment_intents SET status='pending',updated_at=NOW() WHERE id=$1", intent_uuid)
+                    elif current and current["status"] == "sweeping":
+                        await conn.execute(
+                            "UPDATE payments SET status='sweep_failed',updated_at=NOW() WHERE intent_id=$1",
+                            intent_uuid,
+                        )
+            if isinstance(exc, PaymentError):
+                raise
+            raise PaymentError(f"Payment was detected but processing needs attention: {exc}") from exc
 
-                # Record payment and credit the ledger in one DB transaction.
-                await conn.execute(
-                    """
-                    INSERT INTO payments(
-                        intent_id,telegram_id,payment_method_id,tx_hash,
-                        sender_address,recipient_address,amount,block_number,confirmations,status
-                    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'sweep_pending')
-                    """,
-                    intent_uuid, int(telegram_id), int(intent["payment_method_id"]),
-                    tx_hash, sender, recipient, paid_amount,
-                    int(receipt["blockNumber"]), confirmations,
+    async def retry_sweep(self, payment_id: int) -> dict[str, Any]:
+        row = await pool().fetchrow(
+            """
+            SELECT p.*,pi.id AS intent_uuid,pi.credits,pi.expected_amount,pi.token_symbol,
+                   pi.token_decimals,pi.deposit_address,pi.telegram_id,
+                   pm.chain_id,pm.rpc_url,pm.explorer_url,pm.token_address,
+                   pm.token_symbol AS method_symbol
+            FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+            JOIN payment_methods pm ON pm.id=p.payment_method_id
+            WHERE p.id=$1 AND p.status='sweep_failed'
+            """, int(payment_id)
+        )
+        if not row:
+            raise PaymentError("No failed sweep found for that payment ID.")
+        intent = dict(row)
+        sweep_hash, gas_hash = await self._sweep_deposit(intent, intent)
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("UPDATE payments SET status='swept',sweep_tx_hash=$2,updated_at=NOW() WHERE id=$1",
+                                   int(payment_id), sweep_hash)
+                await conn.execute("UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
+                                   row["intent_uuid"])
+                await self._credit_verified_payment(
+                    conn, {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": row["credits"]},
+                    str(row["tx_hash"]), Decimal(str(row["amount"])), int(row["chain_id"]), str(row["method_symbol"])
                 )
-                await conn.execute(
-                    """
-                    INSERT INTO credit_accounts(telegram_id,balance)
-                    VALUES($1,$2)
-                    ON CONFLICT(telegram_id) DO UPDATE
-                    SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
-                    """,
-                    int(telegram_id), int(intent["credits"]),
-                )
-                await conn.execute(
-                    """
-                    INSERT INTO credit_ledger(
-                        telegram_id,amount,entry_type,reference,description,metadata
-                    ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
-                    """,
-                    int(telegram_id), int(intent["credits"]), f"payment:{tx_hash}",
-                    f"Purchased {intent['credits']} Noyra credits",
-                    json.dumps({
-                        "intent_id": str(intent_uuid), "tx_hash": tx_hash,
-                        "chain_id": int(intent["chain_id"]),
-                        "token": str(intent["method_symbol"]),
-                        "amount": str(paid_amount),
-                    }),
-                )
-                await conn.execute(
-                    "UPDATE payment_intents SET status='paid',updated_at=NOW() WHERE id=$1",
-                    intent_uuid,
-                )
-                return {
-                    "already_paid": False, "credits": int(intent["credits"]),
-                    "amount": str(paid_amount), "symbol": str(intent["method_symbol"]),
-                    "tx_hash": tx_hash, "explorer_url": str(intent["explorer_url"]),
-                }
+        return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credits"])}
+
+    async def list_payments(self, status: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        allowed = {"sweep_pending", "sweep_failed", "swept"}
+        if status is not None and status not in allowed:
+            raise PaymentError("Invalid payment status filter.")
+        where = "WHERE p.status=$1" if status else ""
+        args = [status, max(1, min(int(limit), 100))] if status else [max(1, min(int(limit), 100))]
+        rows = await pool().fetch(
+            f"""
+            SELECT p.id,p.telegram_id,p.tx_hash,p.amount,p.status,p.sweep_tx_hash,p.created_at,
+                   pi.credits,pm.display_name,pm.explorer_url
+            FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+            JOIN payment_methods pm ON pm.id=p.payment_method_id
+            {where} ORDER BY p.id DESC LIMIT ${"2" if status else "1"}
+            """, *args
+        )
+        return [dict(row) for row in rows]
+
+    async def set_payment_mode(self, enabled: bool) -> None:
+        if enabled:
+            settings = get_settings()
+            if not settings.TREASURY_ADDRESS.strip() or not settings.GAS_WALLET_PRIVATE_KEY.strip() or not settings.WALLET_ENCRYPTION_KEY.strip():
+                raise PaymentError("Set WALLET_ENCRYPTION_KEY, GAS_WALLET_PRIVATE_KEY and TREASURY_ADDRESS before enabling paid mode.")
+            if not Web3.is_address(settings.TREASURY_ADDRESS):
+                raise PaymentError("TREASURY_ADDRESS is not a valid EVM address.")
+            if not await self.list_methods(enabled_only=True):
+                raise PaymentError("At least one payment method must be enabled.")
+            await pool().execute(
+                "INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_checkout_ready','true',NOW()) ON CONFLICT(key) DO UPDATE SET value='true',updated_at=NOW()"
+            )
+        await pool().execute(
+            "INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_mode_enabled',$1,NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()",
+            "true" if enabled else "false",
+        )
+
+    async def payment_mode(self) -> bool:
+        row = await pool().fetchrow("SELECT value FROM bot_settings WHERE key='payment_mode_enabled'")
+        return bool(row and str(row["value"]).lower() == "true")
 
 
 payment_service = PaymentService()
