@@ -288,6 +288,9 @@ class PaymentService:
                 matched = None
                 for event in events:
                     args = event["args"]
+                    # Do not accept a same-signature event emitted by a different contract.
+                    if Web3.to_checksum_address(event["address"]) != Web3.to_checksum_address(str(intent["token_address"])):
+                        continue
                     if (
                         Web3.to_checksum_address(args["to"]) == recipient
                         and int(args["value"]) >= expected_raw
