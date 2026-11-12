@@ -109,9 +109,7 @@ def extract_tweet_links(
     for match in TWEET_RE.finditer(
         source
     ):
-        tweet_id = match.group(
-            "tweet_id"
-        )
+        tweet_id = match.group("tweet_id") or match.group("tweet_id_only")
 
         if tweet_id in seen_ids and not include_duplicates:
             continue
