@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from aiogram import Bot
+from aiogram.types import BotCommand
 from fastapi import FastAPI
 
 from .api import router as api_router
@@ -43,6 +44,12 @@ async def lifespan(app: FastAPI):
 
     await connect(settings.DATABASE_URL)
     await payment_service.seed_default_methods()
+    await bot.set_my_commands([
+        BotCommand(command="start", description="Open your Noyra dashboard"),
+        BotCommand(command="credits", description="View your credits and daily free allowance"),
+        BotCommand(command="purchase", description="Buy Noyra credits"),
+        BotCommand(command="referral", description="Get your referral link and rewards"),
+    ])
 
     polling_task = asyncio.create_task(
         dp.start_polling(
