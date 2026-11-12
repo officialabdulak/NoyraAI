@@ -355,7 +355,6 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     style = await repository.get_creator_reply_style(telegram_id)
     meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
     today = await repository.get_creator_daily_delivered_count(telegram_id)
-    limit = await repository.get_beta_daily_generation_limit()
     timeout = await repository.get_link_review_timeout(telegram_id)
     balance = await repository.get_credit_balance(telegram_id)
     billing_line = (
@@ -372,7 +371,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         + "<b>Reply length preference</b>\n"
         + f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
         + "<b>Today's activity</b>\n"
-        + (f"{today}/{limit} successful replies used\n\n" if not payment_mode else f"{today} successful replies generated today\n\n")
+        + f"{today} successful replies generated today\n\n"
         + "<b>Review message cleanup</b>\n"
         + f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
         + "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
