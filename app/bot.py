@@ -3182,13 +3182,7 @@ async def _queue_link_batch(
 
 
 
-            if (
-
-                not clean
-
-                or clean in entry["seen"]
-
-            ):
+            if not clean:
 
                 continue
 
@@ -4215,10 +4209,45 @@ async def _handle_link_batch(
 
 
     if submitted_total <= 0:
-
         return
 
+    # Preserve one copy for normal generation and route repeats or previously
+    # generated posts into an explicit review queue.
+    first_by_id: dict[str, str] = {}
+    duplicate_reasons: dict[str, set[str]] = {}
+    for link in links:
+        parsed = parse_tweet_url(link)
+        if not parsed:
+            continue
+        tweet_id = parsed.tweet_id
+        if tweet_id in first_by_id:
+            duplicate_reasons.setdefault(tweet_id, set()).add("Repeated in the same submission")
+        else:
+            first_by_id[tweet_id] = parsed.url
 
+    previously_generated = await repository.get_user_delivered_tweet_ids(
+        telegram_id,
+        list(first_by_id),
+    )
+    for tweet_id in previously_generated:
+        duplicate_reasons.setdefault(tweet_id, set()).add(
+            "A reply was already generated for your account"
+        )
+
+    review_items = [
+        {
+            "tweet_id": tweet_id,
+            "url": first_by_id[tweet_id],
+            "reason": " · ".join(sorted(reasons)),
+        }
+        for tweet_id, reasons in duplicate_reasons.items()
+        if tweet_id in first_by_id
+    ]
+    links = [
+        url
+        for tweet_id, url in first_by_id.items()
+        if tweet_id not in previously_generated
+    ]
 
     async with _generation_lock(
 
@@ -4271,48 +4300,27 @@ async def _handle_link_batch(
 
 
         if not process_links:
-
-            daily_limit = (
-
-                await repository.get_beta_daily_generation_limit()
-
-            )
-
-
-
-            await message.bot.send_message(
-
+            if daily_not_processed:
+                daily_limit = await repository.get_beta_daily_generation_limit()
+                await message.bot.send_message(
+                    chat_id=message.chat.id,
+                    text=(
+                        "Daily reply limit reached.\\n\\n"
+                        f"Your free beta allowance is {daily_limit} successful generations per day."
+                    ),
+                )
+                await _send_retry_links(
+                    message=message,
+                    failed_links=[],
+                    not_processed_links=daily_not_processed,
+                )
+            await _send_link_review_items(
+                bot=message.bot,
                 chat_id=message.chat.id,
-
-                text=(
-
-                    "Daily reply limit reached.\n\n"
-
-                    f"Your free beta allowance is {daily_limit} successful generations per day."
-
-                ),
-
+                telegram_id=telegram_id,
+                items=review_items,
             )
-
-
-
-            await _send_retry_links(
-
-                message=message,
-
-                failed_links=[],
-
-                not_processed_links=(
-
-                    daily_not_processed
-
-                ),
-
-            )
-
             return
-
-
 
         process_total = len(
 
@@ -4891,17 +4899,16 @@ async def _handle_link_batch(
 
 
             await _send_retry_links(
-
                 message=message,
-
                 failed_links=failed_links,
+                not_processed_links=combined_not_processed,
+            )
 
-                not_processed_links=(
-
-                    combined_not_processed
-
-                ),
-
+            await _send_link_review_items(
+                bot=message.bot,
+                chat_id=message.chat.id,
+                telegram_id=telegram_id,
+                items=review_items,
             )
 
 
@@ -5012,11 +5019,7 @@ async def generate_from_text(
 
 
 
-    links = extract_tweet_links(
-
-        text
-
-    )
+    links = extract_tweet_links(text, include_duplicates=True)
 
 
 
