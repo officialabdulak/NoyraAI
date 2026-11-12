@@ -372,6 +372,19 @@ SELECT telegram_id,
  COALESCE(updated_at,NOW()), COALESCE(updated_at,NOW())
 FROM access_users
 ON CONFLICT(telegram_id) DO NOTHING;
+
+-- Preserve accounts that were previously granted administrator access through
+-- the dedicated admin table, even when they have no legacy access_users row.
+INSERT INTO user_accounts(telegram_id, role, account_status)
+SELECT telegram_id, 'admin', 'active'
+FROM reply_admins
+WHERE active=TRUE
+ON CONFLICT (telegram_id) DO UPDATE SET
+    role=CASE
+        WHEN user_accounts.role='super_admin' THEN 'super_admin'
+        ELSE 'admin'
+    END;
+
 INSERT INTO bot_settings(key,value)
 VALUES('beta_daily_generation_limit','20')
 ON CONFLICT(key) DO NOTHING;
