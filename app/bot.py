@@ -46,7 +46,7 @@ from .generator import (
 
 )
 
-from .twitter import extract_tweet_links
+from .twitter import extract_tweet_links, parse_tweet_url
 
 
 
@@ -105,6 +105,8 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 # the pending action while the user sends a Telegram ID.
 
 _pending_admin_actions: dict[int, str] = {}
+
+_pending_link_reviews: dict[tuple[int, int], dict] = {}
 
 
 
@@ -336,17 +338,242 @@ REPLY_STYLE_META = {
 }
 
 
+
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="Reply Style",
-                    callback_data="reply_style:open",
-                )
-            ]
-        ]
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="Reply Persona", callback_data="reply_style:open"),
+            InlineKeyboardButton(text="Review Timer", callback_data="review_timer:open"),
+        ],
+        [
+            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open"),
+        ],
+    ])
+
+
+async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
+    style = await repository.get_creator_reply_style(telegram_id)
+    meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
+    today = await repository.get_creator_daily_delivered_count(telegram_id)
+    limit = await repository.get_beta_daily_generation_limit()
+    timeout = await repository.get_link_review_timeout(telegram_id)
+    return (
+        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\\n\\n"
+        "<b>Your reply persona</b>\\n"
+        f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\\n\\n"
+        "<b>Today's activity</b>\\n"
+        f"{today}/{limit} successful replies used\\n\\n"
+        "<b>Review message cleanup</b>\\n"
+        f"Unanswered link reviews are removed after {timeout} minute(s).\\n\\n"
+        "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
     )
+
+
+def _review_timer_keyboard(current: int) -> InlineKeyboardMarkup:
+    rows = []
+    for minutes in (1, 5, 10):
+        marker = " ✓" if minutes == current else ""
+        rows.append([InlineKeyboardButton(
+            text=f"{minutes} minute(s){marker}",
+            callback_data=f"review_timer:set:{minutes}",
+        )])
+    rows.append([InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _link_review_keyboard(items: dict[str, dict]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text=f"Regenerate #{tweet_id[-6:]}", callback_data=f"link_review:regenerate:{tweet_id}"),
+            InlineKeyboardButton(text="Skip", callback_data=f"link_review:skip:{tweet_id}"),
+        ]
+        for tweet_id in items
+    ])
+
+
+async def _send_link_review_items(*, bot, chat_id: int, telegram_id: int, items: list[dict]) -> None:
+    if not items:
+        return
+    timeout = await repository.get_link_review_timeout(telegram_id)
+    for start in range(0, len(items), 8):
+        chunk = items[start:start + 8]
+        mapping = {
+            str(item["tweet_id"]): {"url": str(item["url"]), "reason": str(item["reason"])}
+            for item in chunk
+        }
+        lines = ["<b>Links needing your decision</b>", "These links were not generated automatically:", ""]
+        for item in chunk:
+            lines.append(
+                f"• <a href=\\\"{html.escape(str(item['url']))}\\\">Open X post</a> — "
+                f"{html.escape(str(item['reason']))}"
+            )
+        lines.extend([
+            "",
+            "Choose <b>Regenerate</b> for a fresh reply, or <b>Skip</b> to leave it.",
+            f"This review expires in {timeout} minute(s).",
+        ])
+        sent = await bot.send_message(
+            chat_id=chat_id,
+            text="\\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+            reply_markup=_link_review_keyboard(mapping),
+        )
+        key = (chat_id, sent.message_id)
+        _pending_link_reviews[key] = {"telegram_id": telegram_id, "items": mapping}
+        asyncio.create_task(_expire_link_review(bot, key, timeout))
+
+
+async def _expire_link_review(bot, key: tuple[int, int], timeout: int) -> None:
+    await asyncio.sleep(timeout * 60)
+    pending = _pending_link_reviews.pop(key, None)
+    if pending is None:
+        return
+    try:
+        await bot.delete_message(chat_id=key[0], message_id=key[1])
+    except Exception:
+        logger.debug("[REVIEW] Could not delete expired review message", exc_info=True)
+
+
+@router.callback_query(F.data == "user_dashboard:open")
+async def user_dashboard_open(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role == "user":
+        await call.message.edit_text(
+            await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_creator_home_keyboard(),
+        )
+        await call.answer()
+    elif role in {"admin", "super_admin"}:
+        await _render_admin_home(call, role=role)
+        await call.answer()
+    else:
+        await call.answer("Your account is unavailable.", show_alert=True)
+
+
+@router.callback_query(F.data == "user_help:open")
+async def user_help_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>How to use Noyra</b>\\n\\n"
+        "1. Paste an X post link, with or without https://.\\n"
+        "2. Send several links together for batch replies.\\n"
+        "3. Choose Reply Persona to set your preferred reply length.\\n"
+        "4. For repeated or previously used links, choose Regenerate or Skip.\\n\\n"
+        "Noyra creates ready-to-copy replies. It does not publish them for you.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "review_timer:open")
+async def review_timer_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    current = await repository.get_link_review_timeout(call.from_user.id)
+    await call.message.edit_text(
+        "<b>Review message timer</b>\\n\\nChoose how long unanswered duplicate/reused-link reviews remain available.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_review_timer_keyboard(current),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("review_timer:set:"))
+async def review_timer_set(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    try:
+        minutes = int(call.data.rsplit(":", 1)[-1])
+        await repository.set_link_review_timeout(call.from_user.id, minutes)
+    except (TypeError, ValueError):
+        await call.answer("Choose 1, 5, or 10 minutes.", show_alert=True)
+        return
+    await call.message.edit_text(
+        f"Review timer updated: {minutes} minute(s).",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")
+        ]]),
+    )
+    await call.answer("Timer updated.")
+
+
+@router.callback_query(F.data.startswith("link_review:"))
+async def link_review_action(call: CallbackQuery):
+    try:
+        _, action, tweet_id = call.data.split(":", 2)
+    except ValueError:
+        await call.answer("Invalid review action.", show_alert=True)
+        return
+    key = (call.message.chat.id, call.message.message_id)
+    pending = _pending_link_reviews.get(key)
+    if not pending or int(pending["telegram_id"]) != int(call.from_user.id):
+        await call.answer("This review has expired. Send the link again.", show_alert=True)
+        return
+    item = pending["items"].get(tweet_id)
+    if not item:
+        await call.answer("This link was already handled.", show_alert=True)
+        return
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("Your account cannot use this action.", show_alert=True)
+        return
+
+    if action == "skip":
+        pending["items"].pop(tweet_id, None)
+        await call.answer("Skipped.")
+    elif action == "regenerate":
+        pending["items"].pop(tweet_id, None)
+        await call.answer("Generating a fresh reply…")
+        try:
+            async with _generation_lock(call.from_user.id):
+                remaining = await _external_daily_remaining(role="user", telegram_id=call.from_user.id)
+                if remaining == 0:
+                    await call.message.answer("Your daily successful-reply allowance has been reached.")
+                else:
+                    resolved_results = await resolve_tweet_links([item["url"]], role="user")
+                    resolved = resolved_results[0] if resolved_results else None
+                    if not isinstance(resolved, ResolvedTweet):
+                        await call.message.answer(str(resolved or "This X post could not be retrieved."))
+                    else:
+                        generated = await generate_reply(
+                            telegram_id=call.from_user.id,
+                            tweet=resolved.as_dict(),
+                            role="user",
+                        )
+                        await call.message.answer(
+                            _result_block(resolved, generated),
+                            parse_mode=ParseMode.HTML,
+                            disable_web_page_preview=True,
+                        )
+        except Exception:
+            logger.exception("[REVIEW] Regeneration failed for Telegram ID %s", call.from_user.id)
+            await call.message.answer("Could not regenerate this reply right now. Please send the link again.")
+    else:
+        await call.answer("Unknown action.", show_alert=True)
+        return
+
+    if pending["items"]:
+        await call.message.edit_reply_markup(reply_markup=_link_review_keyboard(pending["items"]))
+    else:
+        _pending_link_reviews.pop(key, None)
+        await call.message.edit_reply_markup(reply_markup=None)
+        try:
+            await call.message.edit_text(
+                (call.message.text or "") + "\\n\\n<b>All review choices completed.</b>",
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            pass
 
 
 def _reply_style_text(
@@ -1133,19 +1360,13 @@ async def start(message: Message):
 
 
     # First-time users are registered automatically on /start.
-
     await message.answer(
-
-        f"Welcome to Noyra, <b>{safe_name}</b>!\n\n"
-
-        "Your free beta account is ready. Send an X post link to generate replies.\n"
-
-        "You can also send multiple X post links in one message.",
-
+        await _user_dashboard_text(
+            telegram_id,
+            _display_name_from_user(message.from_user),
+        ),
         parse_mode=ParseMode.HTML,
-
         reply_markup=_creator_home_keyboard(),
-
     )
 
 
@@ -1279,12 +1500,12 @@ async def reply_style_back(
         )
 
         await call.message.edit_text(
-            f"Welcome back, <b>{safe_name}</b>.\n\n"
-            "Send a quest code or paste one or multiple X tweet links.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=(
-                _creator_home_keyboard()
+            await _user_dashboard_text(
+                call.from_user.id,
+                _display_name_from_user(call.from_user),
             ),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_creator_home_keyboard(),
         )
 
     await call.answer()
