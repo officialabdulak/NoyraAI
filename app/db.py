@@ -426,6 +426,68 @@ ON credit_ledger(telegram_id, created_at DESC);
 INSERT INTO bot_settings(key,value) VALUES('payment_mode_enabled','false') ON CONFLICT(key) DO NOTHING;
 INSERT INTO bot_settings(key,value) VALUES('credits_per_reply','1') ON CONFLICT(key) DO NOTHING;
 INSERT INTO bot_settings(key,value) VALUES('credits_per_usd','1000') ON CONFLICT(key) DO NOTHING;
+
+-- EVM payment infrastructure. Private keys are encrypted before persistence.
+CREATE TABLE IF NOT EXISTS payment_methods (
+    id BIGSERIAL PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    network_name TEXT NOT NULL,
+    chain_id BIGINT NOT NULL,
+    rpc_url TEXT NOT NULL,
+    explorer_url TEXT NOT NULL,
+    token_symbol TEXT NOT NULL,
+    token_address TEXT NOT NULL,
+    token_decimals SMALLINT NOT NULL CHECK (token_decimals BETWEEN 0 AND 36),
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(chain_id, token_address)
+);
+CREATE TABLE IF NOT EXISTS user_payment_wallets (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    address TEXT NOT NULL UNIQUE,
+    encrypted_private_key TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS payment_intents (
+    id UUID PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    payment_method_id BIGINT NOT NULL REFERENCES payment_methods(id),
+    deposit_address TEXT NOT NULL,
+    credits BIGINT NOT NULL CHECK (credits > 0),
+    expected_amount NUMERIC(38,18) NOT NULL CHECK (expected_amount > 0),
+    token_symbol TEXT NOT NULL,
+    token_decimals SMALLINT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','verifying','paid','sweeping','completed','expired','failed')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_payment_intents_user_created
+ON payment_intents(telegram_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS payments (
+    id BIGSERIAL PRIMARY KEY,
+    intent_id UUID NOT NULL UNIQUE REFERENCES payment_intents(id),
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id),
+    payment_method_id BIGINT NOT NULL REFERENCES payment_methods(id),
+    tx_hash TEXT NOT NULL UNIQUE,
+    sender_address TEXT NOT NULL,
+    recipient_address TEXT NOT NULL,
+    amount NUMERIC(38,18) NOT NULL,
+    block_number BIGINT NOT NULL,
+    confirmations INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'verified'
+      CHECK (status IN ('verified','sweep_pending','swept','sweep_failed')),
+    sweep_tx_hash TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_payments_user_created
+ON payments(telegram_id, created_at DESC);
+INSERT INTO bot_settings(key,value) VALUES('payment_checkout_ready','false') ON CONFLICT(key) DO NOTHING;
 """
 
 
