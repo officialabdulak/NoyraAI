@@ -468,6 +468,9 @@ CREATE TABLE IF NOT EXISTS payment_intents (
 );
 CREATE INDEX IF NOT EXISTS ix_payment_intents_user_created
 ON payment_intents(telegram_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_active_payment_intent_user_method
+ON payment_intents(telegram_id,payment_method_id)
+WHERE status IN ('pending','verifying','sweeping');
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
     intent_id UUID NOT NULL UNIQUE REFERENCES payment_intents(id),
