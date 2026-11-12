@@ -496,17 +496,52 @@ class PaymentService:
                            pm.token_symbol AS method_symbol
                     FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
                     JOIN payment_methods pm ON pm.id=p.payment_method_id
-                    WHERE p.id=$1 AND p.status='sweep_failed'
+                    WHERE p.id=$1 AND (
+                        p.status='sweep_failed'
+                        OR (p.status='sweeping' AND p.updated_at < NOW()-INTERVAL '10 minutes')
+                    )
                     FOR UPDATE OF p
                     """, int(payment_id)
                 )
                 if not row:
-                    raise PaymentError("No failed sweep found for that payment ID.")
+                    raise PaymentError("No failed or stale sweep found for that payment ID.")
                 await conn.execute("UPDATE payments SET status='sweeping',updated_at=NOW() WHERE id=$1",
                                    int(payment_id))
         intent = dict(row)
+        sweep_hash = str(row["sweep_tx_hash"]) if row["sweep_tx_hash"] else None
+        gas_hash = None
         try:
-            sweep_hash, gas_hash = await self._sweep_deposit(intent, intent, int(payment_id))
+            method = intent
+            if sweep_hash:
+                # Reconcile a previously broadcast sweep before ever sending another.
+                w3 = await self._web3_for_method(method)
+                receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, sweep_hash)
+                if int(receipt.get("status", 0)) == 1:
+                    contract = w3.eth.contract(
+                        address=Web3.to_checksum_address(str(row["token_address"])),
+                        abi=TRANSFER_ABI,
+                    )
+                    events = await asyncio.to_thread(
+                        lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
+                    )
+                    deposit = Web3.to_checksum_address(str(row["deposit_address"]))
+                    treasury = Web3.to_checksum_address(get_settings().TREASURY_ADDRESS)
+                    swept_raw = sum(
+                        int(event["args"]["value"]) for event in events
+                        if Web3.to_checksum_address(event["address"]) == Web3.to_checksum_address(str(row["token_address"]))
+                        and Web3.to_checksum_address(event["args"]["from"]) == deposit
+                        and Web3.to_checksum_address(event["args"]["to"]) == treasury
+                    )
+                    if swept_raw <= 0:
+                        raise PaymentError("Stored sweep transaction has no matching deposit-to-treasury transfer; manual review required.")
+                else:
+                    await pool().execute(
+                        "UPDATE payments SET sweep_tx_hash=NULL WHERE id=$1",
+                        int(payment_id),
+                    )
+                    sweep_hash = None
+            if not sweep_hash:
+                sweep_hash, gas_hash = await self._sweep_deposit(intent, method, int(payment_id))
             async with pool().acquire() as conn:
                 async with conn.transaction():
                     await conn.execute(
@@ -518,8 +553,10 @@ class PaymentService:
                         row["intent_uuid"],
                     )
                     await self._credit_verified_payment(
-                        conn, {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": row["credits"]},
-                        str(row["tx_hash"]), Decimal(str(row["amount"])), int(row["chain_id"]), str(row["method_symbol"])
+                        conn,
+                        {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": row["credits"]},
+                        str(row["tx_hash"]), Decimal(str(row["amount"])),
+                        int(row["chain_id"]), str(row["method_symbol"]),
                     )
             return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credits"])}
         except Exception:
