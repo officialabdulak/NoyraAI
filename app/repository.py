@@ -3158,6 +3158,19 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
     return True
 
 
+def launch_reward_for_position(position: int) -> int:
+    position = int(position)
+    if position <= 0:
+        return 0
+    if position <= 50:
+        return 500
+    if position <= 100:
+        return 250
+    if position <= 200:
+        return 100
+    return 0
+
+
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
     """Register one new account, allocate launch reward and credit a valid referrer once."""
     telegram_id = int(telegram_id)
@@ -3199,7 +3212,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                 telegram_id,
             )
             position = int(claim["position"])
-            bonus = 500 if position <= 50 else 250 if position <= 100 else 100 if position <= 200 else 0
+            bonus = launch_reward_for_position(position)
 
             if bonus:
                 await conn.execute(
