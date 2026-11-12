@@ -371,7 +371,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     payment_mode = await repository.get_payment_mode()
     billing_line = (
         f"<b>Credits:</b> {balance:,} available\n"
-        + ("Paid mode is ON · 1 credit per successful reply\n\n"
+        + (f"Paid mode is ON · {max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credits per successful reply\n\n"
            if payment_mode else "Free beta mode is ON\n\n")
     )
     return (
@@ -532,7 +532,8 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
             selected = list(items.items())
             if payment_mode and role == "user":
                 balance = await repository.get_credit_balance(telegram_id)
-                selected = selected[:balance]
+                credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
+                selected = selected[:balance // credit_cost]
                 failed.update(dict(list(items.items())[len(selected):]))
             else:
                 remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
@@ -559,7 +560,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                     )
                     if payment_mode and role == "user":
                         charged = await repository.debit_credits(
-                            telegram_id, 1, reference=f"reply:{generated.request_id}"
+                            telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
                         )
                         if not charged:
                             failed[tweet_id] = item
@@ -1069,7 +1070,7 @@ async def link_review_action(call: CallbackQuery):
                     )
                 else:
                     payment_mode = await repository.get_payment_mode()
-                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < 1:
+                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
                         await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
                         resolved_results = []
                     else:
@@ -1092,7 +1093,7 @@ async def link_review_action(call: CallbackQuery):
                         )
                         if payment_mode:
                             charged = await repository.debit_credits(
-                                call.from_user.id, 1, reference=f"reply:{generated.request_id}"
+                                call.from_user.id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
                             )
                             if not charged:
                                 await call.message.answer("Your credit balance changed. Please use /purchase.")
@@ -4083,7 +4084,7 @@ async def _handle_single_non_link(
         payment_mode = await repository.get_payment_mode()
         if payment_mode and role == "user":
             balance = await repository.get_credit_balance(telegram_id)
-            if balance < 1:
+            if balance < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
                 await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
                 return
 
@@ -5280,7 +5281,7 @@ async def _handle_link_batch(
                 for item in completed:
                     _index, _resolved, generated_reply = item
                     charged = await repository.debit_credits(
-                        telegram_id, 1, reference=f"reply:{generated_reply.request_id}"
+                        telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated_reply.request_id}"
                     )
                     if charged:
                         billable.append(item)
