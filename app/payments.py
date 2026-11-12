@@ -439,7 +439,15 @@ class PaymentService:
         if not intent:
             raise PaymentError("Payment request not found.")
         if intent["status"] in {"completed", "paid"}:
-            return {"already_paid": True, "credits": int(intent["credits"])}
+            paid = await pool().fetchrow(
+                "SELECT credited_credits,amount FROM payments WHERE intent_id=$1",
+                intent_uuid,
+            )
+            return {
+                "already_paid": True,
+                "credits": int((paid["credited_credits"] if paid else 0) or intent["credits"]),
+                "amount": str(paid["amount"]) if paid else str(intent["expected_amount"]),
+            }
         if intent["status"] == "sweeping":
             raise PaymentError("Your payment has already been detected and is being processed. Please check again shortly.")
         if intent["status"] != "pending":
@@ -529,8 +537,13 @@ class PaymentService:
                 if not intent:
                     raise PaymentError("Purchase request not found.")
                 if intent["status"] in {"completed", "paid"}:
-                    old = await conn.fetchrow("SELECT tx_hash FROM payments WHERE intent_id=$1", intent_uuid)
-                    return {"already_paid": True, "tx_hash": old["tx_hash"] if old else None}
+                    old = await conn.fetchrow("SELECT tx_hash,credited_credits,amount FROM payments WHERE intent_id=$1", intent_uuid)
+                    return {
+                        "already_paid": True,
+                        "credits": int((old["credited_credits"] if old else 0) or intent["credits"]),
+                        "amount": str(old["amount"]) if old else str(intent["expected_amount"]),
+                        "tx_hash": old["tx_hash"] if old else None,
+                    }
                 if intent["status"] == "sweeping":
                     raise PaymentError("Payment is already being processed. Please retry shortly.")
                 if intent["status"] != "pending":
