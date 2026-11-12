@@ -1833,11 +1833,32 @@ async def get_creator_daily_delivered_count(
 
 
 async def get_beta_daily_generation_limit() -> int:
-    row=await pool().fetchrow("SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'")
-    if not row:return 20
-    try:value=int(str(row["value"]).strip())
-    except (TypeError,ValueError):return 20
-    return max(1,min(value,1000))
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'"
+    )
+    if not row:
+        return 20
+    try:
+        value = int(str(row["value"]).strip())
+    except (TypeError, ValueError):
+        return 20
+    return max(1, min(value, 1000))
+
+
+async def set_beta_daily_generation_limit(limit: int) -> None:
+    clean_limit = int(limit)
+    if clean_limit < 1 or clean_limit > 1000:
+        raise ValueError("Beta daily generation limit must be between 1 and 1000")
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key, value, updated_at)
+        VALUES('beta_daily_generation_limit', $1, NOW())
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        str(clean_limit),
+    )
 
 
 async def get_creator_external_daily_limit() -> int:
@@ -2840,83 +2861,19 @@ async def get_reply_bot_analytics() -> dict:
 
 
 async def bot_status_counts() -> dict:
-
     row = await pool().fetchrow(
-
         """
-
         SELECT
-
             (
-
-                SELECT COUNT(*)
-
-                FROM access_users
-
-                WHERE active=TRUE
-
-                  AND role='creator'
-
-            ) AS active_creators,
-
+                SELECT COUNT(*) FROM user_accounts
+                WHERE account_status='active' AND role='user'
+            ) AS active_users,
             (
-
-                SELECT COUNT(*)
-
-                FROM clients
-
-                WHERE active=TRUE
-
-                  AND reply_bot_enabled=TRUE
-
-            ) AS active_clients,
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM reply_admins
-
-                WHERE active=TRUE
-
+                SELECT COUNT(*) FROM reply_admins WHERE active=TRUE
             ) AS reply_admins
-
         """
-
     )
-
-
-
     return {
-
-        "active_creators": int(
-
-            row["active_creators"]
-
-            if row
-
-            else 0
-
-        ),
-
-        "active_clients": int(
-
-            row["active_clients"]
-
-            if row
-
-            else 0
-
-        ),
-
-        "reply_admins": int(
-
-            row["reply_admins"]
-
-            if row
-
-            else 0
-
-        ),
-
+        "active_users": int(row["active_users"] if row else 0),
+        "reply_admins": int(row["reply_admins"] if row else 0),
     }
