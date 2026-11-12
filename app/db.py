@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS client_feedback (
 
 MIGRATIONS = r"""
 
--- Reply Bot administrative controls.
+-- Noyra administrative controls.
 CREATE TABLE IF NOT EXISTS bot_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -237,7 +237,7 @@ CREATE TABLE IF NOT EXISTS reply_admins (
 CREATE INDEX IF NOT EXISTS ix_reply_admins_active
 ON reply_admins(active);
 
--- Keep older Reply Bot databases compatible with the current stream payload.
+-- Keep existing databases compatible with the current stream payload.
 --
 -- CREATE TABLE IF NOT EXISTS only creates a missing table. It does NOT add
 -- newly introduced columns to a table that already exists, so every stream
