@@ -382,6 +382,51 @@ async def save_stream_tweet(data) -> None:
 
 
 
+async def ensure_user_account(telegram_id: int):
+    """Create an active beta account on first contact without overwriting status."""
+    await pool().execute(
+        """
+        INSERT INTO user_accounts(telegram_id,role,account_status)
+        VALUES($1,'user','active') ON CONFLICT(telegram_id) DO NOTHING
+        """, int(telegram_id),
+    )
+    return await pool().fetchrow(
+        "SELECT telegram_id,role,account_status,created_at FROM user_accounts WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
+async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
+    status=str(account_status or "").strip().lower()
+    if status not in {"active","suspended"}:
+        raise ValueError("Account status must be active or suspended")
+    result=await pool().execute(
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1",
+        int(telegram_id),status,
+    )
+    try:
+        return int(str(result).split()[-1])>0
+    except (TypeError,ValueError,IndexError):
+        return False
+
+
+async def list_user_accounts(limit: int=100) -> list[dict]:
+    rows=await pool().fetch(
+        """
+        SELECT ua.telegram_id,ua.role,ua.account_status,ua.created_at,
+               tp.display_name,tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at>=date_trunc('day',NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        GROUP BY ua.telegram_id,ua.role,ua.account_status,ua.created_at,tp.display_name,tp.username
+        ORDER BY ua.created_at DESC LIMIT $1
+        """,max(1,min(int(limit),500)),
+    )
+    return [dict(row) for row in rows]
+
+
 async def get_access(
 
     telegram_id: int,
@@ -1778,6 +1823,14 @@ async def get_creator_daily_delivered_count(
 
 
 
+
+
+async def get_beta_daily_generation_limit() -> int:
+    row=await pool().fetchrow("SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'")
+    if not row:return 20
+    try:value=int(str(row["value"]).strip())
+    except (TypeError,ValueError):return 20
+    return max(1,min(value,1000))
 
 
 async def get_creator_external_daily_limit() -> int:
