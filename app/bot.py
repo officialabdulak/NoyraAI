@@ -355,8 +355,8 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             InlineKeyboardButton(text="Credits / Purchase", callback_data="credits:open"),
         ],
-        [InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open"),
-        ],
+        [InlineKeyboardButton(text="My Referral", callback_data="referral:open")],
+        [InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open")],
     ])
 
 
@@ -366,9 +366,11 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     timeout = await repository.get_link_review_timeout(telegram_id)
-    balance = await repository.get_credit_balance(telegram_id)
+    balances = await repository.get_credit_balances(telegram_id)
     billing_line = (
-        f"<b>Credits:</b> {balance:,} available\n"
+        f"<b>Credits:</b> {balances['total']:,} available\n"
+        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight WAT)\n"
+        f"<b>Purchased / bonus:</b> {balances['purchased']:,} credits\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
     )
     return (
@@ -553,7 +555,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
     await call.answer("Regenerating replies for this batch…")
     try:
         async with _generation_lock(telegram_id):
-            payment_mode = await repository.get_payment_mode()
+            payment_mode = role == "user"
             selected = list(items.items())
             if payment_mode and role == "user":
                 balance = await repository.get_credit_balance(telegram_id)
@@ -651,10 +653,12 @@ def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
 
 
 async def _show_credits(target, telegram_id: int) -> None:
-    balance = await repository.get_credit_balance(telegram_id)
+    balances = await repository.get_credit_balances(telegram_id)
     text = (
         "<b>Noyra Credits</b>\n\n"
-        f"Available balance: <b>{balance:,}</b> credits\n"
+        f"Available: <b>{balances['total']:,}</b> credits\n"
+        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight WAT)\n"
+        f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
         f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
         + "Choose how many credits you want to purchase.\n\n"
         "Rate: 1,000 credits = $1.00."
@@ -696,6 +700,52 @@ async def purchase_command(message: Message):
         await message.answer("Purchases are available from standard user accounts.")
         return
     await _show_credits(message, message.from_user.id)
+
+
+async def _send_referral_details(target, telegram_id: int) -> None:
+    me = await target.bot.get_me()
+    username = str(me.username or "").strip()
+    if not username:
+        await target.answer("Noyra's referral link is temporarily unavailable. Please try again.")
+        return
+    link = f"https://t.me/{username}?start=ref_{int(telegram_id)}"
+    stats = await repository.get_referral_stats(telegram_id)
+    body = (
+        "<b>Your Noyra Referral Link</b>\n\n"
+        f"<code>{html.escape(link)}</code>\n\n"
+        "<b>Referral rewards</b>\n"
+        "• 50 credits for every new user who joins through your link.\n"
+        "• 5% of every successful credit purchase they make, permanently.\n\n"
+        f"<b>Your referrals:</b> {stats['referrals']}\n"
+        f"<b>Referral credits earned:</b> {stats['rewards']:,}\n\n"
+        "Share your link with people who would genuinely use Noyra."
+    )
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text(
+            body, parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")
+            ]]),
+        )
+    else:
+        await target.answer(body, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+
+@router.message(Command("referral"))
+async def referral_command(message: Message):
+    if await role_for(message.from_user.id) != "user":
+        await message.answer("Referral links are available to standard user accounts.")
+        return
+    await _send_referral_details(message, message.from_user.id)
+
+
+@router.callback_query(F.data == "referral:open")
+async def referral_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("Referral links are available to standard user accounts.", show_alert=True)
+        return
+    await _send_referral_details(call, call.from_user.id)
+    await call.answer()
 
 
 @router.callback_query(F.data == "credits:open")
@@ -1085,7 +1135,7 @@ async def link_review_action(call: CallbackQuery):
                         "This link remains here until you choose an action."
                     )
                 else:
-                    payment_mode = await repository.get_payment_mode()
+                    payment_mode = role == "user"
                     if payment_mode and await repository.get_credit_balance(call.from_user.id) < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
                         await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
                         resolved_results = []
@@ -1935,7 +1985,37 @@ async def start(message: Message):
 
 
 
-    # First-time users are registered automatically on /start.
+    # Register once; rewards are committed before the dashboard appears.
+    if role == "user":
+        payload = (message.text or "").split(maxsplit=1)
+        referrer_id = None
+        if len(payload) > 1 and payload[1].startswith("ref_"):
+            raw_referrer = payload[1][4:].strip()
+            if raw_referrer.isdigit():
+                referrer_id = int(raw_referrer)
+        onboarding = await repository.register_user_onboarding(
+            telegram_id,
+            referrer_telegram_id=referrer_id,
+        )
+        if onboarding.get("is_new"):
+            signup_bonus = int(onboarding.get("signup_bonus") or 0)
+            if signup_bonus:
+                await message.answer(
+                    f"🎉 Your launch reward is ready: <b>{signup_bonus:,} credits</b> have been added to your Noyra balance!",
+                    parse_mode=ParseMode.HTML,
+                )
+            invited_by = onboarding.get("referrer_telegram_id")
+            if invited_by and onboarding.get("referrer_reward"):
+                try:
+                    await message.bot.send_message(
+                        int(invited_by),
+                        "🎉 Someone joined Noyra through your referral link. "
+                        "<b>50 credits</b> have been added to your balance!",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.info("Could not notify referrer %s about signup reward", invited_by)
+
     await message.answer(
         await _user_dashboard_text(
             telegram_id,
@@ -3053,7 +3133,7 @@ async def reply_admin_status(
 
     counts = await repository.bot_status_counts()
     daily_limit = await repository.get_beta_daily_generation_limit()
-    payment_mode = await repository.get_payment_mode()
+    payment_mode = role == "user"
     text = (
         "<b>System / Bot Status</b>\n\n"
         f"Free Beta Daily Limit: {daily_limit} successful generations per user\n"
@@ -3745,22 +3825,9 @@ async def _external_daily_remaining(
 
     """
 
-    if role != "user":
-        return None
-    if await repository.get_payment_mode():
-        return None
-    used=await repository.get_creator_daily_delivered_count(telegram_id)
-    daily_limit=await repository.get_beta_daily_generation_limit()
-
-
-
-    return max(
-
-        0,
-
-        daily_limit - used,
-
-    )
+    # Standard users use daily free credits and their permanent credit wallet.
+    # The legacy beta generation cap no longer applies.
+    return None
 
 
 
@@ -4346,7 +4413,7 @@ async def _handle_single_non_link(
 ) -> None:
     """Generate a single quest-code reply with beta or credit billing."""
     async with _generation_lock(telegram_id):
-        payment_mode = await repository.get_payment_mode()
+        payment_mode = role == "user"
         if payment_mode and role == "user":
             balance = await repository.get_credit_balance(telegram_id)
             if balance < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
