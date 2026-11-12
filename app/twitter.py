@@ -11,7 +11,7 @@ from .config import get_settings
 
 
 TWEET_RE = re.compile(
-    r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/"
+    r"(?<![A-Za-z0-9@])(?:https?://)?(?:www\\.|mobile\\.)?(?:x\\.com|twitter\\.com)/"
     r"(?P<username>[A-Za-z0-9_]+)/status(?:es)?/(?P<tweet_id>\d+)",
     re.IGNORECASE,
 )
@@ -89,6 +89,8 @@ def parse_tweet_url(
 
 def extract_tweet_links(
     text: str,
+    *,
+    include_duplicates: bool = False,
 ) -> list[str]:
     """
     Extract every X/Twitter status link from arbitrary Telegram text.
@@ -114,7 +116,7 @@ def extract_tweet_links(
             "tweet_id"
         )
 
-        if tweet_id in seen_ids:
+        if tweet_id in seen_ids and not include_duplicates:
             continue
 
         seen_ids.add(
