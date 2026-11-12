@@ -255,101 +255,26 @@ async def _remember_user(
 
 
 
-def _admin_panel_keyboard(
-
-    *,
-
-    is_super_admin: bool,
-
-) -> InlineKeyboardMarkup:
-
+def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
     rows = [
-
-        [
-            InlineKeyboardButton(
-                text="Manage Users",
-                callback_data="reply_admin:users",
-            )
-        ],
-
-        [
-
-            InlineKeyboardButton(
-
-                text="Reply Style",
-
-                callback_data="reply_style:open",
-
-            )
-
-        ],
-
-        [
-
-            InlineKeyboardButton(
-
-                text="Bot Status",
-
-                callback_data="reply_admin:status",
-
-            )
-
-        ],
-
+        [InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users")],
+        [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
+        [InlineKeyboardButton(text="Bot Status", callback_data="reply_admin:status")],
     ]
-
-
-
     if is_super_admin:
-
-rows.insert(
-
-            1,
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Analytics",
-
-                    callback_data="reply_admin:analytics",
-
-                )
-
-            ],
-
-        )
-
-
-
         rows.insert(
-
-            2,
-
-            [
-
-                InlineKeyboardButton(
-
-                    text="Manage Admins",
-
-                    callback_data="reply_admin:manage_admins",
-
-                )
-
-            ],
-
+            0,
+            [InlineKeyboardButton(text="Beta Daily Limit", callback_data="reply_admin:beta_limit")],
         )
-
-
-
-    return InlineKeyboardMarkup(
-
-        inline_keyboard=rows
-
-    )
-
-
-
+        rows.insert(
+            1,
+            [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
+        )
+        rows.insert(
+            2,
+            [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
@@ -2132,88 +2057,8 @@ async def _handle_pending_admin_action(
         )
         return True
 
-
     if not raw.isdigit():
-
-            await message.answer(
-
-                "Send a valid whole-number daily limit."
-
-            )
-
-            return True
-
-
-
-        new_limit = int(
-
-            raw
-
-        )
-
-
-
-        if (
-
-            new_limit < 1
-
-            or new_limit > 100000
-
-        ):
-
-            await message.answer(
-
-                "Daily limit must be between 1 and 100000."
-
-            )
-
-            return True
-
-
-
-        await repository.set_creator_external_daily_limit(
-
-            new_limit
-
-        )
-
-
-
-        _pending_admin_actions.pop(
-
-            message.from_user.id,
-
-            None,
-
-        )
-
-
-
-        await message.answer(
-
-            "Creator Daily Limit Updated\n\n"
-
-            f"Any X Tweet limit: {new_limit} replies per creator per day.\n\n"
-
-            "Client Tweets Only remains unlimited.",
-
-            reply_markup=(
-
-                _back_to_admin_keyboard()
-
-            ),
-
-        )
-
-        return True
-
-
-
-    if not raw.isdigit():
-
-        await message.answer(
-
-            "Send a valid numeric Telegram ID."
+        await message.answer("Send a valid numeric Telegram ID."
 
         )
 
@@ -4885,7 +4730,7 @@ async def generate_from_text(
 
 
 
-    # Every real Reply Bot interaction refreshes user analytics activity.
+    # Every real Noyra interaction refreshes user analytics activity.
 
     await _remember_user(
 
