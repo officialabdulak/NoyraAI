@@ -393,13 +393,12 @@ ON CONFLICT(key) DO NOTHING;
 -- Stable opaque Noyra User IDs; existing rows are safely backfilled.
 ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS user_id TEXT;
 UPDATE user_accounts
-SET user_id = 'NYR-' || upper(substr(md5(
+SET user_id = 'N-' || upper(substr(md5(
     random()::text || clock_timestamp()::text || telegram_id::text
-), 1, 12))
-WHERE user_id IS NULL;
+), 1, 8));
 ALTER TABLE user_accounts
 ALTER COLUMN user_id SET DEFAULT (
-    'NYR-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 12))
+    'N-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 8))
 );
 ALTER TABLE user_accounts ALTER COLUMN user_id SET NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_accounts_user_id ON user_accounts(user_id);
