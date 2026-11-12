@@ -490,6 +490,10 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 CREATE INDEX IF NOT EXISTS ix_payments_user_created
 ON payments(telegram_id, created_at DESC);
+
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_status_check;
+ALTER TABLE payments ADD CONSTRAINT payments_status_check
+CHECK (status IN ('verified','sweep_pending','sweeping','swept','sweep_failed'));
 INSERT INTO bot_settings(key,value) VALUES('payment_checkout_ready','false') ON CONFLICT(key) DO NOTHING;
 """
 
