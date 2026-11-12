@@ -385,51 +385,86 @@ async def save_stream_tweet(data) -> None:
 async def ensure_user_account(telegram_id: int):
     """Create an active beta account on first contact without overwriting status."""
     await pool().execute(
-        """
-        INSERT INTO user_accounts(telegram_id,role,account_status)
-        VALUES($1,'user','active') ON CONFLICT(telegram_id) DO NOTHING
-        """, int(telegram_id),
-    )
-    return await pool().fetchrow(
-        "SELECT telegram_id,role,account_status,created_at FROM user_accounts WHERE telegram_id=$1",
+        "INSERT INTO user_accounts(telegram_id,role,account_status) VALUES($1,'user','active') "
+        "ON CONFLICT(telegram_id) DO NOTHING",
         int(telegram_id),
     )
+    return await get_user_account(telegram_id)
 
 
 async def get_user_account(telegram_id: int):
     return await pool().fetchrow(
-        "SELECT telegram_id, role, account_status, created_at FROM user_accounts WHERE telegram_id=$1",
-        int(telegram_id),
-    )
-
-
-async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
-    status=str(account_status or "").strip().lower()
-    if status not in {"active","suspended"}:
-        raise ValueError("Account status must be active or suspended")
-    result=await pool().execute(
-        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
-        int(telegram_id),status,
-    )
-    try:
-        return int(str(result).split()[-1])>0
-    except (TypeError,ValueError,IndexError):
-        return False
-
-
-async def list_user_accounts(limit: int=100) -> list[dict]:
-    rows=await pool().fetch(
         """
-        SELECT ua.telegram_id,ua.role,ua.account_status,ua.created_at,
-               tp.display_name,tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at>=date_trunc('day',NOW())) AS generations_today,
+        SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+               tp.display_name, tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
                COUNT(dr.id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
-        GROUP BY ua.telegram_id,ua.role,ua.account_status,ua.created_at,tp.display_name,tp.username
+        WHERE ua.telegram_id=$1
+        GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+                 tp.display_name, tp.username
+        """,
+        int(telegram_id),
+    )
+
+
+async def find_user_account(identifier: str):
+    value = str(identifier or "").strip()
+    if not value:
+        return None
+    normalized = value.lstrip("@")
+    return await pool().fetchrow(
+        """
+        SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+               tp.display_name, tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        WHERE upper(ua.user_id)=upper($1)
+           OR (CASE WHEN $2 ~ '^[0-9]+$' THEN ua.telegram_id::text=$2 ELSE FALSE END)
+           OR lower(COALESCE(tp.username,''))=lower($3)
+           OR lower(COALESCE(tp.display_name,''))=lower($3)
+        GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+                 tp.display_name, tp.username
+        ORDER BY ua.created_at DESC LIMIT 1
+        """,
+        normalized, normalized, normalized,
+    )
+
+
+async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
+    status = str(account_status or "").strip().lower()
+    if status not in {"active", "suspended"}:
+        raise ValueError("Account status must be active or suspended")
+    result = await pool().execute(
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
+        int(telegram_id), status,
+    )
+    try:
+        return int(str(result).split()[-1]) > 0
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+async def list_user_accounts(limit: int = 100) -> list[dict]:
+    rows = await pool().fetch(
+        """
+        SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+               tp.display_name, tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+                 tp.display_name, tp.username
         ORDER BY ua.created_at DESC LIMIT $1
-        """,max(1,min(int(limit),500)),
+        """,
+        max(1, min(int(limit), 500)),
     )
     return [dict(row) for row in rows]
 
@@ -2204,6 +2239,22 @@ async def set_creator_reply_style(
         ),
         mode,
     )
+
+
+async def get_user_delivered_replies(telegram_id: int, tweet_ids: list[str]) -> list[dict]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return []
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT ON (tweet_id) tweet_id, reply_text, created_at
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        ORDER BY tweet_id, created_at DESC, id DESC
+        """,
+        int(telegram_id), ids,
+    )
+    return [dict(row) for row in rows]
 
 
 async def get_user_delivered_tweet_ids(
