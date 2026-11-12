@@ -87,7 +87,7 @@ GENERATION_CONCURRENCY = 8
 
 # Collect consecutive link messages briefly and process them as one batch.
 
-BATCH_COLLECTION_SECONDS = 1.5
+BATCH_COLLECTION_SECONDS = 0  # Manual Review & Continue controls batch submission.
 MAX_BATCH_LINKS = 200
 
 
@@ -4134,288 +4134,161 @@ async def _send_retry_links(
 
 
 
-async def _flush_collected_link_batch(
+def _link_batch_collection_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Add More Links", callback_data="link_batch:add")],
+        [InlineKeyboardButton(text="Review & Continue", callback_data="link_batch:review")],
+        [InlineKeyboardButton(text="Cancel Batch", callback_data="link_batch:cancel")],
+    ])
 
-    key: tuple[int, int],
 
-    version: int,
+def _link_batch_review_keyboard(*, affordable: bool) -> InlineKeyboardMarkup:
+    rows = []
+    if affordable:
+        rows.append([InlineKeyboardButton(
+            text="Confirm & Generate Replies",
+            callback_data="link_batch:confirm",
+        )])
+    else:
+        rows.extend([
+            [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")],
+            [InlineKeyboardButton(text="Recheck Balance", callback_data="link_batch:review")],
+        ])
+    rows.append([InlineKeyboardButton(text="Add More Links", callback_data="link_batch:add")])
+    rows.append([InlineKeyboardButton(text="Cancel Batch", callback_data="link_batch:cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
-) -> None:
 
-    await asyncio.sleep(
+async def _link_batch_preflight(telegram_id: int, links: list[str], role: str) -> dict:
+    first_by_id: dict[str, str] = {}
+    repeated_ids: set[str] = set()
+    invalid_count = 0
+    for link in links:
+        parsed = parse_tweet_url(link)
+        if not parsed:
+            invalid_count += 1
+            continue
+        tweet_id = str(parsed.tweet_id)
+        if tweet_id in first_by_id:
+            repeated_ids.add(tweet_id)
+        else:
+            first_by_id[tweet_id] = str(parsed.url)
 
-        BATCH_COLLECTION_SECONDS
-
+    previously_generated = await repository.get_user_delivered_tweet_ids(
+        telegram_id, list(first_by_id)
     )
+    eligible = [
+        url for tweet_id, url in first_by_id.items()
+        if tweet_id not in previously_generated and tweet_id not in repeated_ids
+    ]
+    excluded = len(links) - len(eligible)
+    cost_per_reply = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
+    if role == "user":
+        balances = await repository.get_credit_balances(telegram_id)
+        available = int(balances["total"])
+        required = len(eligible) * cost_per_reply
+        affordable = available >= required
+    else:
+        balances = None
+        available = None
+        required = 0
+        affordable = True
+    return {
+        "eligible_links": eligible,
+        "eligible_count": len(eligible),
+        "excluded_count": excluded,
+        "invalid_count": invalid_count,
+        "cost_per_reply": cost_per_reply,
+        "required_credits": required,
+        "balances": balances,
+        "available_credits": available,
+        "affordable": affordable,
+    }
 
 
-
-    async with _pending_link_batches_lock:
-
-        entry = _pending_link_batches.get(
-
-            key
-
-        )
-
-
-
-        if (
-
-            not entry
-
-            or int(
-
-                entry.get(
-
-                    "version",
-
-                    0,
-
-                )
-
-            ) != version
-
-        ):
-
-            return
-
-
-
-        _pending_link_batches.pop(
-
-            key,
-
-            None,
-
-        )
-
-
-
-    message = entry["message"]
-
-    links = list(
-
-        entry["links"]
-
+async def _show_link_batch_review(entry: dict, prompt: Message) -> None:
+    summary = await _link_batch_preflight(
+        int(entry["telegram_id"]), list(entry["links"]), str(entry["role"])
     )
-
-    role = str(
-
-        entry["role"]
-
-    )
-
-    telegram_id = int(
-
-        entry["telegram_id"]
-
-    )
-
-
-
-    try:
-
-        await _handle_link_batch(
-
-            message=message,
-
-            role=role,
-
-            telegram_id=telegram_id,
-
-            links=links,
-
+    entry["preflight"] = summary
+    if summary["eligible_count"] <= 0:
+        body = (
+            "<b>Batch review</b>\n\n"
+            "I couldn't find any new, valid X posts to process. "
+            "Previously used and repeated links are excluded. "
+            "You can add more links or cancel this batch."
         )
-
-    except Exception:
-
-        logger.exception(
-
-            "[NOYRA] Collected batch failed "
-
-            "for Telegram ID %s",
-
-            telegram_id,
-
-        )
-
-
-
-        try:
-
-            await message.bot.send_message(
-
-                chat_id=message.chat.id,
-
-                text=(
-
-                    "Could not complete this reply batch right now. "
-
-                    "The links below were not processed."
-
-                ),
-
-            )
-
-
-
-            await _send_retry_links(
-
-                message=message,
-
-                failed_links=[],
-
-                not_processed_links=links,
-
-            )
-
-        except Exception:
-
-            logger.exception(
-
-                "[NOYRA] Could not return unprocessed links "
-
-                "for Telegram ID %s",
-
-                telegram_id,
-
-            )
-
-
-
+        keyboard = _link_batch_collection_keyboard()
+    else:
+        lines = [
+            "<b>Review your reply batch</b>",
+            "",
+            f"<b>New valid links:</b> {summary['eligible_count']}",
+            f"<b>Repeated / previously used / invalid:</b> {summary['excluded_count']}",
+        ]
+        if str(entry["role"]) == "user":
+            lines.extend([
+                "",
+                f"<b>Available credits:</b> {summary['available_credits']:,}",
+                f"<b>Cost per successful reply:</b> {summary['cost_per_reply']:,} credit(s)",
+                f"<b>Estimated total:</b> {summary['required_credits']:,} credits",
+            ])
+            if summary["affordable"]:
+                lines.extend(["", "Your balance covers this batch. Confirm when you're ready."])
+            else:
+                shortfall = summary["required_credits"] - summary["available_credits"]
+                lines.extend([
+                    "",
+                    f"<b>Not enough credits:</b> You need {shortfall:,} more credits.",
+                    "Purchase credits, then tap Recheck Balance. Nothing will be generated until you confirm.",
+                ])
+        else:
+            lines.extend(["", "Admin generation does not use user credits."])
+        keyboard = _link_batch_review_keyboard(affordable=bool(summary["affordable"]))
+    await prompt.edit_text(
+        "\n".join(lines if summary["eligible_count"] > 0 else [body]),
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
 
 
 async def _queue_link_batch(
-
     *,
-
     message: Message,
-
     role: str,
-
     telegram_id: int,
-
     links: list[str],
-
 ) -> None:
-
-    await _delete_user_message(
-
-        message
-
-    )
-
-
-
-    key = (
-
-        int(
-
-            message.chat.id
-
-        ),
-
-        int(
-
-            telegram_id
-
-        ),
-
-    )
-
-
-
+    key = (int(message.chat.id), int(telegram_id))
     overflow = 0
-
     async with _pending_link_batches_lock:
-
-        entry = _pending_link_batches.get(
-
-            key
-
-        )
-
-
-
-        if entry is None:
-
+        entry = _pending_link_batches.get(key)
+        if entry is None or entry.get("status") == "processing":
             entry = {
-
                 "message": message,
-
                 "role": role,
-
                 "telegram_id": telegram_id,
-
                 "links": [],
-
                 "seen": set(),
-
-                "version": 0,
-
+                "status": "collecting",
+                "prompt": None,
             }
-
-            _pending_link_batches[
-
-                key
-
-            ] = entry
-
-
-
+            _pending_link_batches[key] = entry
         entry["message"] = message
-
         entry["role"] = role
-
-
-
+        entry["status"] = "collecting"
         for link in links:
-
-            clean = str(
-
-                link
-
-            ).strip()
-
-
-
-            if not clean:
-
+            clean = str(link).strip()
+            if not clean or clean in entry["seen"]:
                 continue
-
-
-
             if len(entry["links"]) >= MAX_BATCH_LINKS:
                 overflow += 1
                 continue
-
             entry["seen"].add(clean)
             entry["links"].append(clean)
-
-
-
-        entry["version"] = int(
-
-            entry.get(
-
-                "version",
-
-                0,
-
-            )
-
-        ) + 1
-
-
-
-        version = int(
-
-            entry["version"]
-
-        )
-
-
+        count = len(entry["links"])
+        prompt = entry.get("prompt")
 
     if overflow:
         await message.bot.send_message(
@@ -4423,21 +4296,120 @@ async def _queue_link_batch(
             text=f"Noyra accepts up to {MAX_BATCH_LINKS} links per batch. "
                  f"{overflow} extra link(s) were not added.",
         )
-
-    asyncio.create_task(
-
-        _flush_collected_link_batch(
-
-            key,
-
-            version,
-
-        )
-
+    body = (
+        f"<b>{count} link(s) collected.</b>\n\n"
+        "Send more X post links whenever you're ready. "
+        "Your messages will stay visible. When you've added everything, "
+        "tap <b>Review & Continue</b> to see the link count and credit cost."
     )
+    if prompt is None:
+        prompt = await message.bot.send_message(
+            chat_id=message.chat.id,
+            text=body,
+            parse_mode=ParseMode.HTML,
+            reply_markup=_link_batch_collection_keyboard(),
+            disable_web_page_preview=True,
+        )
+        async with _pending_link_batches_lock:
+            current = _pending_link_batches.get(key)
+            if current is entry:
+                current["prompt"] = prompt
+    else:
+        try:
+            await prompt.edit_text(
+                body,
+                parse_mode=ParseMode.HTML,
+                reply_markup=_link_batch_collection_keyboard(),
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            prompt = await message.bot.send_message(
+                chat_id=message.chat.id,
+                text=body,
+                parse_mode=ParseMode.HTML,
+                reply_markup=_link_batch_collection_keyboard(),
+                disable_web_page_preview=True,
+            )
+            async with _pending_link_batches_lock:
+                current = _pending_link_batches.get(key)
+                if current is entry:
+                    current["prompt"] = prompt
 
 
+@router.callback_query(F.data.startswith("link_batch:"))
+async def link_batch_action(call: CallbackQuery):
+    key = (int(call.message.chat.id), int(call.from_user.id))
+    action = call.data.split(":", 1)[1]
+    async with _pending_link_batches_lock:
+        entry = _pending_link_batches.get(key)
+        if not entry or int(entry["telegram_id"]) != int(call.from_user.id):
+            await call.answer("This batch has expired. Send your links again.", show_alert=True)
+            return
+        if entry.get("status") == "processing":
+            await call.answer("This batch is already being processed.")
+            return
+        if action == "cancel":
+            _pending_link_batches.pop(key, None)
+        elif action == "review":
+            entry["status"] = "review"
+        elif action == "confirm":
+            if entry.get("status") != "review":
+                await call.answer("Review the batch before confirming.", show_alert=True)
+                return
+            entry["status"] = "processing"
+        elif action == "add":
+            entry["status"] = "collecting"
+        else:
+            await call.answer("Unknown batch action.", show_alert=True)
+            return
 
+    if action == "cancel":
+        await call.message.edit_text("Batch cancelled. Your submitted links were not processed.")
+        await call.answer("Batch cancelled.")
+        return
+    if action == "add":
+        await call.answer("Send any additional X links now.")
+        return
+    if action == "review":
+        await call.answer("Checking links and your credit balance…")
+        try:
+            await _show_link_batch_review(entry, call.message)
+        except Exception:
+            async with _pending_link_batches_lock:
+                if _pending_link_batches.get(key) is entry:
+                    entry["status"] = "collecting"
+            logger.exception("[BATCH] Could not prepare link review for user %s", call.from_user.id)
+            await call.message.answer("I couldn't review this batch right now. Please try Review & Continue again.")
+        return
+
+    await call.answer("Starting your confirmed batch…")
+    try:
+        summary = await _link_batch_preflight(
+            int(entry["telegram_id"]), list(entry["links"]), str(entry["role"])
+        )
+        if not summary["affordable"]:
+            async with _pending_link_batches_lock:
+                if _pending_link_batches.get(key) is entry:
+                    entry["status"] = "review"
+            await _show_link_batch_review(entry, call.message)
+            await call.answer("Your available balance changed. Please top up first.", show_alert=True)
+            return
+        _pending_link_batches.pop(key, None)
+        await call.message.edit_text(
+            f"Confirmed: {summary['eligible_count']} new link(s). Generating replies now…"
+        )
+        await _handle_link_batch(
+            message=entry["message"],
+            role=str(entry["role"]),
+            telegram_id=int(entry["telegram_id"]),
+            links=list(entry["links"]),
+        )
+    except Exception:
+        logger.exception("[BATCH] Confirmed batch failed for user %s", call.from_user.id)
+        async with _pending_link_batches_lock:
+            if _pending_link_batches.get(key) is entry:
+                entry["status"] = "review"
+        await call.message.answer("I couldn't start this batch. Your links are still available; tap Review & Continue to retry.")
 
 
 async def _progress_loop(
