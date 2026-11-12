@@ -4150,7 +4150,7 @@ def _link_batch_review_keyboard(*, affordable: bool) -> InlineKeyboardMarkup:
         )])
     else:
         rows.extend([
-            [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")],
+            [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom")],
             [InlineKeyboardButton(text="Recheck Balance", callback_data="link_batch:review")],
         ])
     rows.append([InlineKeyboardButton(text="Add More Links", callback_data="link_batch:add")])
