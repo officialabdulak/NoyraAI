@@ -395,7 +395,8 @@ ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS user_id TEXT;
 UPDATE user_accounts
 SET user_id = 'N-' || upper(substr(md5(
     random()::text || clock_timestamp()::text || telegram_id::text
-), 1, 8));
+), 1, 8))
+WHERE user_id IS NULL OR user_id LIKE 'NYR-%';
 ALTER TABLE user_accounts
 ALTER COLUMN user_id SET DEFAULT (
     'N-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 8))
