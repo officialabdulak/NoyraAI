@@ -17,4 +17,4 @@ assert not deterministic_check(
     "A specific useful observation here",
     ["A specific useful observation here"],
 ).ok
-print("Korvex Reply Bot smoke checks passed.")
+print("Noyra AI smoke checks passed.")
