@@ -722,7 +722,7 @@ async def credits_method(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     try:
-        _, _, credits_text, method_text = call.data.split(":")[1:]
+        _, credits_text, method_text = call.data.split(":")[1:]
         credits, method_id = int(credits_text), int(method_text)
         intent = await payment_service.create_intent(call.from_user.id, credits, method_id)
     except (ValueError, PaymentError) as exc:
