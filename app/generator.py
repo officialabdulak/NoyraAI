@@ -194,6 +194,9 @@ def _is_usable_fallback(
 
 
 
+    if "curious" in clean.lower().split():
+        return False
+
     count = len(
 
         words(
