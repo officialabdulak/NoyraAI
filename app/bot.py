@@ -512,13 +512,14 @@ async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, di
         )
 
 
-async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict]) -> None:
+async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], *, role: str) -> None:
     telegram_id = call.from_user.id
     failed, blocks = {}, []
     await call.answer("Regenerating replies for this batch…")
     try:
         async with _generation_lock(telegram_id):
-            remaining = await _external_daily_remaining(role="user", telegram_id=telegram_id)
+            # Only ordinary beta users have a daily cap. Admin roles are uncapped.
+            remaining = await _external_daily_remaining(role=role, telegram_id=telegram_id)
             selected = list(items.items())
             if remaining is not None:
                 selected = selected[:remaining]
@@ -526,14 +527,20 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict]) 
             if not selected:
                 await call.message.answer("Your daily successful-reply allowance has been reached.")
                 return
-            resolved_rows = await resolve_tweet_links([item["url"] for _, item in selected], role="user")
+            resolved_rows = await resolve_tweet_links(
+                [item["url"] for _, item in selected],
+                role=role,
+            )
             for (tweet_id, item), resolved in zip(selected, resolved_rows):
                 if not isinstance(resolved, ResolvedTweet):
                     failed[tweet_id] = item
                     continue
                 try:
-                    generated = await generate_reply(telegram_id=telegram_id,
-                        tweet=resolved.as_dict(), role="user")
+                    generated = await generate_reply(
+                        telegram_id=telegram_id,
+                        tweet=resolved.as_dict(),
+                        role=role,
+                    )
                     blocks.append(_result_block(resolved, generated, number=len(blocks) + 1))
                 except Exception:
                     logger.exception("[REVIEW] Regeneration failed for tweet %s", tweet_id)
@@ -568,7 +575,8 @@ async def link_review_action(call: CallbackQuery):
     if not pending or int(pending["telegram_id"]) != int(call.from_user.id):
         await call.answer("This review has expired. Send the links again.", show_alert=True)
         return
-    if await role_for(call.from_user.id) != "user":
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this action.", show_alert=True)
         return
     action = call.data.split(":", 1)[1]
@@ -578,7 +586,7 @@ async def link_review_action(call: CallbackQuery):
         await _send_previous_review_replies(call, items)
         await _close_link_review(call, key)
     elif action == "regenerate_all":
-        await _regenerate_review_batch(call, items)
+        await _regenerate_review_batch(call, items, role=role)
     else:
         await call.answer("Unknown review action.", show_alert=True)
 
