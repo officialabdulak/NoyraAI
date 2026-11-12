@@ -110,6 +110,8 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 
 _pending_admin_actions: dict[int, str] = {}
 _pending_persona_prompts: set[int] = set()
+_pending_credit_purchases: set[int] = set()
+_pending_payment_method_add: dict[int, dict[str, str]] = {}
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -635,10 +637,7 @@ async def link_review_action(call: CallbackQuery):
 
 def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="100 Credits · $0.10", callback_data="credits:package:100")],
-        [InlineKeyboardButton(text="500 Credits · $0.50", callback_data="credits:package:500")],
-        [InlineKeyboardButton(text="1,000 Credits · $1.00", callback_data="credits:package:1000")],
-        [InlineKeyboardButton(text="Custom Amount", callback_data="credits:custom")],
+        [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom")],
         [InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")],
     ])
 
@@ -650,11 +649,7 @@ async def _show_credits(target, telegram_id: int) -> None:
         "<b>Noyra Credits</b>\n\n"
         f"Available balance: <b>{balance:,}</b> credits\n"
         + (f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n" if mode else "\n")
-        + "<b>Packages</b>\n"
-        "100 credits — $0.10\n"
-        "500 credits — $0.50\n"
-        "1,000 credits — $1.00\n"
-        "Custom amount: use /buy 2500\n\n"
+        + "Choose how many credits you want to purchase.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
     if isinstance(target, CallbackQuery):
@@ -727,7 +722,8 @@ async def credits_custom(call: CallbackQuery):
     if await role_for(call.from_user.id) != "user":
         await call.answer("This option is for user accounts.", show_alert=True)
         return
-    await call.message.answer("For a custom purchase, send /buy followed by the credit amount. Example: /buy 2500")
+    _pending_credit_purchases.add(call.from_user.id)
+    await call.message.answer("How many credits would you like to buy?\n\nEnter any whole number from 1 to 100,000,000. Send /cancel to stop.")
     await call.answer()
 
 
@@ -752,7 +748,8 @@ async def credits_method(call: CallbackQuery):
         f"<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
         f"Credits: <b>{int(intent['credits']):,}</b>\n"
         f"Expires: <b>{intent['expires_at'].strftime('%Y-%m-%d %H:%M UTC')}</b>\n\n"
-        "After sending the exact amount, tap <b>I've Paid — Check Payment</b> below. "
+        "Send at least the requested amount. If you send more, Noyra credits you for the full confirmed deposit. "
+        "After sending, tap <b>I've Paid — Check Payment</b> below. "
         "Noyra will search the selected network automatically.\n\n"
         f'<a href="{explorer}">Open network explorer</a>\n'
         "Only send the selected token on the selected network.",
@@ -764,33 +761,6 @@ async def credits_method(call: CallbackQuery):
         ]),
     )
     await call.answer("Payment request ready.")
-
-
-@router.message(Command("buy"))
-async def buy_credits_command(message: Message):
-    if await role_for(message.from_user.id) != "user":
-        await message.answer("Purchases are available from standard user accounts.")
-        return
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit():
-        await message.answer("Usage: /buy 2500")
-        return
-    credits = int(parts[1])
-    if credits < 1 or credits > 100_000_000:
-        await message.answer("Choose between 1 and 100,000,000 credits.")
-        return
-    methods = await payment_service.list_methods(enabled_only=True)
-    rows = [[InlineKeyboardButton(
-        text=f"{m['token_symbol']} · {m['network_name']}",
-        callback_data=f"credits:method:{credits}:{m['id']}",
-    )] for m in methods]
-    if not rows:
-        await message.answer("No payment methods are currently available.")
-        return
-    await message.answer(
-        f"Choose a network for {credits:,} credits:",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
-    )
 
 
 @router.callback_query(F.data.startswith("credits:check:"))
@@ -827,12 +797,12 @@ async def credits_check_payment(call: CallbackQuery):
     elif result.get("found") and result.get("sweep_tx_hash"):
         await call.message.edit_text(
             f"Payment confirmed and transferred to the Noyra treasury. "
-            f"<b>{int(result['credits']):,} credits</b> have been added.",
+            f"<b>{int(result['credits']):,} credits</b> have been added for <b>{html.escape(str(result.get('amount', '')))} {html.escape(str(result.get('symbol', '')))}</b>.",
             parse_mode=ParseMode.HTML,
         )
     else:
         await call.message.answer(
-            "I couldn't find the matching transfer yet. Make sure you sent the exact amount "
+            "I couldn't find the matching transfer yet. Make sure you sent at least the requested amount "
             "on the selected network to the address above, then tap the button again."
         )
 
