@@ -139,83 +139,19 @@ class BatchItem:
 
 
 async def role_for(telegram_id: int) -> str | None:
-
-    settings = get_settings()
-
-
-
-    if telegram_id in settings.super_admin_ids:
-
-        return "super_admin"
-
-
-
-    if await repository.is_reply_admin(
-
-        telegram_id
-
-    ):
-
-        return "admin"
-
-
-
-    row = await repository.get_access(
-
-        telegram_id
-
-    )
-
-
-
-    if not row:
-
+    settings=get_settings()
+    account=await repository.ensure_user_account(telegram_id)
+    if not account or str(account["account_status"]).lower()!="active":
         return None
-
-
-
-    if not bool(row["active"]):
-
+    if telegram_id in settings.super_admin_ids:return "super_admin"
+    if await repository.is_reply_admin(telegram_id):return "admin"
+    legacy=await repository.get_access(telegram_id)
+    if legacy and not bool(legacy["active"]):return None
+    role=str(account["role"] or "user").strip().lower()
+    if role not in {"user","admin","super_admin"}:
+        logger.warning("[ACCESS] Invalid stored account role for Telegram ID %s: %s",telegram_id,role)
         return None
-
-
-
-    role = str(
-
-        row["role"]
-
-    ).strip().lower()
-
-
-
-    if role not in {
-
-        "creator",
-
-        "admin",
-
-        "super_admin",
-
-    }:
-
-        logger.warning(
-
-            "[ACCESS] Invalid stored role for Telegram ID %s: %s",
-
-            telegram_id,
-
-            role,
-
-        )
-
-        return None
-
-
-
     return role
-
-
-
 
 
 def _display_name_from_user(
@@ -1297,13 +1233,9 @@ async def start(message: Message):
 
 
     if role is None:
-
         await message.answer(
-
-            "Access is not active for this Korvex Reply Bot account."
-
+            "Your Noyra account is currently suspended. Please contact support."
         )
-
         return
 
 
@@ -1354,13 +1286,15 @@ async def start(message: Message):
 
 
 
-    # Keep the creator welcome intentionally short.
+    # First-time users are registered automatically on /start.
 
     await message.answer(
 
-        f"Welcome back, <b>{safe_name}</b>.\n\n"
+        f"Welcome to Noyra, <b>{safe_name}</b>!\n\n"
 
-        "Send a quest code or paste one or multiple X tweet links.",
+        "Your free beta account is ready. Send an X post link to generate replies.\n"
+
+        "You can also send multiple X post links in one message.",
 
         parse_mode=ParseMode.HTML,
 
@@ -3088,49 +3022,15 @@ async def _external_daily_remaining(
 
     """
 
-    None means no daily cap applies:
-
-    - Client Tweets Only mode
-
-    - Admin
-
-    - Super Admin
+    Free beta users have a daily successful-generation cap.
+    Administrators and Super Administrators are not capped.
 
     """
 
-    if role != "creator":
-
+    if role != "user":
         return None
-
-
-
-    external_allowed = (
-
-        await repository.get_creator_external_replies_allowed()
-
-    )
-
-
-
-    if not external_allowed:
-
-        return None
-
-
-
-    used = await repository.get_creator_daily_delivered_count(
-
-        telegram_id
-
-    )
-
-
-
-    daily_limit = (
-
-        await repository.get_creator_external_daily_limit()
-
-    )
+    used=await repository.get_creator_daily_delivered_count(telegram_id)
+    daily_limit=await repository.get_beta_daily_generation_limit()
 
 
 
@@ -3762,7 +3662,7 @@ async def _handle_single_non_link(
 
             daily_limit = (
 
-                await repository.get_creator_external_daily_limit()
+                await repository.get_beta_daily_generation_limit()
 
             )
 
@@ -3772,9 +3672,7 @@ async def _handle_single_non_link(
 
                 "Daily reply limit reached.\n\n"
 
-                f"You can generate up to {daily_limit} replies per day "
-
-                "while Creator Reply Access is set to Any X Tweet."
+                f"Your free beta allowance is {daily_limit} successful generations per day."
 
             )
 
@@ -4604,7 +4502,7 @@ async def _handle_link_batch(
 
             daily_limit = (
 
-                await repository.get_creator_external_daily_limit()
+                await repository.get_beta_daily_generation_limit()
 
             )
 
@@ -4618,9 +4516,7 @@ async def _handle_link_batch(
 
                     "Daily reply limit reached.\n\n"
 
-                    f"You can generate up to {daily_limit} replies per day "
-
-                    "while Creator Reply Access is set to Any X Tweet."
+                    f"Your free beta allowance is {daily_limit} successful generations per day."
 
                 ),
 
