@@ -379,50 +379,25 @@ REPLY_STYLE_META = {
 
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         [
-            InlineKeyboardButton(text="Explore Persona", callback_data="user_persona:open"),
-            InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
+            InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
-        [
-            InlineKeyboardButton(text="Review Timer", callback_data="review_timer:open"),
-        ],
-        [
-            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(text="Credits / Purchase", callback_data="credits:open"),
-        ],
-        [InlineKeyboardButton(text="My Referral", callback_data="referral:open")],
         [InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open")],
     ])
 
 
 async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
-    persona = creator_style(telegram_id)
-    style = await repository.get_creator_reply_style(telegram_id)
-    meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
     today = await repository.get_creator_daily_delivered_count(telegram_id)
-    timeout = await repository.get_link_review_timeout(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
-    billing_line = (
-        f"<b>Credits:</b> {balances['total']:,} available\n"
-        f"<b>Daily free:</b> {balances['daily']}/10 credits (resets at midnight UTC)\n"
-        f"<b>Purchased / bonus:</b> {balances['purchased']:,} credits\n"
-        f"<b>Giftable:</b> {await repository.get_giftable_balance(telegram_id):,} credits\n"
-        f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
-    )
     return (
-        f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
-        + billing_line
-        + "<b>Your Noyra persona</b>\n"
-        + f"{html.escape(persona['formality'].title())} · "
-        + f"{html.escape(persona['rhythm'].title())}\n"
-        + f"Opening: {html.escape(persona['opening_style'].title())}\n\n"
-        + "<b>Reply length preference</b>\n"
-        + f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
-        + "<b>Today's activity</b>\n"
-        + f"{today} successful replies generated today\n\n"
-        + "<b>Review message cleanup</b>\n"
-        + f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
-        + "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
+        f"Welcome back, <b>{html.escape(display_name)}</b>!\n\n"
+        f"<b>Credits:</b> {balances['total']:,} available\n"
+        f"<b>Daily free:</b> {balances['daily']}/10 (resets at 00:00 UTC)\n\n"
+        f"<b>Today's activity:</b> {today} replies generated\n\n"
+        "Send an X post link or paste a list to get started. "
+        "Noyra checks for repeated and previously used links automatically."
     )
 
 
@@ -432,28 +407,30 @@ async def user_persona_open(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     persona = creator_style(call.from_user.id)
+    style = await repository.get_creator_reply_style(call.from_user.id)
+    meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
+    custom_prompt = await repository.get_creator_custom_prompt(call.from_user.id)
     details = [
-        "<b>Your Noyra persona</b>",
+        "<b>My Persona</b>",
         "",
         f"<b>Voice:</b> {html.escape(persona['formality'].title())}",
-        f"<b>Conversation rhythm:</b> {html.escape(persona['rhythm'].title())}",
-        f"<b>Opening approach:</b> {html.escape(persona['opening_style'].title())}",
+        f"<b>Conversation:</b> {html.escape(persona['rhythm'].title())}",
+        f"<b>Opening:</b> {html.escape(persona['opening_style'].title())}",
         f"<b>Confidence:</b> {html.escape(persona['certainty'].title())}",
-        f"<b>Writing style:</b> {html.escape(persona['casing'].title())}",
+        f"<b>Writing:</b> {html.escape(persona['casing'].title())}",
         f"<b>Punctuation:</b> {html.escape(persona['punctuation'].title())}",
         f"<b>Questions:</b> {html.escape(persona['question_frequency'].title())}",
+        f"<b>Reply length:</b> {html.escape(meta['label'])} · {html.escape(meta['range'])}",
         "",
-        "This stable voice profile helps keep your replies recognizably consistent. "
-        "Reply Style separately controls preferred reply length.",
-        "",
-        f"<b>Custom reply instructions:</b> {html.escape((await repository.get_creator_custom_prompt(call.from_user.id)) or 'Not set')}",
+        "<b>Custom reply prompt</b>",
+        html.escape(custom_prompt) if custom_prompt else "<i>No custom prompt added yet.</i>",
     ]
     await call.message.edit_text(
         "\n".join(details),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Set Custom Reply Prompt", callback_data="user_persona:prompt")],
-            [InlineKeyboardButton(text="Reset Custom Prompt", callback_data="user_persona:prompt_reset")],
+            [InlineKeyboardButton(text="Edit Custom Prompt", callback_data="user_persona:prompt")],
+            [InlineKeyboardButton(text="Reply Length", callback_data="reply_style:open")],
             [InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")],
         ]),
     )
@@ -470,30 +447,11 @@ async def user_persona_prompt_start(call: CallbackQuery):
     await call.message.answer(
         "Send the instructions you want Noyra to follow when writing replies.\n\n"
         "Describe your voice, tone, preferred wording, or things to avoid. "
-        "Keep it under 1,200 characters. Send /cancel to leave it unchanged.\n\n"
+        "Keep it under 1,200 characters. Send /cancel to leave it unchanged, "
+        "or /clear to remove your saved prompt.\n\n"
         + (f"Current prompt:\n{current}" if current else "No custom prompt is saved yet.")
     )
     await call.answer()
-
-
-@router.callback_query(F.data == "user_persona:prompt_reset")
-async def user_persona_prompt_reset(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("This option is for user accounts.", show_alert=True)
-        return
-    await repository.set_creator_custom_prompt(call.from_user.id, "")
-    await user_persona_open(call)
-
-def _review_timer_keyboard(current: int) -> InlineKeyboardMarkup:
-    rows = []
-    for minutes in (1, 5, 10):
-        marker = " ✓" if minutes == current else ""
-        rows.append([InlineKeyboardButton(
-            text=f"{minutes} minute(s){marker}",
-            callback_data=f"review_timer:set:{minutes}",
-        )])
-    rows.append([InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _link_review_keyboard() -> InlineKeyboardMarkup:
@@ -2187,20 +2145,8 @@ async def reply_style_back(
         )
 
     else:
-        safe_name = html.escape(
-            _display_name_from_user(
-                call.from_user
-            )
-        )
-
-        await call.message.edit_text(
-            await _user_dashboard_text(
-                call.from_user.id,
-                _display_name_from_user(call.from_user),
-            ),
-            parse_mode=ParseMode.HTML,
-            reply_markup=_creator_home_keyboard(),
-        )
+        await user_persona_open(call)
+        return
 
     await call.answer()
 
@@ -6189,6 +6135,15 @@ async def generate_from_text(
         if raw_prompt.lower() == "/cancel":
             _pending_persona_prompts.discard(message.from_user.id)
             await message.answer("Custom reply prompt left unchanged.")
+            return
+        if raw_prompt.lower() == "/clear":
+            if await role_for(message.from_user.id) != "user":
+                _pending_persona_prompts.discard(message.from_user.id)
+                await message.answer("This option is for user accounts.")
+                return
+            await repository.set_creator_custom_prompt(message.from_user.id, "")
+            _pending_persona_prompts.discard(message.from_user.id)
+            await message.answer("Your custom reply prompt has been cleared.")
             return
         if not raw_prompt or len(raw_prompt) > 1200:
             await message.answer("Your custom prompt must be between 1 and 1,200 characters. Try again or send /cancel.")
