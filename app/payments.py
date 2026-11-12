@@ -140,6 +140,27 @@ class PaymentService:
             raise PaymentError("Invalid token contract address.")
         if not code.replace("_", "").isalnum():
             raise PaymentError("Method code may contain only letters, numbers and underscores.")
+        w3 = Web3(Web3.HTTPProvider(rpc_url.strip(), request_kwargs={"timeout": 20}))
+        if not await asyncio.to_thread(w3.is_connected):
+            raise PaymentError("Could not connect to the supplied RPC endpoint.")
+        if int(await asyncio.to_thread(lambda: w3.eth.chain_id)) != int(chain_id):
+            raise PaymentError("The supplied RPC endpoint does not match the chain ID.")
+        token_contract = w3.eth.contract(
+            address=Web3.to_checksum_address(token_address),
+            abi=[
+                {"inputs":[],"name":"decimals","outputs":[{"type":"uint8"}],"stateMutability":"view","type":"function"},
+                {"inputs":[],"name":"symbol","outputs":[{"type":"string"}],"stateMutability":"view","type":"function"},
+            ],
+        )
+        try:
+            onchain_decimals, onchain_symbol = await asyncio.gather(
+                asyncio.to_thread(token_contract.functions.decimals().call),
+                asyncio.to_thread(token_contract.functions.symbol().call),
+            )
+        except Exception as exc:
+            raise PaymentError("Could not read token symbol and decimals from that contract.") from exc
+        if int(onchain_decimals) != int(token_decimals) or str(onchain_symbol).upper() != token_symbol.upper().strip():
+            raise PaymentError("Token symbol/decimals do not match the contract on the selected chain.")
         row = await pool().fetchrow(
             """
             INSERT INTO payment_methods(
@@ -159,6 +180,16 @@ class PaymentService:
             "UPDATE payment_methods SET enabled=$2,updated_at=NOW() WHERE id=$1",
             int(method_id), bool(enabled),
         )
+        return result.endswith("1")
+
+    async def remove_method(self, method_id: int) -> bool:
+        used = await pool().fetchrow(
+            "SELECT 1 FROM payment_intents WHERE payment_method_id=$1 LIMIT 1",
+            int(method_id),
+        )
+        if used:
+            raise PaymentError("This method has payment history; disable it instead of deleting it.")
+        result = await pool().execute("DELETE FROM payment_methods WHERE id=$1", int(method_id))
         return result.endswith("1")
 
     async def ensure_deposit_wallet(self, telegram_id: int) -> str:
