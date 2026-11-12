@@ -262,7 +262,7 @@ class PaymentService:
             intent_id, int(telegram_id), int(method_id), address, credits,
             amount, method["token_symbol"], method["token_decimals"],
         )
-        return {**dict(row), "method": dict(method)}
+        return {**dict(row), "method": dict(method), "display_amount": format(amount.normalize(), "f")}
 
     async def _web3_for_method(self, method: dict[str, Any]) -> Web3:
         w3 = Web3(Web3.HTTPProvider(
