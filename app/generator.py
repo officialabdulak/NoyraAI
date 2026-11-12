@@ -409,9 +409,11 @@ async def generate_reply(
         "client_id"
     )
 
+    # Public beta users are not bound by legacy client-campaign policies.
     is_client_tweet = bool(
         client_id is not None
         and str(client_id).strip()
+        and str(role or "").strip().lower() == "creator"
     )
 
     if not tweet_id:
@@ -435,12 +437,13 @@ async def generate_reply(
     ).strip().lower()
 
     if clean_role not in {
+        "user",
         "creator",
         "admin",
         "super_admin",
     }:
         raise PermissionError(
-            "Invalid Reply Bot access role."
+            "Invalid Noyra account role."
         )
 
     (
@@ -460,7 +463,7 @@ async def generate_reply(
             telegram_id
         ),
         repository.get_client_policy(
-            client_id
+            client_id if is_client_tweet else None
         ),
         repository.get_creator_reply_style(
             telegram_id
