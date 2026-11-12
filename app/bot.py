@@ -47,6 +47,7 @@ from .generator import (
 )
 
 from .twitter import extract_tweet_links, parse_tweet_url
+from .style import creator_style
 
 
 
@@ -342,6 +343,7 @@ REPLY_STYLE_META = {
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
+            InlineKeyboardButton(text="Explore Persona", callback_data="user_persona:open"),
             InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
             InlineKeyboardButton(text="Review Timer", callback_data="review_timer:open"),
         ],
@@ -353,6 +355,7 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
 
 
 async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
+    persona = creator_style(telegram_id)
     style = await repository.get_creator_reply_style(telegram_id)
     meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
     today = await repository.get_creator_daily_delivered_count(telegram_id)
@@ -360,7 +363,11 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     timeout = await repository.get_link_review_timeout(telegram_id)
     return (
         f"Welcome to your Noyra Dashboard, <b>{html.escape(display_name)}</b>!\n\n"
-        "<b>Your reply style</b>\n"
+        "<b>Your Noyra persona</b>\n"
+        f"{html.escape(persona['formality'].title())} · "
+        f"{html.escape(persona['rhythm'].title())}\n"
+        f"Opening: {html.escape(persona['opening_style'].title())}\n\n"
+        "<b>Reply length preference</b>\n"
         f"{html.escape(meta['label'])} · {html.escape(meta['range'])}\n\n"
         "<b>Today's activity</b>\n"
         f"{today}/{limit} successful replies used\n\n"
@@ -368,6 +375,36 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         f"Unanswered link reviews are removed after {timeout} minute(s).\n\n"
         "Send one X post link or paste a list. Noyra checks repeated and previously used links first."
     )
+
+
+@router.callback_query(F.data == "user_persona:open")
+async def user_persona_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    persona = creator_style(call.from_user.id)
+    details = [
+        "<b>Your Noyra persona</b>",
+        "",
+        f"<b>Voice:</b> {html.escape(persona['formality'].title())}",
+        f"<b>Conversation rhythm:</b> {html.escape(persona['rhythm'].title())}",
+        f"<b>Opening approach:</b> {html.escape(persona['opening_style'].title())}",
+        f"<b>Confidence:</b> {html.escape(persona['certainty'].title())}",
+        f"<b>Writing style:</b> {html.escape(persona['casing'].title())}",
+        f"<b>Punctuation:</b> {html.escape(persona['punctuation'].title())}",
+        f"<b>Questions:</b> {html.escape(persona['question_frequency'].title())}",
+        "",
+        "This stable voice profile helps keep your replies recognizably consistent. "
+        "Reply Style separately controls preferred reply length.",
+    ]
+    await call.message.edit_text(
+        "\n".join(details),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")
+        ]]),
+    )
+    await call.answer()
 
 
 def _review_timer_keyboard(current: int) -> InlineKeyboardMarkup:
