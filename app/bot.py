@@ -826,7 +826,7 @@ async def admin_payments_home(call: CallbackQuery):
     lines.extend([
         "", "Commands:",
         "/payment_add code | name | network | chain | token | contract | decimals | rpc | explorer",
-        "/payment_enable ID · /payment_disable ID",
+        "/payment_enable ID · /payment_disable ID · /payment_remove ID",
         "/payments · /sweep_retry PAYMENT_ID",
     ])
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
@@ -882,6 +882,23 @@ async def admin_payment_disable(message: Message):
         return
     await payment_service.set_method_enabled(int(parts[1]), False)
     await message.answer("Payment method disabled.")
+
+
+@router.message(Command("payment_remove"))
+async def admin_payment_remove(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Usage: /payment_remove ID")
+        return
+    try:
+        removed = await payment_service.remove_method(int(parts[1]))
+    except PaymentError as exc:
+        await message.answer(str(exc))
+        return
+    await message.answer("Payment method removed." if removed else "Payment method not found.")
 
 
 @router.message(Command("payments"))
