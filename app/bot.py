@@ -4106,7 +4106,7 @@ async def _handle_single_non_link(
 
         if payment_mode and role == "user":
             charged = await repository.debit_credits(
-                telegram_id, 1, reference=f"reply:{generated.request_id}"
+                telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
             )
             if not charged:
                 await status.edit_text(
