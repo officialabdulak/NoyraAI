@@ -811,11 +811,9 @@ async def generate_reply(
         )
 
     emergency_pool = (
-        "Curious where this goes next.",
         "That could change the conversation quickly.",
         "The next move matters more here.",
         "There is still plenty to watch here.",
-        "Curious to see how people respond to this next.",
         "The next step could tell us much more here.",
         "There is still plenty to learn from what follows.",
         "The response to this should reveal a lot over time.",
