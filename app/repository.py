@@ -3077,7 +3077,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id),
     )
-    allowance = 200 if role in {"admin", "super_admin"} else 10
+    allowance = 200 if role == "admin" else 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -3100,7 +3100,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
                        COALESCE(d.remaining,CASE WHEN u.role='admin' THEN 200 ELSE 10 END) AS daily,
-                       CASE WHEN u.role IN ('admin','super_admin')
+                       CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                             THEN 200 ELSE 10 END AS daily_limit
                 FROM user_accounts u
