@@ -4306,56 +4306,26 @@ def _split_link_list_messages(
 
 
 async def _send_retry_links(
-
     *,
-
     message: Message,
-
     failed_links: list[str],
-
     not_processed_links: list[str],
-
+    generation_retry_links: list[str] | None = None,
+    deferred_links: list[str] | None = None,
 ) -> None:
-
-    for title, links in (
-
-        (
-
-            f"Failed Links ({len(failed_links)})",
-
-            failed_links,
-
-        ),
-
-        (
-
-            f"Not Processed Links ({len(not_processed_links)})",
-
-            not_processed_links,
-
-        ),
-
-    ):
-
-        for chunk in _split_link_list_messages(
-
-            title=title,
-
-            links=links,
-
-        ):
-
+    groups = (
+        (f"Failed Links ({len(failed_links)})", failed_links),
+        (f"Generation Retry Required ({len(generation_retry_links or [])})", generation_retry_links or []),
+        (f"Deferred Links ({len(deferred_links or [])})", deferred_links or []),
+        (f"Not Processed Links ({len(not_processed_links)})", not_processed_links),
+    )
+    for title, links in groups:
+        for chunk in _split_link_list_messages(title=title, links=links):
             await message.bot.send_message(
-
                 chat_id=message.chat.id,
-
                 text=chunk,
-
                 disable_web_page_preview=True,
-
             )
-
-
 
 
 
@@ -5726,7 +5696,8 @@ async def _handle_link_batch(
             await _send_retry_links(
                     message=message,
                     failed_links=[],
-                    not_processed_links=daily_not_processed,
+                    not_processed_links=[],
+                    deferred_links=daily_not_processed,
                 )
             await _send_link_review_items(
                 bot=message.bot,
@@ -6139,65 +6110,21 @@ async def _handle_link_batch(
 
 
 
-            not_processed_indexes = sorted(
-
-                {
-
-                    *backend_not_processed.keys(),
-
-                    *generation_not_processed.keys(),
-
-                }
-
-            )
-
-
-
+            # Reserve Not Processed for X links that could not be resolved.
+            # A fetched tweet whose reply generation exhausted retries gets its
+            # own retry-required report instead of being mislabeled as unfetched.
+            not_processed_indexes = sorted(backend_not_processed.keys())
             runtime_not_processed = [
-
-                process_links[
-
-                    index
-
-                ]
-
+                process_links[index]
                 for index in not_processed_indexes
-
-                if (
-
-                    0
-
-                    <= index
-
-                    < len(
-
-                        process_links
-
-                    )
-
-                )
-
+                if 0 <= index < len(process_links)
             ]
-
-
-
-            combined_not_processed = list(
-
-                dict.fromkeys(
-
-                    [
-
-                        *runtime_not_processed,
-
-                        *daily_not_processed,
-
-                    ]
-
-                )
-
-            )
-
-
+            generation_retry_links = [
+                process_links[index]
+                for index in sorted(generation_not_processed)
+                if 0 <= index < len(process_links)
+            ]
+            combined_not_processed = list(dict.fromkeys(runtime_not_processed))
 
             state[
 
@@ -6223,11 +6150,9 @@ async def _handle_link_batch(
 
 
 
-            not_processed_count = len(
-
-                combined_not_processed
-
-            )
+            not_processed_count = len(combined_not_processed)
+            generation_retry_count = len(generation_retry_links)
+            deferred_count = len(daily_not_processed)
 
 
 
@@ -6275,6 +6200,8 @@ async def _handle_link_batch(
                 message=message,
                 failed_links=failed_links,
                 not_processed_links=combined_not_processed,
+                generation_retry_links=generation_retry_links,
+                deferred_links=daily_not_processed,
             )
 
             await _send_link_review_items(
@@ -6293,7 +6220,12 @@ async def _handle_link_batch(
                 done_count=success_count,
                 credits_before=before_total if payment_mode else None,
                 credits_after=after_total,
-                failed_count=failed_count + not_processed_count,
+                failed_count=(
+                    failed_count
+                    + not_processed_count
+                    + generation_retry_count
+                    + deferred_count
+                ),
                 duplicated_count=len(review_items),
                 invalid_count=invalid_link_count,
             )
