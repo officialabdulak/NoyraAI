@@ -327,6 +327,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         rows.extend([
             [InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift")],
             [InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast")],
+            [InlineKeyboardButton(text="AI Usage & Costs", callback_data="reply_admin:ai_usage")],
         ])
     rows.append([InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")])
     if not is_super_admin:
