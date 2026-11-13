@@ -131,7 +131,7 @@ _pending_link_batches_lock = asyncio.Lock()
 
 # Per-chat navigation history for inline menu screens. A Back action restores
 # the exact text and keyboard shown immediately before the current screen.
-_navigation_history: dict[tuple[int, int], list[dict]] = {}
+_navigation_history: dict[tuple[int, int, int], list[dict]] = {}
 _NAVIGATION_HISTORY_LIMIT = 40
 
 
@@ -149,7 +149,7 @@ async def _navigation_history_middleware(handler, event, data):
     message = event.message
     if not getattr(message, "text", None):
         return await handler(event, data)
-    key = (int(message.chat.id), int(event.from_user.id))
+    key = (int(message.chat.id), int(event.from_user.id), int(message.message_id))
     stack = _navigation_history.setdefault(key, [])
     stack.append({"text": message.text, "reply_markup": message.reply_markup})
     if len(stack) > _NAVIGATION_HISTORY_LIMIT:
@@ -828,7 +828,7 @@ async def super_admin_report_page(call: CallbackQuery):
 
 @router.callback_query(F.data == "nav:back")
 async def navigation_back(call: CallbackQuery):
-    key = (int(call.message.chat.id), int(call.from_user.id))
+    key = (int(call.message.chat.id), int(call.from_user.id), int(call.message.message_id))
     stack = _navigation_history.get(key, [])
     if stack:
         previous = stack.pop()
