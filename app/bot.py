@@ -659,15 +659,18 @@ def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
 
 
 async def _show_credits(target, telegram_id: int) -> None:
+    role = await role_for(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
+    daily_label = "Daily allowance" if role == "admin" else "Daily free"
+    cost = await repository.get_reply_credit_cost(telegram_id, role)
     text = (
-        "<b>Noyra Credits</b>\n\n"
-        f"Available: <b>{balances['total']:,}</b> credits\n"
-        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight UTC)\n"
-        f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
-        f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
-        f"{await repository.get_reply_credit_cost(telegram_id, role)} credit(s) per successful reply\n\n"
-        + "Choose how many credits you want to purchase, or use /gift to send credits.\n\n"
+        "<b>Noyra Credits</b>\\n\\n"
+        f"Available: <b>{balances['total']:,}</b> credits\\n"
+        f"{daily_label}: <b>{balances['daily']}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\\n"
+        f"Purchased / bonus: <b>{balances['purchased']:,}</b>\\n"
+        f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\\n"
+        f"{cost} credit(s) per successful reply\\n\\n"
+        + "Choose how many credits you want to purchase, or use /gift to send credits.\\n\\n"
         "Rate: 1,000 credits = $1.00."
     )
     if isinstance(target, CallbackQuery):
