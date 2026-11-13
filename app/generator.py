@@ -751,16 +751,16 @@ async def generate_reply(
                 await _pause_after_provider_error(exc, request_id)
                 raise
 
-            except Exception:
+            except Exception as exc:
                 logger.exception(
-                    "[JUDGE] Judge failed "
+                    "[JUDGE] Judge failed; candidate will not be accepted "
                     "request=%s attempt=%s",
                     request_id,
                     attempt + 1,
                 )
-
-                judge_ok = None
-                reject_reason = None
+                raise RuntimeError(
+                    "Quality judge failed; candidate was not accepted."
+                ) from exc
 
         accepted = (
             deterministic.ok
