@@ -529,11 +529,16 @@ def _history_result_block(url: str, reply_text: str, number: int) -> str:
 
 
 async def _close_link_review(call: CallbackQuery, key: tuple[int, int]) -> None:
+    """Remove the completed review step instead of leaving a dead button-only prompt."""
     _pending_link_reviews.pop(key, None)
     try:
-        await call.message.edit_reply_markup(reply_markup=None)
+        await call.message.delete()
     except Exception:
-        pass
+        # If Telegram no longer allows deletion, at least remove stale controls.
+        try:
+            await call.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            logger.debug("[REVIEW] Could not clean up completed review message", exc_info=True)
 
 
 async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, dict]) -> None:
