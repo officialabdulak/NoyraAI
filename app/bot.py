@@ -117,6 +117,7 @@ _pending_credit_gifts: dict[int, dict] = {}
 _pending_user_gifts: dict[int, dict] = {}
 _pending_broadcasts: dict[int, dict] = {}
 _pending_persona_prompts: set[int] = set()
+_pending_support_tickets: set[int] = set()
 _pending_credit_purchases: set[int] = set()
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
 _pending_payment_method_action: dict[int, bool] = {}
@@ -432,7 +433,7 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
-        [InlineKeyboardButton(text="How to Use Noyra AI", callback_data="user_help:open")],
+        [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ])
 
 
@@ -1774,20 +1775,73 @@ async def user_dashboard_open(call: CallbackQuery):
 
 @router.callback_query(F.data == "user_help:open")
 async def user_help_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("This option is for user accounts.", show_alert=True)
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>How to use Noyra</b>\n\n"
-        "1. Paste an X post link, with or without https://.\n"
-        "2. Send several links together for batch replies.\n"
-        "3. Open My Persona to choose Reply Mode and Reply Style.\n"
-        "4. For previously generated links, choose Regenerate Replies or View Previous Replies.\n\n"
-        "Noyra creates ready-to-copy replies. It does not publish them for you.",
+        "<b>How to Use Noyra AI</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Support", callback_data="user_support:start"),
+                InlineKeyboardButton(text="Help", callback_data="user_help:faq"),
+            ],
+            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "user_support:start")
+async def user_support_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use support.", show_alert=True)
+        return
+    _pending_support_tickets.add(call.from_user.id)
+    await call.message.edit_text(
+        "<b>Contact Noyra Support</b>\n\n"
+        "Describe the issue you're experiencing. Include what happened and "
+        "any relevant details. Our team will respond here in Telegram.\n\n"
+        "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Back", callback_data="nav:back")
+            InlineKeyboardButton(text="Cancel", callback_data="user_support:cancel")
         ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "user_support:cancel")
+async def user_support_cancel(call: CallbackQuery):
+    _pending_support_tickets.discard(call.from_user.id)
+    await user_help_open(call)
+
+
+@router.callback_query(F.data == "user_help:faq")
+async def user_help_faq(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Noyra AI — Quick Help</b>\n\n"
+        "<b>Sending X links</b>\n"
+        "Paste a public X post link, with or without https://. You can send multiple links together.\n\n"
+        "<b>Replies not generating</b>\n"
+        "Check that the post is public and the link is valid. Previously used links may appear in a review screen.\n\n"
+        "<b>Reply Mode and Custom Mode</b>\n"
+        "Open My Persona to change your Reply Mode, Reply Style, or custom instructions. Custom Mode needs a saved custom prompt.\n\n"
+        "<b>Credits</b>\n"
+        "Open My Credits to check your balance and purchase credits.\n\n"
+        "<b>Payment problems</b>\n"
+        "Keep your transaction hash and payment network details. Contact Support if a payment is not reflected.\n\n"
+        "Noyra generates replies for you to copy; it does not publish them.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Support", callback_data="user_support:start"),
+                InlineKeyboardButton(text="← Back", callback_data="user_help:open"),
+            ],
+        ]),
     )
     await call.answer()
 
@@ -2908,6 +2962,43 @@ async def reply_style_back(
     return
 
     await call.answer()
+
+
+@router.message(Command("reply"))
+async def support_reply_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Only Super Admins can reply to support tickets.")
+        return
+    parts = (message.text or "").strip().split(maxsplit=2)
+    if len(parts) < 3:
+        await message.answer("Use this format:\n/reply NYR-000001 Your response to the user")
+        return
+    ticket_code = parts[1].strip().upper()
+    response_text = parts[2].strip()
+    if not response_text:
+        await message.answer("Please include the response after the ticket ID.")
+        return
+    if len(response_text) > 3500:
+        await message.answer("Keep the support reply under 3,500 characters.")
+        return
+    ticket = await repository.get_support_ticket(ticket_code)
+    if not ticket:
+        await message.answer(f"Ticket {ticket_code} was not found.")
+        return
+    try:
+        await message.bot.send_message(
+            int(ticket["telegram_id"]),
+            f"💬 Noyra Support — {ticket_code}\n\n{response_text}",
+        )
+    except Exception:
+        logger.warning("[SUPPORT] Could not deliver reply for %s", ticket_code, exc_info=True)
+        await message.answer(
+            "The reply could not be delivered. The user may have blocked the bot "
+            "or not started a private chat with Noyra."
+        )
+        return
+    await repository.add_support_ticket_reply(ticket_code, int(message.from_user.id), response_text)
+    await message.answer(f"Your reply was delivered to the user for {ticket_code}.")
 
 
 @router.message(Command("help"))
@@ -7072,6 +7163,63 @@ async def generate_from_text(
     message: Message,
 
 ):
+
+    if message.from_user.id in _pending_support_tickets:
+        support_text = (message.text or message.caption or "").strip()
+        if support_text.lower() == "/cancel":
+            _pending_support_tickets.discard(message.from_user.id)
+            await message.answer("Support request cancelled.")
+            return
+        if not support_text or support_text.startswith("/"):
+            await message.answer("Please describe the issue in a message, or send /cancel.")
+            return
+        if len(support_text) > 2500:
+            await message.answer("Please keep your support description under 2,500 characters.")
+            return
+        role = await role_for(message.from_user.id)
+        if role not in {"user", "admin", "super_admin"}:
+            _pending_support_tickets.discard(message.from_user.id)
+            await message.answer("Your account cannot submit a support request.")
+            return
+        ticket = await repository.create_support_ticket(
+            int(message.from_user.id),
+            display_name=_display_name_from_user(message.from_user),
+            username=getattr(message.from_user, "username", None),
+            issue=support_text,
+        )
+        _pending_support_tickets.discard(message.from_user.id)
+        admin_ids = sorted(get_settings().super_admin_ids)
+        username = f"@{message.from_user.username}" if message.from_user.username else "not set"
+        notice = (
+            f"🆘 NOYRA SUPPORT TICKET\n"
+            f"Ticket: {ticket['ticket_code']}\n"
+            f"Name: {_display_name_from_user(message.from_user)}\n"
+            f"Username: {username}\n"
+            f"Telegram ID: {message.from_user.id}\n\n"
+            f"{support_text}\n\n"
+            f"Reply with: /reply {ticket['ticket_code']} Your response"
+        )
+        delivered_to_admin = False
+        for admin_id in admin_ids:
+            try:
+                await message.bot.send_message(admin_id, notice)
+                delivered_to_admin = True
+                break
+            except Exception:
+                logger.warning("[SUPPORT] Could not notify Super Admin %s for %s", admin_id, ticket["ticket_code"], exc_info=True)
+        if delivered_to_admin:
+            await message.answer(
+                f"Your support request has been submitted.\n\n"
+                f"<b>Ticket ID:</b> <code>{ticket['ticket_code']}</code>\n"
+                "Our team will reply to you here. Keep this ticket ID for reference.",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await message.answer(
+                f"Your request was saved as {ticket['ticket_code']}, but the support team "
+                "could not be notified right now. Please try again later."
+            )
+        return
 
     if message.text and message.from_user.id in _pending_user_gifts:
         if await _handle_user_gift_input(message):
