@@ -3,6 +3,7 @@ from __future__ import annotations
 
 
 import json
+import uuid
 from decimal import Decimal, InvalidOperation
 
 from .config import get_settings
