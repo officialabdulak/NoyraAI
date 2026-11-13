@@ -129,3 +129,16 @@ def test_custom_prompt_is_primary_and_separate_from_noyra_default_prompt():
         is_client_tweet=False,
     )
     assert "You are the writing engine inside Noyra" in default_system
+
+
+
+def test_basic_mode_uses_prompt_quality_without_house_style_hard_rejections():
+    result = deterministic_check(
+        "This is where it starts to matter",
+        [],
+        source_text="A new system is being introduced next week.",
+        min_words=4,
+        max_words=7,
+        basic_mode=True,
+    )
+    assert result.ok

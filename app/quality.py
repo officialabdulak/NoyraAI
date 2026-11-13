@@ -603,6 +603,7 @@ def deterministic_check(
     min_words: int = 4,
     max_words: int | None = None,
     custom_mode: bool = False,
+    basic_mode: bool = False,
 ) -> QualityResult:
     settings = get_settings()
 
@@ -648,7 +649,7 @@ def deterministic_check(
             "empty_reply",
         )
 
-    if not custom_mode and "curious" in candidate_norm.split():
+    if not (custom_mode or basic_mode) and "curious" in candidate_norm.split():
         return QualityResult(
             False,
             "banned_word:curious",
@@ -692,7 +693,7 @@ def deterministic_check(
                 overlap,
             )
 
-    if not custom_mode:
+    if not (custom_mode or basic_mode):
         if candidate_norm in GENERIC_PHRASES:
             return QualityResult(False, "generic_phrase")
         if candidate_norm in LOW_VALUE_REACTIONS:
@@ -812,7 +813,7 @@ def deterministic_check(
         ):
             opening_count += 1
 
-    if not custom_mode and opening_count >= max_opening_reuse:
+    if not (custom_mode or basic_mode) and opening_count >= max_opening_reuse:
         return QualityResult(
             False,
             "opening_reused",

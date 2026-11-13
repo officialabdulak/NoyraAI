@@ -453,6 +453,7 @@ async def generate_reply(
             min_words=min_reply_words,
             max_words=max_reply_words,
             custom_mode=(mode == "custom"),
+            basic_mode=(mode == "basic"),
         )
 
         judge_json = None
