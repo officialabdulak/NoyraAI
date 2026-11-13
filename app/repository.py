@@ -3897,3 +3897,116 @@ async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
     if clean_role == "admin":
         return {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}[mode]
     return {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}[mode]
+
+
+async def add_purchase_credits(
+    telegram_id: int,
+    amount: int,
+    *,
+    reference: str,
+    admin_telegram_id: int,
+) -> dict:
+    """Credit a Super Admin-issued P•C purchase and its locked referral commission atomically."""
+    target_id = int(telegram_id)
+    amount = int(amount)
+    if amount <= 0 or amount > 1_000_000_000:
+        raise ValueError("Purchase credits must be between 1 and 1,000,000,000.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            target = await conn.fetchrow(
+                """SELECT ua.telegram_id,uo.referred_by,tp.display_name,tp.username
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
+                   LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+                   WHERE ua.telegram_id=$1 AND ua.role='user' AND ua.account_status='active'
+                   FOR UPDATE OF ua""",
+                target_id,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            credited = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Purchased credits issued by Super Admin',$4::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                target_id, amount, str(reference),
+                json.dumps({"source":"admin_purchase","admin_telegram_id":int(admin_telegram_id)}),
+            )
+            if not credited:
+                raise ValueError("This P•C transaction was already processed.")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                   VALUES($1,$2,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                target_id, amount,
+            )
+            commission_info = None
+            referrer_id = int(target["referred_by"]) if target["referred_by"] else None
+            if referrer_id:
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       )
+                       SELECT $1,$2,
+                         CASE WHEN ua.role='super_admin' THEN 0
+                              WHEN ua.role='admin' OR EXISTS(
+                                SELECT 1 FROM reply_admins ra
+                                WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                              ) THEN 25 ELSE 5 END
+                       FROM user_accounts ua WHERE ua.telegram_id=$1
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer_id, target_id,
+                )
+                state = await conn.fetchrow(
+                    """SELECT purchased_credits,credited_commission,commission_percent
+                       FROM referral_commission_state
+                       WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
+                       FOR UPDATE""",
+                    referrer_id, target_id,
+                )
+                if state:
+                    percent = int(state["commission_percent"])
+                    purchased_total = int(state["purchased_credits"]) + amount
+                    commission_total = purchased_total * percent // 100
+                    commission = max(0, commission_total - int(state["credited_commission"]))
+                    await conn.execute(
+                        """UPDATE referral_commission_state
+                           SET purchased_credits=$3,credited_commission=$4,updated_at=NOW()
+                           WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2""",
+                        referrer_id, target_id, purchased_total,
+                        int(state["credited_commission"]) + commission,
+                    )
+                    if commission > 0:
+                        commission_ref = f"referral-purchase:{reference}"
+                        commission_row = await conn.fetchrow(
+                            """INSERT INTO credit_ledger(
+                                telegram_id,amount,entry_type,reference,description,metadata
+                            ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                            ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                            referrer_id, commission, commission_ref,
+                            f"{percent}% referral commission from {amount} purchased credits",
+                            json.dumps({"referred_user_id":target_id,"purchase_credits":amount,
+                                        "commission_percent":percent,"purchase_reference":reference}),
+                        )
+                        if commission_row:
+                            await conn.execute(
+                                """INSERT INTO credit_accounts(telegram_id,balance)
+                                   VALUES($1,$2)
+                                   ON CONFLICT(telegram_id) DO UPDATE
+                                   SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                                referrer_id, commission,
+                            )
+                            commission_info = {
+                                "referrer_telegram_id": referrer_id,
+                                "commission": commission,
+                                "percent": percent,
+                            }
+            return {
+                "telegram_id": target_id,
+                "amount": amount,
+                "display_name": str(target["display_name"] or ""),
+                "username": str(target["username"] or ""),
+                "referral_commission": commission_info,
+            }
