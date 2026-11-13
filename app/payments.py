@@ -476,7 +476,7 @@ class PaymentService:
         return tx_hash.hex(), gas_tx_hash
 
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
-                                        amount: Decimal, credits: int, chain_id: int, symbol: str) -> None:
+                                        amount: Decimal, credits: int, chain_id: int, symbol: str) -> dict[str, Any] | None:
         existing = await conn.fetchrow("SELECT id FROM credit_ledger WHERE reference=$1", f"payment:{tx_hash}")
         if existing:
             return
