@@ -39,3 +39,39 @@ def test_provider_result_supports_optional_usage_metadata():
 def test_provider_result_remains_backward_compatible():
     result = ProviderResult(text="Reply", provider="deepseek", model="model")
     assert result.input_tokens is None
+
+from types import SimpleNamespace
+from decimal import Decimal
+
+import app.repository as repository
+
+
+def test_model_cost_estimate_uses_only_explicit_rates(monkeypatch):
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(
+            MODEL_PRICING_JSON='{"test-model":{"input_per_million_usd":1.5,"output_per_million_usd":3.0}}'
+        ),
+    )
+    assert repository._model_cost_usd("test-model", 1_000_000, 500_000) == Decimal("3.0")
+
+
+def test_model_cost_is_unavailable_for_unconfigured_model(monkeypatch):
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(MODEL_PRICING_JSON="{}"),
+    )
+    assert repository._model_cost_usd("unknown-model", 100, 50) is None
+
+
+def test_model_cost_is_unavailable_when_provider_returns_no_usage(monkeypatch):
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(
+            MODEL_PRICING_JSON='{"test-model":{"input_per_million_usd":1.5,"output_per_million_usd":3.0}}'
+        ),
+    )
+    assert repository._model_cost_usd("test-model", None, None) is None
