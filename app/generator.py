@@ -437,7 +437,7 @@ async def generate_reply(
         build_provider(
             settings.REPLY_JUDGE_PROVIDER
         )
-        if mode in {\"plus\", \"ultra\"} and settings.QUALITY_JUDGE_ENABLED
+        if mode in {"plus", "ultra"} and settings.QUALITY_JUDGE_ENABLED
         else None
     )
 
