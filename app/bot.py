@@ -659,9 +659,12 @@ async def link_review_action(call: CallbackQuery):
 
 
 
-def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
+def _credits_purchase_keyboard(*, allow_gifting: bool = True) -> InlineKeyboardMarkup:
+    actions = [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom")]
+    if allow_gifting:
+        actions.append(InlineKeyboardButton(text="Gift Credits", callback_data="usergift:start"))
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom")],
+        actions,
         [InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")],
     ])
 
@@ -678,13 +681,14 @@ async def _show_credits(target, telegram_id: int) -> None:
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
         f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
         f"{cost} credit(s) per successful reply\n\n"
-        + "Choose how many credits you want to purchase, or use /gift to send credits.\n\n"
+        + "Purchase credits or send transferable credits to another Noyra user.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
+    keyboard = _credits_purchase_keyboard(allow_gifting=(role == "user"))
     if isinstance(target, CallbackQuery):
-        await target.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=_credits_purchase_keyboard())
+        await target.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
     else:
-        await target.answer(text, parse_mode=ParseMode.HTML, reply_markup=_credits_purchase_keyboard())
+        await target.answer(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 
 async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
@@ -2616,6 +2620,19 @@ async def reply_admin_user_status(call: CallbackQuery):
     updated = await repository.get_user_profile(target_id)
     await _render_user_profile(call, dict(updated), viewer_role="super_admin")
 
+
+
+@router.callback_query(F.data == "usergift:start")
+async def user_gift_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("Credit gifting is available to standard user accounts.", show_alert=True)
+        return
+    _pending_user_gifts[call.from_user.id] = {"step": "recipient"}
+    await call.message.answer(
+        "<b>Gift Credits</b>\n\nSend a friend's Noyra ID, Telegram username, or Telegram ID.\n/cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
 
 
 @router.message(Command("gift"))
