@@ -10,6 +10,7 @@ import io
 import logging
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 
 from dataclasses import dataclass
 
@@ -866,14 +867,17 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     minutes, seconds = divmod(remaining, 60)
     expiry_label = f"{minutes}m {seconds:02d}s" if minutes else f"{seconds}s"
     amount_value = intent.get("display_amount") or intent.get("expected_amount")
-    amount_text = str(amount_value)
-    if "." in amount_text:
-        amount_text = amount_text.rstrip("0").rstrip(".")
+    try:
+        amount_text = format(Decimal(str(amount_value)).normalize(), "f")
+    except (InvalidOperation, ValueError, TypeError):
+        amount_text = str(amount_value)
+    token_symbol = str(intent["token_symbol"]).upper()
+    amount_label = f"${amount_text} {token_symbol}" if token_symbol in {"USDC", "USDT", "DAI"} else f"{amount_text} {token_symbol}"
     lines = []
     if status:
         lines.extend([status, ""])
     lines.extend([
-        f"Send <b>{html.escape(amount_text)} {html.escape(str(intent['token_symbol']))}</b> on <b>{html.escape(str(intent['network_name']))}</b>",
+        f"Send <b>{html.escape(amount_label)}</b> on <b>{html.escape(str(intent['network_name']))}</b>",
         f"<code>{html.escape(str(intent['deposit_address']))}</code>",
         f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>",
         f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
