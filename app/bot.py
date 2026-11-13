@@ -867,6 +867,46 @@ async def credits_check_payment(call: CallbackQuery):
         )
 
 
+
+@router.callback_query(F.data == "reply_admin:ai_usage")
+async def admin_ai_usage_report(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    rows = await repository.get_provider_usage_summary(days=30)
+    if not rows:
+        body = "<b>AI Usage & Costs · Last 30 days</b>\\n\\nNo provider usage has been recorded yet."
+    else:
+        lines = ["<b>AI Usage & Costs · Last 30 days</b>", ""]
+        for row in rows[:15]:
+            cost = row.get("estimated_cost_usd")
+            cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
+            lines.append(
+                "<b>{}</b> · TG <code>{}</code>\\n{}/{} · {} · {}\\nCalls: {} · Tokens: {} (in {}/out {}) · {}".format(
+                    html.escape(str(row["usage_date"])),
+                    int(row["telegram_id"]),
+                    html.escape(str(row["provider"])),
+                    html.escape(str(row["model"])),
+                    html.escape(str(row["mode"])),
+                    html.escape(str(row["request_type"])),
+                    int(row["calls"]),
+                    int(row["total_tokens"]),
+                    int(row["input_tokens"]),
+                    int(row["output_tokens"]),
+                    cost_text,
+                )
+            )
+        body = "\\n\\n".join(lines)
+    await call.message.edit_text(
+        body,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Back", callback_data="reply_admin:home")
+        ]]),
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data == "reply_admin:payments")
 async def admin_payments_home(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":

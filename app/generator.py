@@ -85,6 +85,7 @@ async def _pause_after_provider_error(exc: ProviderAPIError, request_id: str) ->
         "<b>Noyra AI provider incident</b>\\n\\n"
         f"Request: <code>{html.escape(request_id)}</code>\\n"
         f"Provider: <b>{html.escape(exc.provider)}</b>\\n"
+        f"Model: <code>{html.escape(str(exc.model or 'unknown'))}</code>\\n"
         f"Status: <b>{html.escape(status)}</b>\\n"
         f"Error: <code>{html.escape(str(exc))}</code>"
     )
