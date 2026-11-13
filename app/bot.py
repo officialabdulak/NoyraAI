@@ -4717,13 +4717,15 @@ async def link_batch_action(call: CallbackQuery):
         link_label = "link" if link_count == 1 else "links"
         await call.message.edit_text(f"Starting replies for {link_count} {link_label}…")
 
-        await _handle_link_batch(
+        batch_completed = await _handle_link_batch(
             message=entry["message"],
             role=str(entry["role"]),
             telegram_id=int(entry["telegram_id"]),
             links=list(entry["links"]),
             batch_balances_before=balances_before,
         )
+        if batch_completed is False:
+            raise RuntimeError("Batch did not start because the available balance changed.")
 
         # The batch handler has returned and delivered its completion report.
         # Now remove the original user messages that contained the submitted
@@ -5692,7 +5694,7 @@ async def _handle_link_batch(
                 invalid_count=invalid_link_count,
                 status_note="⛔ Batch not started: insufficient credits. No replies were generated.",
             )
-            return
+            return False
 
 
 
