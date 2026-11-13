@@ -1279,6 +1279,17 @@ async def credits_check_payment(call: CallbackQuery):
             reply_markup=_payment_success_keyboard(),
         )
         if not result.get("already_paid") and result.get("found") and result.get("sweep_tx_hash"):
+            commission_info = result.get("referral_commission")
+            if commission_info:
+                try:
+                    await call.bot.send_message(
+                        int(commission_info["referrer_telegram_id"]),
+                        "🎉 <b>Referral commission received!</b>\n"
+                        f"+{int(commission_info['commission']):,} credits ({int(commission_info['percent'])}%).",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.warning("[REFERRAL] Payment commission notification failed", exc_info=True)
             try:
                 purchaser_name = html.escape(_display_name_from_user(call.from_user))
                 purchaser_username = (
@@ -3510,9 +3521,32 @@ async def reply_admin_gift_prompt(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    _pending_admin_actions[call.from_user.id] = "gift_target"
     await call.message.edit_text(
-        "<b>Send Credit</b>\n\nSend the recipient's Noyra User ID, Telegram username, or Telegram ID.\n\nSend /cancel to stop.",
+        "<b>Send Credit</b>\n\nChoose how these credits should be issued.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="P•C", callback_data="reply_admin:credit_mode:purchase"),
+             InlineKeyboardButton(text="G•C", callback_data="reply_admin:credit_mode:gift")],
+            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:credit_mode:"))
+async def reply_admin_credit_mode(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    mode = call.data.rsplit(":", 1)[-1]
+    if mode not in {"purchase", "gift"}:
+        await call.answer("Invalid credit type.", show_alert=True)
+        return
+    _pending_credit_gifts.pop(call.from_user.id, None)
+    _pending_admin_actions[call.from_user.id] = "purchase_target" if mode == "purchase" else "gift_target"
+    label = "P•C · Purchased Credit" if mode == "purchase" else "G•C · Gift Credit"
+    await call.message.edit_text(
+        f"<b>{label}</b>\n\nSend the recipient's Noyra User ID, Telegram username, or Telegram ID.\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
     )
     await call.answer()
@@ -3532,7 +3566,7 @@ async def reply_admin_gift_user(call: CallbackQuery):
     if not user or str(user.get("role", "user")).lower() != "user":
         await call.answer("Only registered user accounts can receive gifts.", show_alert=True)
         return
-    _pending_credit_gifts[call.from_user.id] = {"target_id": target_id, "user": dict(user)}
+    _pending_credit_gifts[call.from_user.id] = {"target_id": target_id, "user": dict(user), "credit_mode": "gift"}
     _pending_admin_actions[call.from_user.id] = "gift_amount"
     name = html.escape(str(user.get("display_name") or user.get("username") or target_id))
     await call.message.edit_text(
@@ -3564,13 +3598,21 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     if amount < 1 or amount > 1_000_000_000:
         await call.answer("Invalid credit amount.", show_alert=True)
         return
-    reference = f"admin-gift:{call.from_user.id}:{target_id}:{__import__('uuid').uuid4().hex}"
+    credit_mode = str(pending.get("credit_mode") or "gift")
+    reference = f"admin-{credit_mode}:{call.from_user.id}:{target_id}:{uuid.uuid4().hex}"
     try:
-        granted = await repository.add_credits(
-            target_id, amount, reference=reference,
-            description="Manual credit gift",
-            metadata={"source": "admin_gift", "admin_telegram_id": call.from_user.id},
-        )
+        if credit_mode == "purchase":
+            purchase_result = await repository.add_purchase_credits(
+                target_id, amount, reference=reference, admin_telegram_id=call.from_user.id
+            )
+            granted = True
+        else:
+            purchase_result = None
+            granted = await repository.add_credits(
+                target_id, amount, reference=reference,
+                description="Manual credit gift",
+                metadata={"source": "admin_gift", "admin_telegram_id": call.from_user.id},
+            )
     except Exception:
         logger.exception("Admin credit gift failed: admin=%s target=%s", call.from_user.id, target_id)
         await call.answer("Credit gift failed. No success was recorded.", show_alert=True)
@@ -3582,28 +3624,45 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     _pending_admin_actions.pop(call.from_user.id, None)
     new_balance = await repository.get_credit_balance(target_id)
     notified = True
+    is_purchase = credit_mode == "purchase"
     try:
-        await call.bot.send_message(
-            target_id,
-            "🎁 <b>Noyra Credit Gift Received!</b>\n\n"
-            f"You have received <b>{amount:,} credits</b> from the Noyra team.\n"
-            f"Your new balance is <b>{new_balance:,} credits</b>.\n\n"
-            "Enjoy creating with Noyra!",
-            parse_mode=ParseMode.HTML,
+        notice = (
+            "💳 <b>Noyra credits purchased!</b>\n"
+            f"<b>{amount:,} credits</b> have been added to your balance."
+            if is_purchase else
+            "🎁 <b>Noyra credit gift!</b>\n"
+            f"You received <b>{amount:,} credits</b> from the Noyra team."
         )
+        await call.bot.send_message(target_id, notice, parse_mode=ParseMode.HTML)
     except Exception:
         notified = False
-        logger.info("Credit gift notification could not be delivered: target=%s", target_id, exc_info=True)
+        logger.info("Credit notification could not be delivered: target=%s", target_id, exc_info=True)
+
+    commission_info = (purchase_result or {}).get("referral_commission") if is_purchase else None
+    if commission_info:
+        referrer_id = int(commission_info["referrer_telegram_id"])
+        try:
+            await call.bot.send_message(
+                referrer_id,
+                "🎉 <b>Referral commission received!</b>\n"
+                f"+{int(commission_info['commission']):,} credits ({int(commission_info['percent'])}%).",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            logger.warning("[REFERRAL] P•C commission notification failed for referrer %s", referrer_id, exc_info=True)
+
     name = html.escape(str(user.get("display_name") or user.get("username") or target_id))
+    title = "Credit Purchase Completed" if is_purchase else "Credit Gift Completed"
+    action_label = "Purchased" if is_purchase else "Gifted"
     await call.message.edit_text(
-        "<b>Credit Gift Completed</b>\n\n"
+        f"<b>{title}</b>\n\n"
         f"Recipient: {name}\nTelegram ID: <code>{target_id}</code>\n"
-        f"Gifted: <b>{amount:,} credits</b>\n"
+        f"{action_label}: <b>{amount:,} credits</b>\n"
         f"New balance: <b>{new_balance:,} credits</b>\n"
         f"User notification: {'Sent' if notified else 'Could not be delivered'}",
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
     )
-    await call.answer("Credits gifted.")
+    await call.answer("Credits issued.")
 
 
 @router.callback_query(F.data == "reply_admin:broadcast")
@@ -4284,7 +4343,7 @@ async def _handle_pending_admin_action(
 
     ).strip()
 
-    if action in {"gift_target", "gift_amount", "broadcast_content", "adj_input"}:
+    if action in {"gift_target", "purchase_target", "gift_amount", "broadcast_content", "adj_input"}:
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
             _pending_credit_gifts.pop(message.from_user.id, None)
@@ -4355,7 +4414,7 @@ async def _handle_pending_admin_action(
                 reply_markup=_back_to_admin_keyboard(),
             )
             return True
-        if action == "gift_target":
+        if action in {"gift_target", "purchase_target"}:
             if not raw:
                 await message.answer("Send a Noyra User ID, Telegram username, or Telegram ID.")
                 return True
@@ -4363,11 +4422,15 @@ async def _handle_pending_admin_action(
             if not user or str(user.get("role", "user")).lower() != "user":
                 await message.answer("No ordinary Noyra user matched that identifier. Try again or /cancel.")
                 return True
-            _pending_credit_gifts[message.from_user.id] = {"target_id": int(user["telegram_id"]), "user": dict(user)}
+            mode = "purchase" if action == "purchase_target" else "gift"
+            _pending_credit_gifts[message.from_user.id] = {
+                "target_id": int(user["telegram_id"]), "user": dict(user), "credit_mode": mode
+            }
             _pending_admin_actions[message.from_user.id] = "gift_amount"
             name = html.escape(str(user.get("display_name") or user.get("username") or user["telegram_id"]))
+            label = "P•C · Purchased Credit" if mode == "purchase" else "G•C · Gift Credit"
             await message.answer(
-                f"<b>Recipient Found</b>\n\nName: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{int(user['telegram_id'])}</code>\n\nNow send the number of credits to gift.",
+                f"<b>{label}</b>\n\nRecipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{int(user['telegram_id'])}</code>\n\nNow send the credit amount.",
                 parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
             )
             return True
@@ -4385,11 +4448,13 @@ async def _handle_pending_admin_action(
             user = pending["user"]
             name = html.escape(str(user.get("display_name") or user.get("username") or pending["target_id"]))
             balance = await repository.get_credit_balance(int(pending["target_id"]))
+            is_purchase = str(pending.get("credit_mode") or "gift") == "purchase"
+            mode_label = "P•C · Purchased Credit" if is_purchase else "G•C · Gift Credit"
             await message.answer(
-                "<b>Confirm Credit Gift</b>\n\n"
+                f"<b>Confirm {mode_label}</b>\n\n"
                 f"Recipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\n"
                 f"Telegram ID: <code>{int(pending['target_id'])}</code>\n"
-                f"Credits to gift: <b>{amount:,}</b>\n"
+                f"Credits: <b>{amount:,}</b>\n"
                 f"Current balance: <b>{balance:,}</b>\n"
                 f"New balance: <b>{balance + amount:,}</b>",
                 parse_mode=ParseMode.HTML,
