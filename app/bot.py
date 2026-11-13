@@ -1278,6 +1278,34 @@ async def credits_check_payment(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=_payment_success_keyboard(),
         )
+        if not result.get("already_paid") and result.get("found") and result.get("sweep_tx_hash"):
+            try:
+                purchaser_name = html.escape(_display_name_from_user(call.from_user))
+                purchaser_username = (
+                    f" (@{html.escape(call.from_user.username)})"
+                    if call.from_user.username
+                    else ""
+                )
+                purchase_amount = html.escape(str(result.get("amount", "")))
+                purchase_symbol = html.escape(str(result.get("symbol", "")))
+                payment_line = (
+                    f"\nPaid: <b>{purchase_amount} {purchase_symbol}</b>"
+                    if purchase_amount and purchase_symbol
+                    else ""
+                )
+                notice = (
+                    "💳 <b>Credit Purchase Confirmed</b>\n\n"
+                    f"<b>{purchaser_name}</b>{purchaser_username} purchased "
+                    f"<b>{credits:,} Noyra credits</b>.{payment_line}\n"
+                    f"Telegram ID: <code>{int(call.from_user.id)}</code>"
+                )
+                for admin_id in get_settings().super_admin_ids:
+                    try:
+                        await call.bot.send_message(admin_id, notice, parse_mode=ParseMode.HTML)
+                    except Exception:
+                        logger.warning("[PAYMENT] Could not notify Super Admin %s", admin_id, exc_info=True)
+            except Exception:
+                logger.exception("[PAYMENT] Purchase notification failed for Telegram ID %s", call.from_user.id)
     elif result.get("pending_confirmations"):
         await call.message.edit_text(
             "<b>Payment detected.</b>\nNetwork confirmations are pending. Please retry shortly.",
@@ -2718,26 +2746,29 @@ async def start(message: Message):
                 )
             await _notify_super_admin_new_signup(bot=message.bot, user=message.from_user, onboarding=onboarding)
             invited_by = onboarding.get("referrer_telegram_id")
-            if invited_by and onboarding.get("referrer_reward"):
+            if invited_by:
                 try:
+                    joined_name = html.escape(_display_name_from_user(message.from_user))
+                    joined_username = (
+                        f" (@{html.escape(message.from_user.username)})"
+                        if message.from_user.username
+                        else ""
+                    )
+                    referrer_role = onboarding.get("referrer_role")
+                    if onboarding.get("referrer_reward"):
+                        reward_note = "\n<b>50 referral credits</b> have been added to your balance."
+                    elif referrer_role == "admin":
+                        reward_note = "\nYou'll earn <b>25%</b> of their successful credit purchases."
+                    else:
+                        reward_note = ""
                     await message.bot.send_message(
                         int(invited_by),
-                        "🎉 Someone joined Noyra through your referral link. "
-                        "<b>50 credits</b> have been added to your balance!",
+                        f"🎉 <b>{joined_name}</b>{joined_username} joined Noyra using your referral link!"
+                        f"{reward_note}",
                         parse_mode=ParseMode.HTML,
                     )
                 except Exception:
-                    logger.info("Could not notify referrer %s about signup reward", invited_by)
-            elif invited_by and onboarding.get("referrer_role") == "admin":
-                try:
-                    await message.bot.send_message(
-                        int(invited_by),
-                        "🎉 Someone joined Noyra through your admin referral link. "
-                        "You will earn <b>25% of their successful credit purchases</b>.",
-                        parse_mode=ParseMode.HTML,
-                    )
-                except Exception:
-                    logger.info("Could not notify admin referrer %s about signup", invited_by)
+                    logger.info("Could not notify referrer %s about signup", invited_by)
 
     await message.answer(
         await _user_dashboard_text(
