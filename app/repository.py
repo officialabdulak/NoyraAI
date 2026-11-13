@@ -3344,6 +3344,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                 )
                 if not valid:
                     referrer = None
+                    referrer_role = None
                 else:
                     referrer_role = str(valid["role"])
             else:
