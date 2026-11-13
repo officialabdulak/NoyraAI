@@ -358,7 +358,10 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
             InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
         ],
-        [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
+        [
+            InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+            InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
+        ],
     ]
     if is_super_admin:
         rows.extend([
@@ -1063,14 +1066,29 @@ async def _send_referral_details(target, telegram_id: int) -> None:
     if not username:
         await target.answer("Noyra's referral link is temporarily unavailable. Please try again.")
         return
+    role = await role_for(telegram_id)
+    if role not in {"user", "admin", "super_admin"}:
+        await target.answer("Referral links are not available for this account.")
+        return
     link = f"https://t.me/{username}?start=ref_{int(telegram_id)}"
     stats = await repository.get_referral_stats(telegram_id)
+    if role == "admin":
+        rewards = (
+            "• Your referral earns 1,000 bonus credits immediately after joining.\n"
+            "• You earn 25% of every successful credit purchase they make."
+        )
+    elif role == "super_admin":
+        rewards = "• Your referral earns 1,000 bonus credits immediately after joining.\n• No purchase commission applies to Super Admin referral links."
+    else:
+        rewards = (
+            "• 50 credits for every new user who joins through your link.\n"
+            "• 5% of every successful credit purchase they make, permanently."
+        )
     body = (
         "<b>Your Noyra Referral Link</b>\n\n"
         f"<code>{html.escape(link)}</code>\n\n"
         "<b>Referral rewards</b>\n"
-        "• 50 credits for every new user who joins through your link.\n"
-        "• 5% of every successful credit purchase they make, permanently.\n\n"
+        f"{rewards}\n\n"
         f"<b>Your referrals:</b> {stats['referrals']}\n"
         f"<b>Referral credits earned:</b> {stats['rewards']:,}\n\n"
         "Share your link with people who would genuinely use Noyra."
@@ -1092,16 +1110,16 @@ async def referral_command(message: Message):
     if role == "super_admin":
         await _show_super_admin_referral_overview(message, 0)
         return
-    if role != "user":
-        await message.answer("Referral links are available to standard user accounts.")
+    if role not in {"user", "admin", "super_admin"}:
+        await message.answer("Referral links are not available for this account.")
         return
     await _send_referral_details(message, message.from_user.id)
 
 
 @router.callback_query(F.data == "referral:open")
 async def referral_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("Referral links are available to standard user accounts.", show_alert=True)
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Referral links are not available for this account.", show_alert=True)
         return
     await _send_referral_details(call, call.from_user.id)
     await call.answer()
@@ -2673,9 +2691,17 @@ async def start(message: Message):
         )
         if onboarding.get("is_new"):
             signup_bonus = int(onboarding.get("signup_bonus") or 0)
-            if signup_bonus:
+            referral_bonus = int(onboarding.get("referral_signup_bonus") or 0)
+            if signup_bonus or referral_bonus:
+                reward_lines = []
+                if signup_bonus:
+                    reward_lines.append(f"Launch reward: <b>{signup_bonus:,} credits</b>")
+                if referral_bonus:
+                    reward_lines.append(f"Referral reward: <b>{referral_bonus:,} credits</b>")
                 await message.answer(
-                    f"🎉 Your launch reward is ready: <b>{signup_bonus:,} credits</b> have been added to your Noyra balance!",
+                    "🎉 Your signup rewards have been added to your Noyra balance!\n\n"
+                    + "\n".join(reward_lines)
+                    + f"\n\n<b>Total bonus:</b> {signup_bonus + referral_bonus:,} credits",
                     parse_mode=ParseMode.HTML,
                 )
             await _notify_super_admin_new_signup(bot=message.bot, user=message.from_user, onboarding=onboarding)
@@ -2690,6 +2716,16 @@ async def start(message: Message):
                     )
                 except Exception:
                     logger.info("Could not notify referrer %s about signup reward", invited_by)
+            elif invited_by and onboarding.get("referrer_role") == "admin":
+                try:
+                    await message.bot.send_message(
+                        int(invited_by),
+                        "🎉 Someone joined Noyra through your admin referral link. "
+                        "You will earn <b>25% of their successful credit purchases</b>.",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.info("Could not notify admin referrer %s about signup", invited_by)
 
     await message.answer(
         await _user_dashboard_text(
