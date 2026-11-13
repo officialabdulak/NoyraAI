@@ -5550,9 +5550,6 @@ async def _handle_link_batch(
                         f"Your free beta allowance is {daily_limit} successful generations per day."
                     )
                 await message.bot.send_message(chat_id=message.chat.id, text=notice)
-                if any("temporarily paused" in str(error).lower() for error in generation_not_processed.values()):
-                await message.bot.send_message(chat_id=message.chat.id, text=PROVIDER_PAUSE_USER_NOTICE)
-
             await _send_retry_links(
                     message=message,
                     failed_links=[],
@@ -6097,6 +6094,9 @@ async def _handle_link_batch(
                 )
 
 
+
+            if any("temporarily paused" in str(error).lower() for error in generation_not_processed.values()):
+                await message.bot.send_message(chat_id=message.chat.id, text=PROVIDER_PAUSE_USER_NOTICE)
 
             await _send_retry_links(
                 message=message,
