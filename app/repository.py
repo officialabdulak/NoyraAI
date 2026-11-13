@@ -3039,8 +3039,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
-                       COALESCE(d.remaining,CASE WHEN u.role='admin' THEN 200 ELSE 10 END) AS daily,
-                       CASE WHEN u.role='admin' THEN 200 ELSE 10 END AS daily_limit
+                       COALESCE(d.remaining,10) AS daily
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
