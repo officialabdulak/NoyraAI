@@ -432,17 +432,23 @@ async def generate_reply(
     if await _provider_generation_paused():
         raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
 
-    generator = build_provider(
-        settings.REPLY_GENERATOR_PROVIDER
-    )
+    try:
+        generator = build_provider(settings.REPLY_GENERATOR_PROVIDER)
+    except Exception as exc:
+        error = ProviderAPIError(settings.REPLY_GENERATOR_PROVIDER, f"provider configuration error: {exc}")
+        await _pause_after_provider_error(error, request_id)
+        raise error from exc
 
-    judge = (
-        build_provider(
-            settings.REPLY_JUDGE_PROVIDER
+    try:
+        judge = (
+            build_provider(settings.REPLY_JUDGE_PROVIDER)
+            if mode in {"plus", "ultra"} and settings.QUALITY_JUDGE_ENABLED
+            else None
         )
-        if mode in {"plus", "ultra"} and settings.QUALITY_JUDGE_ENABLED
-        else None
-    )
+    except Exception as exc:
+        error = ProviderAPIError(settings.REPLY_JUDGE_PROVIDER, f"judge configuration error: {exc}")
+        await _pause_after_provider_error(error, request_id)
+        raise error from exc
 
     tweet_id = str(
         tweet["tweet_id"]
