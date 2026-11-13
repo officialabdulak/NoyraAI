@@ -57,6 +57,8 @@ from .payments import PaymentError, payment_service
 
 
 
+PROVIDER_PAUSE_USER_NOTICE = "Noyra AI has temporarily paused reply generation due to a service issue. Our team has been notified and is working to restore service. Thank you for using Noyra AI."
+
 logger = logging.getLogger(__name__)
 
 router = Router()
@@ -325,11 +327,18 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         rows.extend([
             [InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift")],
             [InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast")],
+            [InlineKeyboardButton(text="AI Usage & Costs", callback_data="reply_admin:ai_usage")],
         ])
+    rows.append([InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")])
+    rows.append([InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")])
+    if not is_super_admin:
+        rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
     rows.extend([
         [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
         [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
     ])
+    if is_super_admin:
+        rows.append([InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -378,6 +387,7 @@ REPLY_STYLE_META = {
 
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")],
         [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         [
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
@@ -402,8 +412,8 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
 
 @router.callback_query(F.data == "user_persona:open")
 async def user_persona_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("This option is for user accounts.", show_alert=True)
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
         return
     persona = creator_style(call.from_user.id)
     style = await repository.get_creator_reply_style(call.from_user.id)
@@ -438,8 +448,8 @@ async def user_persona_open(call: CallbackQuery):
 
 @router.callback_query(F.data == "user_persona:prompt")
 async def user_persona_prompt_start(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("This option is for user accounts.", show_alert=True)
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_persona_prompts.add(call.from_user.id)
     current = await repository.get_creator_custom_prompt(call.from_user.id)
@@ -545,14 +555,15 @@ async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, di
 async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], *, role: str) -> None:
     telegram_id = call.from_user.id
     failed, blocks = {}, []
+    delivered_replies = []
     await call.answer("Regenerating replies for this batch…")
     try:
         async with _generation_lock(telegram_id):
-            payment_mode = role == "user"
+            payment_mode = role in {"user", "admin"}
+            credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
             selected = list(items.items())
-            if payment_mode and role == "user":
+            if payment_mode:
                 balance = await repository.get_credit_balance(telegram_id)
-                credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
                 selected = selected[:balance // credit_cost]
                 failed.update(dict(list(items.items())[len(selected):]))
             else:
@@ -561,7 +572,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                     selected = selected[:remaining]
                     failed.update(dict(list(items.items())[len(selected):]))
             if not selected:
-                notice = "You're out of credits. Use /purchase to top up." if payment_mode and role == "user" else "Your daily successful-reply allowance has been reached."
+                notice = "You're out of credits. Use /purchase to top up." if payment_mode else "Your daily successful-reply allowance has been reached."
                 await call.message.answer(notice)
                 return
             resolved_rows = await resolve_tweet_links(
@@ -578,13 +589,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                         tweet=resolved.as_dict(),
                         role=role,
                     )
-                    if payment_mode and role == "user":
-                        charged = await repository.debit_credits(
-                            telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
-                        )
-                        if not charged:
-                            failed[tweet_id] = item
-                            continue
+                    delivered_replies.append(generated)
                     blocks.append(_result_block(resolved, generated, number=len(blocks) + 1))
                 except Exception:
                     logger.exception("[REVIEW] Regeneration failed for tweet %s", tweet_id)
@@ -596,6 +601,17 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
     if blocks:
         for chunk in _split_result_blocks(blocks):
             await call.message.answer(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    if payment_mode:
+        for generated in delivered_replies:
+            charged = await repository.debit_credits(
+                telegram_id,
+                credit_cost,
+                reference=f"reply:{generated.request_id}",
+            )
+            if not charged:
+                logger.error("[CREDITS] Review reply delivered but debit failed user=%s request=%s", telegram_id, generated.request_id)
+    if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
+        await call.message.answer(PROVIDER_PAUSE_USER_NOTICE)
     if failed:
         await call.message.answer(
             f"{len(failed)} link(s) could not be regenerated or exceeded your available credits/allowance. "
@@ -614,7 +630,7 @@ async def _expire_link_review(bot, key: tuple[int, int], timeout: int) -> None:
         logger.debug("[REVIEW] Could not delete expired review message", exc_info=True)
 
 
-@router.callback_query(F.data.startswith("link_review:"))
+@router.callback_query(F.data.in_({"link_review:regenerate_all", "link_review:view_previous"}))
 async def link_review_action(call: CallbackQuery):
     key = (call.message.chat.id, call.message.message_id)
     pending = _pending_link_reviews.get(key)
@@ -646,14 +662,17 @@ def _credits_purchase_keyboard() -> InlineKeyboardMarkup:
 
 
 async def _show_credits(target, telegram_id: int) -> None:
+    role = await role_for(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
+    daily_label = "Daily allowance" if role == "admin" else "Daily free"
+    cost = await repository.get_reply_credit_cost(telegram_id, role)
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
-        f"Daily free: <b>{balances['daily']}/10</b> (resets at midnight UTC)\n"
+        f"{daily_label}: <b>{balances['daily']}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n"
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
         f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
-        f"{max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))} credit(s) per successful reply\n\n"
+        f"{cost} credit(s) per successful reply\n\n"
         + "Choose how many credits you want to purchase, or use /gift to send credits.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
@@ -682,7 +701,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
 
 @router.message(Command("credits"))
 async def credits_command(message: Message):
-    if await role_for(message.from_user.id) != "user":
+    if await role_for(message.from_user.id) not in {"user", "admin"}:
         await message.answer("Credits are available from standard user accounts.")
         return
     await _show_credits(message, message.from_user.id)
@@ -690,7 +709,7 @@ async def credits_command(message: Message):
 
 @router.message(Command("purchase"))
 async def purchase_command(message: Message):
-    if await role_for(message.from_user.id) != "user":
+    if await role_for(message.from_user.id) not in {"user", "admin"}:
         await message.answer("Purchases are available from standard user accounts.")
         return
     await _show_credits(message, message.from_user.id)
@@ -744,7 +763,7 @@ async def referral_open(call: CallbackQuery):
 
 @router.callback_query(F.data == "credits:open")
 async def credits_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     await _show_credits(call, call.from_user.id)
@@ -753,7 +772,7 @@ async def credits_open(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("credits:package:"))
 async def credits_package(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     try:
@@ -770,7 +789,7 @@ async def credits_package(call: CallbackQuery):
 
 @router.callback_query(F.data == "credits:custom")
 async def credits_custom(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     _pending_credit_purchases.add(call.from_user.id)
@@ -780,7 +799,7 @@ async def credits_custom(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("credits:method:"))
 async def credits_method(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     try:
@@ -816,7 +835,7 @@ async def credits_method(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("credits:check:"))
 async def credits_check_payment(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     intent_id = call.data.rsplit(":", 1)[-1]
@@ -856,6 +875,46 @@ async def credits_check_payment(call: CallbackQuery):
             "I couldn't find the matching transfer yet. Make sure you sent at least the requested amount "
             "on the selected network to the address above, then tap the button again."
         )
+
+
+
+@router.callback_query(F.data == "reply_admin:ai_usage")
+async def admin_ai_usage_report(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    rows = await repository.get_provider_usage_summary(days=30)
+    if not rows:
+        body = "<b>AI Usage & Costs · Last 30 days</b>\n\nNo provider usage has been recorded yet."
+    else:
+        lines = ["<b>AI Usage & Costs · Last 30 days</b>", ""]
+        for row in rows[:15]:
+            cost = row.get("estimated_cost_usd")
+            cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
+            lines.append(
+                "<b>{}</b> · TG <code>{}</code>\n{}/{} · {} · {}\nCalls: {} · Tokens: {} (in {}/out {}) · {}".format(
+                    html.escape(str(row["usage_date"])),
+                    int(row["telegram_id"]),
+                    html.escape(str(row["provider"])),
+                    html.escape(str(row["model"])),
+                    html.escape(str(row["mode"])),
+                    html.escape(str(row["request_type"])),
+                    int(row["calls"]),
+                    int(row["total_tokens"]),
+                    int(row["input_tokens"]),
+                    int(row["output_tokens"]),
+                    cost_text,
+                )
+            )
+        body = "\n\n".join(lines)
+    await call.message.edit_text(
+        body,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Back", callback_data="reply_admin:home")
+        ]]),
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data == "reply_admin:payments")
@@ -1018,6 +1077,75 @@ async def reply_admin_payment_mode(call: CallbackQuery):
     await call.answer("Payment mode updated.")
 
 
+
+
+@router.callback_query(F.data == "reply_admin:resume_generation")
+async def admin_resume_reply_generation(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
+    if not paused:
+        await call.answer("Reply generation is already running.", show_alert=True)
+        return
+    await repository.resume_generation()
+    await call.answer("Reply generation resumed.", show_alert=True)
+    await _render_admin_home(call, role="super_admin")
+
+
+
+_REPLY_MODE_DETAILS = {
+    "basic": ("Basic", "1 credit per successful reply", "AI judge off · 2 generation attempts"),
+    "custom": ("Custom", "2 credits per successful reply", "Your saved custom prompt · AI judge off · 2 attempts"),
+    "plus": ("Plus", "2 credits per successful reply", "AI judge on · 3 generation attempts · up to 2 batch retry rounds"),
+    "ultra": ("Ultra", "3 credits per successful reply", "Full quality-control pipeline and advanced validation"),
+}
+
+
+def _reply_mode_keyboard(current: str, role: str) -> InlineKeyboardMarkup:
+    rows = []
+    for mode, (label, _price, _detail) in _REPLY_MODE_DETAILS.items():
+        marker = " ✓" if mode == current else ""
+        rows.append([InlineKeyboardButton(text=f"{label}{marker}", callback_data=f"reply_mode:set:{mode}")])
+    back = "reply_admin:home" if role in {"admin", "super_admin"} else "user_dashboard:open"
+    rows.append([InlineKeyboardButton(text="Back", callback_data=back)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data == "reply_mode:open")
+async def reply_mode_open(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account is unavailable.", show_alert=True)
+        return
+    mode = await repository.get_creator_reply_mode(call.from_user.id, role)
+    lines = ["<b>Choose Reply Mode</b>", ""]
+    for key, (label, price, detail) in _REPLY_MODE_DETAILS.items():
+        if role == "admin":
+            price = f"{ {'basic':1,'custom':1,'plus':1,'ultra':2}[key] } credit(s) per successful reply"
+        elif role == "super_admin":
+            price = "Free for Super Admin"
+        lines.extend([f"<b>{label}</b> · {price}", detail, ""])
+    lines.append(f"<b>Selected:</b> {mode.title()}")
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
+        reply_markup=_reply_mode_keyboard(mode, role))
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_mode:set:"))
+async def reply_mode_set(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account is unavailable.", show_alert=True)
+        return
+    mode = call.data.rsplit(":", 1)[-1].strip().lower()
+    if mode not in _REPLY_MODE_DETAILS:
+        await call.answer("Invalid reply mode.", show_alert=True)
+        return
+    await repository.set_creator_reply_mode(call.from_user.id, mode)
+    await reply_mode_open(call)
+
+
 @router.callback_query(F.data == "user_dashboard:open")
 async def user_dashboard_open(call: CallbackQuery):
     role = await role_for(call.from_user.id)
@@ -1107,7 +1235,8 @@ async def link_review_action(call: CallbackQuery):
     if not item:
         await call.answer("This link was already handled.", show_alert=True)
         return
-    if await role_for(call.from_user.id) != "user":
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this action.", show_alert=True)
         return
 
@@ -1120,7 +1249,7 @@ async def link_review_action(call: CallbackQuery):
         try:
             async with _generation_lock(call.from_user.id):
                 remaining = await _external_daily_remaining(
-                    role="user",
+                    role=role,
                     telegram_id=call.from_user.id,
                 )
                 if remaining == 0:
@@ -1129,15 +1258,16 @@ async def link_review_action(call: CallbackQuery):
                         "This link remains here until you choose an action."
                     )
                 else:
-                    payment_mode = role == "user"
-                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
+                    payment_mode = role in {"user", "admin"}
+                    credit_cost = await repository.get_reply_credit_cost(call.from_user.id, role) if payment_mode else 0
+                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < credit_cost:
                         await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
                         resolved_results = []
                     else:
                         resolved_results = await resolve_tweet_links(
-                        [item["url"]],
-                        role="user",
-                    )
+                            [item["url"]],
+                            role=role,
+                        )
                     resolved = resolved_results[0] if resolved_results else None
                     if not resolved_results:
                         pass
@@ -1149,22 +1279,28 @@ async def link_review_action(call: CallbackQuery):
                         generated = await generate_reply(
                             telegram_id=call.from_user.id,
                             tweet=resolved.as_dict(),
-                            role="user",
+                            role=role,
                         )
-                        if payment_mode:
-                            charged = await repository.debit_credits(
-                                call.from_user.id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
-                            )
-                            if not charged:
-                                await call.message.answer("Your credit balance changed. Please use /purchase.")
-                                generated = None
-                        if generated is not None:
-                            await call.message.answer(
+                        await call.message.answer(
                             _result_block(resolved, generated),
                             parse_mode=ParseMode.HTML,
                             disable_web_page_preview=True,
+                        )
+                        if payment_mode:
+                            charged = await repository.debit_credits(
+                                call.from_user.id,
+                                credit_cost,
+                                reference=f"reply:{generated.request_id}",
                             )
-                            handled = True
+                            if not charged:
+                                logger.error("[CREDITS] Review reply delivered but debit failed user=%s request=%s", call.from_user.id, generated.request_id)
+                        handled = True
+        except RuntimeError as exc:
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or "temporarily paused" in str(exc).lower():
+                await call.message.answer(PROVIDER_PAUSE_USER_NOTICE)
+            else:
+                logger.exception("[REVIEW] Regeneration failed for Telegram ID %s", call.from_user.id)
+                await call.message.answer("Could not regenerate this reply right now. The option remains available.")
         except Exception:
             logger.exception(
                 "[REVIEW] Regeneration failed for Telegram ID %s",
@@ -1416,6 +1552,10 @@ async def _render_admin_home(
     )
 
 
+
+    if role == "admin":
+        balances = await repository.get_credit_balances(target.from_user.id)
+        text += f"\n\n<b>Credits:</b> {balances['total']:,} available\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} (resets at 00:00 UTC)"
 
     markup = _admin_panel_keyboard(
 
@@ -4179,7 +4319,7 @@ async def _send_link_batch_summary(
         before = max(0, int(credits_before or 0))
         after = max(0, int(credits_after if credits_after is not None else before))
         spent = max(0, before - after)
-        per_reply = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
+        per_reply = await repository.get_reply_credit_cost(telegram_id, role)
         lines.extend([
             "",
             f"Starting balance: <code>{before:,}</code>",
@@ -4253,7 +4393,7 @@ async def _link_batch_preflight(telegram_id: int, links: list[str], role: str) -
         if tweet_id not in previously_generated and tweet_id not in repeated_ids
     ]
     excluded = len(links) - len(eligible)
-    cost_per_reply = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
+    cost_per_reply = await repository.get_reply_credit_cost(telegram_id, role)
     if role == "user":
         balances = await repository.get_credit_balances(telegram_id)
         available = int(balances["total"])
@@ -4543,10 +4683,11 @@ async def _handle_single_non_link(
 ) -> None:
     """Generate a single quest-code reply with beta or credit billing."""
     async with _generation_lock(telegram_id):
-        payment_mode = role == "user"
-        if payment_mode and role == "user":
+        payment_mode = role in {"user", "admin"}
+        credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
+        if payment_mode:
             balance = await repository.get_credit_balance(telegram_id)
-            if balance < max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)):
+            if balance < credit_cost:
                 await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
                 return
 
@@ -4560,27 +4701,32 @@ async def _handle_single_non_link(
             return
 
         resolved = await resolve_input(text, role=role)
-        generated = await generate_reply(
-            telegram_id=telegram_id,
-            tweet=resolved.as_dict(),
-            role=role,
-        )
-
-        if payment_mode and role == "user":
-            charged = await repository.debit_credits(
-                telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated.request_id}"
+        try:
+            generated = await generate_reply(
+                telegram_id=telegram_id,
+                tweet=resolved.as_dict(),
+                role=role,
             )
-            if not charged:
-                await status.edit_text(
-                    "Your credit balance changed before delivery. Please use /purchase to add credits."
-                )
+        except RuntimeError as exc:
+            paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
+            if paused or "temporarily paused" in str(exc).lower():
+                await status.edit_text(PROVIDER_PAUSE_USER_NOTICE)
                 return
+            raise
 
         await status.edit_text(
             _result_block(resolved, generated),
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
+        if payment_mode:
+            charged = await repository.debit_credits(
+                telegram_id,
+                credit_cost,
+                reference=f"reply:{generated.request_id}",
+            )
+            if not charged:
+                logger.error("[CREDITS] Reply delivered but debit failed user=%s request=%s", telegram_id, generated.request_id)
 
 
 def _is_permission_failure(error: str) -> bool:
@@ -4989,12 +5135,12 @@ async def _generate_batch_with_retries(
 
 
 
+    mode = await repository.get_creator_reply_mode(telegram_id, role)
+    batch_attempts = 1 if mode in {"basic", "custom"} else BATCH_GENERATION_ATTEMPTS
+
     for attempt in range(
-
         1,
-
-        BATCH_GENERATION_ATTEMPTS + 1,
-
+        batch_attempts + 1,
     ):
 
         if not pending:
@@ -5229,6 +5375,9 @@ async def _generate_batch_with_retries(
 
         pending = next_pending
 
+        if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
+            break
+
 
 
         if (
@@ -5237,7 +5386,7 @@ async def _generate_batch_with_retries(
 
             and attempt
 
-            < BATCH_GENERATION_ATTEMPTS
+            < batch_attempts
 
         ):
 
@@ -5357,10 +5506,10 @@ async def _handle_link_batch(
 
 
 
-        payment_mode = role == "user"
+        payment_mode = role in {"user", "admin"}
         credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode else None
         process_links = list(links)
-        credit_cost = max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY))
+        credit_cost = await repository.get_reply_credit_cost(telegram_id, role)
         if credit_balance is not None and credit_balance < len(process_links) * credit_cost:
             required = len(process_links) * credit_cost
             shortfall = required - credit_balance
@@ -5407,7 +5556,7 @@ async def _handle_link_batch(
 
         if not process_links:
             if daily_not_processed:
-                if payment_mode and role == "user":
+                if payment_mode:
                     notice = (
                         f"Your current balance covers {credit_balance // credit_cost} more successful replies. "
                         "Use /purchase to add credits."
@@ -5419,7 +5568,7 @@ async def _handle_link_batch(
                         f"Your free beta allowance is {daily_limit} successful generations per day."
                     )
                 await message.bot.send_message(chat_id=message.chat.id, text=notice)
-                await _send_retry_links(
+            await _send_retry_links(
                     message=message,
                     failed_links=[],
                     not_processed_links=daily_not_processed,
@@ -5769,19 +5918,6 @@ async def _handle_link_batch(
 
 
             completed.sort(key=lambda item: item[0])
-            if payment_mode and role == "user":
-                billable = []
-                for item in completed:
-                    _index, _resolved, generated_reply = item
-                    charged = await repository.debit_credits(
-                        telegram_id, max(1, int(get_settings().CREDITS_PER_SUCCESSFUL_REPLY)), reference=f"reply:{generated_reply.request_id}"
-                    )
-                    if charged:
-                        billable.append(item)
-                    else:
-                        logger.error("[CREDITS] Debit failed after generation request=%s user=%s",
-                                     generated_reply.request_id, telegram_id)
-                completed = billable
             state["stage"] = "Delivering replies"
             blocks = [
 
@@ -5939,9 +6075,7 @@ async def _handle_link_batch(
 
 
 
-            balances_after = await repository.get_credit_balances(telegram_id) if payment_mode else None
             before_total = int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else 0
-            after_total = int((balances_after or {}).get("total", before_total)) if payment_mode else None
             failed_total = failed_count + not_processed_count + invalid_link_count
 
             for chunk in _split_result_blocks(
@@ -5962,7 +6096,24 @@ async def _handle_link_batch(
 
                 )
 
+            # Only debit after Telegram confirms the reply chunks were sent.
+            if payment_mode:
+                for _index, _resolved, generated_reply in completed:
+                    charged = await repository.debit_credits(
+                        telegram_id,
+                        credit_cost,
+                        reference=f"reply:{generated_reply.request_id}",
+                    )
+                    if not charged:
+                        logger.error("[CREDITS] Batch reply delivered but debit failed user=%s request=%s", telegram_id, generated_reply.request_id)
 
+            balances_after = await repository.get_credit_balances(telegram_id) if payment_mode else None
+            after_total = int((balances_after or {}).get("total", before_total)) if payment_mode else None
+
+
+
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
+                await message.bot.send_message(chat_id=message.chat.id, text=PROVIDER_PAUSE_USER_NOTICE)
 
             await _send_retry_links(
                 message=message,
@@ -6033,8 +6184,8 @@ async def generate_from_text(
             await message.answer("Enter a whole number between 1 and 100,000,000 credits, or send /cancel.")
             return
         _pending_credit_purchases.discard(message.from_user.id)
-        if await role_for(message.from_user.id) != "user":
-            await message.answer("Purchases are available to user accounts only.")
+        if await role_for(message.from_user.id) not in {"user", "admin"}:
+            await message.answer("Purchases are available to user and admin accounts.")
             return
         credits = int(raw)
         methods = await payment_service.list_methods(enabled_only=True)
@@ -6053,9 +6204,9 @@ async def generate_from_text(
             await message.answer("Custom reply prompt left unchanged.")
             return
         if raw_prompt.lower() == "/clear":
-            if await role_for(message.from_user.id) != "user":
+            if await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
                 _pending_persona_prompts.discard(message.from_user.id)
-                await message.answer("This option is for user accounts.")
+                await message.answer("Your account cannot use this option.")
                 return
             await repository.set_creator_custom_prompt(message.from_user.id, "")
             _pending_persona_prompts.discard(message.from_user.id)
@@ -6064,9 +6215,9 @@ async def generate_from_text(
         if not raw_prompt or len(raw_prompt) > 1200:
             await message.answer("Your custom prompt must be between 1 and 1,200 characters. Try again or send /cancel.")
             return
-        if await role_for(message.from_user.id) != "user":
+        if await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
             _pending_persona_prompts.discard(message.from_user.id)
-            await message.answer("This option is for user accounts.")
+            await message.answer("Your account cannot use this option.")
             return
         await repository.set_creator_custom_prompt(message.from_user.id, raw_prompt)
         _pending_persona_prompts.discard(message.from_user.id)

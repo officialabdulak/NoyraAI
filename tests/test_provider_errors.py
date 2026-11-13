@@ -1,0 +1,79 @@
+import pytest
+
+from app.providers.base import ProviderAPIError, ProviderResult, sanitize_error_body
+
+
+def test_provider_error_preserves_status_and_sanitizes_body():
+    error = ProviderAPIError(
+        "deepseek",
+        "request rejected",
+        model="deepseek-v4-flash",
+        status_code=402,
+        response_body='{"error":"insufficient balance","authorization":"Bearer secret-token"}',
+    )
+    assert error.provider == "deepseek"
+    assert error.model == "deepseek-v4-flash"
+    assert error.status_code == 402
+    assert "secret-token" not in error.response_body
+    assert "[REDACTED]" in error.response_body
+
+
+def test_provider_error_sanitizes_explicit_api_key():
+    body = sanitize_error_body('{"api_key":"abc123","message":"denied"}', ("abc123",))
+    assert "abc123" not in body
+    assert "[REDACTED]" in body
+
+
+def test_provider_result_supports_optional_usage_metadata():
+    result = ProviderResult(
+        text="A real reply.",
+        provider="deepseek",
+        model="deepseek-v4-flash",
+        input_tokens=120,
+        output_tokens=18,
+        total_tokens=138,
+    )
+    assert result.input_tokens == 120
+    assert result.output_tokens == 18
+    assert result.total_tokens == 138
+
+
+def test_provider_result_remains_backward_compatible():
+    result = ProviderResult(text="Reply", provider="deepseek", model="model")
+    assert result.input_tokens is None
+
+from types import SimpleNamespace
+from decimal import Decimal
+
+import app.repository as repository
+
+
+def test_model_cost_estimate_uses_only_explicit_rates(monkeypatch):
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(
+            MODEL_PRICING_JSON='{"test-model":{"input_per_million_usd":1.5,"output_per_million_usd":3.0}}'
+        ),
+    )
+    assert repository._model_cost_usd("test-model", 1_000_000, 500_000) == Decimal("3.0")
+
+
+def test_model_cost_is_unavailable_for_unconfigured_model(monkeypatch):
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(MODEL_PRICING_JSON="{}"),
+    )
+    assert repository._model_cost_usd("unknown-model", 100, 50) is None
+
+
+def test_model_cost_is_unavailable_when_provider_returns_no_usage(monkeypatch):
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(
+            MODEL_PRICING_JSON='{"test-model":{"input_per_million_usd":1.5,"output_per_million_usd":3.0}}'
+        ),
+    )
+    assert repository._model_cost_usd("test-model", None, None) is None

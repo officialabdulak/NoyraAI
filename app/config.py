@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     REPLY_JUDGE_PROVIDER: str = "deepseek"
 
     QUALITY_JUDGE_ENABLED: bool = True
+    MODEL_PRICING_JSON: str = "{}"
 
     MAX_GENERATION_ATTEMPTS: int = 4
     MAX_REPLY_WORDS: int = 10

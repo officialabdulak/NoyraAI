@@ -546,6 +546,15 @@ CREATE TABLE IF NOT EXISTS daily_credit_allowances (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE daily_credit_allowances DROP CONSTRAINT IF EXISTS daily_credit_allowances_remaining_check;
+ALTER TABLE daily_credit_allowances ADD CONSTRAINT daily_credit_allowances_remaining_check CHECK (remaining BETWEEN 0 AND 200);
+UPDATE daily_credit_allowances d SET remaining=200
+WHERE d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+AND EXISTS (SELECT 1 FROM user_accounts u WHERE u.telegram_id=d.telegram_id AND u.role='admin');
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS reply_mode TEXT NOT NULL DEFAULT 'basic'
+CHECK (reply_mode IN ('basic','custom','plus','ultra'));
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS reply_mode_selected BOOLEAN NOT NULL DEFAULT FALSE;
+
 -- UTC is the canonical application/database timezone.
 ALTER TABLE credit_accounts
 ADD COLUMN IF NOT EXISTS giftable_balance BIGINT NOT NULL DEFAULT 0
@@ -573,6 +582,12 @@ SET giftable_balance = GREATEST(0, COALESCE((
 ), 0))
 WHERE ca.giftable_balance = 0;
 
+-- Provider incident controls persist across workers and Railway restarts.
+INSERT INTO bot_settings(key,value) VALUES('provider_generation_paused','false')
+ON CONFLICT(key) DO NOTHING;
+INSERT INTO bot_settings(key,value) VALUES('provider_generation_pause_reason','')
+ON CONFLICT(key) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS credit_gifts (
     id UUID PRIMARY KEY,
     sender_telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id),
@@ -588,6 +603,25 @@ CREATE INDEX IF NOT EXISTS ix_credit_gifts_sender_created
 ON credit_gifts(sender_telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_credit_gifts_recipient_created
 ON credit_gifts(recipient_telegram_id, created_at DESC);
+
+-- Per-call provider usage, including candidates rejected by quality checks.
+CREATE TABLE IF NOT EXISTS provider_usage_events (
+    id BIGSERIAL PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    request_type TEXT NOT NULL CHECK (request_type IN ('generation','judge')),
+    mode TEXT NOT NULL DEFAULT 'basic',
+    input_tokens BIGINT,
+    output_tokens BIGINT,
+    total_tokens BIGINT,
+    estimated_cost_usd NUMERIC(20,10),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_provider_usage_created ON provider_usage_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_provider_usage_model_created ON provider_usage_events(provider,model,created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_provider_usage_user_created ON provider_usage_events(telegram_id,created_at DESC);
 
 """
 

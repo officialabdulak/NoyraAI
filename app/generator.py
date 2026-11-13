@@ -3,6 +3,9 @@ from __future__ import annotations
 
 
 import asyncio
+import html
+
+from aiogram import Bot
 
 import inspect
 
@@ -21,6 +24,7 @@ from typing import Awaitable, Callable
 from .config import get_settings
 
 from .providers.factory import build_provider
+from .providers.base import ProviderAPIError, sanitize_error_body
 
 from .prompts.generate_reply import build_generation_prompt
 
@@ -56,6 +60,46 @@ from . import repository
 
 logger = logging.getLogger(__name__)
 
+
+
+
+
+async def _provider_generation_paused() -> bool:
+    return (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
+
+
+async def _pause_after_provider_error(exc: ProviderAPIError, request_id: str) -> None:
+    status = f"HTTP {exc.status_code}" if exc.status_code is not None else "transport error"
+    body = sanitize_error_body(exc.response_body)
+    incident = f"Provider: {exc.provider}\\nStatus: {status}\\nError: {str(exc)}"
+    if body:
+        incident += f"\\nResponse: {body}"
+    first = await repository.pause_generation(incident)
+    if not first:
+        return
+    settings = get_settings()
+    if not settings.super_admin_ids:
+        logger.error("[PROVIDER INCIDENT] No Super Admin IDs configured: %s", incident)
+        return
+    notice = (
+        "<b>Noyra AI provider incident</b>\\n\\n"
+        f"Request: <code>{html.escape(request_id)}</code>\\n"
+        f"Provider: <b>{html.escape(exc.provider)}</b>\\n"
+        f"Model: <code>{html.escape(str(exc.model or 'unknown'))}</code>\\n"
+        f"Status: <b>{html.escape(status)}</b>\\n"
+        f"Error: <code>{html.escape(str(exc))}</code>"
+    )
+    if body:
+        notice += f"\\n\\n<b>Sanitized provider response</b>\\n<code>{html.escape(body[:2500])}</code>"
+    bot = Bot(token=settings.BOT_TOKEN)
+    try:
+        for admin_id in settings.super_admin_ids:
+            try:
+                await bot.send_message(admin_id, notice, parse_mode="HTML")
+            except Exception:
+                logger.exception("[PROVIDER INCIDENT] Could not notify Super Admin %s", admin_id)
+    finally:
+        await bot.session.close()
 
 
 MIN_REPLY_WORDS = 4
@@ -383,18 +427,29 @@ async def generate_reply(
     Balanced 4-7, Standard 7-11, Detailed 11-15.
     """
     settings = get_settings()
+    mode = await repository.get_creator_reply_mode(telegram_id, role)
+    request_id = str(uuid.uuid4())
 
-    generator = build_provider(
-        settings.REPLY_GENERATOR_PROVIDER
-    )
+    if await _provider_generation_paused():
+        raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
 
-    judge = (
-        build_provider(
-            settings.REPLY_JUDGE_PROVIDER
+    try:
+        generator = build_provider(settings.REPLY_GENERATOR_PROVIDER)
+    except Exception as exc:
+        error = ProviderAPIError(settings.REPLY_GENERATOR_PROVIDER, f"provider configuration error: {exc}")
+        await _pause_after_provider_error(error, request_id)
+        raise error from exc
+
+    try:
+        judge = (
+            build_provider(settings.REPLY_JUDGE_PROVIDER)
+            if mode in {"plus", "ultra"} and settings.QUALITY_JUDGE_ENABLED
+            else None
         )
-        if settings.QUALITY_JUDGE_ENABLED
-        else None
-    )
+    except Exception as exc:
+        error = ProviderAPIError(settings.REPLY_JUDGE_PROVIDER, f"judge configuration error: {exc}")
+        await _pause_after_provider_error(error, request_id)
+        raise error from exc
 
     tweet_id = str(
         tweet["tweet_id"]
@@ -489,7 +544,7 @@ async def generate_reply(
         style = {
             **style,
             "reply_style": reply_style,
-            "custom_instructions": custom_prompt,
+            "custom_instructions": custom_prompt if mode == "custom" else "",
         }
     else:
         style = {
@@ -504,18 +559,14 @@ async def generate_reply(
         ),
     )
 
-    request_id = str(
-        uuid.uuid4()
-    )
-
     failure_note: str | None = None
 
-    max_attempts = max(
-        1,
-        int(
-            settings.MAX_GENERATION_ATTEMPTS
-        ),
-    )
+    max_attempts = {
+        "basic": 2,
+        "custom": 2,
+        "plus": 3,
+        "ultra": max(4, int(settings.MAX_GENERATION_ATTEMPTS)),
+    }[mode]
 
     fallback_candidates: list[
         FallbackCandidate
@@ -557,6 +608,9 @@ async def generate_reply(
             failure_note=failure_note,
         )
 
+        if await _provider_generation_paused():
+            raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again.")
+
         try:
             result = await generator.complete(
                 system_prompt,
@@ -565,6 +619,22 @@ async def generate_reply(
                     settings.GENERATION_TEMPERATURE
                 ),
             )
+
+            try:
+                await repository.save_provider_usage(
+                    request_id=request_id, telegram_id=telegram_id,
+                    provider=result.provider, model=result.model,
+                    request_type="generation", mode=mode,
+                    input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+                    total_tokens=result.total_tokens,
+                )
+            except Exception:
+                logger.exception("[USAGE] Could not persist generation usage request=%s", request_id)
+
+        except ProviderAPIError as exc:
+            logger.exception("[GENERATOR] Provider API failure; pausing request=%s", request_id)
+            await _pause_after_provider_error(exc, request_id)
+            raise
 
         except Exception as exc:
             last_provider_error = exc
@@ -635,6 +705,9 @@ async def generate_reply(
                 policy,
             )
 
+            if await _provider_generation_paused():
+                raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
+
             try:
                 judged = await judge.complete(
                     judge_system,
@@ -643,6 +716,17 @@ async def generate_reply(
                         settings.JUDGE_TEMPERATURE
                     ),
                 )
+
+                try:
+                    await repository.save_provider_usage(
+                        request_id=request_id, telegram_id=telegram_id,
+                        provider=judged.provider, model=judged.model,
+                        request_type="judge", mode=mode,
+                        input_tokens=judged.input_tokens, output_tokens=judged.output_tokens,
+                        total_tokens=judged.total_tokens,
+                    )
+                except Exception:
+                    logger.exception("[USAGE] Could not persist judge usage request=%s", request_id)
 
                 judge_json = parse_judge_json(
                     judged.text
@@ -661,6 +745,11 @@ async def generate_reply(
                         judged_result.reason
                         or "judge_rejected"
                     )
+
+            except ProviderAPIError as exc:
+                logger.exception("[JUDGE] Judge API failure; pausing request=%s", request_id)
+                await _pause_after_provider_error(exc, request_id)
+                raise
 
             except Exception:
                 logger.exception(

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 
 import json
+from decimal import Decimal, InvalidOperation
+
+from .config import get_settings
 
 
 
@@ -3013,17 +3016,19 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
+    role = await conn.fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
+    allowance = 200 if role == "admin" else 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-        VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+        VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
         ON CONFLICT(telegram_id) DO UPDATE SET
             allowance_date=EXCLUDED.allowance_date,
-            remaining=10,
+            remaining=EXCLUDED.remaining,
             updated_at=NOW()
         WHERE daily_credit_allowances.allowance_date <> EXCLUDED.allowance_date
         """,
-        int(telegram_id),
+        int(telegram_id), allowance,
     )
 
 
@@ -3034,7 +3039,8 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
-                       COALESCE(d.remaining,10) AS daily
+                       COALESCE(d.remaining,CASE WHEN u.role='admin' THEN 200 ELSE 10 END) AS daily,
+                       CASE WHEN u.role='admin' THEN 200 ELSE 10 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -3044,7 +3050,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "purchased": purchased, "total": daily + purchased}
+    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -3450,3 +3456,146 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
             )
             return {"status": "reversed", "amount": amount,
                     "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+
+
+
+async def get_bot_setting(key: str, default: str = "") -> str:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key=$1",
+        str(key),
+    )
+    return str(row["value"]) if row else str(default)
+
+
+async def pause_generation(reason: str) -> bool:
+    """Atomically pause provider calls and return True only for the first worker."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_paused','true',NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value='true',updated_at=NOW()
+                WHERE bot_settings.value <> 'true'
+                RETURNING value
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_pause_reason',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                str(reason)[:4000],
+            )
+            return changed is not None
+
+
+async def resume_generation() -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_paused','false',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='false',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_pause_reason','',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
+        """
+    )
+
+
+def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+    if input_tokens is None and output_tokens is None:
+        return None
+    try:
+        pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
+        rates = pricing.get(model)
+        if not isinstance(rates, dict):
+            return None
+        input_rate = Decimal(str(rates["input_per_million_usd"]))
+        output_rate = Decimal(str(rates["output_per_million_usd"]))
+        if input_rate < 0 or output_rate < 0:
+            return None
+        return (Decimal(int(input_tokens or 0)) * input_rate + Decimal(int(output_tokens or 0)) * output_rate) / Decimal(1_000_000)
+    except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+        return None
+
+
+async def save_provider_usage(*, request_id: str, telegram_id: int, provider: str, model: str,
+                              request_type: str, mode: str, input_tokens: int | None,
+                              output_tokens: int | None, total_tokens: int | None) -> None:
+    if request_type not in {"generation", "judge"}:
+        raise ValueError("Invalid provider request type.")
+    cost = _model_cost_usd(model, input_tokens, output_tokens)
+    await pool().execute(
+        """INSERT INTO provider_usage_events(
+            request_id,telegram_id,provider,model,request_type,mode,
+            input_tokens,output_tokens,total_tokens,estimated_cost_usd
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+        str(request_id), int(telegram_id), str(provider), str(model), request_type,
+        str(mode or "basic"), input_tokens, output_tokens, total_tokens, cost,
+    )
+
+
+async def get_provider_usage_summary(days: int = 30) -> list[dict]:
+    clean_days = max(1, min(int(days), 365))
+    rows = await pool().fetch(
+        """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
+                  telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
+                  COALESCE(SUM(input_tokens),0) AS input_tokens,
+                  COALESCE(SUM(output_tokens),0) AS output_tokens,
+                  COALESCE(SUM(total_tokens),0) AS total_tokens,
+                  SUM(estimated_cost_usd) AS estimated_cost_usd
+           FROM provider_usage_events
+           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+           GROUP BY usage_date,telegram_id,provider,model,mode,request_type
+           ORDER BY usage_date DESC,provider,model,mode,request_type,telegram_id""",
+        clean_days,
+    )
+    return [dict(row) for row in rows]
+
+
+REPLY_MODES = {"basic", "custom", "plus", "ultra"}
+
+
+async def get_creator_reply_mode(telegram_id: int, role: str | None = None) -> str:
+    if role is None:
+        role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
+    row = await pool().fetchrow(
+        "SELECT reply_mode,reply_mode_selected FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    clean_role = str(role or "").lower()
+    if row and str(row["reply_mode"] or "").lower() in REPLY_MODES:
+        if bool(row["reply_mode_selected"]) or clean_role not in {"admin", "super_admin"}:
+            return str(row["reply_mode"]).lower()
+    return "plus" if clean_role in {"admin", "super_admin"} else "basic"
+
+
+async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
+    clean = str(mode or "").strip().lower()
+    if clean not in REPLY_MODES:
+        raise ValueError("Choose Basic, Custom, Plus or Ultra.")
+    await pool().execute(
+        """INSERT INTO creator_profiles(telegram_id,style_json,reply_mode,reply_mode_selected,updated_at)
+           VALUES($1,'{}'::jsonb,$2,TRUE,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET reply_mode=EXCLUDED.reply_mode,reply_mode_selected=TRUE,updated_at=NOW()""",
+        int(telegram_id), clean,
+    )
+
+
+async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
+    clean_role = str(role or "").strip().lower()
+    if clean_role == "super_admin":
+        return 0
+    mode = await get_creator_reply_mode(telegram_id, clean_role)
+    if clean_role == "admin":
+        return {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}[mode]
+    return {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}[mode]

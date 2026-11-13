@@ -72,7 +72,7 @@ IMPORTANT
 def _render_previous(
     previous_replies: list[str],
     *,
-    limit: int = 25,
+    limit: int = 12,
 ) -> str:
     clean = []
 
@@ -99,7 +99,7 @@ def build_judge_prompt(
 ) -> tuple[str, str]:
     previous = _render_previous(
         previous_replies,
-        limit=25,
+        limit=12,
     )
 
     policy = json.dumps(

@@ -50,7 +50,7 @@ def _used_vocabulary_text(
     vocabulary = used_content_vocabulary(
         previous_replies,
         source_text=tweet_text,
-        limit=260,
+        limit=100,
     )
 
     if not vocabulary:
@@ -94,12 +94,12 @@ def build_generation_prompt(
 
     prior = _reply_history(
         previous_replies,
-        limit=45,
+        limit=20,
     )
 
     own_recent = _reply_history(
         recent_creator_replies,
-        limit=8,
+        limit=5,
     )
 
     used_vocabulary = (
