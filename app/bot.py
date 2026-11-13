@@ -898,6 +898,47 @@ async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
     )
 
 
+def _payment_method_keyboard_rows(methods: list[dict], credits: int) -> list[list[InlineKeyboardButton]]:
+    """Keep USDT methods in the left column and USDC methods in the right."""
+    network_order = {"ETH": 0, "BNB": 1, "ARB": 2, "POL": 3, "BASE": 3}
+    token_order = {"USDT": 0, "USDC": 1}
+
+    def sort_key(method: dict) -> tuple[int, int, str]:
+        token = str(method.get("token_symbol") or "").strip().upper()
+        label = _payment_method_button_label(method)
+        network_code = label.rsplit(" • ", 1)[-1]
+        return (token_order.get(token, 2), network_order.get(network_code, 99), label)
+
+    ordered = sorted(methods, key=sort_key)
+    token_groups: dict[str, list[dict]] = {}
+    for method in ordered:
+        token = str(method.get("token_symbol") or "").strip().upper()
+        token_groups.setdefault(token, []).append(method)
+
+    left = token_groups.pop("USDT", [])
+    right = token_groups.pop("USDC", [])
+    remaining = [method for group in token_groups.values() for method in group]
+    rows: list[list[InlineKeyboardButton]] = []
+    for index in range(max(len(left), len(right))):
+        pair = ([left[index]] if index < len(left) else []) + ([right[index]] if index < len(right) else [])
+        rows.append([
+            InlineKeyboardButton(
+                text=_payment_method_button_label(method),
+                callback_data=f"credits:method:{credits}:{method['id']}",
+            )
+            for method in pair
+        ])
+    for index in range(0, len(remaining), 2):
+        rows.append([
+            InlineKeyboardButton(
+                text=_payment_method_button_label(method),
+                callback_data=f"credits:method:{credits}:{method['id']}",
+            )
+            for method in remaining[index:index + 2]
+        ])
+    return rows
+
+
 def _payment_method_button_label(method: dict) -> str:
     token = str(method.get("token_symbol") or "").strip().upper()
     network = str(method.get("network_name") or "").strip().lower()
@@ -925,16 +966,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
     if not methods:
         await call.answer("No payment methods are currently available.", show_alert=True)
         return
-    rows = []
-    for index in range(0, len(methods), 2):
-        pair = methods[index:index + 2]
-        rows.append([
-            InlineKeyboardButton(
-                text=_payment_method_button_label(m),
-                callback_data=f"credits:method:{credits}:{m['id']}",
-            )
-            for m in pair
-        ])
+    rows = _payment_method_keyboard_rows(methods, credits)
     rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
     await call.message.edit_text(
         f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits",
@@ -6860,16 +6892,7 @@ async def generate_from_text(
         if not methods:
             await message.answer("No payment methods are currently available.")
             return
-        rows = []
-        for index in range(0, len(methods), 2):
-            pair = methods[index:index + 2]
-            rows.append([
-                InlineKeyboardButton(
-                    text=_payment_method_button_label(m),
-                    callback_data=f"credits:method:{credits}:{m['id']}",
-                )
-                for m in pair
-            ])
+        rows = _payment_method_keyboard_rows(methods, credits)
         rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
         await message.answer(f"Choose a payment network for {credits:,} credits:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
         return
