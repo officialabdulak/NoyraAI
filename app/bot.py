@@ -560,10 +560,10 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
     try:
         async with _generation_lock(telegram_id):
             payment_mode = role in {"user", "admin"}
+            credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
             selected = list(items.items())
             if payment_mode:
                 balance = await repository.get_credit_balance(telegram_id)
-                credit_cost = await repository.get_reply_credit_cost(telegram_id, role)
                 selected = selected[:balance // credit_cost]
                 failed.update(dict(list(items.items())[len(selected):]))
             else:
@@ -605,7 +605,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
         for generated in delivered_replies:
             charged = await repository.debit_credits(
                 telegram_id,
-                await repository.get_reply_credit_cost(telegram_id, role),
+                credit_cost,
                 reference=f"reply:{generated.request_id}",
             )
             if not charged:
@@ -4673,9 +4673,10 @@ async def _handle_single_non_link(
     """Generate a single quest-code reply with beta or credit billing."""
     async with _generation_lock(telegram_id):
         payment_mode = role in {"user", "admin"}
+        credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
         if payment_mode:
             balance = await repository.get_credit_balance(telegram_id)
-            if balance < await repository.get_reply_credit_cost(telegram_id, role):
+            if balance < credit_cost:
                 await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
                 return
 
@@ -4710,7 +4711,7 @@ async def _handle_single_non_link(
         if payment_mode:
             charged = await repository.debit_credits(
                 telegram_id,
-                await repository.get_reply_credit_cost(telegram_id, role),
+                credit_cost,
                 reference=f"reply:{generated.request_id}",
             )
             if not charged:
@@ -6089,7 +6090,7 @@ async def _handle_link_batch(
                 for _index, _resolved, generated_reply in completed:
                     charged = await repository.debit_credits(
                         telegram_id,
-                        await repository.get_reply_credit_cost(telegram_id, role),
+                        credit_cost,
                         reference=f"reply:{generated_reply.request_id}",
                     )
                     if not charged:
