@@ -16,3 +16,19 @@ def test_unique_reply_passes():
         ["The dashboard layout looks cleaner now"],
     )
     assert r.ok
+
+
+def test_generic_emergency_filler_is_rejected():
+    r = deterministic_check(
+        "There is still plenty to learn from what follows",
+        [],
+        source_text=(
+            "ZeruAI reads existing wallet history so old swaps and LP activity "
+            "can count without making another transaction."
+        ),
+        min_words=4,
+        max_words=10,
+    )
+    assert not r.ok
+    assert r.reason == "generic_phrase"
+

@@ -26,6 +26,16 @@ GENERIC_PHRASES = {
     "this is massive",
     "very bullish",
     "huge for the space",
+    "that could change the conversation quickly",
+    "the next move matters more here",
+    "there is still plenty to watch here",
+    "the next step could tell us much more here",
+    "there is still plenty to learn from what follows",
+    "the response to this should reveal a lot over time",
+    "the next few steps should make the direction much clearer for everyone watching",
+    "there is enough here to make the next development genuinely worth paying attention to",
+    "how this develops from here could say much more than the announcement itself",
+    "the reaction over the next few steps may be more revealing than the headline itself",
 }
 
 MODELISH_OPENERS = (
