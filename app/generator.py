@@ -24,6 +24,7 @@ from typing import Awaitable, Callable
 from .config import get_settings
 
 from .providers.factory import build_provider
+from .providers.base import ProviderAPIError, sanitize_error_body
 
 from .prompts.generate_reply import build_generation_prompt
 
