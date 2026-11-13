@@ -6366,8 +6366,17 @@ async def generate_from_text(
                 await message.answer("Your account cannot use this option.")
                 return
             await repository.set_creator_custom_prompt(message.from_user.id, "")
+            current_role = await role_for(message.from_user.id)
+            current_mode = await repository.get_creator_reply_mode(message.from_user.id, current_role)
+            if current_mode == "custom":
+                await repository.set_creator_reply_mode(message.from_user.id, "basic")
             _pending_persona_prompts.discard(message.from_user.id)
-            await message.answer("Your custom reply prompt has been cleared.")
+            await message.answer(
+                "Your custom reply prompt has been cleared. "
+                "Reply mode was switched to Basic so generation can continue."
+                if current_mode == "custom"
+                else "Your custom reply prompt has been cleared."
+            )
             return
         if not raw_prompt or len(raw_prompt) > 1200:
             await message.answer("Your custom prompt must be between 1 and 1,200 characters. Try again or send /cancel.")
