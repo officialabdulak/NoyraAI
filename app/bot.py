@@ -1046,13 +1046,15 @@ async def credits_check_payment(call: CallbackQuery):
 
     intent_id = call.data.rsplit(":", 1)[-1]
     retry_keyboard = _payment_retry_keyboard(intent_id)
+    checkout_details = call.message.text or ""
 
-    # Keep the original checkout message and its retry button visible throughout verification.
+    # Keep the original checkout details and retry button visible throughout verification.
     await call.answer()
     await call.message.edit_text(
         "<b>Checking live transaction…</b>\n\n"
         "Noyra is checking the selected network. This may take a moment.\n"
-        "You can tap the check button again if needed.",
+        "You can tap the check button again if needed.\n\n"
+        f"{checkout_details}",
         parse_mode=ParseMode.HTML,
         reply_markup=retry_keyboard,
         disable_web_page_preview=True,
@@ -1066,7 +1068,8 @@ async def credits_check_payment(call: CallbackQuery):
             "<b>Payment not confirmed yet</b>\n\n"
             f"{detail}\n\n"
             "If you've just sent the payment, wait about a minute and check again. "
-            "Make sure you used the exact token, network and deposit address shown above.",
+            "Make sure you used the exact token, network and deposit address shown below.\n\n"
+            f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
             disable_web_page_preview=True,
@@ -1078,7 +1081,8 @@ async def credits_check_payment(call: CallbackQuery):
             "<b>Couldn't complete the live check</b>\n\n"
             "Your payment has not been credited. Please wait about a minute, "
             "then tap <b>I've Paid — Check Payment</b> again. "
-            "Keep the payment details above and make sure the transfer was sent correctly.",
+            "Make sure the transfer was sent correctly using these details.\n\n"
+            f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
             disable_web_page_preview=True,
@@ -1112,7 +1116,8 @@ async def credits_check_payment(call: CallbackQuery):
             "<b>Payment not detected yet</b>\n\n"
             "Noyra couldn't find the matching transfer on the selected network. "
             "If you've just paid, wait about a minute and check again. "
-            "Also make sure you sent the requested token and amount to the exact deposit address above.",
+            "Also make sure you sent the requested token and amount to the exact deposit address below.\n\n"
+            f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
             disable_web_page_preview=True,
