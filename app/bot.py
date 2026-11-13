@@ -1023,47 +1023,99 @@ async def credits_method(call: CallbackQuery):
     await call.answer("Payment request ready.")
 
 
+def _payment_retry_keyboard(intent_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="I've Paid — Check Payment", callback_data=f"credits:check:{intent_id}")],
+    ])
+
+
+def _payment_success_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+        ],
+    ])
+
+
 @router.callback_query(F.data.startswith("credits:check:"))
 async def credits_check_payment(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
+
     intent_id = call.data.rsplit(":", 1)[-1]
-    await call.answer("Checking the selected network…")
+    retry_keyboard = _payment_retry_keyboard(intent_id)
+
+    # Keep the original checkout message and its retry button visible throughout verification.
+    await call.answer()
+    await call.message.edit_text(
+        "<b>Checking live transaction…</b>\n\n"
+        "Noyra is checking the selected network. This may take a moment.\n"
+        "You can tap the check button again if needed.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=retry_keyboard,
+        disable_web_page_preview=True,
+    )
+
     try:
         result = await payment_service.check_payment(call.from_user.id, intent_id)
     except PaymentError as exc:
-        await call.message.answer(html.escape(str(exc)))
+        detail = html.escape(str(exc))
+        await call.message.edit_text(
+            "<b>Payment not confirmed yet</b>\n\n"
+            f"{detail}\n\n"
+            "If you've just sent the payment, wait about a minute and check again. "
+            "Make sure you used the exact token, network and deposit address shown above.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=retry_keyboard,
+            disable_web_page_preview=True,
+        )
         return
     except Exception:
         logger.exception("Automatic payment check failed for Telegram ID %s", call.from_user.id)
-        await call.message.answer(
-            "Noyra couldn't complete the network check right now. Your payment has not been credited. "
-            "Please wait a moment and tap the check button again."
+        await call.message.edit_text(
+            "<b>Couldn't complete the live check</b>\n\n"
+            "Your payment has not been credited. Please wait about a minute, "
+            "then tap <b>I've Paid — Check Payment</b> again. "
+            "Keep the payment details above and make sure the transfer was sent correctly.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=retry_keyboard,
+            disable_web_page_preview=True,
         )
         return
 
-    if result.get("already_paid"):
+    if result.get("already_paid") or (result.get("found") and result.get("sweep_tx_hash")):
+        credits = int(result.get("credits", 0))
+        amount = html.escape(str(result.get("amount", "")))
+        symbol = html.escape(str(result.get("symbol", "")))
+        amount_line = f"\nPayment received: <b>{amount} {symbol}</b>" if amount and symbol else ""
         await call.message.edit_text(
-            f"Payment already confirmed. <b>{int(result.get('credits', 0)):,} credits</b> were added.",
+            "<b>Payment successful!</b>\n\n"
+            f"<b>{credits:,} credits</b> have been added to your Noyra account."
+            f"{amount_line}\n\n"
+            "Your purchase is complete. Thank you!",
             parse_mode=ParseMode.HTML,
+            reply_markup=_payment_success_keyboard(),
         )
     elif result.get("pending_confirmations"):
-        await call.message.answer(
-            "Payment detected. It's waiting for the required network confirmations. "
-            "Tap <b>I've Paid — Check Payment</b> again shortly.",
-            parse_mode=ParseMode.HTML,
-        )
-    elif result.get("found") and result.get("sweep_tx_hash"):
         await call.message.edit_text(
-            f"Payment confirmed and transferred to the Noyra treasury. "
-            f"<b>{int(result['credits']):,} credits</b> have been added for <b>{html.escape(str(result.get('amount', '')))} {html.escape(str(result.get('symbol', '')))}</b>.",
+            "<b>Payment detected — confirmations pending</b>\n\n"
+            "Noyra found your transfer, but the network is still confirming it. "
+            "Please wait about a minute, then tap <b>I've Paid — Check Payment</b> again. "
+            "Your credits will be added after verification is complete.",
             parse_mode=ParseMode.HTML,
+            reply_markup=retry_keyboard,
         )
     else:
-        await call.message.answer(
-            "I couldn't find the matching transfer yet. Make sure you sent at least the requested amount "
-            "on the selected network to the address above, then tap the button again."
+        await call.message.edit_text(
+            "<b>Payment not detected yet</b>\n\n"
+            "Noyra couldn't find the matching transfer on the selected network. "
+            "If you've just paid, wait about a minute and check again. "
+            "Also make sure you sent the requested token and amount to the exact deposit address above.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=retry_keyboard,
+            disable_web_page_preview=True,
         )
 
 
