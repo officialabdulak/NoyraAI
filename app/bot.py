@@ -9,7 +9,7 @@ import io
 
 import logging
 import uuid
-from datetime import timezone
+from datetime import datetime, timezone
 
 from dataclasses import dataclass
 
@@ -858,7 +858,42 @@ async def navigation_back(call: CallbackQuery):
     await call.answer()
 
 
+def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
+    expires_at = intent["expires_at"]
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    remaining = max(0, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
+    minutes, seconds = divmod(remaining, 60)
+    expiry_label = f"{minutes}m {seconds:02d}s" if minutes else f"{seconds}s"
+    lines = []
+    if status:
+        lines.extend([status, ""])
+    lines.extend([
+        f"Send <b>{html.escape(str(intent.get('display_amount') or intent.get('expected_amount')))} {html.escape(str(intent['token_symbol']))}</b> on <b>{html.escape(str(intent['network_name']))}</b>",
+        f"<code>{html.escape(str(intent['deposit_address']))}</code>",
+        f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>",
+        f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
+    ])
+    return "\\n".join(lines)
+
+
+async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
+    await call.message.edit_text(
+        _payment_checkout_text(intent),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="I've Paid — Check Payment", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+        ]),
+    )
+
+
 async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
+    active_intent = await payment_service.get_active_intent(call.from_user.id)
+    if active_intent:
+        await _show_active_payment(call, active_intent)
+        return
     methods = await payment_service.list_methods(enabled_only=True)
     if not methods:
         await call.answer("No payment methods are currently available.", show_alert=True)
@@ -992,6 +1027,11 @@ async def credits_method(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
+    active_intent = await payment_service.get_active_intent(call.from_user.id)
+    if active_intent:
+        await _show_active_payment(call, active_intent)
+        await call.answer("Resuming your active purchase.")
+        return
     try:
         _, credits_text, method_text = call.data.split(":")[1:]
         credits, method_id = int(credits_text), int(method_text)
@@ -999,20 +1039,14 @@ async def credits_method(call: CallbackQuery):
     except (ValueError, PaymentError) as exc:
         await call.answer(str(exc) or "Could not create checkout.", show_alert=True)
         return
-    method = intent["method"]
-    explorer = html.escape(str(method["explorer_url"]))
+    checkout_intent = {
+        **intent,
+        "network_name": method["network_name"],
+        "token_symbol": method["token_symbol"],
+        "explorer_url": method["explorer_url"],
+    }
     await call.message.edit_text(
-        "<b>Payment request created</b>\n\n"
-        f"Send exactly <b>{html.escape(str(intent['display_amount']))} {html.escape(str(method['token_symbol']))}</b> "
-        f"on <b>{html.escape(str(method['network_name']))}</b> to:\n"
-        f"<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
-        f"Credits: <b>{int(intent['credits']):,}</b>\n"
-        f"Expires: <b>{intent['expires_at'].strftime('%Y-%m-%d %H:%M UTC')}</b>\n\n"
-        "Send at least the requested amount. If you send more, Noyra credits you for the full confirmed deposit. "
-        "After sending, tap <b>I've Paid — Check Payment</b> below. "
-        "Noyra will search the selected network automatically.\n\n"
-        f'<a href="{explorer}">Open network explorer</a>\n'
-        "Only send the selected token on the selected network.",
+        _payment_checkout_text(checkout_intent),
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -1046,29 +1080,25 @@ async def credits_check_payment(call: CallbackQuery):
 
     intent_id = call.data.rsplit(":", 1)[-1]
     retry_keyboard = _payment_retry_keyboard(intent_id)
-    checkout_details = call.message.text or ""
+    intent = await payment_service.get_intent(call.from_user.id, intent_id)
+    if not intent:
+        await call.answer("This payment request could not be found.", show_alert=True)
+        return
 
-    # Keep the original checkout details and retry button visible throughout verification.
+    checkout_details = _payment_checkout_text(intent)
     await call.answer()
     await call.message.edit_text(
-        "<b>Checking live transaction…</b>\n\n"
-        "Noyra is checking the selected network. This may take a moment.\n"
-        "You can tap the check button again if needed.\n\n"
-        f"{checkout_details}",
+        "<b>Checking payment…</b>\\nPlease wait while Noyra checks the network.",
         parse_mode=ParseMode.HTML,
         reply_markup=retry_keyboard,
-        disable_web_page_preview=True,
     )
 
     try:
         result = await payment_service.check_payment(call.from_user.id, intent_id)
     except PaymentError as exc:
-        detail = html.escape(str(exc))
+        logger.info("Payment check not confirmed for Telegram ID %s: %s", call.from_user.id, exc)
         await call.message.edit_text(
-            "<b>Payment not confirmed yet</b>\n\n"
-            f"{detail}\n\n"
-            "If you've just sent the payment, wait about a minute and check again. "
-            "Make sure you used the exact token, network and deposit address shown below.\n\n"
+            "<b>Payment not confirmed yet.</b>\\nWait a minute, then try again.\\n\\n"
             f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
@@ -1078,10 +1108,7 @@ async def credits_check_payment(call: CallbackQuery):
     except Exception:
         logger.exception("Automatic payment check failed for Telegram ID %s", call.from_user.id)
         await call.message.edit_text(
-            "<b>Couldn't complete the live check</b>\n\n"
-            "Your payment has not been credited. Please wait about a minute, "
-            "then tap <b>I've Paid — Check Payment</b> again. "
-            "Make sure the transfer was sent correctly using these details.\n\n"
+            "<b>Couldn't check payment.</b>\\nWait a minute and retry.\\n\\n"
             f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
@@ -1093,36 +1120,27 @@ async def credits_check_payment(call: CallbackQuery):
         credits = int(result.get("credits", 0))
         amount = html.escape(str(result.get("amount", "")))
         symbol = html.escape(str(result.get("symbol", "")))
-        amount_line = f"\nPayment received: <b>{amount} {symbol}</b>" if amount and symbol else ""
+        amount_line = f"\\nReceived: <b>{amount} {symbol}</b>" if amount and symbol else ""
         await call.message.edit_text(
-            "<b>Payment successful!</b>\n\n"
-            f"<b>{credits:,} credits</b> have been added to your Noyra account."
-            f"{amount_line}\n\n"
-            "Your purchase is complete. Thank you!",
+            "<b>Payment successful!</b>\\n"
+            f"<b>{credits:,} credits</b> added to your account.{amount_line}",
             parse_mode=ParseMode.HTML,
             reply_markup=_payment_success_keyboard(),
         )
     elif result.get("pending_confirmations"):
         await call.message.edit_text(
-            "<b>Payment detected — confirmations pending</b>\n\n"
-            "Noyra found your transfer, but the network is still confirming it. "
-            "Please wait about a minute, then tap <b>I've Paid — Check Payment</b> again. "
-            "Your credits will be added after verification is complete.",
+            "<b>Payment detected.</b>\\nNetwork confirmations are pending. Please retry shortly.",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
         )
     else:
         await call.message.edit_text(
-            "<b>Payment not detected yet</b>\n\n"
-            "Noyra couldn't find the matching transfer on the selected network. "
-            "If you've just paid, wait about a minute and check again. "
-            "Also make sure you sent the requested token and amount to the exact deposit address below.\n\n"
+            "<b>Payment not detected yet.</b>\\nWait a minute, then check again.\\n\\n"
             f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
             disable_web_page_preview=True,
         )
-
 
 
 @router.callback_query(F.data == "reply_admin:ai_usage")
