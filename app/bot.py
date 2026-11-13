@@ -906,7 +906,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
         try:
             import httpx
 
-            endpoint = f"\${settings.DEEPSEEK_BASE_URL.rstrip('/')}/user/balance"
+            endpoint = settings.DEEPSEEK_BASE_URL.rstrip("/") + "/user/balance"
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.get(
                     endpoint,
@@ -957,7 +957,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
         "<b>Usage summary · Last 30 days</b>",
         f"API calls: <b>{total_calls:,}</b>",
         f"Tokens: <b>{total_tokens:,}</b> (in {total_input:,} / out {total_output:,})",
-        f"Estimated cost: <b>\${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not priced",
+        f"Estimated cost: <b>${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not priced",
     ]
     if unpriced_calls:
         lines.append(f"Calls without pricing data: {unpriced_calls:,}")
@@ -967,7 +967,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
     else:
         for row in rows[:10]:
             cost = row.get("estimated_cost_usd")
-            cost_text = ("\$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
+            cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
             lines.append(
                 "<b>{}</b> · TG <code>{}</code>\n{}/{} · {} · {}\nCalls: {} · Tokens: {} (in {}/out {}) · {}".format(
                     html.escape(str(row["usage_date"])),
