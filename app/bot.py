@@ -330,6 +330,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="AI Usage & Costs", callback_data="reply_admin:ai_usage")],
         ])
     rows.append([InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")])
+    rows.append([InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")])
     if not is_super_admin:
         rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
     rows.extend([
@@ -411,8 +412,8 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
 
 @router.callback_query(F.data == "user_persona:open")
 async def user_persona_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("This option is for user accounts.", show_alert=True)
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
         return
     persona = creator_style(call.from_user.id)
     style = await repository.get_creator_reply_style(call.from_user.id)
@@ -6188,9 +6189,9 @@ async def generate_from_text(
             await message.answer("Custom reply prompt left unchanged.")
             return
         if raw_prompt.lower() == "/clear":
-            if await role_for(message.from_user.id) != "user":
+            if await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
                 _pending_persona_prompts.discard(message.from_user.id)
-                await message.answer("This option is for user accounts.")
+                await message.answer("Your account cannot use this option.")
                 return
             await repository.set_creator_custom_prompt(message.from_user.id, "")
             _pending_persona_prompts.discard(message.from_user.id)
@@ -6199,9 +6200,9 @@ async def generate_from_text(
         if not raw_prompt or len(raw_prompt) > 1200:
             await message.answer("Your custom prompt must be between 1 and 1,200 characters. Try again or send /cancel.")
             return
-        if await role_for(message.from_user.id) != "user":
+        if await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
             _pending_persona_prompts.discard(message.from_user.id)
-            await message.answer("This option is for user accounts.")
+            await message.answer("Your account cannot use this option.")
             return
         await repository.set_creator_custom_prompt(message.from_user.id, raw_prompt)
         _pending_persona_prompts.discard(message.from_user.id)
