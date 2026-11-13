@@ -5215,7 +5215,9 @@ async def _generate_batch_with_retries(
 
 
     mode = await repository.get_creator_reply_mode(telegram_id, role)
-    batch_attempts = 1 if mode in {"basic", "custom"} else BATCH_GENERATION_ATTEMPTS
+    # Basic and Custom do not use a judge, but still receive the same
+    # outer retry protection for transient generation and quality failures.
+    batch_attempts = BATCH_GENERATION_ATTEMPTS
 
     for attempt in range(
         1,

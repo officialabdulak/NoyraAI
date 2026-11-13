@@ -87,3 +87,45 @@ def test_source_two_word_overlap_is_not_rejected():
         max_words=10,
     )
     assert result.ok
+
+
+
+def test_custom_mode_respects_creator_wording_without_default_style_filters():
+    result = deterministic_check(
+        "I'm curious how they handle this rollout!",
+        [],
+        source_text="The team is rolling out the new dashboard.",
+        min_words=1,
+        max_words=60,
+        custom_mode=True,
+    )
+    assert result.ok
+
+
+def test_custom_prompt_is_primary_and_separate_from_noyra_default_prompt():
+    from app.prompts.generate_reply import build_custom_generation_prompt, build_generation_prompt
+
+    custom_system, custom_user = build_custom_generation_prompt(
+        tweet_text="We shipped a new wallet recovery flow.",
+        author_username="example",
+        custom_prompt="Write in my casual voice and use one short sentence.",
+        previous_replies=[],
+    )
+    assert "Write in my casual voice" in custom_user
+    assert "You are the writing engine inside Noyra" not in custom_system
+
+    default_system, _ = build_generation_prompt(
+        tweet_text="We shipped a new wallet recovery flow.",
+        author_username="example",
+        angle="direct_observation",
+        creator_style={"custom_instructions": ""},
+        client_policy={},
+        previous_replies=[],
+        recent_creator_replies=[],
+        target_words=6,
+        min_words=4,
+        max_words=7,
+        reply_style="balanced",
+        is_client_tweet=False,
+    )
+    assert "You are the writing engine inside Noyra" in default_system

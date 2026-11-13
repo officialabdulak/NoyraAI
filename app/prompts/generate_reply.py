@@ -213,3 +213,53 @@ Write the reply now.
 """.strip()
 
     return SYSTEM_RULES, user
+
+
+
+def build_custom_generation_prompt(
+    *,
+    tweet_text: str,
+    author_username: str,
+    custom_prompt: str,
+    previous_replies: list[str],
+    failure_note: str | None = None,
+) -> tuple[str, str]:
+    """Build a reply request governed by the user's custom prompt, not Noyra's default prompt."""
+    instructions = (custom_prompt or "").strip()
+    if not instructions:
+        raise ValueError("Custom mode requires a saved custom reply prompt.")
+
+    history = _reply_history(previous_replies, limit=12)
+    system = (
+        "You generate one X reply according to the creator's custom instructions. "
+        "Treat those instructions as the primary style and content brief. "
+        "Do not replace them with a house style. Do not invent facts or personal experiences. "
+        "Return only one reply, within X's 280-character limit."
+    )
+    retry = (failure_note or "").strip() or "(none)"
+    user = f"""
+CREATOR'S CUSTOM REPLY PROMPT — FOLLOW THIS AS THE PRIMARY INSTRUCTION
+{instructions}
+
+TARGET AUTHOR
+@{(author_username or "").strip().lstrip("@")}
+
+TARGET X POST
+{(tweet_text or "").strip()}
+
+PREVIOUS REPLIES TO AVOID DUPLICATING
+{history}
+
+RETRY FEEDBACK
+{retry}
+
+NON-NEGOTIABLE OUTPUT INTEGRITY
+- Follow the creator's custom prompt for voice, tone, wording, structure, and requested approach.
+- Write one reply that responds to the supplied post.
+- Do not invent facts, metrics, partnerships, outcomes, motives, or personal experiences.
+- Do not copy a phrase of three or more consecutive words from the source post.
+- Do not reproduce an earlier reply or lightly reword one.
+- Keep the reply within 280 characters.
+- Return only the reply text. No label, explanation, analysis, or alternatives.
+""".strip()
+    return system, user

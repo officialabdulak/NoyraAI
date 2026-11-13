@@ -26,7 +26,7 @@ from .config import get_settings
 from .providers.factory import build_provider
 from .providers.base import ProviderAPIError, sanitize_error_body
 
-from .prompts.generate_reply import build_generation_prompt
+from .prompts.generate_reply import build_generation_prompt, build_custom_generation_prompt
 
 from .prompts.judge_reply import build_judge_prompt
 
@@ -323,9 +323,19 @@ async def generate_reply(
 
     failure_note: str | None = None
 
+    if mode == "custom":
+        if not custom_prompt or not str(custom_prompt).strip():
+            raise RuntimeError(
+                "Custom mode is enabled, but no custom reply prompt is saved. "
+                "Add your prompt in My Persona before generating replies."
+            )
+        # Custom instructions control style and length; the only length ceiling
+        # here is the X character limit enforced below.
+        min_reply_words, max_reply_words = 1, 60
+
     max_attempts = {
-        "basic": 2,
-        "custom": 2,
+        "basic": 5,
+        "custom": 5,
         "plus": 3,
         "ultra": max(4, int(settings.MAX_GENERATION_ATTEMPTS)),
     }[mode]
@@ -348,24 +358,30 @@ async def generate_reply(
             max_reply_words,
         )
 
-        (
-            system_prompt,
-            user_prompt,
-        ) = build_generation_prompt(
-            tweet_text=tweet_text,
-            author_username=username,
-            angle=angle,
-            creator_style=style,
-            client_policy=policy,
-            previous_replies=previous,
-            recent_creator_replies=own_recent,
-            target_words=target_words,
-            min_words=min_reply_words,
-            max_words=max_reply_words,
-            reply_style=reply_style,
-            is_client_tweet=is_client_tweet,
-            failure_note=failure_note,
-        )
+        if mode == "custom":
+            system_prompt, user_prompt = build_custom_generation_prompt(
+                tweet_text=tweet_text,
+                author_username=username,
+                custom_prompt=str(custom_prompt),
+                previous_replies=previous,
+                failure_note=failure_note,
+            )
+        else:
+            system_prompt, user_prompt = build_generation_prompt(
+                tweet_text=tweet_text,
+                author_username=username,
+                angle=angle,
+                creator_style=style,
+                client_policy=policy,
+                previous_replies=previous,
+                recent_creator_replies=own_recent,
+                target_words=target_words,
+                min_words=min_reply_words,
+                max_words=max_reply_words,
+                reply_style=reply_style,
+                is_client_tweet=is_client_tweet,
+                failure_note=failure_note,
+            )
 
         if await _provider_generation_paused():
             raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again.")
@@ -436,6 +452,7 @@ async def generate_reply(
             source_text=tweet_text,
             min_words=min_reply_words,
             max_words=max_reply_words,
+            custom_mode=(mode == "custom"),
         )
 
         judge_json = None
