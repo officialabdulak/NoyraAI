@@ -1008,6 +1008,8 @@ async def admin_ai_usage_report(call: CallbackQuery):
                     cost_text,
                 )
             )
+            # Separate each usage entry into its own readable paragraph.
+            lines.append("")
 
     body = "\n".join(lines)
     if len(body) > 3900:
