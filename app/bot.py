@@ -874,7 +874,7 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
         f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>",
         f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
@@ -1088,7 +1088,7 @@ async def credits_check_payment(call: CallbackQuery):
     checkout_details = _payment_checkout_text(intent)
     await call.answer()
     await call.message.edit_text(
-        "<b>Checking payment…</b>\\nPlease wait while Noyra checks the network.",
+        "<b>Checking payment…</b>\nPlease wait while Noyra checks the network.",
         parse_mode=ParseMode.HTML,
         reply_markup=retry_keyboard,
     )
@@ -1098,7 +1098,7 @@ async def credits_check_payment(call: CallbackQuery):
     except PaymentError as exc:
         logger.info("Payment check not confirmed for Telegram ID %s: %s", call.from_user.id, exc)
         await call.message.edit_text(
-            "<b>Payment not confirmed yet.</b>\\nWait a minute, then try again.\\n\\n"
+            "<b>Payment not confirmed yet.</b>\nWait a minute, then try again.\n\n"
             f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
@@ -1108,7 +1108,7 @@ async def credits_check_payment(call: CallbackQuery):
     except Exception:
         logger.exception("Automatic payment check failed for Telegram ID %s", call.from_user.id)
         await call.message.edit_text(
-            "<b>Couldn't check payment.</b>\\nWait a minute and retry.\\n\\n"
+            "<b>Couldn't check payment.</b>\nWait a minute and retry.\n\n"
             f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
@@ -1120,22 +1120,22 @@ async def credits_check_payment(call: CallbackQuery):
         credits = int(result.get("credits", 0))
         amount = html.escape(str(result.get("amount", "")))
         symbol = html.escape(str(result.get("symbol", "")))
-        amount_line = f"\\nReceived: <b>{amount} {symbol}</b>" if amount and symbol else ""
+        amount_line = f"\nReceived: <b>{amount} {symbol}</b>" if amount and symbol else ""
         await call.message.edit_text(
-            "<b>Payment successful!</b>\\n"
+            "<b>Payment successful!</b>\n"
             f"<b>{credits:,} credits</b> added to your account.{amount_line}",
             parse_mode=ParseMode.HTML,
             reply_markup=_payment_success_keyboard(),
         )
     elif result.get("pending_confirmations"):
         await call.message.edit_text(
-            "<b>Payment detected.</b>\\nNetwork confirmations are pending. Please retry shortly.",
+            "<b>Payment detected.</b>\nNetwork confirmations are pending. Please retry shortly.",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
         )
     else:
         await call.message.edit_text(
-            "<b>Payment not detected yet.</b>\\nWait a minute, then check again.\\n\\n"
+            "<b>Payment not detected yet.</b>\nWait a minute, then check again.\n\n"
             f"{checkout_details}",
             parse_mode=ParseMode.HTML,
             reply_markup=retry_keyboard,
