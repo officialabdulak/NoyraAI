@@ -3582,11 +3582,21 @@ async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
     )
 
 
-async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
+def reply_mode_credit_cost(role: str, mode: str) -> int:
     clean_role = str(role or "").strip().lower()
+    clean_mode = str(mode or "").strip().lower()
     if clean_role == "super_admin":
         return 0
-    mode = await get_creator_reply_mode(telegram_id, clean_role)
-    if clean_role == "admin":
-        return {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}[mode]
-    return {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}[mode]
+    prices = (
+        {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}
+        if clean_role == "admin"
+        else {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}
+    )
+    if clean_mode not in prices:
+        raise ValueError("Invalid reply mode.")
+    return prices[clean_mode]
+
+
+async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
+    mode = await get_creator_reply_mode(telegram_id, role)
+    return reply_mode_credit_cost(role, mode)
