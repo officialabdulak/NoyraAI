@@ -3709,8 +3709,8 @@ async def reply_admin_status(
             rows.append([InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")])
         rows.extend([
             [
-                InlineKeyboardButton(text="Payment Mode ON / OFF", callback_data="reply_admin:payment_mode"),
-                InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments"),
+                InlineKeyboardButton(text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
+                InlineKeyboardButton(text="PM / SP", callback_data="reply_admin:payments"),
             ],
             [
                 InlineKeyboardButton(text="Users Usage Analytics", callback_data="reply_admin:user_usage:0")],
