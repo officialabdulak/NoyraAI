@@ -897,14 +897,77 @@ async def admin_ai_usage_report(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    rows = await repository.get_provider_usage_summary(days=30)
-    if not rows:
-        body = "<b>AI Usage & Costs · Last 30 days</b>\n\nNo provider usage has been recorded yet."
+
+    settings = get_settings()
+    balance_lines = ["<b>DeepSeek API Balance</b>"]
+    if not settings.DEEPSEEK_API_KEY:
+        balance_lines.append("API key is not configured.")
     else:
-        lines = ["<b>AI Usage & Costs · Last 30 days</b>", ""]
-        for row in rows[:15]:
+        try:
+            import httpx
+
+            endpoint = f"\${settings.DEEPSEEK_BASE_URL.rstrip('/')}/user/balance"
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(
+                    endpoint,
+                    headers={"Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}"},
+                )
+                response.raise_for_status()
+                balance_data = response.json()
+
+            available = bool(balance_data.get("is_available"))
+            balance_lines.append(
+                f"<b>API status:</b> {'🟢 Available' if available else '🔴 Unavailable'}"
+            )
+            balance_infos = balance_data.get("balance_infos") or []
+            if balance_infos:
+                for info in balance_infos:
+                    currency = html.escape(str(info.get("currency") or "Unknown"))
+                    total = html.escape(str(info.get("total_balance", "N/A")))
+                    granted = html.escape(str(info.get("granted_balance", "N/A")))
+                    topped_up = html.escape(str(info.get("topped_up_balance", "N/A")))
+                    balance_lines.append(
+                        f"<b>{currency} balance:</b> {total}\n"
+                        f"Granted: {granted} · Topped up: {topped_up}"
+                    )
+            else:
+                balance_lines.append("No balance information was returned.")
+        except Exception as exc:
+            logger.warning("[AI USAGE] Could not retrieve DeepSeek balance: %s", exc)
+            balance_lines.append("Could not retrieve balance right now. Check the DeepSeek API connection.")
+
+    rows = await repository.get_provider_usage_summary(days=30)
+    total_calls = sum(int(row.get("calls") or 0) for row in rows)
+    total_input = sum(int(row.get("input_tokens") or 0) for row in rows)
+    total_output = sum(int(row.get("output_tokens") or 0) for row in rows)
+    total_tokens = sum(int(row.get("total_tokens") or 0) for row in rows)
+    priced_rows = [row for row in rows if row.get("estimated_cost_usd") is not None]
+    total_cost = sum(float(row["estimated_cost_usd"]) for row in priced_rows)
+    unpriced_calls = sum(
+        int(row.get("calls") or 0)
+        for row in rows
+        if row.get("estimated_cost_usd") is None
+    )
+
+    lines = [
+        "<b>AI Usage & Costs · Last 30 days</b>",
+        "",
+        *balance_lines,
+        "",
+        "<b>Usage summary · Last 30 days</b>",
+        f"API calls: <b>{total_calls:,}</b>",
+        f"Tokens: <b>{total_tokens:,}</b> (in {total_input:,} / out {total_output:,})",
+        f"Estimated cost: <b>\${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not priced",
+    ]
+    if unpriced_calls:
+        lines.append(f"Calls without pricing data: {unpriced_calls:,}")
+    lines.extend(["", "<b>Usage details</b>"])
+    if not rows:
+        lines.append("No provider usage has been recorded yet.")
+    else:
+        for row in rows[:10]:
             cost = row.get("estimated_cost_usd")
-            cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
+            cost_text = ("\$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
             lines.append(
                 "<b>{}</b> · TG <code>{}</code>\n{}/{} · {} · {}\nCalls: {} · Tokens: {} (in {}/out {}) · {}".format(
                     html.escape(str(row["usage_date"])),
@@ -920,7 +983,10 @@ async def admin_ai_usage_report(call: CallbackQuery):
                     cost_text,
                 )
             )
-        body = "\n\n".join(lines)
+
+    body = "\n".join(lines)
+    if len(body) > 3900:
+        body = body[:3850] + "\n\n<i>Additional usage rows omitted from this view.</i>"
     await call.message.edit_text(
         body,
         parse_mode=ParseMode.HTML,
