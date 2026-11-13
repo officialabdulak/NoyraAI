@@ -370,6 +370,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
     ])
     if is_super_admin:
+        rows.append([
+            InlineKeyboardButton(text="Credits", callback_data="super_report:credits:0"),
+        ])
         rows.extend([
             [
                 InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift"),
