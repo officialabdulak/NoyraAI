@@ -3184,10 +3184,12 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
-                   VALUES($1,0,'adjustment',$2,$3,$4::jsonb)""",
-                int(telegram_id), f"admin-credit-adjust:{uuid.uuid4().hex}",
+                   VALUES($1,$2,$3,$4,$5,$6::jsonb)""",
+                int(telegram_id), -locked if action == "lock" else locked,
+                "debit" if action == "lock" else "credit",
+                f"admin-credit-{action}:{uuid.uuid4().hex}",
                 f"Admin {'locked' if action == 'lock' else 'unlocked'} transferable credits",
-                json.dumps({"action": action, "amount": locked, "admin_telegram_id": int(admin_telegram_id)}),
+                json.dumps({"source": "admin_transferability_adjustment", "action": action, "amount": locked, "admin_telegram_id": int(admin_telegram_id)}),
             )
     return {"amount": locked, "balance": balance, "giftable_balance": new_giftable}
 
