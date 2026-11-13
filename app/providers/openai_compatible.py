@@ -133,18 +133,14 @@ class OpenAICompatibleProvider(AIProvider):
             data = response.json()
 
         except ValueError as exc:
-            raise RuntimeError(
-                f"{self.name} returned invalid JSON"
-            ) from exc
+            raise ProviderAPIError(self.name, "provider returned invalid JSON") from exc
 
         text = self._extract_text(
             data
         )
 
         if not text:
-            raise RuntimeError(
-                f"{self.name} returned an empty completion"
-            )
+            raise ProviderAPIError(self.name, "provider returned an empty completion")
 
         usage = data.get("usage") or {}
         prompt_tokens = usage.get("prompt_tokens")

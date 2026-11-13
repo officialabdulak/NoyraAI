@@ -122,18 +122,14 @@ class AnthropicProvider(AIProvider):
             data = response.json()
 
         except ValueError as exc:
-            raise RuntimeError(
-                "Anthropic returned invalid JSON"
-            ) from exc
+            raise ProviderAPIError(self.name, "provider returned invalid JSON") from exc
 
         text = self._extract_text(
             data
         )
 
         if not text:
-            raise RuntimeError(
-                "Anthropic returned an empty completion"
-            )
+            raise ProviderAPIError(self.name, "provider returned an empty completion")
 
         usage = data.get("usage") or {}
         input_tokens = usage.get("input_tokens")
