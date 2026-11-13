@@ -4320,6 +4320,8 @@ async def _send_retry_links(
         (f"Not Processed Links ({len(not_processed_links)})", not_processed_links),
     )
     for title, links in groups:
+        if not links:
+            continue
         for chunk in _split_link_list_messages(title=title, links=links):
             await message.bot.send_message(
                 chat_id=message.chat.id,
