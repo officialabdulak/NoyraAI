@@ -2314,15 +2314,16 @@ async def get_user_delivered_tweet_ids(
 
 
 async def get_link_review_timeout(telegram_id: int) -> int:
-    # Review messages now use one fixed expiry for every account.
-    return 5
+    # Keep duplicate/reused-link review actions available long enough for users
+    # to inspect a batch and choose an action without rushing.
+    return 30
 
 
 async def set_link_review_timeout(telegram_id: int, minutes: int) -> None:
-    # Retain this compatibility helper for older callers, but never persist
-    # per-user review timer preferences.
-    if int(minutes) != 5:
-        raise ValueError("Link review expiry is fixed at 5 minutes.")
+    # Review expiry is intentionally fixed so stale account preferences cannot
+    # silently shorten a user's action window.
+    if int(minutes) != 30:
+        raise ValueError("Link review expiry is fixed at 30 minutes.")
 
 
 async def upsert_telegram_profile(
