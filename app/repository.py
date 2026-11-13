@@ -3450,3 +3450,55 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
             )
             return {"status": "reversed", "amount": amount,
                     "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+
+
+
+async def get_bot_setting(key: str, default: str = "") -> str:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key=$1",
+        str(key),
+    )
+    return str(row["value"]) if row else str(default)
+
+
+async def pause_generation(reason: str) -> bool:
+    """Atomically pause provider calls and return True only for the first worker."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_paused','true',NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value='true',updated_at=NOW()
+                WHERE bot_settings.value <> 'true'
+                RETURNING value
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_pause_reason',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                str(reason)[:4000],
+            )
+            return changed is not None
+
+
+async def resume_generation() -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_paused','false',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='false',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_pause_reason','',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
+        """
+    )

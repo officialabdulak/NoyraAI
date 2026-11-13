@@ -573,6 +573,12 @@ SET giftable_balance = GREATEST(0, COALESCE((
 ), 0))
 WHERE ca.giftable_balance = 0;
 
+-- Provider incident controls persist across workers and Railway restarts.
+INSERT INTO bot_settings(key,value) VALUES('provider_generation_paused','false')
+ON CONFLICT(key) DO NOTHING;
+INSERT INTO bot_settings(key,value) VALUES('provider_generation_pause_reason','')
+ON CONFLICT(key) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS credit_gifts (
     id UUID PRIMARY KEY,
     sender_telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id),

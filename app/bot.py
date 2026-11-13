@@ -329,6 +329,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
     rows.extend([
         [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
         [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
+        [InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -1017,6 +1018,21 @@ async def reply_admin_payment_mode(call: CallbackQuery):
     )
     await call.answer("Payment mode updated.")
 
+
+
+
+@router.callback_query(F.data == "reply_admin:resume_generation")
+async def admin_resume_reply_generation(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
+    if not paused:
+        await call.answer("Reply generation is already running.", show_alert=True)
+        return
+    await repository.resume_generation()
+    await call.answer("Reply generation resumed.", show_alert=True)
+    await _render_admin_home(call, role="super_admin")
 
 @router.callback_query(F.data == "user_dashboard:open")
 async def user_dashboard_open(call: CallbackQuery):

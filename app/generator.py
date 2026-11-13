@@ -3,6 +3,9 @@ from __future__ import annotations
 
 
 import asyncio
+import html
+
+from aiogram import Bot
 
 import inspect
 
@@ -58,7 +61,44 @@ logger = logging.getLogger(__name__)
 
 
 
-MIN_REPLY_WORDS = 4
+
+
+async def _provider_generation_paused() -> bool:
+    return (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
+
+
+async def _pause_after_provider_error(exc: ProviderAPIError, request_id: str) -> None:
+    status = f"HTTP {exc.status_code}" if exc.status_code is not None else "transport error"
+    body = sanitize_error_body(exc.response_body)
+    incident = f"Provider: {exc.provider}\\nStatus: {status}\\nError: {str(exc)}"
+    if body:
+        incident += f"\\nResponse: {body}"
+    first = await repository.pause_generation(incident)
+    if not first:
+        return
+    settings = get_settings()
+    if not settings.super_admin_ids:
+        logger.error("[PROVIDER INCIDENT] No Super Admin IDs configured: %s", incident)
+        return
+    notice = (
+        "<b>Noyra AI provider incident</b>\\n\\n"
+        f"Request: <code>{html.escape(request_id)}</code>\\n"
+        f"Provider: <b>{html.escape(exc.provider)}</b>\\n"
+        f"Status: <b>{html.escape(status)}</b>\\n"
+        f"Error: <code>{html.escape(str(exc))}</code>"
+    )
+    if body:
+        notice += f"\\n\\n<b>Sanitized provider response</b>\\n<code>{html.escape(body[:2500])}</code>"
+    bot = Bot(token=settings.BOT_TOKEN)
+    try:
+        for admin_id in settings.super_admin_ids:
+            try:
+                await bot.send_message(admin_id, notice, parse_mode="HTML")
+            except Exception:
+                logger.exception("[PROVIDER INCIDENT] Could not notify Super Admin %s", admin_id)
+    finally:
+        await bot.session.close()
+\n\nMIN_REPLY_WORDS = 4
 
 CLIENT_MAX_REPLY_WORDS = 10
 
@@ -556,6 +596,9 @@ async def generate_reply(
             is_client_tweet=is_client_tweet,
             failure_note=failure_note,
         )
+
+        if await _provider_generation_paused():
+            raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again.")
 
         try:
             result = await generator.complete(
