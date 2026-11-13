@@ -428,6 +428,10 @@ async def generate_reply(
 
     if await _provider_generation_paused():
         raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
+    mode = await repository.get_creator_reply_mode(telegram_id, role)
+
+    if await _provider_generation_paused():
+        raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
 
     generator = build_provider(
         settings.REPLY_GENERATOR_PROVIDER
@@ -608,6 +612,9 @@ async def generate_reply(
         if await _provider_generation_paused():
             raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
 
+        if await _provider_generation_paused():
+            raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
+
         try:
             result = await generator.complete(
                 system_prompt,
@@ -627,6 +634,11 @@ async def generate_reply(
                 )
             except Exception:
                 logger.exception("[USAGE] Could not persist generation usage request=%s", request_id)
+
+        except ProviderAPIError as exc:
+            logger.exception("[GENERATOR] Provider API failure; pausing request=%s", request_id)
+            await _pause_after_provider_error(exc, request_id)
+            raise
 
         except ProviderAPIError as exc:
             logger.exception("[GENERATOR] Provider API failure; pausing request=%s", request_id)
@@ -705,6 +717,9 @@ async def generate_reply(
             if await _provider_generation_paused():
                 raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
 
+            if await _provider_generation_paused():
+                raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
+
             try:
                 judged = await judge.complete(
                     judge_system,
@@ -742,6 +757,11 @@ async def generate_reply(
                         judged_result.reason
                         or "judge_rejected"
                     )
+
+            except ProviderAPIError as exc:
+                logger.exception("[JUDGE] Judge API failure; pausing request=%s", request_id)
+                await _pause_after_provider_error(exc, request_id)
+                raise
 
             except ProviderAPIError as exc:
                 logger.exception("[JUDGE] Judge API failure; pausing request=%s", request_id)

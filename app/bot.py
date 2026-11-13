@@ -326,9 +326,10 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift")],
             [InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast")],
         ])
+    rows.append([InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")])
+    if not is_super_admin:
+        rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
     rows.extend([
-        [InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")],
-        [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")],
         [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
         [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
         [InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")],
@@ -554,7 +555,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
         async with _generation_lock(telegram_id):
             payment_mode = role in {"user", "admin"}
             selected = list(items.items())
-            if payment_mode
+            if payment_mode:
                 balance = await repository.get_credit_balance(telegram_id)
                 credit_cost = await repository.get_reply_credit_cost(telegram_id, role)
                 selected = selected[:balance // credit_cost]
@@ -565,7 +566,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                     selected = selected[:remaining]
                     failed.update(dict(list(items.items())[len(selected):]))
             if not selected:
-                notice = "You're out of credits. Use /purchase to top up." if payment_mode and role == "user" else "Your daily successful-reply allowance has been reached."
+                notice = "You're out of credits. Use /purchase to top up." if payment_mode else "Your daily successful-reply allowance has been reached."
                 await call.message.answer(notice)
                 return
             resolved_rows = await resolve_tweet_links(
@@ -582,7 +583,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                         tweet=resolved.as_dict(),
                         role=role,
                     )
-                    if payment_mode
+                    if payment_mode:
                         charged = await repository.debit_credits(
                             telegram_id, await repository.get_reply_credit_cost(telegram_id, role), reference=f"reply:{generated.request_id}"
                         )
@@ -4622,7 +4623,7 @@ async def _handle_single_non_link(
     """Generate a single quest-code reply with beta or credit billing."""
     async with _generation_lock(telegram_id):
         payment_mode = role in {"user", "admin"}
-        if payment_mode
+        if payment_mode:
             balance = await repository.get_credit_balance(telegram_id)
             if balance < await repository.get_reply_credit_cost(telegram_id, role):
                 await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
@@ -4644,7 +4645,7 @@ async def _handle_single_non_link(
             role=role,
         )
 
-        if payment_mode
+        if payment_mode:
             charged = await repository.debit_credits(
                 telegram_id, await repository.get_reply_credit_cost(telegram_id, role), reference=f"reply:{generated.request_id}"
             )
@@ -5485,7 +5486,7 @@ async def _handle_link_batch(
 
         if not process_links:
             if daily_not_processed:
-                if payment_mode
+                if payment_mode:
                     notice = (
                         f"Your current balance covers {credit_balance // credit_cost} more successful replies. "
                         "Use /purchase to add credits."
@@ -5847,7 +5848,7 @@ async def _handle_link_batch(
 
 
             completed.sort(key=lambda item: item[0])
-            if payment_mode
+            if payment_mode:
                 billable = []
                 for item in completed:
                     _index, _resolved, generated_reply = item
