@@ -428,7 +428,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
     return (
-        f"Welcome back, <b>{html.escape(display_name)}</b>!\n\n"
+        f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!\n\n"
         f"<b>Credits:</b> {balances['total']:,} available\n"
         f"<b>Daily free:</b> {balances['daily']}/10 (resets at 00:00 UTC)\n\n"
         f"<b>Today's activity:</b> {today} replies generated\n\n"
@@ -1813,7 +1813,7 @@ async def _render_admin_home(
 
     panel_text = (
 
-        "🛠 <b>Noyra Admin Dashboard</b>\n\n"
+        "<b>Noyra Admin Dashboard</b>\n\n"
 
         + (
 
