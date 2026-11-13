@@ -1337,7 +1337,7 @@ async def admin_payments_home(call: CallbackQuery):
         [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
     ]
     await call.message.edit_text(
-        "\\n".join(lines),
+        "\n".join(lines),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
@@ -1380,12 +1380,12 @@ async def admin_payment_method_add_start(call: CallbackQuery):
         return
     _pending_payment_method_add[call.from_user.id] = {"step": "single"}
     await call.message.answer(
-        "<b>Add Payment Method · One Step</b>\\n\\n"
-        "Send all 7 values in one message, separated by | in this order:\\n"
-        "<code>TOKEN | NETWORK | CHAIN_ID | CONTRACT_ADDRESS | DECIMALS | RPC_URL | EXPLORER_URL</code>\\n\\n"
-        "Example format (replace with the real contract and endpoints):\\n"
-        "<code>USDC | Base | 8453 | 0x... | 6 | https://rpc.example | https://explorer.example</code>\\n\\n"
-        "The method code and display name are generated automatically.\\n"
+        "<b>Add Payment Method · One Step</b>\n\n"
+        "Send all 7 values in one message, separated by | in this order:\n"
+        "<code>TOKEN | NETWORK | CHAIN_ID | CONTRACT_ADDRESS | DECIMALS | RPC_URL | EXPLORER_URL</code>\n\n"
+        "Example format (replace with the real contract and endpoints):\n"
+        "<code>USDC | Base | 8453 | 0x... | 6 | https://rpc.example | https://explorer.example</code>\n\n"
+        "The method code and display name are generated automatically.\n"
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
     )
@@ -1437,7 +1437,7 @@ async def _handle_payment_method_add_input(message: Message) -> bool:
     parts = [part.strip() for part in value.split("|")]
     if len(parts) != 7 or any(not part for part in parts):
         await message.answer(
-            "Please send exactly 7 values separated by |:\\n"
+            "Please send exactly 7 values separated by |:\n"
             "<code>TOKEN | NETWORK | CHAIN_ID | CONTRACT_ADDRESS | DECIMALS | RPC_URL | EXPLORER_URL</code>",
             parse_mode=ParseMode.HTML,
         )
