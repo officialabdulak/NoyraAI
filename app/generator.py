@@ -99,7 +99,9 @@ async def _pause_after_provider_error(exc: ProviderAPIError, request_id: str) ->
                 logger.exception("[PROVIDER INCIDENT] Could not notify Super Admin %s", admin_id)
     finally:
         await bot.session.close()
-\n\nMIN_REPLY_WORDS = 4
+
+
+MIN_REPLY_WORDS = 4
 
 CLIENT_MAX_REPLY_WORDS = 10
 
