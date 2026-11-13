@@ -422,9 +422,14 @@ async def generate_reply(
             )
 
             failure_note = (
-                "The previous generation request failed. "
-                f"Return one natural reply between "
-                f"{min_reply_words} and {max_reply_words} words."
+                "The previous generation request failed. Follow the saved custom prompt "
+                "and try again with one usable reply."
+                if mode == "custom"
+                else (
+                    "The previous generation request failed. "
+                    f"Return one natural reply between "
+                    f"{min_reply_words} and {max_reply_words} words."
+                )
             )
             continue
 
@@ -435,9 +440,14 @@ async def generate_reply(
 
         if not candidate:
             failure_note = (
-                "The previous candidate was empty. "
-                f"Return one natural reply between "
-                f"{min_reply_words} and {max_reply_words} words."
+                "The previous candidate was empty. Follow the saved custom prompt "
+                "and return one usable reply."
+                if mode == "custom"
+                else (
+                    "The previous candidate was empty. "
+                    f"Return one natural reply between "
+                    f"{min_reply_words} and {max_reply_words} words."
+                )
             )
             continue
 
@@ -593,7 +603,14 @@ async def generate_reply(
                 angle=angle,
             )
 
-        if (
+        if mode == "custom":
+            failure_note = (
+                "The previous candidate failed an output-integrity check: "
+                f"{reject_reason or 'quality check'}. Follow the saved custom prompt "
+                "and produce a different valid reply."
+            )
+
+        elif (
             reject_reason
             and reject_reason.startswith(
                 "source_copy:"
