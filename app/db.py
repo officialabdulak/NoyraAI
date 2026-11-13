@@ -553,6 +553,7 @@ WHERE d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
 AND EXISTS (SELECT 1 FROM user_accounts u WHERE u.telegram_id=d.telegram_id AND u.role='admin');
 ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS reply_mode TEXT NOT NULL DEFAULT 'basic'
 CHECK (reply_mode IN ('basic','custom','plus','ultra'));
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS reply_mode_selected BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- UTC is the canonical application/database timezone.
 ALTER TABLE credit_accounts

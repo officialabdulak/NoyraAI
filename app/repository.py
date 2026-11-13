@@ -3510,6 +3510,8 @@ async def resume_generation() -> None:
 
 
 def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+    if input_tokens is None and output_tokens is None:
+        return None
     try:
         pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
         rates = pricing.get(model)
@@ -3562,12 +3564,17 @@ REPLY_MODES = {"basic", "custom", "plus", "ultra"}
 
 
 async def get_creator_reply_mode(telegram_id: int, role: str | None = None) -> str:
-    row = await pool().fetchrow("SELECT reply_mode FROM creator_profiles WHERE telegram_id=$1", int(telegram_id))
-    if row and str(row["reply_mode"] or "").lower() in REPLY_MODES:
-        return str(row["reply_mode"]).lower()
     if role is None:
         role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
-    return "plus" if str(role or "").lower() in {"admin", "super_admin"} else "basic"
+    row = await pool().fetchrow(
+        "SELECT reply_mode,reply_mode_selected FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    clean_role = str(role or "").lower()
+    if row and str(row["reply_mode"] or "").lower() in REPLY_MODES:
+        if bool(row["reply_mode_selected"]) or clean_role not in {"admin", "super_admin"}:
+            return str(row["reply_mode"]).lower()
+    return "plus" if clean_role in {"admin", "super_admin"} else "basic"
 
 
 async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
@@ -3575,10 +3582,10 @@ async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
     if clean not in REPLY_MODES:
         raise ValueError("Choose Basic, Custom, Plus or Ultra.")
     await pool().execute(
-        """INSERT INTO creator_profiles(telegram_id,style_json,reply_mode,updated_at)
-           VALUES($1,'{}'::jsonb,$2,NOW())
+        """INSERT INTO creator_profiles(telegram_id,style_json,reply_mode,reply_mode_selected,updated_at)
+           VALUES($1,'{}'::jsonb,$2,TRUE,NOW())
            ON CONFLICT(telegram_id) DO UPDATE
-           SET reply_mode=EXCLUDED.reply_mode,updated_at=NOW()""",
+           SET reply_mode=EXCLUDED.reply_mode,reply_mode_selected=TRUE,updated_at=NOW()""",
         int(telegram_id), clean,
     )
 
