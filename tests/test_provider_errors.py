@@ -7,10 +7,12 @@ def test_provider_error_preserves_status_and_sanitizes_body():
     error = ProviderAPIError(
         "deepseek",
         "request rejected",
+        model="deepseek-v4-flash",
         status_code=402,
         response_body='{"error":"insufficient balance","authorization":"Bearer secret-token"}',
     )
     assert error.provider == "deepseek"
+    assert error.model == "deepseek-v4-flash"
     assert error.status_code == 402
     assert "secret-token" not in error.response_body
     assert "[REDACTED]" in error.response_body

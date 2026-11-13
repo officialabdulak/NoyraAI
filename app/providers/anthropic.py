@@ -42,19 +42,13 @@ class AnthropicProvider(AIProvider):
         temperature: float = 0.8,
     ) -> ProviderResult:
         if not self.api_key:
-            raise RuntimeError(
-                "Anthropic API key is not configured"
-            )
+            raise ProviderAPIError(self.name, "API key is not configured", model=self.model)
 
         if not self.base_url:
-            raise RuntimeError(
-                "Anthropic base URL is not configured"
-            )
+            raise ProviderAPIError(self.name, "base URL is not configured", model=self.model)
 
         if not self.model:
-            raise RuntimeError(
-                "Anthropic model is not configured"
-            )
+            raise ProviderAPIError(self.name, "model is not configured", model=self.model)
 
         payload = {
             "model": self.model,
@@ -123,14 +117,14 @@ class AnthropicProvider(AIProvider):
             data = response.json()
 
         except ValueError as exc:
-            raise ProviderAPIError(self.name, "provider returned invalid JSON") from exc
+            raise ProviderAPIError(self.name, "provider returned invalid JSON", model=self.model) from exc
 
         text = self._extract_text(
             data
         )
 
         if not text:
-            raise ProviderAPIError(self.name, "provider returned an empty completion")
+            raise ProviderAPIError(self.name, "provider returned an empty completion", model=self.model)
 
         usage = data.get("usage") or {}
         input_tokens = usage.get("input_tokens")
