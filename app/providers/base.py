@@ -20,8 +20,9 @@ def sanitize_error_body(value: str, secrets: tuple[str, ...] = ()) -> str:
 
 
 class ProviderAPIError(RuntimeError):
-    def __init__(self, provider: str, message: str, *, status_code: int | None = None, response_body: str = ""):
+    def __init__(self, provider: str, message: str, *, model: str | None = None, status_code: int | None = None, response_body: str = ""):
         self.provider = provider
+        self.model = model
         self.status_code = status_code
         self.response_body = sanitize_error_body(response_body)
         detail = f"{provider} provider error"

@@ -108,10 +108,10 @@ class OpenAICompatibleProvider(AIProvider):
                 )
 
         except httpx.TimeoutException as exc:
-            raise ProviderAPIError(self.name, "request timed out") from exc
+            raise ProviderAPIError(self.name, "request timed out", model=self.model) from exc
 
         except httpx.RequestError as exc:
-            raise ProviderAPIError(self.name, f"request failed: {exc}") from exc
+            raise ProviderAPIError(self.name, f"request failed: {exc}", model=self.model) from exc
 
         if response.status_code < 200 or response.status_code >= 300:
             body = (
@@ -125,6 +125,7 @@ class OpenAICompatibleProvider(AIProvider):
             raise ProviderAPIError(
                 self.name,
                 "request rejected by provider",
+                model=self.model,
                 status_code=response.status_code,
                 response_body=safe_body.replace(self.api_key, "[REDACTED]"),
             )

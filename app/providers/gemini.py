@@ -111,10 +111,10 @@ class GeminiProvider(AIProvider):
                 )
 
         except httpx.TimeoutException as exc:
-            raise ProviderAPIError("gemini", "request timed out") from exc
+            raise ProviderAPIError("gemini", "request timed out", model=self.model) from exc
 
         except httpx.RequestError as exc:
-            raise ProviderAPIError("gemini", f"request failed: {exc}") from exc
+            raise ProviderAPIError("gemini", f"request failed: {exc}", model=self.model) from exc
 
         if (
             response.status_code < 200
@@ -129,6 +129,7 @@ class GeminiProvider(AIProvider):
             raise ProviderAPIError(
                 "gemini",
                 "request rejected by provider",
+                model=self.model,
                 status_code=response.status_code,
                 response_body=body[:4000].replace(self.api_key, "[REDACTED]"),
             )

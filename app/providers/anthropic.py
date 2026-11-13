@@ -96,10 +96,10 @@ class AnthropicProvider(AIProvider):
                 )
 
         except httpx.TimeoutException as exc:
-            raise ProviderAPIError("anthropic", "request timed out") from exc
+            raise ProviderAPIError("anthropic", "request timed out", model=self.model) from exc
 
         except httpx.RequestError as exc:
-            raise ProviderAPIError("anthropic", f"request failed: {exc}") from exc
+            raise ProviderAPIError("anthropic", f"request failed: {exc}", model=self.model) from exc
 
         if (
             response.status_code < 200
@@ -114,6 +114,7 @@ class AnthropicProvider(AIProvider):
             raise ProviderAPIError(
                 "anthropic",
                 "request rejected by provider",
+                model=self.model,
                 status_code=response.status_code,
                 response_body=body[:4000].replace(self.api_key, "[REDACTED]"),
             )
