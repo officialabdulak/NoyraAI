@@ -537,6 +537,9 @@ CREATE TABLE IF NOT EXISTS referral_commission_state (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY(referrer_telegram_id,referred_telegram_id)
 );
+ALTER TABLE referral_commission_state
+ADD COLUMN IF NOT EXISTS commission_percent INTEGER NOT NULL DEFAULT 5
+CHECK (commission_percent IN (0,5,25));
 
 -- Daily free credits are separate from the permanent purchased / gifted wallet.
 CREATE TABLE IF NOT EXISTS daily_credit_allowances (
