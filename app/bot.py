@@ -2977,6 +2977,61 @@ async def reply_admin_broadcast_cancel(call: CallbackQuery):
 
 
 
+@router.callback_query(F.data.startswith("reply_admin:user_usage:"))
+async def reply_admin_user_usage(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        requested_page = max(0, int(call.data.rsplit(":", 1)[1]))
+    except (ValueError, IndexError):
+        requested_page = 0
+    page_size = 15
+    total_users = await repository.count_usage_eligible_users()
+    total_pages = max(1, (total_users + page_size - 1) // page_size)
+    page = min(requested_page, total_pages - 1)
+    rows = await repository.get_user_daily_usage(page=page, page_size=page_size)
+    today_total = await repository.get_total_user_replies_today()
+    lines = [
+        "<b>Users Usage Analytics</b>",
+        "<i>Successful replies delivered today · UTC</i>",
+        "",
+        f"<b>Total users:</b> {total_users:,}",
+        f"<b>Replies today:</b> {today_total:,}",
+        f"<b>Page:</b> {page + 1}/{total_pages}",
+        "",
+    ]
+    if not rows:
+        lines.append("No user accounts found.")
+    else:
+        for index, row in enumerate(rows, start=(page * page_size) + 1):
+            display = str(row.get("display_name") or "Unnamed user").strip()
+            username = str(row.get("username") or "").strip()
+            user_id = str(row.get("user_id") or "N/A")
+            replies = int(row.get("replies_today") or 0)
+            handle = f" (@{html.escape(username)})" if username else ""
+            lines.append(
+                f"<b>{index}. {html.escape(display)}</b>{handle}\n"
+                f"ID: <code>{html.escape(user_id)}</code> · Today: <b>{replies}</b>"
+            )
+    keyboard = []
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="Previous", callback_data=f"reply_admin:user_usage:{page - 1}"))
+    if page + 1 < total_pages:
+        nav.append(InlineKeyboardButton(text="Next", callback_data=f"reply_admin:user_usage:{page + 1}"))
+    if nav:
+        keyboard.append(nav)
+    keyboard.append([InlineKeyboardButton(text="Back to System / Bot Status", callback_data="reply_admin:status")])
+    await call.message.edit_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard),
+    )
+    await call.answer()
+
+
 @router.callback_query(
 
     F.data == "reply_admin:analytics"
@@ -3467,7 +3522,7 @@ async def reply_admin_status(
                 InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments"),
             ],
             [
-                InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics"),
+                InlineKeyboardButton(text="Users Usage Analytics", callback_data="reply_admin:user_usage:0")],\n            [\n                InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics"),
                 InlineKeyboardButton(text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
             ],
             [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],

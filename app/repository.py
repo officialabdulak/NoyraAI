@@ -2720,6 +2720,52 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 
+async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
+    """Return ordinary users ranked by successful replies delivered today (UTC)."""
+    clean_page = max(0, int(page))
+    clean_size = max(1, min(int(page_size), 50))
+    rows = await pool().fetch(
+        """
+        SELECT ua.telegram_id, ua.user_id,
+               COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed user') AS display_name,
+               tp.username,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id)::BIGINT AS replies_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id = ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id = ua.telegram_id
+        WHERE ua.role = 'user'
+        GROUP BY ua.telegram_id, ua.user_id, tp.display_name, tp.username, ua.created_at
+        ORDER BY replies_today DESC, replies_total DESC, ua.created_at DESC
+        LIMIT $1 OFFSET $2
+        """,
+        clean_size, clean_page * clean_size,
+    )
+    return [dict(row) for row in rows]
+
+
+async def count_usage_eligible_users() -> int:
+    value = await pool().fetchval("SELECT COUNT(*) FROM user_accounts WHERE role='user'")
+    return int(value or 0)
+
+
+async def get_total_user_replies_today() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*)
+        FROM delivered_replies dr
+        JOIN user_accounts ua ON ua.telegram_id = dr.telegram_id
+        WHERE ua.role = 'user'
+          AND dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        """
+    )
+    return int(value or 0)
+
+
 async def get_reply_bot_analytics() -> dict:
 
     """
