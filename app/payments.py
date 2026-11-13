@@ -92,6 +92,15 @@ DEFAULT_METHODS = [
         "token_address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
         "token_decimals": 6,
     },
+    {
+        "code": "usdt_polygon", "display_name": "USDT · Polygon",
+        "network_name": "Polygon PoS", "chain_id": 137,
+        "rpc_url": "https://polygon-bor-rpc.publicnode.com",
+        "explorer_url": "https://polygonscan.com",
+        "token_symbol": "USDT",
+        "token_address": "0xc2132D05D31c914a87C6611C10748AEb04B58e8F",
+        "token_decimals": 6,
+    },
 ]
 
 
