@@ -119,6 +119,7 @@ _pending_broadcasts: dict[int, dict] = {}
 _pending_persona_prompts: set[int] = set()
 _pending_credit_purchases: set[int] = set()
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
+_pending_payment_method_action: dict[int, bool] = {}
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -1307,42 +1308,54 @@ async def admin_payments_home(call: CallbackQuery):
     lines = ["<b>Payment Operations</b>", "", "<b>Payment methods</b>"]
     if not methods:
         lines.append("No methods configured.")
-    rows = []
     for method in methods:
-        lines.append(f"#{method['id']} {'ENABLED' if method['enabled'] else 'DISABLED'} · {html.escape(method['display_name'])} · chain {method['chain_id']}")
-        rows.append([InlineKeyboardButton(
-            text=f"{'Disable' if method['enabled'] else 'Enable'} #{method['id']} · {method['token_symbol']} {method['network_name']}",
-            callback_data=f"reply_admin:payment_method_toggle:{method['id']}:{'0' if method['enabled'] else '1'}",
-        )])
-        if method["is_custom"]:
-            rows.append([InlineKeyboardButton(text=f"Remove custom method #{method['id']}", callback_data=f"reply_admin:payment_method_remove:{method['id']}")])
+        state = "ENABLED" if method["enabled"] else "DISABLED"
+        lines.append(
+            f"#{int(method['id'])} {state} · {html.escape(str(method['token_symbol']))} · "
+            f"{html.escape(str(method['network_name']))} · chain {int(method['chain_id'])}"
+        )
     lines.extend(["", "<b>Recent payments</b>"])
     if not payments:
         lines.append("No payments recorded yet.")
+    retry_rows = []
     for payment in payments:
-        lines.append(f"#{payment['id']} · {html.escape(str(payment['status']))} · {int(payment['credits']):,} credits · TG {payment['telegram_id']}")
+        lines.append(
+            f"#{payment['id']} · {html.escape(str(payment['status']))} · "
+            f"{int(payment['credits']):,} credits · TG {payment['telegram_id']}"
+        )
         if payment["status"] == "sweep_failed":
-            rows.append([InlineKeyboardButton(text=f"Retry sweep #{payment['id']}", callback_data=f"reply_admin:sweep_retry:{payment['id']}")])
-    rows.extend([
-        [InlineKeyboardButton(text="Add Payment Method", callback_data="reply_admin:payment_method_add")],
+            retry_rows.append([InlineKeyboardButton(
+                text=f"Retry sweep #{payment['id']}",
+                callback_data=f"reply_admin:sweep_retry:{payment['id']}",
+            )])
+    rows = retry_rows + [
+        [InlineKeyboardButton(text="Add Method", callback_data="reply_admin:payment_method_add")],
+        [
+            InlineKeyboardButton(text="Enable", callback_data="reply_admin:payment_method_action:1"),
+            InlineKeyboardButton(text="Disable", callback_data="reply_admin:payment_method_action:0"),
+        ],
         [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
-    ])
-    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    ]
+    await call.message.edit_text(
+        "\\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
     await call.answer()
 
 
-@router.callback_query(F.data.startswith("reply_admin:payment_method_toggle:"))
-async def admin_payment_method_toggle(call: CallbackQuery):
+@router.callback_query(F.data.startswith("reply_admin:payment_method_action:"))
+async def admin_payment_method_action_start(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    try:
-        _, _, method_id, enabled_text = call.data.split(":")
-        await payment_service.set_method_enabled(int(method_id), enabled_text == "1")
-    except (ValueError, PaymentError) as exc:
-        await call.answer(str(exc) or "Invalid payment method.", show_alert=True)
-        return
-    await admin_payments_home(call)
+    enabled = call.data.rsplit(":", 1)[-1] == "1"
+    _pending_payment_method_action[call.from_user.id] = enabled
+    await call.message.answer(
+        "Send the payment method number to " + ("enable" if enabled else "disable") +
+        ". For example, send 3. Send /cancel to stop."
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data.startswith("reply_admin:payment_method_remove:"))
@@ -1360,31 +1373,59 @@ async def admin_payment_method_remove(call: CallbackQuery):
     await admin_payments_home(call)
 
 
-_PAYMENT_METHOD_FIELDS = [
-    ("code", "Enter a unique method code (example: usdc_base_alt)."),
-    ("display_name", "Enter the display name (example: USDC · Base)."),
-    ("network_name", "Enter the network name (example: Base)."),
-    ("chain_id", "Enter the EVM chain ID (example: 8453)."),
-    ("token_symbol", "Enter the token symbol (USDC, USDT, DAI, etc.)."),
-    ("token_address", "Enter the token contract address."),
-    ("token_decimals", "Enter the token decimals (usually 6 or 18)."),
-    ("rpc_url", "Enter the HTTPS RPC endpoint."),
-    ("explorer_url", "Enter the HTTPS block explorer URL."),
-]
-
-
 @router.callback_query(F.data == "reply_admin:payment_method_add")
 async def admin_payment_method_add_start(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    _pending_payment_method_add[call.from_user.id] = {"step": "0"}
-    await call.message.answer("<b>Add Payment Method</b>\n\n" + _PAYMENT_METHOD_FIELDS[0][1] + "\nSend /cancel to stop.", parse_mode=ParseMode.HTML)
+    _pending_payment_method_add[call.from_user.id] = {"step": "single"}
+    await call.message.answer(
+        "<b>Add Payment Method · One Step</b>\\n\\n"
+        "Send all 7 values in one message, separated by | in this order:\\n"
+        "<code>TOKEN | NETWORK | CHAIN_ID | CONTRACT_ADDRESS | DECIMALS | RPC_URL | EXPLORER_URL</code>\\n\\n"
+        "Example format (replace with the real contract and endpoints):\\n"
+        "<code>USDC | Base | 8453 | 0x... | 6 | https://rpc.example | https://explorer.example</code>\\n\\n"
+        "The method code and display name are generated automatically.\\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
     await call.answer()
 
 
 async def _handle_payment_method_add_input(message: Message) -> bool:
     user_id = message.from_user.id
+    action = _pending_payment_method_action.get(user_id)
+    if action is not None:
+        value = (message.text or "").strip()
+        if value.lower() == "/cancel":
+            _pending_payment_method_action.pop(user_id, None)
+            await message.answer("Payment method action cancelled.")
+            return True
+        if not value.isdigit():
+            await message.answer("Send a valid payment method number, or /cancel.")
+            return True
+        method_id = int(value)
+        methods = await payment_service.list_methods(enabled_only=False)
+        if not any(int(method["id"]) == method_id for method in methods):
+            await message.answer(f"Payment method #{method_id} was not found. Send a listed method number, or /cancel.")
+            return True
+        _pending_payment_method_action.pop(user_id, None)
+        try:
+            changed = await payment_service.set_method_enabled(method_id, action)
+        except PaymentError as exc:
+            await message.answer(f"Could not update method: {html.escape(str(exc))}")
+            return True
+        await message.answer(
+            f"Payment method <b>#{method_id}</b> " +
+            ("enabled." if action else "disabled.") if changed else
+            f"Payment method #{method_id} was not found.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Open Payment Operations", callback_data="reply_admin:payments")
+            ]]),
+        )
+        return True
+
     state = _pending_payment_method_add.get(user_id)
     if not state:
         return False
@@ -1393,30 +1434,44 @@ async def _handle_payment_method_add_input(message: Message) -> bool:
         _pending_payment_method_add.pop(user_id, None)
         await message.answer("Payment method setup cancelled.")
         return True
-    step = int(state["step"])
-    field, _ = _PAYMENT_METHOD_FIELDS[step]
-    if not value or len(value) > 1000:
-        await message.answer("That value is empty or too long. Please try again.")
+    parts = [part.strip() for part in value.split("|")]
+    if len(parts) != 7 or any(not part for part in parts):
+        await message.answer(
+            "Please send exactly 7 values separated by |:\\n"
+            "<code>TOKEN | NETWORK | CHAIN_ID | CONTRACT_ADDRESS | DECIMALS | RPC_URL | EXPLORER_URL</code>",
+            parse_mode=ParseMode.HTML,
+        )
         return True
-    state[field] = value
-    step += 1
-    if step < len(_PAYMENT_METHOD_FIELDS):
-        state["step"] = str(step)
-        await message.answer(_PAYMENT_METHOD_FIELDS[step][1])
-        return True
-    _pending_payment_method_add.pop(user_id, None)
+    token, network, chain_raw, address, decimals_raw, rpc_url, explorer_url = parts
     try:
+        chain_id = int(chain_raw)
+        decimals = int(decimals_raw)
+        slug = "".join(ch.lower() if ch.isalnum() else "_" for ch in network).strip("_")
+        token_slug = "".join(ch.lower() if ch.isalnum() else "_" for ch in token).strip("_")
+        code = f"{token_slug}_{slug}_{chain_id}"
         method_id = await payment_service.add_custom_method(
-            code=state["code"], display_name=state["display_name"], network_name=state["network_name"],
-            chain_id=int(state["chain_id"]), token_symbol=state["token_symbol"], token_address=state["token_address"],
-            token_decimals=int(state["token_decimals"]), rpc_url=state["rpc_url"], explorer_url=state["explorer_url"],
+            code=code,
+            display_name=f"{token.upper()} · {network}",
+            network_name=network,
+            chain_id=chain_id,
+            token_symbol=token,
+            token_address=address,
+            token_decimals=decimals,
+            rpc_url=rpc_url,
+            explorer_url=explorer_url,
         )
     except Exception as exc:
         logger.exception("Payment method creation failed for Super Admin %s", user_id)
         await message.answer(f"Could not add method: {html.escape(str(exc))}")
         return True
-    await message.answer(f"Payment method <b>#{method_id}</b> was validated and added enabled.", parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Open Payment Operations", callback_data="reply_admin:payments")]]))
+    _pending_payment_method_add.pop(user_id, None)
+    await message.answer(
+        f"Payment method <b>#{method_id}</b> was validated and added enabled.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Open Payment Operations", callback_data="reply_admin:payments")
+        ]]),
+    )
     return True
 
 
