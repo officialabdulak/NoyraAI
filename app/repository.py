@@ -3150,6 +3150,80 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
     return True
 
 
+
+
+async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: int | None,
+                                         *, admin_telegram_id: int) -> dict[str, int]:
+    """Lock or unlock purchased credits for gifting without changing total balance."""
+    action = str(action).lower()
+    if action not in {"lock", "unlock"}:
+        raise ValueError("Choose lock or unlock.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = int(row["balance"]) if row else 0
+            giftable = int(row["giftable_balance"]) if row else 0
+            if action == "lock":
+                locked = giftable if amount is None else min(int(amount), giftable)
+                if amount is not None and int(amount) > giftable:
+                    raise ValueError(f"Only {giftable:,} credits are currently transferable.")
+                new_giftable = giftable - locked
+            else:
+                locked = balance - giftable if amount is None else min(int(amount), balance - giftable)
+                if amount is not None and int(amount) > balance - giftable:
+                    raise ValueError(f"Only {balance - giftable:,} credits are currently locked.")
+                new_giftable = giftable + locked
+            if locked <= 0:
+                raise ValueError("There are no credits available for this adjustment.")
+            await conn.execute(
+                "UPDATE credit_accounts SET giftable_balance=$2,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,0,'adjustment',$2,$3,$4::jsonb)""",
+                int(telegram_id), f"admin-credit-adjust:{uuid.uuid4().hex}",
+                f"Admin {'locked' if action == 'lock' else 'unlocked'} transferable credits",
+                json.dumps({"action": action, "amount": locked, "admin_telegram_id": int(admin_telegram_id)}),
+            )
+    return {"amount": locked, "balance": balance, "giftable_balance": new_giftable}
+
+
+async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
+                               admin_telegram_id: int) -> dict[str, int]:
+    """Deduct purchased credits, preserving daily allowance and keeping giftable balance valid."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = int(row["balance"]) if row else 0
+            giftable = int(row["giftable_balance"]) if row else 0
+            deducted = balance if amount is None else int(amount)
+            if deducted <= 0:
+                raise ValueError("There are no purchased credits to deduct.")
+            if deducted > balance:
+                raise ValueError(f"User has only {balance:,} purchased credits.")
+            new_balance = balance - deducted
+            new_giftable = max(0, giftable - deducted)
+            await conn.execute(
+                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_balance, new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
+                int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
+                json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
+                            "giftable_credits_removed": min(giftable, deducted)}),
+            )
+    return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
+
+
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                         description: str = "Successful reply generation") -> bool:
     amount = int(amount)
