@@ -6806,7 +6806,7 @@ async def generate_from_text(
             pair = methods[index:index + 2]
             rows.append([
                 InlineKeyboardButton(
-                    text=f"{m['token_symbol']} · {m['network_name']}",
+                    text=_payment_method_button_label(m),
                     callback_data=f"credits:method:{credits}:{m['id']}",
                 )
                 for m in pair
