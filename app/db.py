@@ -595,6 +595,25 @@ ON credit_gifts(sender_telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_credit_gifts_recipient_created
 ON credit_gifts(recipient_telegram_id, created_at DESC);
 
+-- Per-call provider usage, including candidates rejected by quality checks.
+CREATE TABLE IF NOT EXISTS provider_usage_events (
+    id BIGSERIAL PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    request_type TEXT NOT NULL CHECK (request_type IN ('generation','judge')),
+    mode TEXT NOT NULL DEFAULT 'basic',
+    input_tokens BIGINT,
+    output_tokens BIGINT,
+    total_tokens BIGINT,
+    estimated_cost_usd NUMERIC(20,10),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_provider_usage_created ON provider_usage_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_provider_usage_model_created ON provider_usage_events(provider,model,created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_provider_usage_user_created ON provider_usage_events(telegram_id,created_at DESC);
+
 """
 
 

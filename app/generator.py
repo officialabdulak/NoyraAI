@@ -610,6 +610,17 @@ async def generate_reply(
                 ),
             )
 
+            try:
+                await repository.save_provider_usage(
+                    request_id=request_id, telegram_id=telegram_id,
+                    provider=result.provider, model=result.model,
+                    request_type="generation", mode="basic",
+                    input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+                    total_tokens=result.total_tokens,
+                )
+            except Exception:
+                logger.exception("[USAGE] Could not persist generation usage request=%s", request_id)
+
         except Exception as exc:
             last_provider_error = exc
 
@@ -687,6 +698,17 @@ async def generate_reply(
                         settings.JUDGE_TEMPERATURE
                     ),
                 )
+
+                try:
+                    await repository.save_provider_usage(
+                        request_id=request_id, telegram_id=telegram_id,
+                        provider=judged.provider, model=judged.model,
+                        request_type="judge", mode="basic",
+                        input_tokens=judged.input_tokens, output_tokens=judged.output_tokens,
+                        total_tokens=judged.total_tokens,
+                    )
+                except Exception:
+                    logger.exception("[USAGE] Could not persist judge usage request=%s", request_id)
 
                 judge_json = parse_judge_json(
                     judged.text

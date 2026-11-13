@@ -3,6 +3,9 @@ from __future__ import annotations
 
 
 import json
+from decimal import Decimal, InvalidOperation
+
+from .config import get_settings
 
 
 
@@ -3502,3 +3505,51 @@ async def resume_generation() -> None:
         ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
         """
     )
+
+
+def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+    try:
+        pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
+        rates = pricing.get(model)
+        if not isinstance(rates, dict):
+            return None
+        input_rate = Decimal(str(rates["input_per_million_usd"]))
+        output_rate = Decimal(str(rates["output_per_million_usd"]))
+        if input_rate < 0 or output_rate < 0:
+            return None
+        return (Decimal(int(input_tokens or 0)) * input_rate + Decimal(int(output_tokens or 0)) * output_rate) / Decimal(1_000_000)
+    except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+        return None
+
+
+async def save_provider_usage(*, request_id: str, telegram_id: int, provider: str, model: str,
+                              request_type: str, mode: str, input_tokens: int | None,
+                              output_tokens: int | None, total_tokens: int | None) -> None:
+    if request_type not in {"generation", "judge"}:
+        raise ValueError("Invalid provider request type.")
+    cost = _model_cost_usd(model, input_tokens, output_tokens)
+    await pool().execute(
+        """INSERT INTO provider_usage_events(
+            request_id,telegram_id,provider,model,request_type,mode,
+            input_tokens,output_tokens,total_tokens,estimated_cost_usd
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+        str(request_id), int(telegram_id), str(provider), str(model), request_type,
+        str(mode or "basic"), input_tokens, output_tokens, total_tokens, cost,
+    )
+
+
+async def get_provider_usage_summary(days: int = 30) -> list[dict]:
+    clean_days = max(1, min(int(days), 365))
+    rows = await pool().fetch(
+        """SELECT provider,model,mode,request_type,COUNT(*) AS calls,
+                  COALESCE(SUM(input_tokens),0) AS input_tokens,
+                  COALESCE(SUM(output_tokens),0) AS output_tokens,
+                  COALESCE(SUM(total_tokens),0) AS total_tokens,
+                  SUM(estimated_cost_usd) AS estimated_cost_usd
+           FROM provider_usage_events
+           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+           GROUP BY provider,model,mode,request_type
+           ORDER BY provider,model,mode,request_type""",
+        clean_days,
+    )
+    return [dict(row) for row in rows]
