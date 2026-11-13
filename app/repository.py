@@ -3137,7 +3137,8 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             if not inserted:
                 return False
             source = str((metadata or {}).get("source") or "").lower()
-            transferable = source == "admin_gift" or str(reference).startswith("payment:")
+            # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
+            transferable = str(reference).startswith("payment:")
             await conn.execute(
                 """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
                    VALUES($1,$2,$3,NOW())
