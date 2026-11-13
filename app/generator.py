@@ -428,6 +428,7 @@ async def generate_reply(
     """
     settings = get_settings()
     mode = await repository.get_creator_reply_mode(telegram_id, role)
+    request_id = str(uuid.uuid4())
 
     if await _provider_generation_paused():
         raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
@@ -556,10 +557,6 @@ async def generate_reply(
         configured_client_max=int(
             settings.MAX_REPLY_WORDS
         ),
-    )
-
-    request_id = str(
-        uuid.uuid4()
     )
 
     failure_note: str | None = None
@@ -754,16 +751,16 @@ async def generate_reply(
                 await _pause_after_provider_error(exc, request_id)
                 raise
 
-            except Exception:
+            except Exception as exc:
                 logger.exception(
-                    "[JUDGE] Judge failed "
+                    "[JUDGE] Judge failed; candidate will not be accepted "
                     "request=%s attempt=%s",
                     request_id,
                     attempt + 1,
                 )
-
-                judge_ok = None
-                reject_reason = None
+                raise RuntimeError(
+                    "Quality judge failed; candidate was not accepted."
+                ) from exc
 
         accepted = (
             deterministic.ok
