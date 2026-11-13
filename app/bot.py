@@ -448,8 +448,8 @@ async def user_persona_open(call: CallbackQuery):
 
 @router.callback_query(F.data == "user_persona:prompt")
 async def user_persona_prompt_start(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("This option is for user accounts.", show_alert=True)
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_persona_prompts.add(call.from_user.id)
     current = await repository.get_creator_custom_prompt(call.from_user.id)
