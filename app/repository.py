@@ -3339,11 +3339,15 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
 
             if referrer:
                 valid = await conn.fetchrow(
-                    "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active'",
+                    "SELECT telegram_id,role FROM user_accounts WHERE telegram_id=$1 AND role IN ('user','admin','super_admin') AND account_status='active'",
                     referrer,
                 )
                 if not valid:
                     referrer = None
+                else:
+                    referrer_role = str(valid["role"])
+            else:
+                referrer_role = None
 
             inserted = await conn.fetchrow(
                 "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id",
@@ -3385,7 +3389,24 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     )
 
             referrer_reward = 0
-            if referrer:
+            referral_signup_bonus = 0
+            if referrer and referrer_role in {"admin", "super_admin"}:
+                referral_signup_bonus = 1000
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}",
+                    json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, referral_signup_bonus,
+                    )
+            elif referrer and referrer_role == "user":
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
@@ -3405,8 +3426,10 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
     return {
         "is_new": True,
         "signup_bonus": bonus,
+        "referral_signup_bonus": referral_signup_bonus,
         "referrer_reward": referrer_reward,
         "referrer_telegram_id": referrer,
+        "referrer_role": referrer_role if referrer else None,
         "launch_position": position,
     }
 
@@ -3525,7 +3548,10 @@ async def get_referral_stats(telegram_id: int) -> dict[str, int]:
             (SELECT COUNT(*) FROM user_onboarding WHERE referred_by=$1) AS referrals,
             (SELECT COALESCE(SUM(amount),0) FROM credit_ledger
              WHERE telegram_id=$1 AND entry_type='credit'
-               AND reference LIKE 'referral-%') AS rewards
+               AND (reference LIKE 'referral-%' OR reference LIKE 'referral-purchase:%')) AS rewards,
+            (SELECT COUNT(*) FROM user_onboarding uo
+             JOIN user_accounts ua ON ua.telegram_id=uo.referred_by
+             WHERE uo.referred_by=$1 AND ua.role='admin') AS admin_referrals
         """,
         int(telegram_id),
     )
