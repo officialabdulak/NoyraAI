@@ -3759,6 +3759,60 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
 
 
 
+async def create_support_ticket(
+    telegram_id: int,
+    *,
+    display_name: str,
+    username: str | None,
+    issue: str,
+) -> dict:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket_id = await conn.fetchval(
+                """INSERT INTO support_tickets(telegram_id,display_name,username,issue)
+                   VALUES($1,$2,$3,$4) RETURNING id""",
+                int(telegram_id), str(display_name or "")[:200],
+                str(username or "")[:100] or None, str(issue)[:2500],
+            )
+            row = await conn.fetchrow(
+                """UPDATE support_tickets
+                   SET ticket_code='NYR-' || LPAD(id::text,6,'0')
+                   WHERE id=$1 RETURNING *""",
+                int(ticket_id),
+            )
+    return dict(row)
+
+
+async def get_support_ticket(ticket_code: str) -> dict | None:
+    row = await pool().fetchrow(
+        "SELECT * FROM support_tickets WHERE ticket_code=$1",
+        str(ticket_code or "").strip().upper(),
+    )
+    return dict(row) if row else None
+
+
+async def add_support_ticket_reply(ticket_code: str, admin_telegram_id: int, reply_text: str) -> None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket = await conn.fetchrow(
+                "SELECT id FROM support_tickets WHERE ticket_code=$1 FOR UPDATE",
+                str(ticket_code or "").strip().upper(),
+            )
+            if not ticket:
+                raise ValueError("Support ticket not found.")
+            await conn.execute(
+                """INSERT INTO support_ticket_replies(ticket_id,admin_telegram_id,reply_text)
+                   VALUES($1,$2,$3)""",
+                int(ticket["id"]), int(admin_telegram_id), str(reply_text)[:3500],
+            )
+            await conn.execute(
+                """UPDATE support_tickets
+                   SET status='replied',last_replied_at=NOW(),updated_at=NOW()
+                   WHERE id=$1""",
+                int(ticket["id"]),
+            )
+
+
 async def get_bot_setting(key: str, default: str = "") -> str:
     row = await pool().fetchrow(
         "SELECT value FROM bot_settings WHERE key=$1",
