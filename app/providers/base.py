@@ -13,7 +13,7 @@ def sanitize_error_body(value: str, secrets: tuple[str, ...] = ()) -> str:
     clean = re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[REDACTED]", clean)
     clean = re.sub(r"(?i)([?&]key=)[^&\s]+", r"\1[REDACTED]", clean)
     clean = re.sub(
-        r"""(?i)(["']?(?:api[_-]?key|authorization|token)["']?\s*[:=]\s*["']?)[^"'&,\s}]+""",
+        r"""(?i)(["']?(?:api[_-]?key|authorization|(?:access[_-]?)?token|secret|key)["']?\s*[:=]\s*["']?)[^"'&,\s}]+""",
         r"\1[REDACTED]",
         clean,
     )
