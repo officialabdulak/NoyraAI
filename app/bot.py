@@ -701,10 +701,16 @@ async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
     if not methods:
         await call.answer("No payment methods are currently available.", show_alert=True)
         return
-    rows = [[InlineKeyboardButton(
-        text=f"{m['token_symbol']} · {m['network_name']}",
-        callback_data=f"credits:method:{credits}:{m['id']}",
-    )] for m in methods]
+    rows = []
+    for index in range(0, len(methods), 2):
+        pair = methods[index:index + 2]
+        rows.append([
+            InlineKeyboardButton(
+                text=f"{m['token_symbol']} · {m['network_name']}",
+                callback_data=f"credits:method:{credits}:{m['id']}",
+            )
+            for m in pair
+        ])
     rows.append([InlineKeyboardButton(text="Back", callback_data="credits:open")])
     await call.message.edit_text(
         f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits",
@@ -2583,8 +2589,10 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     )
     rows = []
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
-        rows.append([InlineKeyboardButton(text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}")])
-        rows.append([InlineKeyboardButton(text="ADJ Credit", callback_data=f"reply_admin:adj_user:{telegram_id}")])
+        rows.append([
+            InlineKeyboardButton(text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}"),
+            InlineKeyboardButton(text="ADJ Credit", callback_data=f"reply_admin:adj_user:{telegram_id}"),
+        ])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         label, action = ("Restore Account", "active") if status == "suspended" else ("Suspend Account", "suspended")
         rows.append([InlineKeyboardButton(text=label,
@@ -2960,7 +2968,7 @@ async def reply_admin_adjust_user(call: CallbackQuery):
     _pending_admin_actions[call.from_user.id] = "adj_menu"
     _pending_credit_gifts[call.from_user.id] = {"target_id": target_id, "user": dict(user)}
     await call.message.edit_text(
-        "<b>Adjust Credit</b>\\n\\nChoose an adjustment for this user.",
+        "<b>Adjust Credit</b>\n\nChoose an adjustment for this user.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="NT Credit", callback_data="reply_admin:adj_nt"),
@@ -2991,7 +2999,7 @@ async def reply_admin_adjust_choice(call: CallbackQuery):
         "Enter the amount to deduct, or <code>All</code> to deduct the entire purchased credit balance."
     )
     await call.message.edit_text(
-        f"<b>{'NT Credit' if mode == 'nt' else 'DD Credit'}</b>\\n\\nUser: {name}\\n\\n{prompt}\\n\\nSend /cancel to stop.",
+        f"<b>{'NT Credit' if mode == 'nt' else 'DD Credit'}</b>\n\nUser: {name}\n\n{prompt}\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=_back_to_admin_keyboard(),
     )
@@ -3840,9 +3848,9 @@ async def _handle_pending_admin_action(
             _pending_credit_gifts.pop(message.from_user.id, None)
             balances = await repository.get_credit_balances(target_id)
             await message.answer(
-                f"<b>Credit Adjustment Complete</b>\\n\\n{html.escape(detail)}\\n"
-                f"Purchased balance: <b>{balances['purchased']:,}</b>\\n"
-                f"Transferable: <b>{await repository.get_giftable_balance(target_id):,}</b>\\n"
+                f"<b>Credit Adjustment Complete</b>\n\n{html.escape(detail)}\n"
+                f"Purchased balance: <b>{balances['purchased']:,}</b>\n"
+                f"Transferable: <b>{await repository.get_giftable_balance(target_id):,}</b>\n"
                 f"Total available: <b>{balances['total']:,}</b>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_back_to_admin_keyboard(),
@@ -6526,7 +6534,16 @@ async def generate_from_text(
         if not methods:
             await message.answer("No payment methods are currently available.")
             return
-        rows = [[InlineKeyboardButton(text=f"{m['token_symbol']} · {m['network_name']}", callback_data=f"credits:method:{credits}:{m['id']}")] for m in methods]
+        rows = []
+        for index in range(0, len(methods), 2):
+            pair = methods[index:index + 2]
+            rows.append([
+                InlineKeyboardButton(
+                    text=f"{m['token_symbol']} · {m['network_name']}",
+                    callback_data=f"credits:method:{credits}:{m['id']}",
+                )
+                for m in pair
+            ])
         rows.append([InlineKeyboardButton(text="Back to Credits", callback_data="credits:open")])
         await message.answer(f"Choose a payment network for {credits:,} credits:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
         return
