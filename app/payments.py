@@ -492,6 +492,7 @@ class PaymentService:
             json.dumps({"intent_id": str(intent["id"]), "tx_hash": tx_hash,
                         "chain_id": chain_id, "token": symbol, "amount": str(amount)}),
         )
+        commission_notice = None
         if payment_credit:
             await conn.execute(
                 """
@@ -582,6 +583,13 @@ class PaymentService:
                                 """,
                                 referrer_id, commission,
                             )
+                            commission_notice = {
+                                "referrer_telegram_id": referrer_id,
+                                "commission": commission,
+                                "percent": int(commission_state["commission_percent"]),
+                                "referred_telegram_id": referred_id,
+                            }
+        return commission_notice
 
     async def check_payment(self, telegram_id: int, intent_id: str) -> dict[str, Any]:
         """Find the user's matching stablecoin transfer from chain logs; no hash entry needed."""
@@ -773,9 +781,12 @@ class PaymentService:
                         "UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
                         intent_uuid,
                     )
-                    await self._credit_verified_payment(conn, dict(intent), tx_hash, paid_amount, credited_credits,
-                                                        int(intent["chain_id"]), str(intent["method_symbol"]))
+                    commission_notice = await self._credit_verified_payment(
+                        conn, dict(intent), tx_hash, paid_amount, credited_credits,
+                        int(intent["chain_id"]), str(intent["method_symbol"])
+                    )
             return {"already_paid": False, "credits": credited_credits, "requested_credits": int(intent["credits"]), "amount": str(paid_amount),
+                    "referral_commission": commission_notice,
                     "symbol": str(intent["method_symbol"]), "tx_hash": tx_hash,
                     "sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash,
                     "explorer_url": str(intent["explorer_url"])}
