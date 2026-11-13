@@ -626,6 +626,31 @@ CREATE INDEX IF NOT EXISTS ix_provider_usage_created ON provider_usage_events(cr
 CREATE INDEX IF NOT EXISTS ix_provider_usage_model_created ON provider_usage_events(provider,model,created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_provider_usage_user_created ON provider_usage_events(telegram_id,created_at DESC);
 
+-- Persistent Noyra support tickets; Telegram notification history is not authoritative.
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id BIGSERIAL PRIMARY KEY,
+    ticket_code TEXT UNIQUE,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    display_name TEXT NOT NULL DEFAULT '',
+    username TEXT,
+    issue TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','replied')),
+    last_replied_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_support_tickets_user_created ON support_tickets(telegram_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_support_tickets_status_created ON support_tickets(status,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS support_ticket_replies (
+    id BIGSERIAL PRIMARY KEY,
+    ticket_id BIGINT NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+    admin_telegram_id BIGINT NOT NULL,
+    reply_text TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_support_ticket_replies_ticket ON support_ticket_replies(ticket_id,created_at ASC);
+
 """
 
 
