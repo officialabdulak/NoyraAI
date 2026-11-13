@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from .base import AIProvider, ProviderResult, ProviderAPIError
+from .base import AIProvider, ProviderResult
 
 
 logger = logging.getLogger(__name__)
@@ -108,10 +108,14 @@ class OpenAICompatibleProvider(AIProvider):
                 )
 
         except httpx.TimeoutException as exc:
-            raise ProviderAPIError(self.name, "request timed out") from exc
+            raise RuntimeError(
+                f"{self.name} request timed out"
+            ) from exc
 
         except httpx.RequestError as exc:
-            raise ProviderAPIError(self.name, f"request failed: {exc}") from exc
+            raise RuntimeError(
+                f"{self.name} request failed: {exc}"
+            ) from exc
 
         if response.status_code < 200 or response.status_code >= 300:
             body = (
@@ -120,38 +124,39 @@ class OpenAICompatibleProvider(AIProvider):
             ).strip()
 
             # Keep logs useful without ever exposing API keys.
-            safe_body = body[:4000]
-            logger.warning("[AI PROVIDER] %s returned HTTP %s", self.name, response.status_code)
-            raise ProviderAPIError(
+            logger.warning(
+                "[AI PROVIDER] %s returned HTTP %s: %s",
                 self.name,
-                "request rejected by provider",
-                status_code=response.status_code,
-                response_body=safe_body.replace(self.api_key, "[REDACTED]"),
+                response.status_code,
+                body[:1000],
+            )
+
+            raise RuntimeError(
+                f"{self.name} API returned HTTP "
+                f"{response.status_code}"
             )
 
         try:
             data = response.json()
 
         except ValueError as exc:
-            raise ProviderAPIError(self.name, "provider returned invalid JSON") from exc
+            raise RuntimeError(
+                f"{self.name} returned invalid JSON"
+            ) from exc
 
         text = self._extract_text(
             data
         )
 
         if not text:
-            raise ProviderAPIError(self.name, "provider returned an empty completion")
+            raise RuntimeError(
+                f"{self.name} returned an empty completion"
+            )
 
-        usage = data.get("usage") or {}
-        prompt_tokens = usage.get("prompt_tokens")
-        completion_tokens = usage.get("completion_tokens")
         return ProviderResult(
             text=text,
             provider=self.name,
             model=self.model,
-            input_tokens=int(prompt_tokens) if prompt_tokens is not None else None,
-            output_tokens=int(completion_tokens) if completion_tokens is not None else None,
-            total_tokens=int(usage.get("total_tokens")) if usage.get("total_tokens") is not None else None,
         )
 
 

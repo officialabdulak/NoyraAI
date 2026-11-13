@@ -4,7 +4,7 @@ import logging
 
 import httpx
 
-from .base import AIProvider, ProviderResult, ProviderAPIError
+from .base import AIProvider, ProviderResult
 
 
 logger = logging.getLogger(__name__)
@@ -96,10 +96,14 @@ class AnthropicProvider(AIProvider):
                 )
 
         except httpx.TimeoutException as exc:
-            raise ProviderAPIError("anthropic", "request timed out") from exc
+            raise RuntimeError(
+                "Anthropic request timed out"
+            ) from exc
 
         except httpx.RequestError as exc:
-            raise ProviderAPIError("anthropic", f"request failed: {exc}") from exc
+            raise RuntimeError(
+                f"Anthropic request failed: {exc}"
+            ) from exc
 
         if (
             response.status_code < 200
@@ -110,38 +114,38 @@ class AnthropicProvider(AIProvider):
                 or ""
             ).strip()
 
-            logger.warning("[AI PROVIDER] Anthropic returned HTTP %s", response.status_code)
-            raise ProviderAPIError(
-                "anthropic",
-                "request rejected by provider",
-                status_code=response.status_code,
-                response_body=body[:4000].replace(self.api_key, "[REDACTED]"),
+            logger.warning(
+                "[AI PROVIDER] Anthropic returned HTTP %s: %s",
+                response.status_code,
+                body[:1000],
+            )
+
+            raise RuntimeError(
+                "Anthropic API returned HTTP "
+                f"{response.status_code}"
             )
 
         try:
             data = response.json()
 
         except ValueError as exc:
-            raise ProviderAPIError(self.name, "provider returned invalid JSON") from exc
+            raise RuntimeError(
+                "Anthropic returned invalid JSON"
+            ) from exc
 
         text = self._extract_text(
             data
         )
 
         if not text:
-            raise ProviderAPIError(self.name, "provider returned an empty completion")
+            raise RuntimeError(
+                "Anthropic returned an empty completion"
+            )
 
-        usage = data.get("usage") or {}
-        input_tokens = usage.get("input_tokens")
-        output_tokens = usage.get("output_tokens")
         return ProviderResult(
             text=text,
             provider=self.name,
             model=self.model,
-            input_tokens=int(input_tokens) if input_tokens is not None else None,
-            output_tokens=int(output_tokens) if output_tokens is not None else None,
-            total_tokens=(int(input_tokens) + int(output_tokens))
-                if input_tokens is not None and output_tokens is not None else None,
         )
 
 

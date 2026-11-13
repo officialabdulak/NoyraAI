@@ -10,13 +10,24 @@ def sanitize_error_body(value: str, secrets: tuple[str, ...] = ()) -> str:
     for secret in secrets:
         if secret:
             clean = clean.replace(secret, "[REDACTED]")
-    clean = re.sub(r"(?i)(bearer\\s+)[^\\s\"']+", r"\\1[REDACTED]", clean)
-    clean = re.sub(r'(?i)(["\']?(?:api[_-]?key|authorization|token)["\']?\\s*[:=]\\s*["\']?)[^"\'&,\\s}]+', r"\\1[REDACTED]", clean)
+    clean = re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[REDACTED]", clean)
+    clean = re.sub(
+        r"""(?i)(["']?(?:api[_-]?key|authorization|token)["']?\s*[:=]\s*["']?)[^"'&,\s}]+""",
+        r"\1[REDACTED]",
+        clean,
+    )
     return clean[:4000]
 
 
 class ProviderAPIError(RuntimeError):
-    def __init__(self, provider: str, message: str, *, status_code: int | None = None, response_body: str = ""):
+    def __init__(
+        self,
+        provider: str,
+        message: str,
+        *,
+        status_code: int | None = None,
+        response_body: str = "",
+    ):
         self.provider = provider
         self.status_code = status_code
         self.response_body = sanitize_error_body(response_body)
@@ -40,10 +51,16 @@ class ProviderResult:
 
 class AIProvider(ABC):
     """Common interface for all Noyra AI providers."""
+
     name: str
     model: str
 
     @abstractmethod
-    async def complete(self, system: str, user: str, temperature: float = 0.8) -> ProviderResult:
+    async def complete(
+        self,
+        system: str,
+        user: str,
+        temperature: float = 0.8,
+    ) -> ProviderResult:
         """Generate a completion and return final text and provider metadata."""
         raise NotImplementedError
