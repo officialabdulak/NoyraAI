@@ -363,6 +363,8 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         rows.append([
             InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
         ])
+    else:
+        rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
     rows.append([
         InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
         InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
@@ -374,8 +376,6 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast"),
             ],
         ])
-    else:
-        rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
