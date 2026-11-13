@@ -3411,6 +3411,113 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
     }
 
 
+async def get_super_admin_referral_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        total = await conn.fetchval("SELECT COUNT(*) FROM user_accounts WHERE role <> 'super_admin'")
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) FILTER (WHERE referral_count > 0) AS referrers,
+                      COALESCE(SUM(referral_count),0) AS total_referrals,
+                      COALESCE(SUM(rewards),0) AS total_rewards
+               FROM (
+                   SELECT ua.telegram_id,
+                          COUNT(uo.telegram_id) AS referral_count,
+                          COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                    WHERE cl.telegram_id=ua.telegram_id
+                                      AND cl.entry_type='credit'
+                                      AND cl.reference LIKE 'referral-%'),0) AS rewards
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+                   WHERE ua.role <> 'super_admin'
+                   GROUP BY ua.telegram_id
+               ) referral_totals"""
+        )
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COUNT(uo.telegram_id) AS referrals,
+                      COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                WHERE cl.telegram_id=ua.telegram_id
+                                  AND cl.entry_type='credit'
+                                  AND cl.reference LIKE 'referral-%'),0) AS rewards
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               GROUP BY ua.telegram_id,ua.user_id,tp.display_name,tp.username
+               ORDER BY referrals DESC,ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+    return {
+        "total": int(total or 0),
+        "referrers": int(summary["referrers"] or 0),
+        "total_referrals": int(summary["total_referrals"] or 0),
+        "total_rewards": int(summary["total_rewards"] or 0),
+        "items": [dict(row) for row in rows],
+    }
+
+
+async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COALESCE(c.balance,0) AS purchased,
+                      CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                      = (NOW() AT TIME ZONE 'UTC')::date
+                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin' THEN 200 ELSE 10 END)
+                           ELSE CASE WHEN ua.role='admin' THEN 200 ELSE 10 END
+                      END AS daily,
+                      CASE WHEN ua.role='admin'
+                                 OR EXISTS(SELECT 1 FROM reply_admins ra
+                                           WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                           THEN 200 ELSE 10 END AS daily_limit
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               ORDER BY (COALESCE(c.balance,0) +
+                         CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                          = (NOW() AT TIME ZONE 'UTC')::date
+                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin' THEN 200 ELSE 10 END)
+                              ELSE CASE WHEN ua.role='admin' THEN 200 ELSE 10 END END) DESC,
+                        ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(COALESCE(c.balance,0)),0) AS total_purchased,
+                      COALESCE(SUM(CASE
+                          WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                    = (NOW() AT TIME ZONE 'UTC')::date
+                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin' THEN 200 ELSE 10 END)
+                          ELSE CASE WHEN ua.role='admin' THEN 200 ELSE 10 END
+                      END),0) AS total_daily
+               FROM user_accounts ua
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'"""
+        )
+    purchased = int(summary["total_purchased"] or 0)
+    daily = int(summary["total_daily"] or 0)
+    return {
+        "total": int(summary["total"] or 0),
+        "total_purchased": purchased,
+        "total_daily": daily,
+        "total_available": purchased + daily,
+        "items": [
+            {**dict(row), "purchased": int(row["purchased"] or 0),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
+            for row in rows
+        ],
+    }
+
+
 async def get_referral_stats(telegram_id: int) -> dict[str, int]:
     row = await pool().fetchrow(
         """
