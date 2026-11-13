@@ -605,9 +605,6 @@ async def generate_reply(
         if await _provider_generation_paused():
             raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again.")
 
-        if await _provider_generation_paused():
-            raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
-
         try:
             result = await generator.complete(
                 system_prompt,
@@ -701,9 +698,6 @@ async def generate_reply(
                 previous,
                 policy,
             )
-
-            if await _provider_generation_paused():
-                raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
 
             if await _provider_generation_paused():
                 raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")

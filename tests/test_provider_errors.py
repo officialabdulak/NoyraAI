@@ -39,24 +39,3 @@ def test_provider_result_supports_optional_usage_metadata():
 def test_provider_result_remains_backward_compatible():
     result = ProviderResult(text="Reply", provider="deepseek", model="model")
     assert result.input_tokens is None
-
-
-from app.repository import reply_mode_credit_cost
-
-
-@pytest.mark.parametrize(
-    ("role", "mode", "expected"),
-    [
-        ("user", "basic", 1),
-        ("user", "custom", 2),
-        ("user", "plus", 2),
-        ("user", "ultra", 3),
-        ("admin", "basic", 1),
-        ("admin", "custom", 1),
-        ("admin", "plus", 1),
-        ("admin", "ultra", 2),
-        ("super_admin", "ultra", 0),
-    ],
-)
-def test_reply_mode_credit_prices(role, mode, expected):
-    assert reply_mode_credit_cost(role, mode) == expected

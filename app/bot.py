@@ -332,9 +332,8 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
     rows.extend([
         [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
         [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
+        [InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")],
     ])
-    if is_super_admin:
-        rows.append([InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
