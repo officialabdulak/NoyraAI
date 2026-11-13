@@ -422,7 +422,7 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
-        [InlineKeyboardButton(text="How to Use Noyra", callback_data="user_help:open")],
+        [InlineKeyboardButton(text="How to Use Noyra AI", callback_data="user_help:open")],
     ])
 
 
