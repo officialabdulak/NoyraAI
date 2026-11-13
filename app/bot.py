@@ -4607,15 +4607,47 @@ async def _queue_link_batch(
                     disable_web_page_preview=True,
                 )
                 entry["prompt"] = updated
-            except Exception:
-                prompt = await message.bot.send_message(
-                    chat_id=message.chat.id,
-                    text=body,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_link_batch_collection_keyboard(),
-                    disable_web_page_preview=True,
-                )
-                entry["prompt"] = prompt
+            except Exception as exc:
+                error_text = str(exc).lower()
+                retry_after = getattr(exc, "retry_after", None)
+
+                if "message is not modified" in error_text:
+                    # Duplicate links may leave the displayed count unchanged.
+                    # Telegram treats an identical edit as an error, not a failure.
+                    pass
+                elif retry_after is not None:
+                    # Respect Telegram edit rate limits without creating a
+                    # second collection message.
+                    await asyncio.sleep(float(retry_after) + 0.2)
+                    try:
+                        updated = await prompt.edit_text(
+                            body,
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=_link_batch_collection_keyboard(),
+                            disable_web_page_preview=True,
+                        )
+                        entry["prompt"] = updated
+                    except Exception:
+                        logger.warning("[BATCH] Collection prompt edit retry failed", exc_info=True)
+                elif (
+                    "message to edit not found" in error_text
+                    or "message can't be edited" in error_text
+                    or "message_id_invalid" in error_text
+                ):
+                    # Only replace a prompt when Telegram confirms the old
+                    # message cannot be edited anymore.
+                    prompt = await message.bot.send_message(
+                        chat_id=message.chat.id,
+                        text=body,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_link_batch_collection_keyboard(),
+                        disable_web_page_preview=True,
+                    )
+                    entry["prompt"] = prompt
+                else:
+                    # Network/transient errors can happen after Telegram has
+                    # applied an edit. Never create a duplicate prompt here.
+                    logger.warning("[BATCH] Collection prompt edit failed", exc_info=True)
 
     if overflow:
         await message.bot.send_message(
