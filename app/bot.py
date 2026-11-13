@@ -358,11 +358,15 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
             InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
         ],
-        [
-            InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
-            InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
-        ],
     ]
+    if is_super_admin:
+        rows.append([
+            InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
+        ])
+    rows.append([
+        InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
+    ])
     if is_super_admin:
         rows.extend([
             [
