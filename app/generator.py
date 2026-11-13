@@ -21,6 +21,7 @@ from typing import Awaitable, Callable
 from .config import get_settings
 
 from .providers.factory import build_provider
+from .providers.base import ProviderAPIError
 
 from .prompts.generate_reply import build_generation_prompt
 
@@ -566,22 +567,9 @@ async def generate_reply(
                 ),
             )
 
-        except Exception as exc:
-            last_provider_error = exc
-
-            logger.exception(
-                "[GENERATOR] Provider failed "
-                "request=%s attempt=%s",
-                request_id,
-                attempt + 1,
-            )
-
-            failure_note = (
-                "The previous generation request failed. "
-                f"Return one natural reply between "
-                f"{min_reply_words} and {max_reply_words} words."
-            )
-            continue
+        except ProviderAPIError:
+            logger.exception("[GENERATOR] Provider API failure; aborting request=%s", request_id)
+            raise
 
         candidate = (
             result.text
@@ -662,16 +650,9 @@ async def generate_reply(
                         or "judge_rejected"
                     )
 
-            except Exception:
-                logger.exception(
-                    "[JUDGE] Judge failed "
-                    "request=%s attempt=%s",
-                    request_id,
-                    attempt + 1,
-                )
-
-                judge_ok = None
-                reject_reason = None
+            except ProviderAPIError:
+                logger.exception("[JUDGE] Judge API failure; aborting request=%s", request_id)
+                raise
 
         accepted = (
             deterministic.ok
