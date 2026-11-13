@@ -239,6 +239,34 @@ class PaymentService:
             raise PaymentError("Could not create a deposit wallet.")
         return str(saved["address"])
 
+    async def get_intent(self, telegram_id: int, intent_id: str) -> dict[str, Any] | None:
+        row = await pool().fetchrow(
+            """
+            SELECT pi.*, pm.network_name, pm.explorer_url, pm.token_symbol
+            FROM payment_intents pi
+            JOIN payment_methods pm ON pm.id=pi.payment_method_id
+            WHERE pi.id=$1 AND pi.telegram_id=$2
+            """,
+            uuid.UUID(str(intent_id)), int(telegram_id),
+        )
+        return dict(row) if row else None
+
+    async def get_active_intent(self, telegram_id: int) -> dict[str, Any] | None:
+        row = await pool().fetchrow(
+            """
+            SELECT pi.*, pm.network_name, pm.explorer_url, pm.token_symbol
+            FROM payment_intents pi
+            JOIN payment_methods pm ON pm.id=pi.payment_method_id
+            WHERE pi.telegram_id=$1
+              AND pi.status IN ('pending','verifying','sweeping')
+              AND pi.expires_at > NOW()
+            ORDER BY pi.created_at DESC
+            LIMIT 1
+            """,
+            int(telegram_id),
+        )
+        return dict(row) if row else None
+
     async def create_intent(self, telegram_id: int, credits: int, method_id: int) -> dict[str, Any]:
         credits = int(credits)
         if credits < 1 or credits > 100_000_000:
