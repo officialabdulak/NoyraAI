@@ -424,6 +424,10 @@ async def generate_reply(
     Balanced 4-7, Standard 7-11, Detailed 11-15.
     """
     settings = get_settings()
+    mode = await repository.get_creator_reply_mode(telegram_id, role)
+
+    if await _provider_generation_paused():
+        raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
 
     generator = build_provider(
         settings.REPLY_GENERATOR_PROVIDER
@@ -433,7 +437,7 @@ async def generate_reply(
         build_provider(
             settings.REPLY_JUDGE_PROVIDER
         )
-        if settings.QUALITY_JUDGE_ENABLED
+        if mode in {\"plus\", \"ultra\"} and settings.QUALITY_JUDGE_ENABLED
         else None
     )
 
@@ -530,7 +534,7 @@ async def generate_reply(
         style = {
             **style,
             "reply_style": reply_style,
-            "custom_instructions": custom_prompt,
+            "custom_instructions": custom_prompt if mode == "custom" else "",
         }
     else:
         style = {
@@ -551,12 +555,12 @@ async def generate_reply(
 
     failure_note: str | None = None
 
-    max_attempts = max(
-        1,
-        int(
-            settings.MAX_GENERATION_ATTEMPTS
-        ),
-    )
+    max_attempts = {
+        "basic": 2,
+        "custom": 2,
+        "plus": 3,
+        "ultra": max(4, int(settings.MAX_GENERATION_ATTEMPTS)),
+    }[mode]
 
     fallback_candidates: list[
         FallbackCandidate
@@ -601,6 +605,9 @@ async def generate_reply(
         if await _provider_generation_paused():
             raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again.")
 
+        if await _provider_generation_paused():
+            raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
+
         try:
             result = await generator.complete(
                 system_prompt,
@@ -614,12 +621,17 @@ async def generate_reply(
                 await repository.save_provider_usage(
                     request_id=request_id, telegram_id=telegram_id,
                     provider=result.provider, model=result.model,
-                    request_type="generation", mode="basic",
+                    request_type="generation", mode=mode,
                     input_tokens=result.input_tokens, output_tokens=result.output_tokens,
                     total_tokens=result.total_tokens,
                 )
             except Exception:
                 logger.exception("[USAGE] Could not persist generation usage request=%s", request_id)
+
+        except ProviderAPIError as exc:
+            logger.exception("[GENERATOR] Provider API failure; pausing request=%s", request_id)
+            await _pause_after_provider_error(exc, request_id)
+            raise
 
         except Exception as exc:
             last_provider_error = exc
@@ -690,6 +702,9 @@ async def generate_reply(
                 policy,
             )
 
+            if await _provider_generation_paused():
+                raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
+
             try:
                 judged = await judge.complete(
                     judge_system,
@@ -703,7 +718,7 @@ async def generate_reply(
                     await repository.save_provider_usage(
                         request_id=request_id, telegram_id=telegram_id,
                         provider=judged.provider, model=judged.model,
-                        request_type="judge", mode="basic",
+                        request_type="judge", mode=mode,
                         input_tokens=judged.input_tokens, output_tokens=judged.output_tokens,
                         total_tokens=judged.total_tokens,
                     )
@@ -727,6 +742,11 @@ async def generate_reply(
                         judged_result.reason
                         or "judge_rejected"
                     )
+
+            except ProviderAPIError as exc:
+                logger.exception("[JUDGE] Judge API failure; pausing request=%s", request_id)
+                await _pause_after_provider_error(exc, request_id)
+                raise
 
             except Exception:
                 logger.exception(
