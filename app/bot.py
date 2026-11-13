@@ -897,6 +897,20 @@ async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
     )
 
 
+def _payment_method_button_label(method: dict) -> str:
+    token = str(method.get("token_symbol") or "").strip().upper()
+    network = str(method.get("network_name") or "").strip().lower()
+    if "arbitrum" in network:
+        network_code = "ARB"
+    elif network in {"ethereum", "ethereum mainnet", "eth", "ethereum (eth)"} or "ethereum" in network:
+        network_code = "ETH"
+    elif network == "base" or network.startswith("base "):
+        network_code = "BASE"
+    else:
+        network_code = network.upper()
+    return f"{token} • {network_code}"
+
+
 async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
     active_intent = await payment_service.get_active_intent(call.from_user.id)
     if active_intent:
@@ -911,7 +925,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
         pair = methods[index:index + 2]
         rows.append([
             InlineKeyboardButton(
-                text=f"{m['token_symbol']} · {m['network_name']}",
+                text=_payment_method_button_label(m),
                 callback_data=f"credits:method:{credits}:{m['id']}",
             )
             for m in pair
