@@ -65,6 +65,33 @@ DEFAULT_METHODS = [
         "token_address": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
         "token_decimals": 6,
     },
+    {
+        "code": "usdt_bnb", "display_name": "USDT · BNB",
+        "network_name": "BNB Smart Chain", "chain_id": 56,
+        "rpc_url": "https://bsc-dataseed.binance.org",
+        "explorer_url": "https://bscscan.com",
+        "token_symbol": "USDT",
+        "token_address": "0x55d398326f99059fF775485246999027B3197955",
+        "token_decimals": 18,
+    },
+    {
+        "code": "usdc_bnb", "display_name": "USDC · BNB",
+        "network_name": "BNB Smart Chain", "chain_id": 56,
+        "rpc_url": "https://bsc-dataseed.binance.org",
+        "explorer_url": "https://bscscan.com",
+        "token_symbol": "USDC",
+        "token_address": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+        "token_decimals": 18,
+    },
+    {
+        "code": "usdt_arbitrum", "display_name": "USDT · Arbitrum",
+        "network_name": "Arbitrum One", "chain_id": 42161,
+        "rpc_url": "https://arb1.arbitrum.io/rpc",
+        "explorer_url": "https://arbiscan.io",
+        "token_symbol": "USDT",
+        "token_address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+        "token_decimals": 6,
+    },
 ]
 
 
