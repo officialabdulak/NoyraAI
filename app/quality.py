@@ -420,7 +420,6 @@ def source_overlap_reason(
     We intentionally allow normal topic words to overlap. What is blocked is
     phrase-level copying:
     - any exact 3-word sequence from the tweet
-    - a distinctive exact 2-word sequence where both words carry meaning
     - the whole candidate appearing inside the source text
     """
     candidate_tokens = words(
@@ -475,45 +474,6 @@ def source_overlap_reason(
             return (
                 "source_copy:3gram:"
                 + "_".join(gram)
-            )
-
-    source_bigrams = {
-        tuple(
-            source_tokens[i:i + 2]
-        )
-        for i in range(
-            max(
-                0,
-                len(source_tokens) - 1,
-            )
-        )
-    }
-
-    for i in range(
-        max(
-            0,
-            len(candidate_tokens) - 1,
-        )
-    ):
-        left, right = (
-            candidate_tokens[i],
-            candidate_tokens[i + 1],
-        )
-
-        distinctive = (
-            left not in SOURCE_STOPWORDS
-            and right not in SOURCE_STOPWORDS
-            and len(left) >= 4
-            and len(right) >= 4
-        )
-
-        if (
-            distinctive
-            and (left, right) in source_bigrams
-        ):
-            return (
-                "source_copy:2gram:"
-                f"{left}_{right}"
             )
 
     return None
@@ -730,18 +690,6 @@ def deterministic_check(
                 False,
                 overlap,
             )
-
-    lexical_overlap = lexical_reuse_reason(
-        raw_candidate,
-        previous,
-        source_text=source_text,
-    )
-
-    if lexical_overlap:
-        return QualityResult(
-            False,
-            lexical_overlap,
-        )
 
     if candidate_norm in GENERIC_PHRASES:
         return QualityResult(

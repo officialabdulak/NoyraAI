@@ -64,3 +64,26 @@ def test_ultra_judge_rejects_clear_low_relevance():
     )
     assert not result.ok
     assert result.reason == "judge:relevance"
+
+
+
+def test_natural_topic_vocabulary_can_repeat_across_replies():
+    result = deterministic_check(
+        "The market still needs reliable liquidity",
+        ["Better liquidity makes the market easier to use"],
+        source_text="The market needs reliable liquidity for new users.",
+        min_words=4,
+        max_words=10,
+    )
+    assert result.ok
+
+
+def test_source_two_word_overlap_is_not_rejected():
+    result = deterministic_check(
+        "That changes the outcome over time",
+        [],
+        source_text="Small decisions can compound over time.",
+        min_words=4,
+        max_words=10,
+    )
+    assert result.ok

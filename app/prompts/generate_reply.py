@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 
 from .system import SYSTEM_RULES
-from ..quality import used_content_vocabulary
 
 
 def _compact_json(
@@ -39,25 +38,6 @@ def _reply_history(
         "\n".join(clean)
         if clean
         else "(none)"
-    )
-
-
-def _used_vocabulary_text(
-    previous_replies: list[str],
-    *,
-    tweet_text: str,
-) -> str:
-    vocabulary = used_content_vocabulary(
-        previous_replies,
-        source_text=tweet_text,
-        limit=100,
-    )
-
-    if not vocabulary:
-        return "(none yet)"
-
-    return ", ".join(
-        vocabulary
     )
 
 
@@ -100,13 +80,6 @@ def build_generation_prompt(
     own_recent = _reply_history(
         recent_creator_replies,
         limit=5,
-    )
-
-    used_vocabulary = (
-        _used_vocabulary_text(
-            previous_replies,
-            tweet_text=target_text,
-        )
     )
 
     policy = _compact_json(
@@ -177,9 +150,6 @@ CLIENT POLICY
 REPLIES ALREADY DELIVERED OR SEEN FOR THIS SAME POST
 {prior}
 
-MEANINGFUL VOCABULARY ALREADY USED FOR THIS POST
-{used_vocabulary}
-
 THIS CREATOR'S RECENT REPLIES
 {own_recent}
 
@@ -200,21 +170,16 @@ HUMAN REPLY BEHAVIOR
 - Disagreement should stay grounded in the post and not become hostile.
 - Avoid sounding like customer support, a press release, a marketer, or an AI assistant.
 
-CROSS-CREATOR VOCABULARY RULE
-- The meaningful vocabulary listed above is already occupied by earlier replies.
-- Do NOT reuse those meaningful words.
-- Do NOT reuse simple forms of those words either, such as singular/plural or basic tense changes.
-- Express the idea with a natural synonym, a different noun/verb/adjective, or a different conversational angle.
-- Normal grammar words such as "the", "this", "and", "could", "is", "to" may repeat.
-- Necessary project names, handles, tickers, and unavoidable named entities may repeat.
-- Do not force awkward thesaurus language. If a synonym sounds unnatural, choose another supported angle instead.
-- The goal is for different creators to sound independently written, not like variations of one prompt.
+REPLY DIVERSITY RULE
+- Earlier replies are shown only to avoid duplicate ideas and recognizable phrasing.
+- Reusing ordinary topic words is natural and allowed.
+- Do not force synonyms or awkward wording just to sound different.
+- Make the reply distinct through its actual thought, conversational move, and sentence structure.
 
 SOURCE-WORDING RULE
 - React to the meaning of the target post, not its wording.
 - Do not quote the target post.
 - Do not copy any 3 consecutive words from the target post.
-- Avoid copying distinctive 2-word phrases from the target post.
 - Do not lift slogans, headlines, product phrases, or sentence fragments.
 - Do not lightly rewrite a sentence from the target post.
 - Use your own fresh wording while staying factual.
