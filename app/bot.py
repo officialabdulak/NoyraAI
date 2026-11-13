@@ -630,7 +630,7 @@ async def _expire_link_review(bot, key: tuple[int, int], timeout: int) -> None:
         logger.debug("[REVIEW] Could not delete expired review message", exc_info=True)
 
 
-@router.callback_query(F.data.startswith("link_review:"))
+@router.callback_query(F.data.in_({"link_review:regenerate_all", "link_review:view_previous"}))
 async def link_review_action(call: CallbackQuery):
     key = (call.message.chat.id, call.message.message_id)
     pending = _pending_link_reviews.get(key)
@@ -1232,7 +1232,8 @@ async def link_review_action(call: CallbackQuery):
     if not item:
         await call.answer("This link was already handled.", show_alert=True)
         return
-    if await role_for(call.from_user.id) != "user":
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this action.", show_alert=True)
         return
 
@@ -1245,7 +1246,7 @@ async def link_review_action(call: CallbackQuery):
         try:
             async with _generation_lock(call.from_user.id):
                 remaining = await _external_daily_remaining(
-                    role="user",
+                    role=role,
                     telegram_id=call.from_user.id,
                 )
                 if remaining == 0:
@@ -1255,14 +1256,15 @@ async def link_review_action(call: CallbackQuery):
                     )
                 else:
                     payment_mode = role in {"user", "admin"}
-                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < await repository.get_reply_credit_cost(telegram_id, role):
+                    credit_cost = await repository.get_reply_credit_cost(call.from_user.id, role) if payment_mode else 0
+                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < credit_cost:
                         await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
                         resolved_results = []
                     else:
                         resolved_results = await resolve_tweet_links(
-                        [item["url"]],
-                        role="user",
-                    )
+                            [item["url"]],
+                            role=role,
+                        )
                     resolved = resolved_results[0] if resolved_results else None
                     if not resolved_results:
                         pass
@@ -1274,22 +1276,28 @@ async def link_review_action(call: CallbackQuery):
                         generated = await generate_reply(
                             telegram_id=call.from_user.id,
                             tweet=resolved.as_dict(),
-                            role="user",
+                            role=role,
                         )
-                        if payment_mode:
-                            charged = await repository.debit_credits(
-                                call.from_user.id, await repository.get_reply_credit_cost(call.from_user.id, role), reference=f"reply:{generated.request_id}"
-                            )
-                            if not charged:
-                                await call.message.answer("Your credit balance changed. Please use /purchase.")
-                                generated = None
-                        if generated is not None:
-                            await call.message.answer(
+                        await call.message.answer(
                             _result_block(resolved, generated),
                             parse_mode=ParseMode.HTML,
                             disable_web_page_preview=True,
+                        )
+                        if payment_mode:
+                            charged = await repository.debit_credits(
+                                call.from_user.id,
+                                credit_cost,
+                                reference=f"reply:{generated.request_id}",
                             )
-                            handled = True
+                            if not charged:
+                                logger.error("[CREDITS] Review reply delivered but debit failed user=%s request=%s", call.from_user.id, generated.request_id)
+                        handled = True
+        except RuntimeError as exc:
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or "temporarily paused" in str(exc).lower():
+                await call.message.answer(PROVIDER_PAUSE_USER_NOTICE)
+            else:
+                logger.exception("[REVIEW] Regeneration failed for Telegram ID %s", call.from_user.id)
+                await call.message.answer("Could not regenerate this reply right now. The option remains available.")
         except Exception:
             logger.exception(
                 "[REVIEW] Regeneration failed for Telegram ID %s",
