@@ -3372,6 +3372,16 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             if not inserted:
                 return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
 
+            if referrer:
+                commission_percent = 25 if referrer_role == "admin" else 0 if referrer_role == "super_admin" else 5
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       ) VALUES($1,$2,$3)
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer, telegram_id, commission_percent,
+                )
+
             claim = await conn.fetchrow(
                 "UPDATE launch_reward_state SET next_position=next_position+1 "
                 "WHERE id=TRUE RETURNING next_position-1 AS position"
