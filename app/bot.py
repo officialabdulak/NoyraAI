@@ -321,24 +321,24 @@ async def _remember_user(
 
 def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users")],
+        [
+            InlineKeyboardButton(text="👥 Manage Users", callback_data="reply_admin:users"),
+            InlineKeyboardButton(text="🖥 System / Bot Status", callback_data="reply_admin:status"),
+        ],
+        [
+            InlineKeyboardButton(text="⚙️ Reply Mode", callback_data="reply_mode:open"),
+            InlineKeyboardButton(text="🎭 My Persona", callback_data="user_persona:open"),
+        ],
     ]
     if is_super_admin:
         rows.extend([
-            [InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift")],
-            [InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast")],
-            [InlineKeyboardButton(text="AI Usage & Costs", callback_data="reply_admin:ai_usage")],
+            [
+                InlineKeyboardButton(text="🎁 Send Credits", callback_data="reply_admin:gift"),
+                InlineKeyboardButton(text="📢 Broadcast", callback_data="reply_admin:broadcast"),
+            ],
         ])
-    rows.append([InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")])
-    rows.append([InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")])
-    if not is_super_admin:
-        rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
-    rows.extend([
-        [InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open")],
-        [InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status")],
-    ])
-    if is_super_admin:
-        rows.append([InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")])
+    else:
+        rows.append([InlineKeyboardButton(text="💳 Purchase Credits", callback_data="credits:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -438,9 +438,11 @@ async def user_persona_open(call: CallbackQuery):
         "\n".join(details),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Edit Custom Prompt", callback_data="user_persona:prompt")],
-            [InlineKeyboardButton(text="Reply Length", callback_data="reply_style:open")],
-            [InlineKeyboardButton(text="Back", callback_data="user_dashboard:open")],
+            [
+                InlineKeyboardButton(text="✏️ Custom Prompt", callback_data="user_persona:prompt"),
+                InlineKeyboardButton(text="📝 Reply Style", callback_data="reply_style:open"),
+            ],
+            [InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")],
         ]),
     )
     await call.answer()
@@ -1523,15 +1525,15 @@ async def _render_admin_home(
 
     panel_text = (
 
-        "Noyra Admin\n\n"
+        "🛠 <b>Noyra Admin Dashboard</b>\n\n"
 
         + (
 
-            "Super Admin access."
+            "Super Admin workspace. Manage operations, accounts and system health from here."
 
             if is_super
 
-            else "Admin access."
+            else "Admin workspace. Manage users, your reply setup and account credits from here."
 
         )
 
@@ -2274,18 +2276,8 @@ async def reply_style_back(
         )
         return
 
-    if role in {
-        "admin",
-        "super_admin",
-    }:
-        await _render_admin_home(
-            call,
-            role=role,
-        )
-
-    else:
-        await user_persona_open(call)
-        return
+    await user_persona_open(call)
+    return
 
     await call.answer()
 
@@ -3455,22 +3447,32 @@ async def reply_admin_status(
 
     counts = await repository.bot_status_counts()
     payment_mode = await repository.get_payment_mode()
+    generation_paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
     text = (
-        "<b>System / Bot Status</b>\n\n"
-        "Daily Free Plan: 10 credits per user (resets at midnight UTC)\n"
-        f"Active Users: {counts['active_users']}\n"
-        f"Admins: {counts['reply_admins']}\n"
-        f"Paid Mode: {'ON' if payment_mode else 'OFF'}"
+        "<b>🖥 System / Bot Status</b>\n\n"
+        f"<b>Reply Generation:</b> {'⏸ PAUSED' if generation_paused else '🟢 RUNNING'}\n"
+        f"<b>Payment Mode:</b> {'ON' if payment_mode else 'OFF'}\n"
+        "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
+        "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
+        f"<b>Active Users:</b> {counts['active_users']}\n"
+        f"<b>Admins:</b> {counts['reply_admins']}"
     )
     rows = []
     if role == "super_admin":
+        if generation_paused:
+            rows.append([InlineKeyboardButton(text="▶️ Resume Reply Generation", callback_data="reply_admin:resume_generation")])
         rows.extend([
-            [InlineKeyboardButton(text="Payment Mode ON / OFF", callback_data="reply_admin:payment_mode")],
-            [InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments")],
-            [InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics")],
-            [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
+            [
+                InlineKeyboardButton(text="💳 Payment Mode", callback_data="reply_admin:payment_mode"),
+                InlineKeyboardButton(text="🧾 Payment Methods", callback_data="reply_admin:payments"),
+            ],
+            [
+                InlineKeyboardButton(text="📊 Analytics", callback_data="reply_admin:analytics"),
+                InlineKeyboardButton(text="💰 AI Usage & Costs", callback_data="reply_admin:ai_usage"),
+            ],
+            [InlineKeyboardButton(text="🛡 Manage Admins", callback_data="reply_admin:manage_admins")],
         ])
-    rows.append([InlineKeyboardButton(text="Back to Admin Panel", callback_data="reply_admin:home")])
+    rows.append([InlineKeyboardButton(text="⬅️ Back to Admin Dashboard", callback_data="reply_admin:home")])
     await call.message.edit_text(
         text,
         parse_mode=ParseMode.HTML,
