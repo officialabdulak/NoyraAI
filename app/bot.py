@@ -832,7 +832,10 @@ async def super_admin_report_page(call: CallbackQuery):
 async def navigation_back(call: CallbackQuery):
     key = (int(call.message.chat.id), int(call.from_user.id), int(call.message.message_id))
     stack = _navigation_history.get(key, [])
-    if stack:
+
+    # Try each saved screen, newest first. A stale/deleted Telegram message or
+    # an invalid old keyboard must not trap the user on a broken Back action.
+    while stack:
         previous = stack.pop()
         try:
             await call.message.edit_text(
@@ -840,24 +843,82 @@ async def navigation_back(call: CallbackQuery):
                 parse_mode=ParseMode.HTML,
                 reply_markup=previous["reply_markup"],
             )
+            await call.answer()
+            return
         except Exception:
-            logger.exception("[NAVIGATION] Could not restore previous menu")
-            await call.answer("Couldn't restore the previous page. Please try again.", show_alert=True)
-            return
-    else:
-        role = await role_for(call.from_user.id)
-        if role in {"admin", "super_admin"}:
-            await _render_admin_home(call, role=role)
-        elif role == "user":
-            await call.message.edit_text(
-                await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
-                parse_mode=ParseMode.HTML,
-                reply_markup=_creator_home_keyboard(),
+            logger.warning(
+                "[NAVIGATION] Saved page could not be restored; trying an older page",
+                exc_info=True,
             )
-        else:
-            await call.answer("Your account is unavailable.", show_alert=True)
-            return
-    await call.answer()
+
+    _navigation_history.pop(key, None)
+    role = await role_for(call.from_user.id)
+
+    if role == "user":
+        fallback_text = await _user_dashboard_text(
+            call.from_user.id,
+            _display_name_from_user(call.from_user),
+        )
+        fallback_markup = _creator_home_keyboard()
+    elif role in {"admin", "super_admin"}:
+        is_super = role == "super_admin"
+        fallback_text = (
+            "<b>Noyra Admin Dashboard</b>\n\n"
+            + (
+                "Super Admin workspace. Manage operations, accounts and system health from here."
+                if is_super
+                else "Admin workspace. Manage users, your reply setup and account credits from here."
+            )
+        )
+        if role == "admin":
+            balances = await repository.get_credit_balances(call.from_user.id)
+            fallback_text += (
+                f"\n\n<b>Credits:</b> {balances['total']:,} available"
+                f"\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} "
+                "(resets at 00:00 UTC)"
+            )
+        fallback_markup = _admin_panel_keyboard(is_super_admin=is_super)
+    else:
+        await call.answer("Your account is unavailable.", show_alert=True)
+        return
+
+    # The original message itself may have expired or been deleted. If editing
+    # fails, send a fresh dashboard message instead of returning a Telegram error.
+    try:
+        await call.message.edit_text(
+            fallback_text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=fallback_markup,
+        )
+    except Exception:
+        logger.warning(
+            "[NAVIGATION] Could not edit old menu; sending a fresh fallback dashboard",
+            exc_info=True,
+        )
+        try:
+            await call.message.answer(
+                fallback_text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=fallback_markup,
+            )
+        except Exception:
+            logger.exception("[NAVIGATION] Could not send fallback dashboard")
+            try:
+                await call.bot.send_message(
+                    chat_id=call.message.chat.id,
+                    text=fallback_text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=fallback_markup,
+                )
+            except Exception:
+                logger.exception("[NAVIGATION] Fallback dashboard delivery failed")
+                await call.answer(
+                    "This menu expired. Please open /start to continue.",
+                    show_alert=True,
+                )
+                return
+
+    await call.answer("Previous page unavailable; opened your dashboard.")
 
 
 def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
