@@ -57,6 +57,8 @@ from .payments import PaymentError, payment_service
 
 
 
+PROVIDER_PAUSE_USER_NOTICE = "Noyra AI has temporarily paused reply generation due to a service issue. Our team has been notified and is working to restore service. Thank you for using Noyra AI."
+
 logger = logging.getLogger(__name__)
 
 router = Router()
@@ -1090,7 +1092,6 @@ async def reply_mode_set(call: CallbackQuery):
         await call.answer("Invalid reply mode.", show_alert=True)
         return
     await repository.set_creator_reply_mode(call.from_user.id, mode)
-    await call.answer(f"{mode.title()} mode selected.")
     await reply_mode_open(call)
 
 
@@ -4640,11 +4641,17 @@ async def _handle_single_non_link(
             return
 
         resolved = await resolve_input(text, role=role)
-        generated = await generate_reply(
-            telegram_id=telegram_id,
-            tweet=resolved.as_dict(),
-            role=role,
-        )
+        try:
+            generated = await generate_reply(
+                telegram_id=telegram_id,
+                tweet=resolved.as_dict(),
+                role=role,
+            )
+        except RuntimeError as exc:
+            if "temporarily paused" in str(exc).lower():
+                await status.edit_text(PROVIDER_PAUSE_USER_NOTICE)
+                return
+            raise
 
         if payment_mode:
             charged = await repository.debit_credits(
@@ -5309,6 +5316,9 @@ async def _generate_batch_with_retries(
 
         pending = next_pending
 
+        if any("temporarily paused" in str(error).lower() for error in backend_errors.values()):
+            break
+
 
 
         if (
@@ -5499,7 +5509,10 @@ async def _handle_link_batch(
                         f"Your free beta allowance is {daily_limit} successful generations per day."
                     )
                 await message.bot.send_message(chat_id=message.chat.id, text=notice)
-                await _send_retry_links(
+                if any("temporarily paused" in str(error).lower() for error in generation_not_processed.values()):
+                await message.bot.send_message(chat_id=message.chat.id, text=PROVIDER_PAUSE_USER_NOTICE)
+
+            await _send_retry_links(
                     message=message,
                     failed_links=[],
                     not_processed_links=daily_not_processed,
@@ -6113,8 +6126,8 @@ async def generate_from_text(
             await message.answer("Enter a whole number between 1 and 100,000,000 credits, or send /cancel.")
             return
         _pending_credit_purchases.discard(message.from_user.id)
-        if await role_for(message.from_user.id) != "user":
-            await message.answer("Purchases are available to user accounts only.")
+        if await role_for(message.from_user.id) not in {"user", "admin"}:
+            await message.answer("Purchases are available to user and admin accounts.")
             return
         credits = int(raw)
         methods = await payment_service.list_methods(enabled_only=True)

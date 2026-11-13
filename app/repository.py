@@ -3543,15 +3543,16 @@ async def save_provider_usage(*, request_id: str, telegram_id: int, provider: st
 async def get_provider_usage_summary(days: int = 30) -> list[dict]:
     clean_days = max(1, min(int(days), 365))
     rows = await pool().fetch(
-        """SELECT provider,model,mode,request_type,COUNT(*) AS calls,
+        """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
+                  telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
                   COALESCE(SUM(input_tokens),0) AS input_tokens,
                   COALESCE(SUM(output_tokens),0) AS output_tokens,
                   COALESCE(SUM(total_tokens),0) AS total_tokens,
                   SUM(estimated_cost_usd) AS estimated_cost_usd
            FROM provider_usage_events
            WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-           GROUP BY provider,model,mode,request_type
-           ORDER BY provider,model,mode,request_type""",
+           GROUP BY usage_date,telegram_id,provider,model,mode,request_type
+           ORDER BY usage_date DESC,provider,model,mode,request_type,telegram_id""",
         clean_days,
     )
     return [dict(row) for row in rows]
