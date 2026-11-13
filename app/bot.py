@@ -3522,7 +3522,9 @@ async def reply_admin_status(
                 InlineKeyboardButton(text="Payment Methods / Sweeps", callback_data="reply_admin:payments"),
             ],
             [
-                InlineKeyboardButton(text="Users Usage Analytics", callback_data="reply_admin:user_usage:0")],\n            [\n                InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics"),
+                InlineKeyboardButton(text="Users Usage Analytics", callback_data="reply_admin:user_usage:0")],
+            [
+                InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics"),
                 InlineKeyboardButton(text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
             ],
             [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
