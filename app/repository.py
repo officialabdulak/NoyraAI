@@ -3338,8 +3338,23 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                 }
 
             if referrer:
+                if referrer in {int(x) for x in get_settings().super_admin_ids}:
+                    await conn.execute(
+                        """INSERT INTO user_accounts(telegram_id,role,account_status)
+                           VALUES($1,'super_admin','active')
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET role='super_admin'
+                           WHERE user_accounts.account_status='active'""",
+                        referrer,
+                    )
                 valid = await conn.fetchrow(
-                    "SELECT telegram_id,role FROM user_accounts WHERE telegram_id=$1 AND role IN ('user','admin','super_admin') AND account_status='active'",
+                    """SELECT ua.telegram_id,
+                              CASE WHEN COALESCE(ra.active,FALSE) THEN 'admin'
+                                   ELSE ua.role END AS role
+                       FROM user_accounts ua
+                       LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+                       WHERE ua.telegram_id=$1 AND ua.account_status='active'
+                         AND (ua.role IN ('user','admin','super_admin') OR ra.active=TRUE)""",
                     referrer,
                 )
                 if not valid:
