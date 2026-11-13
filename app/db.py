@@ -546,6 +546,14 @@ CREATE TABLE IF NOT EXISTS daily_credit_allowances (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE daily_credit_allowances DROP CONSTRAINT IF EXISTS daily_credit_allowances_remaining_check;
+ALTER TABLE daily_credit_allowances ADD CONSTRAINT daily_credit_allowances_remaining_check CHECK (remaining BETWEEN 0 AND 200);
+UPDATE daily_credit_allowances d SET remaining=200
+WHERE d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+AND EXISTS (SELECT 1 FROM user_accounts u WHERE u.telegram_id=d.telegram_id AND u.role='admin');
+ALTER TABLE creator_profiles ADD COLUMN IF NOT EXISTS reply_mode TEXT NOT NULL DEFAULT 'basic'
+CHECK (reply_mode IN ('basic','custom','plus','ultra'));
+
 -- UTC is the canonical application/database timezone.
 ALTER TABLE credit_accounts
 ADD COLUMN IF NOT EXISTS giftable_balance BIGINT NOT NULL DEFAULT 0
