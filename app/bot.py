@@ -4294,6 +4294,7 @@ async def _send_link_batch_summary(
     *,
     bot,
     chat_id: int,
+    telegram_id: int,
     role: str,
     total_links: int,
     done_count: int,
@@ -4317,7 +4318,7 @@ async def _send_link_batch_summary(
     if int(invalid_count) > 0:
         lines.append(f"<b>Invalid links:</b> {int(invalid_count):,}")
 
-    if role == "user":
+    if role in {"user", "admin"}:
         before = max(0, int(credits_before or 0))
         after = max(0, int(credits_after if credits_after is not None else before))
         spent = max(0, before - after)
@@ -5524,6 +5525,7 @@ async def _handle_link_batch(
                 ),
             )
             await _send_link_batch_summary(
+                telegram_id=telegram_id,
                 bot=message.bot,
                 chat_id=message.chat.id,
                 role=role,
@@ -5583,6 +5585,7 @@ async def _handle_link_batch(
             )
             balances_after_empty = await repository.get_credit_balances(telegram_id) if payment_mode else None
             await _send_link_batch_summary(
+                telegram_id=telegram_id,
                 bot=message.bot,
                 chat_id=message.chat.id,
                 role=role,
@@ -6131,6 +6134,7 @@ async def _handle_link_batch(
             )
 
             await _send_link_batch_summary(
+                telegram_id=telegram_id,
                 bot=message.bot,
                 chat_id=message.chat.id,
                 role=role,
