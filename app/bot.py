@@ -2584,6 +2584,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     rows = []
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         rows.append([InlineKeyboardButton(text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}")])
+        rows.append([InlineKeyboardButton(text="ADJ Credit", callback_data=f"reply_admin:adj_user:{telegram_id}")])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         label, action = ("Restore Account", "active") if status == "suspended" else ("Suspend Account", "suspended")
         rows.append([InlineKeyboardButton(text=label,
@@ -2938,6 +2939,63 @@ async def user_gift_reverse(call: CallbackQuery):
     except Exception:
         logger.info("[GIFT] Recipient reversal notification failed", exc_info=True)
     await call.answer("Gift reversed.")
+
+
+
+
+@router.callback_query(F.data.startswith("reply_admin:adj_user:"))
+async def reply_admin_adjust_user(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        target_id = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid user.", show_alert=True)
+        return
+    user = await repository.get_user_profile(target_id)
+    if not user or str(user.get("role", "user")).lower() != "user":
+        await call.answer("Only ordinary user accounts can be adjusted.", show_alert=True)
+        return
+    _pending_admin_actions[call.from_user.id] = "adj_menu"
+    _pending_credit_gifts[call.from_user.id] = {"target_id": target_id, "user": dict(user)}
+    await call.message.edit_text(
+        "<b>Adjust Credit</b>\\n\\nChoose an adjustment for this user.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="NT Credit", callback_data="reply_admin:adj_nt"),
+             InlineKeyboardButton(text="DD Credit", callback_data="reply_admin:adj_dd")],
+            [InlineKeyboardButton(text="Back", callback_data=f"reply_admin:user:{target_id}")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.in_({"reply_admin:adj_nt", "reply_admin:adj_dd"}))
+async def reply_admin_adjust_choice(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    pending = _pending_credit_gifts.get(call.from_user.id)
+    if not pending:
+        await call.answer("Adjustment session expired. Open the user profile again.", show_alert=True)
+        return
+    mode = "nt" if call.data.endswith("adj_nt") else "dd"
+    pending["adjust_mode"] = mode
+    _pending_admin_actions[call.from_user.id] = "adj_input"
+    name = html.escape(str(pending["user"].get("display_name") or pending["target_id"]))
+    prompt = (
+        "Enter an amount to lock, <code>All</code> to lock all transferable credits, "
+        "or <code>Unlock</code> to make credits transferable."
+        if mode == "nt" else
+        "Enter the amount to deduct, or <code>All</code> to deduct the entire purchased credit balance."
+    )
+    await call.message.edit_text(
+        f"<b>{'NT Credit' if mode == 'nt' else 'DD Credit'}</b>\\n\\nUser: {name}\\n\\n{prompt}\\n\\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_back_to_admin_keyboard(),
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data == "reply_admin:gift")
@@ -3730,6 +3788,65 @@ async def _handle_pending_admin_action(
             _pending_credit_gifts.pop(message.from_user.id, None)
             _pending_broadcasts.pop(message.from_user.id, None)
             await message.answer("Action cancelled.", reply_markup=_back_to_admin_keyboard())
+            return True
+        if action == "adj_input":
+            pending = _pending_credit_gifts.get(message.from_user.id)
+            if not pending:
+                _pending_admin_actions.pop(message.from_user.id, None)
+                await message.answer("Adjustment session expired. Open the profile again.")
+                return True
+            mode = pending.get("adjust_mode")
+            target_id = int(pending["target_id"])
+            command = raw.strip().lower()
+            try:
+                if mode == "nt":
+                    if command == "unlock":
+                        result = await repository.adjust_nontransferable_credits(target_id, "unlock", None,
+                            admin_telegram_id=message.from_user.id)
+                        detail = f"Unlocked {result['amount']:,} credits for transfer."
+                    elif command == "all":
+                        result = await repository.adjust_nontransferable_credits(target_id, "lock", None,
+                            admin_telegram_id=message.from_user.id)
+                        detail = f"Locked all transferable credits ({result['amount']:,})."
+                    elif raw.isdigit() and int(raw) > 0:
+                        result = await repository.adjust_nontransferable_credits(target_id, "lock", int(raw),
+                            admin_telegram_id=message.from_user.id)
+                        detail = f"Locked {result['amount']:,} credits."
+                    else:
+                        await message.answer("Send a positive whole number, All, Unlock, or /cancel.")
+                        return True
+                elif mode == "dd":
+                    if command == "all":
+                        result = await repository.deduct_admin_credits(target_id, None,
+                            admin_telegram_id=message.from_user.id)
+                    elif raw.isdigit() and int(raw) > 0:
+                        result = await repository.deduct_admin_credits(target_id, int(raw),
+                            admin_telegram_id=message.from_user.id)
+                    else:
+                        await message.answer("Send a positive whole number, All, or /cancel.")
+                        return True
+                    detail = f"Deducted {result['amount']:,} credits."
+                else:
+                    await message.answer("Invalid adjustment. Start again from the user profile.")
+                    return True
+            except ValueError as exc:
+                await message.answer(html.escape(str(exc)))
+                return True
+            except Exception:
+                logger.exception("[CREDIT ADJUST] Failed admin=%s target=%s", message.from_user.id, target_id)
+                await message.answer("Credit adjustment failed. No success was recorded.")
+                return True
+            _pending_admin_actions.pop(message.from_user.id, None)
+            _pending_credit_gifts.pop(message.from_user.id, None)
+            balances = await repository.get_credit_balances(target_id)
+            await message.answer(
+                f"<b>Credit Adjustment Complete</b>\\n\\n{html.escape(detail)}\\n"
+                f"Purchased balance: <b>{balances['purchased']:,}</b>\\n"
+                f"Transferable: <b>{await repository.get_giftable_balance(target_id):,}</b>\\n"
+                f"Total available: <b>{balances['total']:,}</b>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=_back_to_admin_keyboard(),
+            )
             return True
         if action == "gift_target":
             if not raw:
