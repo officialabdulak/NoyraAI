@@ -906,11 +906,16 @@ async def admin_ai_usage_report(call: CallbackQuery):
         try:
             import httpx
 
-            endpoint = settings.DEEPSEEK_BASE_URL.rstrip("/") + "/user/balance"
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            # DeepSeek's account-balance endpoint is hosted at the API root.
+            # The generation base URL may include /v1, which is not part of this route.
+            endpoint = "https://api.deepseek.com/user/balance"
+            async with httpx.AsyncClient(timeout=15.0) as client:
                 response = await client.get(
                     endpoint,
-                    headers={"Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}"},
+                    headers={
+                        "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
+                        "Accept": "application/json",
+                    },
                 )
                 response.raise_for_status()
                 balance_data = response.json()
@@ -932,9 +937,29 @@ async def admin_ai_usage_report(call: CallbackQuery):
                     )
             else:
                 balance_lines.append("No balance information was returned.")
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            logger.warning(
+                "[AI USAGE] DeepSeek balance endpoint returned HTTP %s",
+                status_code,
+            )
+            if status_code in {401, 403}:
+                balance_lines.append(
+                    f"DeepSeek rejected the API key (HTTP {status_code}). Check the DeepSeek key in Railway."
+                )
+            else:
+                balance_lines.append(
+                    f"DeepSeek balance endpoint returned HTTP {status_code}. Try again shortly."
+                )
         except Exception as exc:
-            logger.warning("[AI USAGE] Could not retrieve DeepSeek balance: %s", exc)
-            balance_lines.append("Could not retrieve balance right now. Check the DeepSeek API connection.")
+            logger.warning(
+                "[AI USAGE] Could not retrieve DeepSeek balance (%s): %s",
+                type(exc).__name__,
+                exc,
+            )
+            balance_lines.append(
+                "Could not reach DeepSeek's balance endpoint. Check the service connection and try again."
+            )
 
     rows = await repository.get_provider_usage_summary(days=30)
     total_calls = sum(int(row.get("calls") or 0) for row in rows)
@@ -961,11 +986,11 @@ async def admin_ai_usage_report(call: CallbackQuery):
     ]
     if unpriced_calls:
         lines.append(f"Calls without pricing data: {unpriced_calls:,}")
-    lines.extend(["", "<b>Usage details</b>"])
+    lines.extend(["", "<b>Latest 5 usage logs · from last 30 days</b>"])
     if not rows:
         lines.append("No provider usage has been recorded yet.")
     else:
-        for row in rows[:10]:
+        for row in rows[:5]:
             cost = row.get("estimated_cost_usd")
             cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
             lines.append(
