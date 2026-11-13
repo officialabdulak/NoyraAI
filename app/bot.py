@@ -878,7 +878,8 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     if status:
         lines.extend([status, ""])
     lines.extend([
-        f"Send <b>{html.escape(amount_label)}</b> on <b>{html.escape(str(intent['network_name']))}</b>",
+        f"Send <b>{html.escape(amount_label)}</b> on <b>{html.escape(str(intent['network_name']))}</b> to",
+        "",
         f"<code>{html.escape(str(intent['deposit_address']))}</code>",
         f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>",
         f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
@@ -892,16 +893,16 @@ async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="I've Paid — Check Payment", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
             [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
         ]),
     )
 
 
 def _payment_method_keyboard_rows(methods: list[dict], credits: int) -> list[list[InlineKeyboardButton]]:
-    """Keep USDT methods in the left column and USDC methods in the right."""
+    """Keep USDC methods in the left column and USDT methods in the right."""
     network_order = {"ETH": 0, "BNB": 1, "ARB": 2, "POL": 3, "BASE": 3}
-    token_order = {"USDT": 0, "USDC": 1}
+    token_order = {"USDC": 0, "USDT": 1}
 
     def sort_key(method: dict) -> tuple[int, int, str]:
         token = str(method.get("token_symbol") or "").strip().upper()
@@ -915,8 +916,8 @@ def _payment_method_keyboard_rows(methods: list[dict], credits: int) -> list[lis
         token = str(method.get("token_symbol") or "").strip().upper()
         token_groups.setdefault(token, []).append(method)
 
-    left = token_groups.pop("USDT", [])
-    right = token_groups.pop("USDC", [])
+    left = token_groups.pop("USDC", [])
+    right = token_groups.pop("USDT", [])
     remaining = [method for group in token_groups.values() for method in group]
     rows: list[list[InlineKeyboardButton]] = []
     for index in range(max(len(left), len(right))):
@@ -1109,7 +1110,7 @@ async def credits_method(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="I've Paid — Check Payment", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
             [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
         ]),
     )
@@ -1118,7 +1119,7 @@ async def credits_method(call: CallbackQuery):
 
 def _payment_retry_keyboard(intent_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="I've Paid — Check Payment", callback_data=f"credits:check:{intent_id}")],
+        [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent_id}")],
     ])
 
 
