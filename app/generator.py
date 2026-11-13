@@ -331,6 +331,7 @@ async def generate_reply(
     }[mode]
 
     last_provider_error: Exception | None = None
+    last_reject_reason: str | None = None
 
     for attempt in range(
         max_attempts
@@ -525,6 +526,22 @@ async def generate_reply(
             and reject_reason is None
         )
 
+        if reject_reason:
+            last_reject_reason = reject_reason
+            logger.warning(
+                "[GENERATOR] Candidate rejected request=%s tweet=%s mode=%s attempt=%s/%s "
+                "reason=%s words=%s allowed=%s-%s",
+                request_id,
+                tweet_id,
+                mode,
+                attempt + 1,
+                max_attempts,
+                reject_reason,
+                len(words(candidate)),
+                min_reply_words,
+                max_reply_words,
+            )
+
         await repository.save_attempt(
             request_id=request_id,
             telegram_id=telegram_id,
@@ -611,8 +628,15 @@ async def generate_reply(
             "Reply provider did not return a usable reply."
         ) from last_provider_error
 
+    if last_reject_reason:
+        raise RuntimeError(
+            f"Ultra/reply quality checks rejected every candidate. Last reason: {last_reject_reason}"
+            if mode == "ultra"
+            else f"Reply quality checks rejected every candidate. Last reason: {last_reject_reason}"
+        )
+
     raise RuntimeError(
-        "Reply provider did not return a usable reply inside the selected word range."
+        "Reply provider did not return a usable reply after all generation attempts."
     )
 
 

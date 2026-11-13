@@ -63,8 +63,20 @@ IMPORTANT
 - A good reply should contribute one real conversational move: observation, implication, reaction, question, comparison, or concise opinion.
 - Previous replies are reference material for repetition detection, not examples to imitate.
 - Client policy matters, but it never permits unsupported claims.
-- Be strict when deciding pass.
-- If uncertain, fail rather than approve weak or repetitive output.
+SCORING CALIBRATION
+- Score each numeric field from 0 to 10 (not 0 to 100).
+- naturalness: 7.2 or higher is passing.
+- relevance: 7.5 or higher is passing.
+- genericness: 3.4 or lower is passing.
+- spam_risk: 3.0 or lower is passing.
+- unsupported_claim_risk: 2.0 or lower is passing.
+- Set "pass" to true when all five thresholds pass and there is no clear hard violation above.
+- Set "pass" to false only when a concrete quality or factual problem is present.
+- Do not fail a reply merely because it is concise, casual, slightly imperfect, or expresses a simple genuine opinion.
+- Do not demand technical depth, a question, a new fact, or a clever insight from every reply.
+- Judge relevance by whether the reply directly responds to a specific part or implication of this post.
+- Do not treat a reasonable interpretation or clearly framed opinion as an unsupported factual claim.
+- If a candidate is acceptable as a real human X reply, approve it. Do not use subjective perfection as the standard.
 - Return JSON only. No markdown. No commentary outside JSON.
 """
 

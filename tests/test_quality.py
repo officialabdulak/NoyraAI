@@ -1,4 +1,4 @@
-from app.quality import normalize, normalized_hash, deterministic_check
+from app.quality import normalize, normalized_hash, deterministic_check, judge_pass
 
 
 def test_normalization():
@@ -32,3 +32,35 @@ def test_generic_emergency_filler_is_rejected():
     assert not r.ok
     assert r.reason == "generic_phrase"
 
+
+
+
+def test_ultra_judge_accepts_a_good_human_reply():
+    result = judge_pass(
+        {
+            "pass": True,
+            "naturalness": 8,
+            "relevance": 8,
+            "genericness": 2,
+            "spam_risk": 1,
+            "unsupported_claim_risk": 0,
+            "reason": "Specific and natural",
+        }
+    )
+    assert result.ok
+
+
+def test_ultra_judge_rejects_clear_low_relevance():
+    result = judge_pass(
+        {
+            "pass": True,
+            "naturalness": 8,
+            "relevance": 6,
+            "genericness": 2,
+            "spam_risk": 1,
+            "unsupported_claim_risk": 0,
+            "reason": "Low relevance",
+        }
+    )
+    assert not result.ok
+    assert result.reason == "judge:relevance"
