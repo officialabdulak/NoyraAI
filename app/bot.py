@@ -667,13 +667,13 @@ async def _show_credits(target, telegram_id: int) -> None:
     daily_label = "Daily allowance" if role == "admin" else "Daily free"
     cost = await repository.get_reply_credit_cost(telegram_id, role)
     text = (
-        "<b>Noyra Credits</b>\\n\\n"
-        f"Available: <b>{balances['total']:,}</b> credits\\n"
-        f"{daily_label}: <b>{balances['daily']}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\\n"
-        f"Purchased / bonus: <b>{balances['purchased']:,}</b>\\n"
-        f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\\n"
-        f"{cost} credit(s) per successful reply\\n\\n"
-        + "Choose how many credits you want to purchase, or use /gift to send credits.\\n\\n"
+        "<b>Noyra Credits</b>\n\n"
+        f"Available: <b>{balances['total']:,}</b> credits\n"
+        f"{daily_label}: <b>{balances['daily']}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n"
+        f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
+        f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
+        f"{cost} credit(s) per successful reply\n\n"
+        + "Choose how many credits you want to purchase, or use /gift to send credits.\n\n"
         "Rate: 1,000 credits = $1.00."
     )
     if isinstance(target, CallbackQuery):
@@ -885,14 +885,14 @@ async def admin_ai_usage_report(call: CallbackQuery):
         return
     rows = await repository.get_provider_usage_summary(days=30)
     if not rows:
-        body = "<b>AI Usage & Costs · Last 30 days</b>\\n\\nNo provider usage has been recorded yet."
+        body = "<b>AI Usage & Costs · Last 30 days</b>\n\nNo provider usage has been recorded yet."
     else:
         lines = ["<b>AI Usage & Costs · Last 30 days</b>", ""]
         for row in rows[:15]:
             cost = row.get("estimated_cost_usd")
             cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
             lines.append(
-                "<b>{}</b> · TG <code>{}</code>\\n{}/{} · {} · {}\\nCalls: {} · Tokens: {} (in {}/out {}) · {}".format(
+                "<b>{}</b> · TG <code>{}</code>\n{}/{} · {} · {}\nCalls: {} · Tokens: {} (in {}/out {}) · {}".format(
                     html.escape(str(row["usage_date"])),
                     int(row["telegram_id"]),
                     html.escape(str(row["provider"])),
@@ -906,7 +906,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
                     cost_text,
                 )
             )
-        body = "\\n\\n".join(lines)
+        body = "\n\n".join(lines)
     await call.message.edit_text(
         body,
         parse_mode=ParseMode.HTML,
@@ -1555,7 +1555,7 @@ async def _render_admin_home(
 
     if role == "admin":
         balances = await repository.get_credit_balances(target.from_user.id)
-        text += f"\\n\\n<b>Credits:</b> {balances['total']:,} available\\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} (resets at 00:00 UTC)"
+        text += f"\n\n<b>Credits:</b> {balances['total']:,} available\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} (resets at 00:00 UTC)"
 
     markup = _admin_panel_keyboard(
 

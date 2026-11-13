@@ -11,6 +11,7 @@ def sanitize_error_body(value: str, secrets: tuple[str, ...] = ()) -> str:
         if secret:
             clean = clean.replace(secret, "[REDACTED]")
     clean = re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[REDACTED]", clean)
+    clean = re.sub(r"(?i)([?&]key=)[^&\s]+", r"\1[REDACTED]", clean)
     clean = re.sub(
         r"""(?i)(["']?(?:api[_-]?key|authorization|token)["']?\s*[:=]\s*["']?)[^"'&,\s}]+""",
         r"\1[REDACTED]",
@@ -25,11 +26,13 @@ class ProviderAPIError(RuntimeError):
         self.model = model
         self.status_code = status_code
         self.response_body = sanitize_error_body(response_body)
+        safe_message = sanitize_error_body(message)
+        safe_message = re.sub(r"(?i)([?&]key=)[^&\s]+", r"\1[REDACTED]", safe_message)
         detail = f"{provider} provider error"
         if status_code is not None:
             detail += f" (HTTP {status_code})"
-        if message:
-            detail += f": {message}"
+        if safe_message:
+            detail += f": {safe_message}"
         super().__init__(detail)
 
 
