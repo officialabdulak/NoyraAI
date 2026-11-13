@@ -517,8 +517,12 @@ class PaymentService:
                         referrer_telegram_id,referred_telegram_id,commission_percent
                     )
                     SELECT $1,$2,
-                           CASE ua.role WHEN 'admin' THEN 25
-                                        WHEN 'super_admin' THEN 0 ELSE 5 END
+                           CASE WHEN ua.role='super_admin' THEN 0
+                                WHEN ua.role='admin' OR EXISTS(
+                                    SELECT 1 FROM reply_admins ra
+                                    WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                                ) THEN 25
+                                ELSE 5 END
                     FROM user_accounts ua WHERE ua.telegram_id=$1
                     ON CONFLICT(referred_telegram_id) DO NOTHING
                     """,
