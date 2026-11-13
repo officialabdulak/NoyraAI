@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from .twitter import (
@@ -25,27 +24,6 @@ class ResolvedTweet:
         return self.__dict__.copy()
 
 
-def parse_quest_code(
-    text: str,
-) -> str | None:
-    value = (
-        text
-        or ""
-    ).strip()
-
-    match = re.fullmatch(
-        r"#?(\d{1,12})",
-        value,
-    )
-
-    if not match:
-        return None
-
-    return (
-        f"#{match.group(1)}"
-    )
-
-
 def _clean_role(
     role: str,
 ) -> str:
@@ -65,95 +43,22 @@ async def resolve_input(
     *,
     role: str,
 ) -> ResolvedTweet:
-    clean_role = _clean_role(
-        role
-    )
+    clean_role = _clean_role(role)
+    if parse_tweet_url(text) is None:
+        raise ValueError("Invalid X link. Please send X tweet links.")
 
-    # Open beta users may resolve public X posts without client authorization.
-    creator_external_allowed = True
-
-    quest_code = parse_quest_code(
-        text
-    )
-
-    if quest_code is not None:
-        row = await repository.get_tweet_by_quest(
-            quest_code
-        )
-
-        if not row:
-            raise ValueError(
-                "Quest code not found in Noyra records."
-            )
-
-        if clean_role == "creator" and not creator_external_allowed:
-            active_client = None
-
-            if row["client_id"]:
-                active_client = (
-                    await repository.get_active_client_by_id(
-                        str(
-                            row["client_id"]
-                        )
-                    )
-                )
-
-            if not active_client:
-                active_client = (
-                    await repository.get_active_client_by_username(
-                        str(
-                            row["client_username"]
-                        )
-                    )
-                )
-
-            if not active_client:
-                raise PermissionError(
-                    "Replies are not enabled for this client."
-                )
-
-        return _row_to_resolved(
-            row
-        )
-
-    results = await resolve_tweet_links(
-        [
-            text
-        ],
-        role=clean_role,
-    )
-
+    results = await resolve_tweet_links([text], role=clean_role)
     if not results:
-        raise ValueError(
-            "Send a quest code like #52, or a valid X tweet link."
-        )
+        raise ValueError("Invalid X link. Please send X tweet links.")
 
     first = results[0]
-
-    if isinstance(
-        first,
-        ResolvedTweet,
-    ):
+    if isinstance(first, ResolvedTweet):
         return first
 
-    message = str(
-        first
-        or
-        "Tweet could not be resolved."
-    )
-
-    if message.startswith(
-        "PERMISSION:"
-    ):
-        raise PermissionError(
-            message.removeprefix(
-                "PERMISSION:"
-            ).strip()
-        )
-
-    raise ValueError(
-        message
-    )
+    message = str(first or "Tweet could not be resolved.")
+    if message.startswith("PERMISSION:"):
+        raise PermissionError(message.removeprefix("PERMISSION:").strip())
+    raise ValueError(message)
 
 
 async def resolve_tweet_links(

@@ -2480,53 +2480,47 @@ async def is_reply_admin(
 
 
 async def add_reply_admin(
-
     telegram_id: int,
-
     *,
-
     added_by: int,
-
 ) -> None:
-
-    await pool().execute(
-
-        """
-
-        INSERT INTO reply_admins(
-
-            telegram_id,
-
-            active,
-
-            added_by,
-
-            created_at,
-
-            updated_at
-
-        )
-
-        VALUES($1,TRUE,$2,NOW(),NOW())
-
-        ON CONFLICT(telegram_id) DO UPDATE SET
-
-            active=TRUE,
-
-            added_by=EXCLUDED.added_by,
-
-            updated_at=NOW()
-
-        """,
-
-        int(telegram_id),
-
-        int(added_by),
-
-    )
-
-
-
+    """Grant admin access and initialize the full 200-credit UTC allowance."""
+    telegram_id = int(telegram_id)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO reply_admins(telegram_id,active,added_by,created_at,updated_at)
+                VALUES($1,TRUE,$2,NOW(),NOW())
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    active=TRUE,
+                    added_by=EXCLUDED.added_by,
+                    updated_at=NOW()
+                """,
+                telegram_id, int(added_by),
+            )
+            await conn.execute(
+                """
+                INSERT INTO user_accounts(telegram_id,role,account_status)
+                VALUES($1,'admin','active')
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    role=CASE WHEN user_accounts.role='super_admin' THEN 'super_admin' ELSE 'admin' END,
+                    account_status='active',
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,200)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=200,
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
 
 
 async def demote_user_account_to_user(telegram_id: int) -> None:
@@ -2570,6 +2564,17 @@ async def remove_reply_admin(
                 UPDATE user_accounts
                 SET role='user', updated_at=NOW()
                 WHERE telegram_id=$1 AND role='admin'
+                """,
+                int(telegram_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    updated_at=NOW()
                 """,
                 int(telegram_id),
             )
@@ -3062,8 +3067,17 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
-    allowance = 200 if role == "admin" else 10
+    role = await conn.fetchval(
+        """
+        SELECT CASE
+            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                THEN 'admin'
+            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+        END
+        """,
+        int(telegram_id),
+    )
+    allowance = 200 if role in {"admin", "super_admin"} else 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -3086,7 +3100,9 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
                        COALESCE(d.remaining,CASE WHEN u.role='admin' THEN 200 ELSE 10 END) AS daily,
-                       CASE WHEN u.role='admin' THEN 200 ELSE 10 END AS daily_limit
+                       CASE WHEN u.role IN ('admin','super_admin')
+                                  OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                            THEN 200 ELSE 10 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id

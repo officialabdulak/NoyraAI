@@ -325,10 +325,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
             InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
         ],
-        [
-            InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open"),
-            InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
-        ],
+        [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
     ]
     if is_super_admin:
         rows.extend([
@@ -387,7 +384,6 @@ REPLY_STYLE_META = {
 
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open")],
         [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         [
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
@@ -419,6 +415,9 @@ async def user_persona_open(call: CallbackQuery):
     style = await repository.get_creator_reply_style(call.from_user.id)
     meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
     custom_prompt = await repository.get_creator_custom_prompt(call.from_user.id)
+    role = await role_for(call.from_user.id)
+    reply_mode = await repository.get_creator_reply_mode(call.from_user.id, role)
+    mode_label = _REPLY_MODE_DETAILS[reply_mode][0]
     details = [
         "<b>My Persona</b>",
         "",
@@ -430,6 +429,7 @@ async def user_persona_open(call: CallbackQuery):
         f"<b>Punctuation:</b> {html.escape(persona['punctuation'].title())}",
         f"<b>Questions:</b> {html.escape(persona['question_frequency'].title())}",
         f"<b>Reply length:</b> {html.escape(meta['label'])} · {html.escape(meta['range'])}",
+        f"<b>Reply mode:</b> {html.escape(mode_label)}",
         "",
         "<b>Custom reply prompt</b>",
         html.escape(custom_prompt) if custom_prompt else "<i>No custom prompt added yet.</i>",
@@ -439,10 +439,13 @@ async def user_persona_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
+                InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open"),
                 InlineKeyboardButton(text="Edit Custom Prompt", callback_data="user_persona:prompt"),
-                InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
             ],
-            [InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open")],
+            [
+                InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
+                InlineKeyboardButton(text="Back to Dashboard", callback_data="user_dashboard:open"),
+            ],
         ]),
     )
     await call.answer()
@@ -1109,8 +1112,7 @@ def _reply_mode_keyboard(current: str, role: str) -> InlineKeyboardMarkup:
     for mode, (label, _price, _detail) in _REPLY_MODE_DETAILS.items():
         marker = " ✓" if mode == current else ""
         rows.append([InlineKeyboardButton(text=f"{label}{marker}", callback_data=f"reply_mode:set:{mode}")])
-    back = "reply_admin:home" if role in {"admin", "super_admin"} else "user_dashboard:open"
-    rows.append([InlineKeyboardButton(text="Back", callback_data=back)])
+    rows.append([InlineKeyboardButton(text="Back to My Persona", callback_data="user_persona:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1174,7 +1176,7 @@ async def user_help_open(call: CallbackQuery):
         "<b>How to use Noyra</b>\n\n"
         "1. Paste an X post link, with or without https://.\n"
         "2. Send several links together for batch replies.\n"
-        "3. Choose Reply Style to set your preferred reply length.\n"
+        "3. Open My Persona to choose Reply Mode and Reply Style.\n"
         "4. For previously generated links, choose Regenerate Replies or View Previous Replies.\n\n"
         "Noyra creates ready-to-copy replies. It does not publish them for you.",
         parse_mode=ParseMode.HTML,
@@ -6376,77 +6378,8 @@ async def generate_from_text(
 
 
 
-    # No X links were found. Keep the existing quest-code flow.
-
-    status = await message.answer(
-
-        "Creating a reply…"
-
-    )
-
-
-
-    try:
-
-        await _handle_single_non_link(
-
-            message=message,
-
-            status=status,
-
-            text=text,
-
-            role=role,
-
-            telegram_id=telegram_id,
-
-        )
-
-
-
-    except PermissionError as exc:
-
-        await status.edit_text(
-
-            str(exc)
-
-        )
-
-
-
-    except ValueError as exc:
-
-        await status.edit_text(
-
-            str(exc)
-
-        )
-
-
-
-    except Exception:
-
-        logger.exception(
-
-            "[NOYRA] Reply generation failed "
-
-            "for Telegram ID %s",
-
-            telegram_id,
-
-        )
-
-
-
-        await status.edit_text(
-
-            "Could not generate a safe reply right now. "
-
-            "Please try again."
-
-        )
-
-
+    await message.answer("Invalid X link. Please send X tweet links.")
+    return
 
 
 
