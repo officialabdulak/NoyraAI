@@ -4549,10 +4549,18 @@ async def _queue_link_batch(
                 "telegram_id": telegram_id,
                 "links": [],
                 "seen": set(),
+                "source_message_ids": [],
                 "status": "collecting",
                 "prompt": None,
             }
             _pending_link_batches[key] = entry
+
+        # Keep every incoming link-message ID so the originals can be removed
+        # only after the confirmed batch has completed successfully.
+        source_message_ids = entry.setdefault("source_message_ids", [])
+        message_id = int(message.message_id)
+        if message_id not in source_message_ids:
+            source_message_ids.append(message_id)
 
         entry["message"] = message
         entry["role"] = role
@@ -4716,6 +4724,24 @@ async def link_batch_action(call: CallbackQuery):
             links=list(entry["links"]),
             batch_balances_before=balances_before,
         )
+
+        # The batch handler has returned and delivered its completion report.
+        # Now remove the original user messages that contained the submitted
+        # links. If processing raises, this block is never reached and the
+        # original messages remain available for retry.
+        for source_message_id in list(entry.get("source_message_ids", [])):
+            try:
+                await call.bot.delete_message(
+                    chat_id=int(call.message.chat.id),
+                    message_id=int(source_message_id),
+                )
+            except Exception:
+                logger.debug(
+                    "[BATCH] Could not delete submitted link message %s for user %s",
+                    source_message_id,
+                    call.from_user.id,
+                    exc_info=True,
+                )
 
         async with _pending_link_batches_lock:
             if _pending_link_batches.get(key) is entry:
