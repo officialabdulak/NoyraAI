@@ -865,11 +865,15 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     remaining = max(0, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
     minutes, seconds = divmod(remaining, 60)
     expiry_label = f"{minutes}m {seconds:02d}s" if minutes else f"{seconds}s"
+    amount_value = intent.get("display_amount") or intent.get("expected_amount")
+    amount_text = str(amount_value)
+    if "." in amount_text:
+        amount_text = amount_text.rstrip("0").rstrip(".")
     lines = []
     if status:
         lines.extend([status, ""])
     lines.extend([
-        f"Send <b>{html.escape(str(intent.get('display_amount') or intent.get('expected_amount')))} {html.escape(str(intent['token_symbol']))}</b> on <b>{html.escape(str(intent['network_name']))}</b>",
+        f"Send <b>{html.escape(amount_text)} {html.escape(str(intent['token_symbol']))}</b> on <b>{html.escape(str(intent['network_name']))}</b>",
         f"<code>{html.escape(str(intent['deposit_address']))}</code>",
         f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>",
         f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
