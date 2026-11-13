@@ -3777,7 +3777,7 @@ async def _handle_pending_admin_action(
 
     ).strip()
 
-    if action in {"gift_target", "gift_amount", "broadcast_content"}:
+    if action in {"gift_target", "gift_amount", "broadcast_content", "adj_input"}:
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
             _pending_credit_gifts.pop(message.from_user.id, None)
