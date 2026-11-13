@@ -554,6 +554,7 @@ async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, di
 async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], *, role: str) -> None:
     telegram_id = call.from_user.id
     failed, blocks = {}, []
+    delivered_replies = []
     await call.answer("Regenerating replies for this batch…")
     try:
         async with _generation_lock(telegram_id):
@@ -587,13 +588,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                         tweet=resolved.as_dict(),
                         role=role,
                     )
-                    if payment_mode:
-                        charged = await repository.debit_credits(
-                            telegram_id, await repository.get_reply_credit_cost(telegram_id, role), reference=f"reply:{generated.request_id}"
-                        )
-                        if not charged:
-                            failed[tweet_id] = item
-                            continue
+                    delivered_replies.append(generated)
                     blocks.append(_result_block(resolved, generated, number=len(blocks) + 1))
                 except Exception:
                     logger.exception("[REVIEW] Regeneration failed for tweet %s", tweet_id)
@@ -605,6 +600,15 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
     if blocks:
         for chunk in _split_result_blocks(blocks):
             await call.message.answer(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    if payment_mode:
+        for generated in delivered_replies:
+            charged = await repository.debit_credits(
+                telegram_id,
+                await repository.get_reply_credit_cost(telegram_id, role),
+                reference=f"reply:{generated.request_id}",
+            )
+            if not charged:
+                logger.error("[CREDITS] Review reply delivered but debit failed user=%s request=%s", telegram_id, generated.request_id)
     if failed:
         await call.message.answer(
             f"{len(failed)} link(s) could not be regenerated or exceeded your available credits/allowance. "
@@ -4694,21 +4698,19 @@ async def _handle_single_non_link(
                 return
             raise
 
-        if payment_mode:
-            charged = await repository.debit_credits(
-                telegram_id, await repository.get_reply_credit_cost(telegram_id, role), reference=f"reply:{generated.request_id}"
-            )
-            if not charged:
-                await status.edit_text(
-                    "Your credit balance changed before delivery. Please use /purchase to add credits."
-                )
-                return
-
         await status.edit_text(
             _result_block(resolved, generated),
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
+        if payment_mode:
+            charged = await repository.debit_credits(
+                telegram_id,
+                await repository.get_reply_credit_cost(telegram_id, role),
+                reference=f"reply:{generated.request_id}",
+            )
+            if not charged:
+                logger.error("[CREDITS] Reply delivered but debit failed user=%s request=%s", telegram_id, generated.request_id)
 
 
 def _is_permission_failure(error: str) -> bool:
@@ -5900,19 +5902,6 @@ async def _handle_link_batch(
 
 
             completed.sort(key=lambda item: item[0])
-            if payment_mode:
-                billable = []
-                for item in completed:
-                    _index, _resolved, generated_reply = item
-                    charged = await repository.debit_credits(
-                        telegram_id, await repository.get_reply_credit_cost(telegram_id, role), reference=f"reply:{generated_reply.request_id}"
-                    )
-                    if charged:
-                        billable.append(item)
-                    else:
-                        logger.error("[CREDITS] Debit failed after generation request=%s user=%s",
-                                     generated_reply.request_id, telegram_id)
-                completed = billable
             state["stage"] = "Delivering replies"
             blocks = [
 
@@ -6070,9 +6059,7 @@ async def _handle_link_batch(
 
 
 
-            balances_after = await repository.get_credit_balances(telegram_id) if payment_mode else None
             before_total = int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else 0
-            after_total = int((balances_after or {}).get("total", before_total)) if payment_mode else None
             failed_total = failed_count + not_processed_count + invalid_link_count
 
             for chunk in _split_result_blocks(
@@ -6092,6 +6079,20 @@ async def _handle_link_batch(
                     disable_web_page_preview=True,
 
                 )
+
+            # Only debit after Telegram confirms the reply chunks were sent.
+            if payment_mode:
+                for _index, _resolved, generated_reply in completed:
+                    charged = await repository.debit_credits(
+                        telegram_id,
+                        await repository.get_reply_credit_cost(telegram_id, role),
+                        reference=f"reply:{generated_reply.request_id}",
+                    )
+                    if not charged:
+                        logger.error("[CREDITS] Batch reply delivered but debit failed user=%s request=%s", telegram_id, generated_reply.request_id)
+
+            balances_after = await repository.get_credit_balances(telegram_id) if payment_mode else None
+            after_total = int((balances_after or {}).get("total", before_total)) if payment_mode else None
 
 
 
