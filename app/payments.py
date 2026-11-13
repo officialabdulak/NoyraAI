@@ -119,10 +119,11 @@ def referral_commission_due(
     purchased_before: int,
     commission_credited_before: int,
     purchase_credits: int,
+    commission_percent: int = 5,
 ) -> int:
     """Accumulate fractional commissions and pay each whole credit once earned."""
     cumulative_purchases = max(0, int(purchased_before)) + max(0, int(purchase_credits))
-    earned_total = cumulative_purchases * 5 // 100
+    earned_total = cumulative_purchases * max(0, int(commission_percent)) // 100
     return max(0, earned_total - max(0, int(commission_credited_before)))
 
 
@@ -513,15 +514,19 @@ class PaymentService:
                 await conn.execute(
                     """
                     INSERT INTO referral_commission_state(
-                        referrer_telegram_id,referred_telegram_id
-                    ) VALUES($1,$2)
+                        referrer_telegram_id,referred_telegram_id,commission_percent
+                    )
+                    SELECT $1,$2,
+                           CASE ua.role WHEN 'admin' THEN 25
+                                        WHEN 'super_admin' THEN 0 ELSE 5 END
+                    FROM user_accounts ua WHERE ua.telegram_id=$1
                     ON CONFLICT(referred_telegram_id) DO NOTHING
                     """,
                     referrer_id, referred_id,
                 )
                 commission_state = await conn.fetchrow(
                     """
-                    SELECT purchased_credits,credited_commission
+                    SELECT purchased_credits,credited_commission,commission_percent
                     FROM referral_commission_state
                     WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
                     FOR UPDATE
@@ -533,6 +538,7 @@ class PaymentService:
                         int(commission_state["purchased_credits"]),
                         int(commission_state["credited_commission"]),
                         int(credits),
+                        int(commission_state["commission_percent"]),
                     )
                     new_purchased_total = int(commission_state["purchased_credits"]) + int(credits)
                     new_commission_total = int(commission_state["credited_commission"]) + commission
@@ -553,12 +559,12 @@ class PaymentService:
                             ON CONFLICT(reference) DO NOTHING RETURNING id
                             """,
                             referrer_id, commission, f"referral-purchase:{tx_hash}",
-                            f"5% referral commission from {int(credits)} purchased credits",
+                            f"{int(commission_state['commission_percent'])}% referral commission from {int(credits)} purchased credits",
                             json.dumps({
                                 "referred_user_id": referred_id,
                                 "purchase_credits": int(credits),
                                 "cumulative_purchase_credits": new_purchased_total,
-                                "commission_percent": 5,
+                                "commission_percent": int(commission_state["commission_percent"]),
                                 "payment_tx_hash": tx_hash,
                             }),
                         )
