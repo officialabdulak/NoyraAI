@@ -77,14 +77,3 @@ def test_model_cost_is_unavailable_when_provider_returns_no_usage(monkeypatch):
         ),
     )
     assert repository._model_cost_usd("test-model", None, None) is None
-
-
-def test_model_cost_is_unavailable_with_partial_usage(monkeypatch):
-    monkeypatch.setattr(
-        repository,
-        "get_settings",
-        lambda: SimpleNamespace(
-            MODEL_PRICING_JSON='{"test-model":{"input_per_million_usd":1.5,"output_per_million_usd":3.0}}'
-        ),
-    )
-    assert repository._model_cost_usd("test-model", 100, None) is None

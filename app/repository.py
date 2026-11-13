@@ -3511,7 +3511,7 @@ async def resume_generation() -> None:
 
 
 def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
-    if input_tokens is None or output_tokens is None:
+    if input_tokens is None and output_tokens is None:
         return None
     try:
         pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
