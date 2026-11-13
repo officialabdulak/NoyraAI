@@ -4462,6 +4462,12 @@ async def link_batch_action(call: CallbackQuery):
             links=list(entry["links"]),
             batch_balances_before=balances_before,
         )
+        # This confirmation message is only a temporary handoff notice.
+        # Remove it once batch processing has delivered its replies and report.
+        try:
+            await call.message.delete()
+        except Exception:
+            logger.debug("[BATCH] Could not remove completed generation notice", exc_info=True)
     except Exception:
         logger.exception("[BATCH] Confirmed batch failed for user %s", call.from_user.id)
         async with _pending_link_batches_lock:
