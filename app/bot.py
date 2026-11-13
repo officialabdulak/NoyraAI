@@ -3469,8 +3469,9 @@ async def reply_admin_status(
             ],
             [
                 InlineKeyboardButton(text="📊 Analytics", callback_data="reply_admin:analytics"),
-                InlineKeyboardButton(text="🛡 Manage Admins", callback_data="reply_admin:manage_admins"),
+                InlineKeyboardButton(text="💰 AI Usage & Costs", callback_data="reply_admin:ai_usage"),
             ],
+            [InlineKeyboardButton(text="🛡 Manage Admins", callback_data="reply_admin:manage_admins")],
         ])
     rows.append([InlineKeyboardButton(text="⬅️ Back to Admin Dashboard", callback_data="reply_admin:home")])
     await call.message.edit_text(
