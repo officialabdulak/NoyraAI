@@ -610,6 +610,8 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
             )
             if not charged:
                 logger.error("[CREDITS] Review reply delivered but debit failed user=%s request=%s", telegram_id, generated.request_id)
+    if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
+        await call.message.answer(PROVIDER_PAUSE_USER_NOTICE)
     if failed:
         await call.message.answer(
             f"{len(failed)} link(s) could not be regenerated or exceeded your available credits/allowance. "
@@ -4694,7 +4696,8 @@ async def _handle_single_non_link(
                 role=role,
             )
         except RuntimeError as exc:
-            if "temporarily paused" in str(exc).lower():
+            paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
+            if paused or "temporarily paused" in str(exc).lower():
                 await status.edit_text(PROVIDER_PAUSE_USER_NOTICE)
                 return
             raise
@@ -5360,7 +5363,7 @@ async def _generate_batch_with_retries(
 
         pending = next_pending
 
-        if any("temporarily paused" in str(error).lower() for error in backend_errors.values()):
+        if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
             break
 
 
@@ -6097,7 +6100,7 @@ async def _handle_link_batch(
 
 
 
-            if any("temporarily paused" in str(error).lower() for error in generation_not_processed.values()):
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
                 await message.bot.send_message(chat_id=message.chat.id, text=PROVIDER_PAUSE_USER_NOTICE)
 
             await _send_retry_links(
