@@ -1150,6 +1150,14 @@ async def reply_mode_set(call: CallbackQuery):
     if mode not in _REPLY_MODE_DETAILS:
         await call.answer("Invalid reply mode.", show_alert=True)
         return
+    if mode == "custom":
+        custom_prompt = await repository.get_creator_custom_prompt(call.from_user.id)
+        if not custom_prompt or not str(custom_prompt).strip():
+            await call.answer(
+                "Save your Custom Reply Prompt in My Persona first.",
+                show_alert=True,
+            )
+            return
     await repository.set_creator_reply_mode(call.from_user.id, mode)
     await reply_mode_open(call)
 
