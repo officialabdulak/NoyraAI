@@ -1107,13 +1107,18 @@ async def _send_referral_details(target, telegram_id: int) -> None:
 @router.message(Command("referral", ignore_case=True))
 async def referral_command(message: Message):
     role = await role_for(message.from_user.id)
-    if role == "super_admin":
-        await _show_super_admin_referral_overview(message, 0)
-        return
     if role not in {"user", "admin", "super_admin"}:
         await message.answer("Referral links are not available for this account.")
         return
     await _send_referral_details(message, message.from_user.id)
+
+
+@router.message(Command("referrals", ignore_case=True))
+async def referrals_overview_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("This report is available to Super Admins only.")
+        return
+    await _show_super_admin_referral_overview(message, 0)
 
 
 @router.callback_query(F.data == "referral:open")
