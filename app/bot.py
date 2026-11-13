@@ -905,6 +905,10 @@ def _payment_method_button_label(method: dict) -> str:
         network_code = "ARB"
     elif network in {"ethereum", "ethereum mainnet", "eth", "ethereum (eth)"} or "ethereum" in network:
         network_code = "ETH"
+    elif "bnb" in network or "binance" in network:
+        network_code = "BNB"
+    elif "polygon" in network:
+        network_code = "POL"
     elif network == "base" or network.startswith("base "):
         network_code = "BASE"
     else:
