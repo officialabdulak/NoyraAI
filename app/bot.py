@@ -5930,6 +5930,14 @@ async def link_batch_action(call: CallbackQuery):
             links=list(entry["links"]),
             batch_balances_before=balances_before,
         )
+        if batch_completed == "paused":
+            # The progress message now contains the pause notice and navigation buttons.
+            # Remove only the temporary confirmation prompt; preserve all submitted links.
+            try:
+                await call.message.delete()
+            except Exception:
+                logger.debug("[BATCH] Could not remove paused confirmation prompt", exc_info=True)
+            return
         if batch_completed is False:
             raise RuntimeError("Batch did not start because the available balance changed.")
 
@@ -6013,12 +6021,15 @@ async def _progress_loop(
         except asyncio.TimeoutError:
             pass
 
+    paused = bool(state.get("paused"))
     finished = bool(state.get("finished"))
     completed = total if finished else min(total, max(0, int(state.get("completed", 0))))
     percent = 100 if finished or not total else int((completed / total) * 100)
     filled = 10 if finished else (min(10, int((completed / total) * 10)) if total else 10)
     bar = "█" * filled + "░" * (10 - filled)
-    if finished:
+    if paused:
+        final_text = PROVIDER_PAUSE_USER_NOTICE
+    elif finished:
         final_text = (
             "<b>Batch processing complete</b>\n"
             "All replies and the batch report have been delivered.\n"
@@ -6031,7 +6042,11 @@ async def _progress_loop(
             f"<code>{bar}</code>  {completed}/{total} · {percent}%"
         )
     try:
-        await status.edit_text(final_text, parse_mode=ParseMode.HTML)
+        await status.edit_text(
+            final_text,
+            parse_mode=None if paused else ParseMode.HTML,
+            reply_markup=_link_batch_result_keyboard() if paused else None,
+        )
     except Exception:
         logger.debug("[BATCH] Final progress edit failed", exc_info=True)
 
@@ -7030,7 +7045,9 @@ async def _handle_link_batch(
 
             )
 
-
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
+                state["paused"] = True
+                return "paused"
 
             valid: list[
 
@@ -7247,6 +7264,10 @@ async def _handle_link_batch(
 
                 )
 
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
+                state["paused"] = True
+                return "paused"
+
 
 
             valid_by_index = {
@@ -7400,6 +7421,10 @@ async def _handle_link_batch(
             before_total = int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else 0
             failed_total = failed_count + not_processed_count + invalid_link_count
 
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
+                state["paused"] = True
+                return "paused"
+
             for chunk in _split_result_blocks(
 
                 blocks
@@ -7433,9 +7458,6 @@ async def _handle_link_batch(
             after_total = int((balances_after or {}).get("total", before_total)) if payment_mode else None
 
 
-
-            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
-                await message.bot.send_message(chat_id=message.chat.id, text=PROVIDER_PAUSE_USER_NOTICE)
 
             await _send_retry_links(
                 message=message,
