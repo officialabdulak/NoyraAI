@@ -1843,7 +1843,53 @@ async def user_support_cancel(call: CallbackQuery):
 
 def _support_ticket_text(ticket: dict) -> str:
     code = html.escape(str(ticket.get("ticket_code") or ""))
-    await _render_support_ticket(call.message, ticket, edit=True)
+    name = html.escape(str(ticket.get("display_name") or "Unknown"))
+    username = f"@{html.escape(str(ticket['username']))}" if ticket.get("username") else "not set"
+    status = "Awaiting response" if ticket.get("status") == "open" else (
+        "Replied · still open" if ticket.get("status") == "replied" else "Closed"
+    )
+    body = (
+        f"<b>Support Ticket {code}</b>\n"
+        f"Status: {html.escape(status)}\n"
+        f"User: {name}\nUsername: {username}\n"
+        f"Telegram ID: <code>{int(ticket['telegram_id'])}</code>\n\n"
+        f"<b>Issue</b>\n{html.escape(str(ticket.get('issue') or ''))}"
+    )
+    if ticket.get("close_reason"):
+        body += f"\n\n<b>Closure reason</b>\n{html.escape(str(ticket['close_reason']))}"
+    return body
+
+
+def _support_ticket_markup(ticket: dict) -> InlineKeyboardMarkup:
+    code = html.escape(str(ticket.get("ticket_code") or ""))
+    rows = []
+    if ticket.get("status") != "closed":
+        rows.extend([
+            [
+                InlineKeyboardButton(text="Reply Ticket", callback_data=f"support:reply:{code}"),
+                InlineKeyboardButton(text="Auto Fix", callback_data=f"support:autofix:{code}"),
+            ],
+            [InlineKeyboardButton(text="Close Ticket", callback_data=f"support:close:{code}")],
+        ])
+    rows.append([InlineKeyboardButton(text="← Back to Inbox", callback_data="support:page:0")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data.startswith("support:view:"))
+async def support_ticket_view(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only Super Admin can view support tickets.", show_alert=True)
+        return
+    code = call.data.split(":", 2)[2].strip().upper()
+    ticket = await repository.get_support_ticket(code)
+    if not ticket:
+        await call.answer("Ticket not found.", show_alert=True)
+        return
+    await call.message.edit_text(
+        _support_ticket_text(ticket),
+        parse_mode=ParseMode.HTML,
+        reply_markup=_support_ticket_markup(ticket),
+    )
     await call.answer()
 
 
