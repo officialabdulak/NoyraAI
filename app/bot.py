@@ -157,7 +157,14 @@ async def _navigation_history_middleware(handler, event, data):
         return await handler(event, data)
     key = (int(message.chat.id), int(event.from_user.id), int(message.message_id))
     stack = _navigation_history.setdefault(key, [])
-    stack.append({"text": message.text, "reply_markup": message.reply_markup})
+    # Telegram returns rendered text separately from its formatting entities.
+    # Save both so Back can restore bold, italic, links, code, and other entities
+    # without trying to parse already-rendered plain text as HTML again.
+    stack.append({
+        "text": message.text,
+        "entities": list(message.entities or []),
+        "reply_markup": message.reply_markup,
+    })
     if len(stack) > _NAVIGATION_HISTORY_LIMIT:
         del stack[:-_NAVIGATION_HISTORY_LIMIT]
     return await handler(event, data)
@@ -875,7 +882,8 @@ async def navigation_back(call: CallbackQuery):
         try:
             await call.message.edit_text(
                 previous["text"],
-                parse_mode=ParseMode.HTML,
+                entities=previous.get("entities") or None,
+                parse_mode=None,
                 reply_markup=previous["reply_markup"],
             )
             await call.answer()
