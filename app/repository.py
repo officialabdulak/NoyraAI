@@ -3898,6 +3898,13 @@ async def resume_generation() -> None:
         ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
         """
     )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_resumed_at',NOW()::text,NOW())
+        ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()
+        """
+    )
 
 
 def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
