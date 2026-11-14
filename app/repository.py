@@ -3521,13 +3521,31 @@ async def get_referral_stats(telegram_id: int) -> dict[str, int]:
     }
 
 
+def _decode_json_object(value) -> dict:
+    """Normalize asyncpg JSON/JSONB values to a dictionary."""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
+
+
 async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
     rows = await pool().fetch(
         """SELECT amount,entry_type,reference,description,metadata,created_at
            FROM credit_ledger WHERE telegram_id=$1 ORDER BY id DESC LIMIT $2""",
         int(telegram_id), max(1, min(int(limit), 50)),
     )
-    return [dict(row) for row in rows]
+    entries = []
+    for row in rows:
+        entry = dict(row)
+        entry["metadata"] = _decode_json_object(entry.get("metadata"))
+        entries.append(entry)
+    return entries
 
 
 async def get_payment_mode() -> bool:
