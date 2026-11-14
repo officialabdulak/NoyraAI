@@ -161,17 +161,21 @@ _navigation_history: dict[tuple[int, int], list[dict]] = {}
 _navigation_current_route: dict[tuple[int, int], str] = {}
 _NAVIGATION_HISTORY_LIMIT = 40
 
-_NAVIGATION_ACTION_MARKERS = (
-    # These callbacks update the selected value in the current menu rather
-    # than opening a new screen. Keep them out of Back history.
-    ":set:", ":toggle:",
+_NAVIGATION_ACTION_PREFIXES = (
+    # These handlers persist a setting and redraw the same screen. They are
+    # mutations, not navigation destinations, so they must not add a Back step.
+    "reply_mode:set:",
+    "reply_admin:maintenance_toggle",
+    "reply_admin:resume_generation",
+    "reply_admin:payment_method_remove:",
+    "reply_admin:sweep_retry:",
 )
 
 
 def _is_navigation_action_callback(callback_data: str) -> bool:
-    """Return True for actions that mutate/operate on the current screen."""
+    """Return True only for callbacks known to mutate and redraw their page."""
     value = str(callback_data or "")
-    return any(marker in value for marker in _NAVIGATION_ACTION_MARKERS)
+    return any(value.startswith(prefix) for prefix in _NAVIGATION_ACTION_PREFIXES)
 
 
 async def _render_navigation_route(call: CallbackQuery, route: str) -> bool:
