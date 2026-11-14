@@ -154,11 +154,11 @@ _pending_link_batches: dict[tuple[int, int], dict] = {}
 
 _pending_link_batches_lock = asyncio.Lock()
 
-# Per-chat navigation history for inline menu screens. Each entry keeps a
-# visual fallback plus the callback route that rendered that screen. Back
-# re-runs that route so database-backed values are always current.
-_navigation_history: dict[tuple[int, int, int], list[dict]] = {}
-_navigation_current_route: dict[tuple[int, int, int], str] = {}
+# Navigation history is scoped to the Telegram chat and user, NOT a
+# message ID. Menu callbacks may edit the current message or send a new one;
+# either way, Back must continue the same navigation stack.
+_navigation_history: dict[tuple[int, int], list[dict]] = {}
+_navigation_current_route: dict[tuple[int, int], str] = {}
 _NAVIGATION_HISTORY_LIMIT = 40
 
 _NAVIGATION_ACTION_MARKERS = (
@@ -203,7 +203,7 @@ async def _navigation_history_middleware(handler, event, data):
     if not getattr(message, "text", None):
         return await handler(event, data)
 
-    key = (int(message.chat.id), int(event.from_user.id), int(message.message_id))
+    key = (int(message.chat.id), int(event.from_user.id))
     if event.data and (
         event.data.startswith("super_report:")
         or event.data.startswith("reply_admin:users_all")
@@ -953,7 +953,7 @@ async def super_admin_report_page(call: CallbackQuery):
 
 @router.callback_query(F.data == "nav:back")
 async def navigation_back(call: CallbackQuery):
-    key = (int(call.message.chat.id), int(call.from_user.id), int(call.message.message_id))
+    key = (int(call.message.chat.id), int(call.from_user.id))
     stack = _navigation_history.get(key, [])
 
     # Try each saved screen, newest first. A stale/deleted Telegram message or
