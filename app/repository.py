@@ -2935,6 +2935,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -2971,7 +2982,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
@@ -6691,6 +6703,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -6727,7 +6750,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
@@ -10348,6 +10372,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -10384,7 +10419,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
@@ -14005,6 +14041,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -14041,7 +14088,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
@@ -17662,6 +17710,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -17698,7 +17757,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
@@ -21319,6 +21379,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -21355,7 +21426,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
@@ -24976,6 +25048,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -25012,7 +25095,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
@@ -28633,6 +28717,17 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
             (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
@@ -28669,7 +28764,8 @@ async def get_reply_bot_analytics() -> dict:
     )
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
-        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "active_today", "active_7d", "active_30d", "successful_replies_today", "successful_replies_7d",
+        "successful_replies_30d", "successful_replies_total", "replies_today", "replies_7d",
         "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
