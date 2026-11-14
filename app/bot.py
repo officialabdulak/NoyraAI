@@ -4203,10 +4203,10 @@ async def reply_admin_user_usage(call: CallbackQuery):
     today_total = await repository.get_total_user_replies_today()
     lines = [
         "<b>Accounts Usage Analytics</b>",
-        "<i>Successful replies delivered today · UTC</i>",
+        "<i>Unique tweets delivered today · UTC</i>",
         "",
         f"<b>Total accounts:</b> {total_users:,}",
-        f"<b>Replies today:</b> {today_total:,}",
+        f"<b>Unique tweets today:</b> {today_total:,}",
         f"<b>Page:</b> {page + 1}/{total_pages}",
         "",
     ]
@@ -4306,8 +4306,9 @@ async def reply_admin_analytics(
         stats["generators_today"]
     )
 
+    account_tweets_today = int(stats["account_tweets_today"])
     average_today = (
-        replies_today / generating_today
+        account_tweets_today / generating_today
         if generating_today
         else 0.0
     )
@@ -4334,7 +4335,7 @@ async def reply_admin_analytics(
 
         f"Super Admins: {stats['total_super_admins']:,}\n\n"
 
-        "Replies Generated\n"
+        "Unique Tweets Processed\n"
 
         f"Today: {stats['replies_today']:,}\n"
 
@@ -4352,11 +4353,7 @@ async def reply_admin_analytics(
 
         f"Accounts Generating 30 Days: {stats['generators_30d']:,}\n"
 
-        f"Unique Tweets Replied To Today: {stats['tweets_today']:,}\n"
-
-        f"Unique Tweets Replied To All Time: {stats['tweets_total']:,}\n"
-
-        f"Average Replies / Generating Account Today: {average_today:.1f}"
+        f"Average Unique Tweets / Generating Account Today: {average_today:.1f}"
 
     )
 

@@ -431,8 +431,8 @@ async def get_user_profile(telegram_id: int):
         )
         SELECT a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -473,8 +473,8 @@ async def find_user_account(identifier: str):
         )
         SELECT a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -509,8 +509,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -2806,11 +2806,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -2841,7 +2841,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -2935,20 +2935,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -2965,7 +2972,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -4258,8 +4265,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -6555,11 +6562,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -6590,7 +6597,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -6684,20 +6691,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -6714,7 +6728,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -7908,8 +7922,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -10205,11 +10219,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -10240,7 +10254,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -10334,20 +10348,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -10364,7 +10385,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -11558,8 +11579,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -13855,11 +13876,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -13890,7 +13911,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -13984,20 +14005,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -14014,7 +14042,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -15208,8 +15236,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -17505,11 +17533,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -17540,7 +17568,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -17634,20 +17662,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -17664,7 +17699,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -18858,8 +18893,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -21155,11 +21190,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -21190,7 +21225,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -21284,20 +21319,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -21314,7 +21356,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -22508,8 +22550,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -24805,11 +24847,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -24840,7 +24882,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -24934,20 +24976,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -24964,7 +25013,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -26158,8 +26207,8 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
-               COUNT(dr.id) AS generations_total
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
@@ -28455,11 +28504,11 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               COUNT(dr.id) FILTER (
+               COUNT(DISTINCT dr.tweet_id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(dr.id)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
@@ -28490,7 +28539,7 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(*)
+        SELECT COUNT(DISTINCT tweet_id)
         FROM delivered_replies
         WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
           AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
@@ -28584,20 +28633,27 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.seven_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
              WHERE created_at >= bounds.thirty_days_ago
                AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
              WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -28614,7 +28670,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
