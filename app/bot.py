@@ -161,17 +161,32 @@ _navigation_history: dict[tuple[int, int], list[dict]] = {}
 _navigation_current_route: dict[tuple[int, int], str] = {}
 _NAVIGATION_HISTORY_LIMIT = 40
 
-_NAVIGATION_ACTION_MARKERS = (
-    # These callbacks update the selected value in the current menu rather
-    # than opening a new screen. Keep them out of Back history.
-    ":set:", ":toggle:",
+_NAVIGATION_ACTION_PREFIXES = (
+    # These handlers persist a setting and redraw the same screen. They are
+    # mutations, not navigation destinations, so they must not add a Back step.
+    "reply_mode:set:",
+    "reply_admin:maintenance_toggle",
+    "reply_admin:payment_method_remove:",
+    "reply_admin:sweep_retry:",
+    "reply_admin:user_status:",
 )
 
 
 def _is_navigation_action_callback(callback_data: str) -> bool:
-    """Return True for actions that mutate/operate on the current screen."""
+    """Return True only for callbacks known to mutate and redraw their page."""
     value = str(callback_data or "")
-    return any(marker in value for marker in _NAVIGATION_ACTION_MARKERS)
+    return any(value.startswith(prefix) for prefix in _NAVIGATION_ACTION_PREFIXES)
+
+
+def _restore_navigation_route_pointer(
+    key: tuple[int, int],
+    route: str | None,
+) -> None:
+    """Make the route pointer match the screen just restored by Back."""
+    if route:
+        _navigation_current_route[key] = str(route)
+    else:
+        _navigation_current_route.pop(key, None)
 
 
 async def _render_navigation_route(call: CallbackQuery, route: str) -> bool:
@@ -989,6 +1004,11 @@ async def navigation_back(call: CallbackQuery):
                 parse_mode=None,
                 reply_markup=previous["reply_markup"],
             )
+            # Restore the route pointer together with the visible snapshot.
+            # Without this, the next screen opened from a restored root page
+            # inherits the route from the page we just left, so the next Back
+            # skips the immediate parent and jumps to an older screen.
+            _restore_navigation_route_pointer(key, previous.get("route"))
             try:
                 await call.answer()
             except Exception:
@@ -1001,7 +1021,6 @@ async def navigation_back(call: CallbackQuery):
             )
 
     _navigation_history.pop(key, None)
-    _navigation_current_route.pop(key, None)
     role = await role_for(call.from_user.id)
 
     if role == "user":
@@ -1068,6 +1087,10 @@ async def navigation_back(call: CallbackQuery):
                 )
                 return
 
+    # A dashboard fallback is now the active parent screen. Recording its
+    # route means the next Back from a child page can rebuild the live
+    # dashboard instead of relying on an old text snapshot.
+    _restore_navigation_route_pointer(key, "user_dashboard:open")
     await call.answer("Previous page unavailable; opened your dashboard.")
 
 
