@@ -1875,6 +1875,84 @@ def _support_ticket_markup(ticket: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+async def _render_support_inbox(message: Message, *, page: int = 0, edit: bool = False) -> None:
+    page_size = 10
+    tickets, total = await repository.list_active_support_tickets(
+        limit=page_size, offset=max(0, page) * page_size
+    )
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    page = max(0, min(page, total_pages - 1))
+    if not tickets and page > 0:
+        await _render_support_inbox(message, page=total_pages - 1, edit=edit)
+        return
+
+    lines = [
+        "<b>Noyra Support Inbox</b>",
+        f"Active tickets: {total} · Page {page + 1}/{total_pages}",
+        "",
+    ]
+    if tickets:
+        lines.extend(
+            f"• <code>{html.escape(str(ticket.get('ticket_code') or ''))}</code>"
+            for ticket in tickets
+        )
+        lines.extend(["", "Long-press a ticket ID to copy it, then choose Open Ticket."])
+    else:
+        lines.append("No active support tickets right now.")
+
+    rows = [[
+        InlineKeyboardButton(text="Open Ticket", callback_data=f"support:open_prompt:{page}"),
+        InlineKeyboardButton(text="Refresh", callback_data=f"support:page:{page}"),
+    ]]
+    navigation = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton(text="← Previous", callback_data=f"support:page:{page - 1}"))
+    if page + 1 < total_pages:
+        navigation.append(InlineKeyboardButton(text="Next →", callback_data=f"support:page:{page + 1}"))
+    if navigation:
+        rows.append(navigation)
+    markup = InlineKeyboardMarkup(inline_keyboard=rows)
+    body = "\n".join(lines)
+    if edit:
+        await message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+    else:
+        await message.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+@router.message(Command("support"))
+async def support_command(message: Message):
+    role = await role_for(message.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await message.answer("Your account cannot use Support.")
+        return
+    if role == "super_admin":
+        await _render_support_inbox(message)
+        return
+    _pending_support_tickets.add(message.from_user.id)
+    await message.answer(
+        "<b>Contact Noyra Support</b>\n\n"
+        "Describe the issue you're experiencing. Include what happened and "
+        "any relevant details. Our team will respond here in Telegram.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data.startswith("support:page:"))
+async def support_inbox_page(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only Super Admin can manage support tickets.", show_alert=True)
+        return
+    _pending_support_open.pop(call.from_user.id, None)
+    _pending_support_closes.pop(call.from_user.id, None)
+    try:
+        page = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        page = 0
+    await _render_support_inbox(call.message, page=page, edit=True)
+    await call.answer()
+
+
 @router.callback_query(F.data.startswith("support:view:"))
 async def support_ticket_view(call: CallbackQuery):
     _pending_support_closes.pop(call.from_user.id, None)
