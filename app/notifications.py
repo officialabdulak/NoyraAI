@@ -17,6 +17,59 @@ SEND_DELAY_SECONDS = 0.08
 MODE_LABELS = {"basic": "Basic", "custom": "Custom", "plus": "Plus", "ultra": "Ultra"}
 
 
+async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
+    """Notify every active Noyra account once for the latest generation-resume event."""
+    period_key = await repository.get_bot_setting("provider_generation_resumed_at", "")
+    if not period_key:
+        logger.warning("[NOTIFICATIONS] Resume broadcast skipped: no resume event timestamp")
+        return {"sent": 0, "failed": 0, "skipped": 0}
+
+    users = await pool().fetch(
+        """SELECT telegram_id FROM user_accounts
+           WHERE account_status='active' ORDER BY telegram_id"""
+    )
+    sent = failed = skipped = 0
+    message = (
+        "Noyra AI reply generation has resumed.\n\n"
+        "You can now generate replies again.\n\n"
+        "Thank you for your patience."
+    )
+    for row in users:
+        telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'provider_resumed',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, period_key,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        try:
+            await bot.send_message(telegram_id, message)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='provider_resumed' AND period_key=$2""",
+                telegram_id, period_key,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[NOTIFICATIONS] Reply-generation resume notice failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='provider_resumed' AND period_key=$2""",
+                telegram_id, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+
+    logger.info(
+        "[NOTIFICATIONS] Reply-generation resume broadcast finished sent=%s failed=%s skipped=%s",
+        sent, failed, skipped,
+    )
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
 def _keyboard(*, second_label: str, second_callback: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
