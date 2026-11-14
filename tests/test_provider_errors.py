@@ -88,3 +88,39 @@ def test_model_cost_is_unavailable_with_partial_usage(monkeypatch):
         ),
     )
     assert repository._model_cost_usd("test-model", 100, None) is None
+
+
+
+def test_deepseek_flash_pricing_uses_off_peak_and_peak_rates(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(MODEL_PRICING_JSON="{}"),
+    )
+    off_peak = datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc)  # Saturday
+    peak = datetime(2026, 11, 13, 2, 0, tzinfo=timezone.utc)  # Friday
+    assert repository._model_cost_usd(
+        "deepseek-v4-flash", 1_000_000, 1_000_000, at=off_peak
+    ) == Decimal("0.75")
+    assert repository._model_cost_usd(
+        "deepseek-v4-flash", 1_000_000, 1_000_000, at=peak
+    ) == Decimal("1.50")
+
+
+def test_deepseek_legacy_model_alias_is_priced(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(MODEL_PRICING_JSON="{}"),
+    )
+    cost = repository._model_cost_usd(
+        "deepseek/deepseek-v4-flash",
+        1_000_000,
+        0,
+        at=datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc),
+    )
+    assert cost == Decimal("0.15")
