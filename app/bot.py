@@ -3657,16 +3657,21 @@ async def reply_admin_users_all(call: CallbackQuery):
         f"Showing {offset + 1}–{offset + len(users)}",
         "",
     ]
+    user_records = []
     for index, user in enumerate(users, start=offset + 1):
-        name = str(user.get("display_name") or "Unknown")
+        username = str(user.get("username") or "").strip()
+        display_name = str(user.get("display_name") or "Unknown").strip()
+        username_label = f"@{username}" if username else display_name
         user_id = str(user.get("user_id") or "Pending")
         status = str(user.get("account_status") or "active").title()
-        lines.append(
-            f"<b>{index}. {html.escape(name)}</b>\n"
-            f"User ID: <code>{html.escape(user_id)}</code>\n"
-            f"Status: <b>{html.escape(status)}</b>"
+        user_records.append(
+            f"<b>{index}. {html.escape(username_label)}</b> · "
+            f"Status: <b>{html.escape(status)}</b> · "
+            f"ID: <code>{html.escape(user_id)}</code>"
         )
-    if not users:
+    if user_records:
+        lines.append("\n\n\n".join(user_records))
+    else:
         lines.append("No more registered users.")
     navigation = []
     if offset > 0:
@@ -4263,18 +4268,20 @@ async def reply_admin_user_usage(call: CallbackQuery):
     if not rows:
         lines.append("No Noyra accounts found.")
     else:
+        account_records = []
         for index, row in enumerate(rows, start=(page * page_size) + 1):
             display = str(row.get("display_name") or "Unnamed user").strip()
             username = str(row.get("username") or "").strip()
+            username_label = f"@{username}" if username else display
             user_id = str(row.get("user_id") or "N/A")
             replies = int(row.get("replies_today") or 0)
-            handle = f" (@{html.escape(username)})" if username else ""
-            lines.append(
-                f"<b>{index}. {html.escape(display)}</b>{handle}\n"
-                f"Role: <b>{html.escape(str(row.get('role') or 'user').replace('_', ' ').title())}</b>\n"
-                f"User ID: <code>{html.escape(user_id)}</code>\n"
-                f"Replies today: <b>{replies:,}</b>"
+            account_records.append(
+                f"<b>{index}. {html.escape(username_label)}</b> · "
+                f"Role: <b>{html.escape(str(row.get('role') or 'user').replace('_', ' ').title())}</b> · "
+                f"ID: <code>{html.escape(user_id)}</code> · "
+                f"Replies: <b>{replies:,}</b>"
             )
+        lines.append("\n\n\n".join(account_records))
     keyboard = []
     nav = []
     if page > 0:
