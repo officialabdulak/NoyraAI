@@ -41,3 +41,13 @@ def test_start_and_admin_home_do_not_write_navigation_state():
 
     assert "_navigation_" not in start_source
     assert "_navigation_" not in admin_home_source
+
+
+def test_admin_gift_and_broadcast_cancel_buttons_have_separate_handlers():
+    source = inspect.getsource(bot)
+
+    assert 'F.data == "reply_admin:gift_cancel"' in source
+    assert 'F.data == "reply_admin:broadcast_cancel"' in source
+    assert 'F.data.in_({"reply_admin:broadcast_cancel", "reply_admin:gift_cancel"})' not in source
+    assert '"return_route": f"reply_admin:user:{target_id}"' in source
+    assert '"return_route": f"reply_admin:credit_mode:{mode}"' in source
