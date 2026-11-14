@@ -1757,11 +1757,6 @@ async def admin_toggle_maintenance_mode(call: CallbackQuery):
     if not changed:
         await call.answer("Maintenance mode is already in that state.", show_alert=True)
         return
-    await call.answer(
-        "Maintenance mode enabled. Users are being notified." if enabled
-        else "Maintenance mode disabled. Users are being notified.",
-        show_alert=True,
-    )
     task = asyncio.create_task(
         send_maintenance_broadcast(call.bot, enabled=enabled),
         name=f"noyra-maintenance-broadcast-{'on' if enabled else 'off'}",
@@ -1782,12 +1777,16 @@ async def admin_resume_reply_generation(call: CallbackQuery):
         return
     await repository.resume_generation()
     await call.answer("Reply generation resumed. Users are being notified.", show_alert=True)
-    broadcast_task = asyncio.create_task(
-        send_generation_resumed_broadcast(call.bot),
-        name="noyra-generation-resumed-broadcast",
-    )
-    _background_tasks.add(broadcast_task)
-    broadcast_task.add_done_callback(_background_tasks.discard)
+    if await repository.is_maintenance_mode():
+        await call.answer("Provider pause cleared. Maintenance mode is still ON, so replies remain paused.", show_alert=True)
+    else:
+        broadcast_task = asyncio.create_task(
+            send_generation_resumed_broadcast(call.bot),
+            name="noyra-generation-resumed-broadcast",
+        )
+        _background_tasks.add(broadcast_task)
+        broadcast_task.add_done_callback(_background_tasks.discard)
+        await call.answer("Reply generation resumed. Users are being notified.", show_alert=True)
     await _render_admin_home(call, role="super_admin")
 
 
