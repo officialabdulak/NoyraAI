@@ -162,9 +162,9 @@ _navigation_current_route: dict[tuple[int, int, int], str] = {}
 _NAVIGATION_HISTORY_LIMIT = 40
 
 _NAVIGATION_ACTION_MARKERS = (
-    ":set:", ":save", ":toggle", ":delete", ":remove", ":add:",
-    ":confirm", ":cancel", ":approve", ":reject", ":submit",
-    ":regenerate", ":retry", ":clear", ":close", ":gift",
+    # These callbacks update the selected value in the current menu rather
+    # than opening a new screen. Keep them out of Back history.
+    ":set:", ":toggle:",
 )
 
 
