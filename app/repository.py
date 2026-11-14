@@ -2911,6 +2911,8 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """
         SELECT CASE
             WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
             ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
         END
@@ -2939,9 +2941,13 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
-                       COALESCE(d.remaining,CASE WHEN u.role='admin' THEN 200 ELSE 10 END) AS daily,
+                       COALESCE(d.remaining,CASE WHEN u.role='admin'
+                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                                  OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
                             THEN 200 ELSE 10 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
@@ -3359,12 +3365,20 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                       COALESCE(c.balance,0) AS purchased,
                       CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
                                       = (NOW() AT TIME ZONE 'UTC')::date
-                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin' THEN 200 ELSE 10 END)
-                           ELSE CASE WHEN ua.role='admin' THEN 200 ELSE 10 END
+                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END)
+                           ELSE CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                 OR EXISTS(SELECT 1 FROM access_users au
+                                           WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
                            THEN 200 ELSE 10 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -3432,7 +3446,7 @@ async def get_referral_stats(telegram_id: int) -> dict[str, int]:
 
 async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
     rows = await pool().fetch(
-        """SELECT amount,entry_type,reference,description,created_at
+        """SELECT amount,entry_type,reference,description,metadata,created_at
            FROM credit_ledger WHERE telegram_id=$1 ORDER BY id DESC LIMIT $2""",
         int(telegram_id), max(1, min(int(limit), 50)),
     )
