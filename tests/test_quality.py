@@ -143,3 +143,62 @@ def test_basic_mode_uses_prompt_quality_without_house_style_hard_rejections():
         basic_mode=True,
     )
     assert result.ok
+
+
+
+def test_generation_prompt_keeps_shared_rules_in_a_stable_system_prefix():
+    from app.prompts.generate_reply import build_generation_prompt
+
+    common = {
+        "angle": "direct_observation",
+        "creator_style": {"custom_instructions": ""},
+        "client_policy": {},
+        "previous_replies": [],
+        "recent_creator_replies": [],
+        "target_words": 6,
+        "min_words": 4,
+        "max_words": 7,
+        "reply_style": "balanced",
+        "is_client_tweet": False,
+    }
+    system_a, user_a = build_generation_prompt(
+        tweet_text="A new wallet feature shipped today.",
+        author_username="alice",
+        **common,
+    )
+    system_b, user_b = build_generation_prompt(
+        tweet_text="A different protocol announced an upgrade.",
+        author_username="bob",
+        **common,
+    )
+
+    assert system_a == system_b
+    assert "HUMAN REPLY BEHAVIOR" in system_a
+    assert "SOURCE-WORDING RULE" in system_a
+    assert user_a.startswith("TARGET POST\nA new wallet feature shipped today.")
+    assert user_b.startswith("TARGET POST\nA different protocol announced an upgrade.")
+    assert "HUMAN REPLY BEHAVIOR" not in user_a
+
+
+def test_custom_generation_prompt_keeps_creator_specific_content_after_stable_system():
+    from app.prompts.generate_reply import build_custom_generation_prompt
+
+    system_a, user_a = build_custom_generation_prompt(
+        tweet_text="Post A",
+        author_username="alice",
+        custom_prompt="Use a warm, concise voice.",
+        previous_replies=[],
+    )
+    system_b, user_b = build_custom_generation_prompt(
+        tweet_text="Post B",
+        author_username="bob",
+        custom_prompt="Use a direct, technical voice.",
+        previous_replies=[],
+    )
+
+    assert system_a == system_b
+    assert "NON-NEGOTIABLE OUTPUT INTEGRITY" in system_a
+    assert user_a.startswith("TARGET X POST\nPost A")
+    assert user_b.startswith("TARGET X POST\nPost B")
+    assert "Use a warm, concise voice." in user_a
+    assert "Use a direct, technical voice." in user_b
