@@ -478,7 +478,14387 @@ async def find_user_account(identifier: str):
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
         LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
         WHERE upper(COALESCE(a.user_id,''))=upper($1)
-           OR (CASE WHEN $2 ~ '^[0-9]+(telegram_id: int, account_status: str) -> bool:
+           OR (CASE WHEN $2 ~ '^[0-9]+
+    status = str(account_status or "").strip().lower()
+    if status not in {"active", "suspended"}:
+        raise ValueError("Account status must be active or suspended")
+    result = await pool().execute(
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
+        int(telegram_id), status,
+    )
+    try:
+        return int(str(result).split()[-1]) > 0
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
+    rows = await pool().fetch(
+        """
+        SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+               tp.display_name, tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+                 tp.display_name, tp.username
+        ORDER BY ua.created_at DESC LIMIT $1 OFFSET $2
+        """,
+        max(1, min(int(limit), 100)), max(0, int(offset)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_access(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            creator_id,
+
+            role,
+
+            active
+
+        FROM access_users
+
+        WHERE telegram_id=$1
+
+        """,
+
+        telegram_id,
+
+    )
+
+
+
+
+
+async def get_tweet_by_id(
+
+    tweet_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id=$1
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_tweets_by_ids(
+
+    tweet_ids: list[str],
+
+):
+
+    """
+
+    Bulk tweet-cache lookup for batch Noyra requests.
+
+    Returns {tweet_id: asyncpg.Record}.
+
+    """
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in tweet_ids
+
+            if str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id = ANY($1::text[])
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["tweet_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_tweet_by_quest(
+
+    quest_code: str | int,
+
+):
+
+    normalized = norm_quest_code(
+
+        quest_code
+
+    )
+
+
+
+    mapped = await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            st.tweet_id,
+
+            st.tweet_url,
+
+            st.tweet_text,
+
+            st.client_id,
+
+            st.client_x_user_id,
+
+            st.client_username,
+
+            qtm.quest_code AS quest_code,
+
+            st.source,
+
+            st.created_at,
+
+            st.received_at
+
+        FROM quest_tweet_mappings AS qtm
+
+        JOIN stream_tweets AS st
+
+          ON st.tweet_id=qtm.tweet_id
+
+        WHERE qtm.quest_code=$1
+
+        LIMIT 1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    if mapped:
+
+        return mapped
+
+
+
+    # Backward-compatible fallback for records created before the dedicated
+
+    # quest mapping table existed.
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE quest_code=$1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+
+
+async def get_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_ids(
+
+    client_ids: list[str],
+
+):
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in client_ids
+
+            if item is not None
+
+            and str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["client_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_usernames(
+
+    usernames: list[str],
+
+):
+
+    normalized = list(
+
+        dict.fromkeys(
+
+            norm_username(
+
+                item
+
+            )
+
+            for item in usernames
+
+            if (
+
+                item
+
+                and item.strip()
+
+            )
+
+        )
+
+    )
+
+
+
+    if not normalized:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["username_norm"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def save_fallback_tweet(
+
+    tweet_id: str,
+
+    tweet_url: str,
+
+    tweet_text: str,
+
+    username: str,
+
+    client_id: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+        tweet_url,
+
+        tweet_text,
+
+        (
+
+            str(
+
+                client_id
+
+            )
+
+            if client_id is not None
+
+            else None
+
+        ),
+
+        username,
+
+    )
+
+
+
+
+
+async def save_fallback_tweets(
+
+    items: list[dict],
+
+) -> None:
+
+    """
+
+    Bulk-save TwitterAPI.io fallback results in one acquired DB connection.
+
+    """
+
+    if not items:
+
+        return
+
+
+
+    records = [
+
+        (
+
+            str(
+
+                item["tweet_id"]
+
+            ),
+
+            str(
+
+                item["tweet_url"]
+
+            ),
+
+            str(
+
+                item["tweet_text"]
+
+            ),
+
+            (
+
+                str(
+
+                    item["client_id"]
+
+                )
+
+                if item.get(
+
+                    "client_id"
+
+                ) is not None
+
+                else None
+
+            ),
+
+            str(
+
+                item["username"]
+
+            ),
+
+        )
+
+        for item in items
+
+    ]
+
+
+
+    sql = """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+    """
+
+
+
+    async with pool().acquire() as conn:
+
+        async with conn.transaction():
+
+            await conn.executemany(
+
+                sql,
+
+                records,
+
+            )
+
+
+
+
+
+async def get_previous_replies(
+
+    tweet_id: str,
+
+    limit: int = 250,
+
+) -> list[str]:
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT reply_text AS text, created_at
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    attempts = await pool().fetch(
+
+        """
+
+        SELECT candidate_text AS text, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    combined = [
+
+        (
+
+            row["created_at"],
+
+            row["text"],
+
+        )
+
+        for row in [
+
+            *delivered,
+
+            *attempts,
+
+        ]
+
+        if row["text"]
+
+    ]
+
+
+
+    combined.sort(
+
+        key=lambda item: item[0],
+
+        reverse=True,
+
+    )
+
+
+
+    seen: set[
+
+        str
+
+    ] = set()
+
+
+
+    output: list[
+
+        str
+
+    ] = []
+
+
+
+    for _, value in combined:
+
+        clean = str(
+
+            value
+
+        ).strip()
+
+
+
+        if not clean:
+
+            continue
+
+
+
+        key = clean.lower()
+
+
+
+        if key in seen:
+
+            continue
+
+
+
+        seen.add(
+
+            key
+
+        )
+
+
+
+        output.append(
+
+            clean
+
+        )
+
+
+
+        if len(
+
+            output
+
+        ) >= limit:
+
+            break
+
+
+
+    return output
+
+
+
+
+
+async def get_used_angles(
+
+    tweet_id: str,
+
+    limit: int = 100,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT angle, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    if rows:
+
+        return [
+
+            str(
+
+                row["angle"]
+
+            )
+
+            for row in rows
+
+            if row["angle"]
+
+        ]
+
+
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT angle
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        str(
+
+            row["angle"]
+
+        )
+
+        for row in delivered
+
+        if row["angle"]
+
+    ]
+
+
+
+
+
+async def get_recent_creator_replies(
+
+    telegram_id: int,
+
+    limit: int = 20,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT reply_text
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        telegram_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        row[
+
+            "reply_text"
+
+        ]
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_client_policy(
+
+    client_id: str | None,
+
+) -> dict:
+
+    if not client_id:
+
+        return {}
+
+
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT policy_json
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+    if not row:
+
+        return {}
+
+
+
+    value = row["policy_json"]
+
+
+
+    if value is None:
+
+        return {}
+
+
+
+    if isinstance(
+
+        value,
+
+        dict,
+
+    ):
+
+        return value
+
+
+
+    if isinstance(
+
+        value,
+
+        str,
+
+    ):
+
+        try:
+
+            decoded = json.loads(
+
+                value
+
+            )
+
+        except (
+
+            json.JSONDecodeError,
+
+            TypeError,
+
+        ):
+
+            return {}
+
+
+
+        return (
+
+            decoded
+
+            if isinstance(
+
+                decoded,
+
+                dict,
+
+            )
+
+            else {}
+
+        )
+
+
+
+    try:
+
+        return dict(
+
+            value
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return {}
+
+
+
+
+
+async def save_attempt(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    provider: str,
+
+    model: str | None,
+
+    angle: str,
+
+    candidate_text: str,
+
+    normalized_hash: str,
+
+    accepted: bool,
+
+    reject_reason: str | None,
+
+    judge_json: dict | None,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO generation_attempts(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            provider,
+
+            model,
+
+            angle,
+
+            candidate_text,
+
+            normalized_hash,
+
+            accepted,
+
+            reject_reason,
+
+            judge_json
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        provider,
+
+        model,
+
+        angle,
+
+        candidate_text,
+
+        normalized_hash,
+
+        accepted,
+
+        reject_reason,
+
+        (
+
+            json.dumps(
+
+                judge_json
+
+            )
+
+            if judge_json is not None
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def save_delivered(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    reply_text: str,
+
+    normalized_hash: str,
+
+    angle: str,
+
+    provider: str,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO delivered_replies(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            reply_text,
+
+            normalized_hash,
+
+            angle,
+
+            provider
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        reply_text,
+
+        normalized_hash,
+
+        angle,
+
+        provider,
+
+    )
+
+
+
+
+
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
+    value = await pool().fetchval(
+
+        """
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
+        """,
+
+        int(
+
+            telegram_id
+
+        ),
+
+    )
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
+
+
+async def get_beta_daily_generation_limit() -> int:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'"
+    )
+    if not row:
+        return 20
+    try:
+        value = int(str(row["value"]).strip())
+    except (TypeError, ValueError):
+        return 20
+    return max(1, min(value, 1000))
+
+
+async def set_beta_daily_generation_limit(limit: int) -> None:
+    clean_limit = int(limit)
+    if clean_limit < 1 or clean_limit > 1000:
+        raise ValueError("Beta daily generation limit must be between 1 and 1000")
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key, value, updated_at)
+        VALUES('beta_daily_generation_limit', $1, NOW())
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        str(clean_limit),
+    )
+
+
+async def get_creator_external_daily_limit() -> int:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_daily_limit'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return 100
+
+
+
+    try:
+
+        value = int(
+
+            str(
+
+                row["value"]
+
+            ).strip()
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return 100
+
+
+
+    return max(
+
+        1,
+
+        value,
+
+    )
+
+
+
+
+
+async def set_creator_external_daily_limit(
+
+    limit: int,
+
+) -> None:
+
+    clean_limit = int(
+
+        limit
+
+    )
+
+
+
+    if clean_limit < 1:
+
+        raise ValueError(
+
+            "Creator daily limit must be at least 1"
+
+        )
+
+
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_daily_limit',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        str(
+
+            clean_limit
+
+        ),
+
+    )
+
+
+
+
+
+async def get_creator_external_replies_allowed() -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_replies'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return False
+
+
+
+    return (
+
+        str(
+
+            row["value"]
+
+        )
+
+        .strip()
+
+        .lower()
+
+        in {
+
+            "1",
+
+            "true",
+
+            "yes",
+
+            "on",
+
+        }
+
+    )
+
+
+
+
+
+async def set_creator_external_replies_allowed(
+
+    enabled: bool,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_replies',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        "true" if enabled else "false",
+
+    )
+
+
+
+
+
+REPLY_STYLE_OPTIONS = {
+    "balanced",
+    "standard",
+    "detailed",
+}
+
+
+async def get_creator_reply_style(
+    telegram_id: int,
+) -> str:
+    row = await pool().fetchrow(
+        """
+        SELECT style_json
+        FROM creator_profiles
+        WHERE telegram_id=$1
+        """,
+        int(
+            telegram_id
+        ),
+    )
+
+    if not row:
+        return "balanced"
+
+    value = row["style_json"]
+
+    if value is None:
+        return "balanced"
+
+    if isinstance(
+        value,
+        str,
+    ):
+        try:
+            value = json.loads(
+                value
+            )
+        except (
+            TypeError,
+            json.JSONDecodeError,
+        ):
+            return "balanced"
+
+    if not isinstance(
+        value,
+        dict,
+    ):
+        try:
+            value = dict(
+                value
+            )
+        except (
+            TypeError,
+            ValueError,
+        ):
+            return "balanced"
+
+    mode = str(
+        value.get(
+            "reply_style",
+            "balanced",
+        )
+        or "balanced"
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        return "balanced"
+
+    return mode
+
+
+async def set_creator_reply_style(
+    telegram_id: int,
+    reply_style: str,
+) -> None:
+    mode = (
+        reply_style
+        or ""
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        raise ValueError(
+            "Invalid reply style"
+        )
+
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(
+            telegram_id,
+            style_json,
+            updated_at
+        )
+        VALUES(
+            $1,
+            jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            NOW()
+        )
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(
+                creator_profiles.style_json,
+                '{}'::jsonb
+            ) || jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            updated_at=NOW()
+        """,
+        int(
+            telegram_id
+        ),
+        mode,
+    )
+
+
+async def get_creator_custom_prompt(telegram_id: int) -> str:
+    value = await pool().fetchval(
+        "SELECT style_json->>'custom_prompt' FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    return str(value or "").strip()
+
+
+async def set_creator_custom_prompt(telegram_id: int, prompt: str) -> None:
+    clean = str(prompt or "").strip()
+    if len(clean) > 1200:
+        raise ValueError("Custom prompt cannot exceed 1,200 characters.")
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(telegram_id, style_json, updated_at)
+        VALUES($1, jsonb_build_object('custom_prompt', $2::text), NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(creator_profiles.style_json, '{}'::jsonb)
+                || jsonb_build_object('custom_prompt', $2::text),
+            updated_at=NOW()
+        """,
+        int(telegram_id), clean,
+    )
+
+
+async def get_user_delivered_replies(telegram_id: int, tweet_ids: list[str]) -> list[dict]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return []
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT ON (tweet_id) tweet_id, reply_text, created_at
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        ORDER BY tweet_id, created_at DESC, id DESC
+        """,
+        int(telegram_id), ids,
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_user_delivered_tweet_ids(
+    telegram_id: int,
+    tweet_ids: list[str],
+) -> set[str]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return set()
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT tweet_id
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        """,
+        int(telegram_id),
+        ids,
+    )
+    return {str(row["tweet_id"]) for row in rows}
+
+
+async def get_link_review_timeout(telegram_id: int) -> int:
+    # Keep duplicate/reused-link review actions available long enough for users
+    # to inspect a batch and choose an action without rushing.
+    return 30
+
+
+async def set_link_review_timeout(telegram_id: int, minutes: int) -> None:
+    # Review expiry is intentionally fixed so stale account preferences cannot
+    # silently shorten a user's action window.
+    if int(minutes) != 30:
+        raise ValueError("Link review expiry is fixed at 30 minutes.")
+
+
+async def upsert_telegram_profile(
+
+    telegram_id: int,
+
+    *,
+
+    display_name: str | None,
+
+    username: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO telegram_profiles(
+
+            telegram_id,
+
+            display_name,
+
+            username,
+
+            first_seen_at,
+
+            last_active_at,
+
+            updated_at
+
+        )
+
+        VALUES($1,$2,$3,NOW(),NOW(),NOW())
+
+        ON CONFLICT(telegram_id) DO UPDATE SET
+
+            display_name=COALESCE(
+
+                NULLIF(EXCLUDED.display_name, ''),
+
+                telegram_profiles.display_name
+
+            ),
+
+            username=COALESCE(
+
+                NULLIF(EXCLUDED.username, ''),
+
+                telegram_profiles.username
+
+            ),
+
+            last_active_at=NOW(),
+
+            updated_at=NOW()
+
+        """,
+
+        int(telegram_id),
+
+        (
+
+            str(display_name).strip()
+
+            if display_name
+
+            else None
+
+        ),
+
+        (
+
+            str(username).strip().lstrip("@")
+
+            if username
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def get_telegram_profile(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            display_name,
+
+            username
+
+        FROM telegram_profiles
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+
+
+async def is_reply_admin(
+
+    telegram_id: int,
+
+) -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT active
+
+        FROM reply_admins
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+    return bool(
+
+        row
+
+        and row["active"]
+
+    )
+
+
+
+
+
+async def add_reply_admin(
+    telegram_id: int,
+    *,
+    added_by: int,
+) -> None:
+    """Grant admin access and initialize the full 200-credit UTC allowance."""
+    telegram_id = int(telegram_id)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO reply_admins(telegram_id,active,added_by,created_at,updated_at)
+                VALUES($1,TRUE,$2,NOW(),NOW())
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    active=TRUE,
+                    added_by=EXCLUDED.added_by,
+                    updated_at=NOW()
+                """,
+                telegram_id, int(added_by),
+            )
+            await conn.execute(
+                """
+                INSERT INTO user_accounts(telegram_id,role,account_status)
+                VALUES($1,'admin','active')
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    role=CASE WHEN user_accounts.role='super_admin' THEN 'super_admin' ELSE 'admin' END,
+                    account_status='active',
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,200)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=200,
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+
+
+async def demote_user_account_to_user(telegram_id: int) -> None:
+    """Remove stale database admin roles without touching account history."""
+    await pool().execute(
+        """
+        UPDATE user_accounts
+        SET role='user', updated_at=NOW()
+        WHERE telegram_id=$1 AND role='admin'
+        """,
+        int(telegram_id),
+    )
+
+
+async def remove_reply_admin(
+    telegram_id: int,
+) -> bool:
+    """Revoke admin grants and atomically restore the ordinary user role."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            admin_result = await conn.execute(
+                """
+                UPDATE reply_admins
+                SET active=FALSE, updated_at=NOW()
+                WHERE telegram_id=$1 AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            legacy_result = await conn.execute(
+                """
+                UPDATE access_users
+                SET role='creator', active=TRUE, updated_at=NOW()
+                WHERE telegram_id=$1
+                  AND role='admin'
+                  AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            account_result = await conn.execute(
+                """
+                UPDATE user_accounts
+                SET role='user', updated_at=NOW()
+                WHERE telegram_id=$1 AND role='admin'
+                """,
+                int(telegram_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    updated_at=NOW()
+                """,
+                int(telegram_id),
+            )
+
+    def _changed(result: str) -> bool:
+        try:
+            return int(str(result).split()[-1]) > 0
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    return any(_changed(result) for result in (
+        admin_result,
+        legacy_result,
+        account_result,
+    ))
+
+
+
+async def list_reply_admin_records() -> list[dict]:
+
+    rows = await pool().fetch(
+
+        """
+
+        WITH admin_ids AS (
+
+            SELECT
+
+                telegram_id,
+
+                'reply_admin'::text AS source,
+
+                'admin'::text AS role
+
+            FROM reply_admins
+
+            WHERE active=TRUE
+
+
+
+            UNION ALL
+
+
+
+            SELECT
+
+                telegram_id,
+
+                'production'::text AS source,
+
+                role
+
+            FROM access_users
+
+            WHERE active=TRUE
+
+              AND role IN ('admin', 'super_admin')
+
+        ),
+
+        ranked AS (
+
+            SELECT
+
+                telegram_id,
+
+                role,
+
+                source,
+
+                ROW_NUMBER() OVER (
+
+                    PARTITION BY telegram_id
+
+                    ORDER BY
+
+                        CASE
+
+                            WHEN role='super_admin' THEN 0
+
+                            WHEN source='reply_admin' THEN 1
+
+                            ELSE 2
+
+                        END
+
+                ) AS rn
+
+            FROM admin_ids
+
+        )
+
+        SELECT
+
+            ranked.telegram_id,
+
+            ranked.role,
+
+            ranked.source,
+
+            telegram_profiles.display_name,
+
+            telegram_profiles.username
+
+        FROM ranked
+
+        LEFT JOIN telegram_profiles
+
+          ON telegram_profiles.telegram_id=ranked.telegram_id
+
+        WHERE ranked.rn=1
+
+        ORDER BY
+
+            CASE
+
+                WHEN ranked.role='super_admin' THEN 0
+
+                ELSE 1
+
+            END,
+
+            COALESCE(
+
+                telegram_profiles.display_name,
+
+                telegram_profiles.username,
+
+                ranked.telegram_id::text
+
+            )
+
+        """
+
+    )
+
+
+
+    return [
+
+        dict(row)
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
+    clean_page = max(0, int(page))
+    clean_size = max(1, min(int(page_size), 50))
+    rows = await pool().fetch(
+        """
+        WITH accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
+            UNION ALL
+            SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        )
+        SELECT a.telegram_id, a.user_id, a.role,
+               COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
+               tp.username,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id)::BIGINT AS replies_total
+        FROM accounts a
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
+        LIMIT $1 OFFSET $2
+        """,
+        clean_size, clean_page * clean_size,
+    )
+    return [dict(row) for row in rows]
+
+
+async def count_usage_eligible_users() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT telegram_id FROM user_accounts
+            UNION
+            SELECT telegram_id FROM reply_admins WHERE active=TRUE
+            UNION
+            SELECT telegram_id FROM access_users WHERE active=TRUE AND role='super_admin'
+        ) accounts
+        """
+    )
+    return int(value or 0)
+
+
+async def get_total_user_replies_today() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        """
+    )
+    return int(value or 0)
+
+
+async def get_reply_bot_analytics() -> dict:
+    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    row = await pool().fetchrow(
+        """
+        WITH bounds AS (
+            SELECT
+                (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                NOW() - INTERVAL '7 days' AS seven_days_ago,
+                NOW() - INTERVAL '30 days' AS thirty_days_ago
+        ),
+        accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.created_at,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, ra.created_at, 'admin'::text
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            UNION ALL
+            SELECT au.telegram_id, au.updated_at, 'super_admin'::text
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+        )
+        SELECT
+            (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
+            (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
+            (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
+            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+        """
+    )
+    keys = (
+        "total_users", "total_admins", "total_super_admins", "new_users_today",
+        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "generators_30d", "tweets_today", "tweets_total",
+    )
+    return {key: int(row[key] or 0) for key in keys}
+
+
+async def bot_status_counts() -> dict:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (
+                SELECT COUNT(*) FROM user_accounts
+                WHERE account_status='active' AND role='user'
+            ) AS active_users,
+            (
+                SELECT COUNT(*) FROM reply_admins WHERE active=TRUE
+            ) AS reply_admins
+        """
+    )
+    return {
+        "active_users": int(row["active_users"] if row else 0),
+        "reply_admins": int(row["reply_admins"] if row else 0),
+    }
+
+
+
+async def list_broadcast_recipients() -> list[int]:
+    rows = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE role='user' AND account_status='active' ORDER BY telegram_id"
+    )
+    return [int(row["telegram_id"]) for row in rows]
+
+
+async def count_broadcast_recipients() -> int:
+    row = await pool().fetchrow(
+        "SELECT COUNT(*) AS total FROM user_accounts WHERE role='user' AND account_status='active'"
+    )
+    return int(row["total"] if row else 0)
+
+
+# Noyra credit wallet and immutable ledger.
+async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
+    role = await conn.fetchval(
+        """
+        SELECT CASE
+            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+                THEN 'admin'
+            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+        END
+        """,
+        int(telegram_id),
+    )
+    allowance = 200 if role == "admin" else 10
+    await conn.execute(
+        """
+        INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+        VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            allowance_date=EXCLUDED.allowance_date,
+            remaining=EXCLUDED.remaining,
+            updated_at=NOW()
+        WHERE daily_credit_allowances.allowance_date <> EXCLUDED.allowance_date
+        """,
+        int(telegram_id), allowance,
+    )
+
+    # Legacy admins may have been initialized with the standard 10-credit
+    # allowance. Reconcile today's admin balance against actual daily debits
+    # so the 200-credit allowance is correct without erasing prior usage.
+    if role == "admin":
+        await conn.execute(
+            """
+            UPDATE daily_credit_allowances AS d
+            SET remaining=GREATEST(
+                    0,
+                    200 - COALESCE((
+                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+                        FROM credit_ledger AS cl
+                        WHERE cl.telegram_id=$1
+                          AND cl.entry_type='debit'
+                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+                    ),0)
+                ),
+                updated_at=NOW()
+            WHERE d.telegram_id=$1
+              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+            """,
+            int(telegram_id),
+        )
+
+
+async def get_credit_balances(telegram_id: int) -> dict[str, int]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await _ensure_daily_allowance(conn, telegram_id)
+            row = await conn.fetchrow(
+                """
+                SELECT COALESCE(c.balance,0) AS purchased,
+                       COALESCE(d.remaining,CASE WHEN u.role='admin'
+                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END) AS daily,
+                       CASE WHEN u.role='admin'
+                                  OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                                  OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                            THEN 200 ELSE 10 END AS daily_limit
+                FROM user_accounts u
+                LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
+                LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
+                WHERE u.telegram_id=$1
+                """,
+                int(telegram_id),
+            )
+    purchased = int(row["purchased"]) if row else 0
+    daily = int(row["daily"]) if row else 0
+    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+
+
+async def get_credit_balance(telegram_id: int) -> int:
+    balances = await get_credit_balances(telegram_id)
+    return int(balances["total"])
+
+
+async def add_credits(telegram_id: int, amount: int, *, reference: str,
+                      description: str = "Credit purchase", metadata: dict | None = None) -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                int(telegram_id), amount, str(reference), description, json.dumps(metadata or {}),
+            )
+            if not inserted:
+                return False
+            source = str((metadata or {}).get("source") or "").lower()
+            # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
+            transferable = str(reference).startswith("payment:")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                int(telegram_id), amount, amount if transferable else 0,
+            )
+    return True
+
+
+
+
+async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: int | None,
+                                         *, admin_telegram_id: int) -> dict[str, int]:
+    """Lock or unlock purchased credits for gifting without changing total balance."""
+    action = str(action).lower()
+    if action not in {"lock", "unlock"}:
+        raise ValueError("Choose lock or unlock.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            # Repair any legacy overstatement before applying transferability changes.
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            if action == "lock":
+                locked = giftable if amount is None else min(int(amount), giftable)
+                if amount is not None and int(amount) > giftable:
+                    raise ValueError(f"Only {giftable:,} credits are currently transferable.")
+                new_giftable = giftable - locked
+            else:
+                locked = balance - giftable if amount is None else min(int(amount), balance - giftable)
+                if amount is not None and int(amount) > balance - giftable:
+                    raise ValueError(f"Only {balance - giftable:,} credits are currently locked.")
+                new_giftable = giftable + locked
+            if locked <= 0:
+                raise ValueError("There are no credits available for this adjustment.")
+            await conn.execute(
+                "UPDATE credit_accounts SET giftable_balance=$2,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,$3,$4,$5,$6::jsonb)""",
+                int(telegram_id), -locked if action == "lock" else locked,
+                "debit" if action == "lock" else "credit",
+                f"admin-credit-{action}:{uuid.uuid4().hex}",
+                f"Admin {'locked' if action == 'lock' else 'unlocked'} transferable credits",
+                json.dumps({"source": "admin_transferability_adjustment", "action": action, "amount": locked, "admin_telegram_id": int(admin_telegram_id)}),
+            )
+    return {"amount": locked, "balance": balance, "giftable_balance": new_giftable}
+
+
+async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
+                               admin_telegram_id: int) -> dict[str, int]:
+    """Deduct purchased credits, preserving daily allowance and keeping giftable balance valid."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            deducted = balance if amount is None else int(amount)
+            if deducted <= 0:
+                raise ValueError("There are no purchased credits to deduct.")
+            if deducted > balance:
+                raise ValueError(f"User has only {balance:,} purchased credits.")
+            new_balance = balance - deducted
+            # Keep the transferable portion within the remaining purchased balance,
+            # including accounts whose legacy giftable value was already inconsistent.
+            new_giftable = min(max(0, giftable - deducted), new_balance)
+            await conn.execute(
+                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_balance, new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
+                int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
+                json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
+                            "giftable_credits_removed": min(giftable, deducted)}),
+            )
+    return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
+
+
+async def debit_credits(telegram_id: int, amount: int, *, reference: str,
+                        description: str = "Successful reply generation") -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            await _ensure_daily_allowance(conn, telegram_id)
+            daily = await conn.fetchrow(
+                "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            daily_available = int(daily["remaining"]) if daily else 0
+            daily_used = min(daily_available, amount)
+            purchased_needed = amount - daily_used
+
+            account = None
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                if not account or int(account["balance"]) < purchased_needed:
+                    return False
+
+            # Recheck the idempotency key after acquiring both balance locks.
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            if daily_used:
+                await conn.execute(
+                    "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), daily_used,
+                )
+            giftable_used = 0
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                giftable_used = min(
+                    int(account["giftable_balance"]) if account else 0,
+                    purchased_needed,
+                )
+                await conn.execute(
+                    """UPDATE credit_accounts
+                       SET balance=balance-$2,
+                           giftable_balance=giftable_balance-$3,
+                           updated_at=NOW()
+                       WHERE telegram_id=$1""",
+                    int(telegram_id), purchased_needed, giftable_used,
+                )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING""",
+                int(telegram_id), -amount, str(reference), description,
+                json.dumps({
+                    "daily_credits_used": daily_used,
+                    "purchased_credits_used": purchased_needed,
+                    "giftable_credits_used": giftable_used,
+                }),
+            )
+    return True
+
+
+def launch_reward_for_position(position: int) -> int:
+    position = int(position)
+    if position <= 0:
+        return 0
+    if position <= 50:
+        return 500
+    if position <= 100:
+        return 250
+    if position <= 200:
+        return 100
+    return 0
+
+
+async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
+    """Register one new account, allocate launch reward and credit a valid referrer once."""
+    telegram_id = int(telegram_id)
+    referrer = int(referrer_telegram_id) if referrer_telegram_id else None
+    if referrer == telegram_id:
+        referrer = None
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                "SELECT referred_by,signup_bonus FROM user_onboarding WHERE telegram_id=$1 FOR UPDATE",
+                telegram_id,
+            )
+            if existing:
+                return {
+                    "is_new": False,
+                    "signup_bonus": int(existing["signup_bonus"] or 0),
+                    "referrer_reward": 0,
+                    "launch_position": None,
+                }
+
+            if referrer:
+                if referrer in {int(x) for x in get_settings().super_admin_ids}:
+                    await conn.execute(
+                        """INSERT INTO user_accounts(telegram_id,role,account_status)
+                           VALUES($1,'super_admin','active')
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET role='super_admin'
+                           WHERE user_accounts.account_status='active'""",
+                        referrer,
+                    )
+                valid = await conn.fetchrow(
+                    """SELECT ua.telegram_id,
+                              CASE WHEN COALESCE(ra.active,FALSE) THEN 'admin'
+                                   ELSE ua.role END AS role
+                       FROM user_accounts ua
+                       LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+                       WHERE ua.telegram_id=$1 AND ua.account_status='active'
+                         AND (ua.role IN ('user','admin','super_admin') OR ra.active=TRUE)""",
+                    referrer,
+                )
+                if not valid:
+                    referrer = None
+                    referrer_role = None
+                else:
+                    referrer_role = str(valid["role"])
+            else:
+                referrer_role = None
+
+            inserted = await conn.fetchrow(
+                "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id",
+                telegram_id, referrer,
+            )
+            if not inserted:
+                return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
+
+            if referrer:
+                commission_percent = 25 if referrer_role == "admin" else 0 if referrer_role == "super_admin" else 5
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       ) VALUES($1,$2,$3)
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer, telegram_id, commission_percent,
+                )
+
+            claim = await conn.fetchrow(
+                "UPDATE launch_reward_state SET next_position=next_position+1 "
+                "WHERE id=TRUE RETURNING next_position-1 AS position"
+            )
+            position = int(claim["position"])
+            await conn.execute(
+                "INSERT INTO launch_reward_claims(position,telegram_id) VALUES($1,$2)",
+                position, telegram_id,
+            )
+            bonus = launch_reward_for_position(position)
+
+            if bonus:
+                await conn.execute(
+                    "UPDATE user_onboarding SET signup_bonus=$2 WHERE telegram_id=$1",
+                    telegram_id, bonus,
+                )
+                ref = f"launch-signup:{telegram_id}"
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, bonus, ref, f"Launch signup reward #{position}",
+                    json.dumps({"launch_position": position}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, bonus,
+                    )
+
+            referrer_reward = 0
+            referral_signup_bonus = 0
+            if referrer and referrer_role in {"admin", "super_admin"}:
+                referral_signup_bonus = 1000
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}",
+                    json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, referral_signup_bonus,
+                    )
+            elif referrer and referrer_role == "user":
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    referrer, f"referral-signup:{telegram_id}",
+                    json.dumps({"referred_user_id": telegram_id}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        referrer,
+                    )
+                    referrer_reward = 50
+
+    return {
+        "is_new": True,
+        "signup_bonus": bonus,
+        "referral_signup_bonus": referral_signup_bonus,
+        "referrer_reward": referrer_reward,
+        "referrer_telegram_id": referrer,
+        "referrer_role": referrer_role if referrer else None,
+        "launch_position": position,
+    }
+
+
+async def get_super_admin_referral_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        total = await conn.fetchval("SELECT COUNT(*) FROM user_accounts WHERE role <> 'super_admin'")
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) FILTER (WHERE referral_count > 0) AS referrers,
+                      COALESCE(SUM(referral_count),0) AS total_referrals,
+                      COALESCE(SUM(rewards),0) AS total_rewards
+               FROM (
+                   SELECT ua.telegram_id,
+                          COUNT(uo.telegram_id) AS referral_count,
+                          COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                    WHERE cl.telegram_id=ua.telegram_id
+                                      AND cl.entry_type='credit'
+                                      AND cl.reference LIKE 'referral-%'),0) AS rewards
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+                   WHERE ua.role <> 'super_admin'
+                   GROUP BY ua.telegram_id
+               ) referral_totals"""
+        )
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COUNT(uo.telegram_id) AS referrals,
+                      COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                WHERE cl.telegram_id=ua.telegram_id
+                                  AND cl.entry_type='credit'
+                                  AND cl.reference LIKE 'referral-%'),0) AS rewards
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               GROUP BY ua.telegram_id,ua.user_id,tp.display_name,tp.username
+               ORDER BY referrals DESC,ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+    return {
+        "total": int(total or 0),
+        "referrers": int(summary["referrers"] or 0),
+        "total_referrals": int(summary["total_referrals"] or 0),
+        "total_rewards": int(summary["total_rewards"] or 0),
+        "items": [dict(row) for row in rows],
+    }
+
+
+async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COALESCE(c.balance,0) AS purchased,
+                      CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                      = (NOW() AT TIME ZONE 'UTC')::date
+                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END)
+                           ELSE CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END
+                      END AS daily,
+                      CASE WHEN ua.role='admin'
+                                 OR EXISTS(SELECT 1 FROM reply_admins ra
+                                           WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                 OR EXISTS(SELECT 1 FROM access_users au
+                                           WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END AS daily_limit
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               ORDER BY (COALESCE(c.balance,0) +
+                         CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                          = (NOW() AT TIME ZONE 'UTC')::date
+                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                              ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END END) DESC,
+                        ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(COALESCE(c.balance,0)),0) AS total_purchased,
+                      COALESCE(SUM(CASE
+                          WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                    = (NOW() AT TIME ZONE 'UTC')::date
+                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                          ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END
+                      END),0) AS total_daily
+               FROM user_accounts ua
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'"""
+        )
+    purchased = int(summary["total_purchased"] or 0)
+    daily = int(summary["total_daily"] or 0)
+    return {
+        "total": int(summary["total"] or 0),
+        "total_purchased": purchased,
+        "total_daily": daily,
+        "total_available": purchased + daily,
+        "items": [
+            {**dict(row), "purchased": int(row["purchased"] or 0),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
+            for row in rows
+        ],
+    }
+
+
+async def get_referral_stats(telegram_id: int) -> dict[str, int]:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM user_onboarding WHERE referred_by=$1) AS referrals,
+            (SELECT COALESCE(SUM(amount),0) FROM credit_ledger
+             WHERE telegram_id=$1 AND entry_type='credit'
+               AND (reference LIKE 'referral-%' OR reference LIKE 'referral-purchase:%')) AS rewards,
+            (SELECT COUNT(*) FROM user_onboarding uo
+             JOIN user_accounts ua ON ua.telegram_id=uo.referred_by
+             WHERE uo.referred_by=$1 AND ua.role='admin') AS admin_referrals
+        """,
+        int(telegram_id),
+    )
+    return {
+        "referrals": int(row["referrals"] if row else 0),
+        "rewards": int(row["rewards"] if row else 0),
+    }
+
+
+async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT amount,entry_type,reference,description,metadata,created_at
+           FROM credit_ledger WHERE telegram_id=$1 ORDER BY id DESC LIMIT $2""",
+        int(telegram_id), max(1, min(int(limit), 50)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_payment_mode() -> bool:
+    row = await pool().fetchrow("SELECT value FROM bot_settings WHERE key='payment_mode_enabled'")
+    return bool(row and str(row["value"]).lower() == "true")
+
+
+async def set_payment_mode(enabled: bool) -> None:
+    await pool().execute(
+        """INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_mode_enabled',$1,NOW())
+           ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()""",
+        "true" if enabled else "false",
+    )
+
+
+async def get_giftable_balance(telegram_id: int) -> int:
+    # Never expose transferable credits that exceed the user's actual purchased balance.
+    row = await pool().fetchrow(
+        """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
+                        GREATEST(COALESCE(balance,0),0)) AS giftable_balance
+           FROM credit_accounts WHERE telegram_id=$1""",
+        int(telegram_id),
+    )
+    return int(row["giftable_balance"]) if row else 0
+
+
+async def create_credit_gift(
+    sender_telegram_id: int,
+    recipient_telegram_id: int,
+    amount: int,
+    *,
+    gift_id: str,
+) -> dict:
+    sender = int(sender_telegram_id)
+    recipient = int(recipient_telegram_id)
+    amount = int(amount)
+    if sender == recipient:
+        raise ValueError("You cannot gift credits to yourself.")
+    if amount <= 0:
+        raise ValueError("Gift amount must be greater than zero.")
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            sender_account = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                sender,
+            )
+            if not sender_account:
+                raise ValueError("Your Noyra account is not active.")
+            target = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            wallet = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                sender,
+            )
+            balance = max(0, int(wallet["balance"])) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            if giftable < amount:
+                raise ValueError(
+                    f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
+                )
+            if int(wallet["balance"]) < amount:
+                raise ValueError("Your available credit balance is too low.")
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance-$2,giftable_balance=giftable_balance-$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Credit gift sent',$4::jsonb)""",
+                sender, -amount, f"gift-send:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": recipient,
+                            "giftable_credits_used": amount}),
+            )
+            await conn.execute(
+                """INSERT INTO credit_gifts(id,sender_telegram_id,recipient_telegram_id,amount)
+                   VALUES($1::uuid,$2,$3,$4)""",
+                gift_id, sender, recipient, amount,
+            )
+    return {"gift_id": gift_id, "amount": amount, "sender_telegram_id": sender,
+            "recipient_telegram_id": recipient}
+
+
+async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["recipient_telegram_id"]) != int(recipient_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            recipient = int(recipient_telegram_id)
+            active = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not active:
+                return {"status": "inactive", "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$2,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                recipient, int(gift["amount"]),
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Claimed credit gift',$4::jsonb)""",
+                recipient, int(gift["amount"]), f"gift-claim:{gift_id}",
+                json.dumps({"source": "user_gift", "sender_telegram_id": int(gift["sender_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='claimed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "claimed", "amount": int(gift["amount"]),
+                    "sender_telegram_id": int(gift["sender_telegram_id"])}
+
+
+async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["sender_telegram_id"]) != int(sender_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+            sender = int(sender_telegram_id)
+            amount = int(gift["amount"])
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance+$2,giftable_balance=giftable_balance+$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Reversed pending credit gift',$4::jsonb)""",
+                sender, amount, f"gift-reverse:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": int(gift["recipient_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='reversed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "reversed", "amount": amount,
+                    "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+
+
+
+async def create_support_ticket(
+    telegram_id: int,
+    *,
+    display_name: str,
+    username: str | None,
+    issue: str,
+) -> dict:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket_id = await conn.fetchval(
+                """INSERT INTO support_tickets(telegram_id,display_name,username,issue)
+                   VALUES($1,$2,$3,$4) RETURNING id""",
+                int(telegram_id), str(display_name or "")[:200],
+                str(username or "")[:100] or None, str(issue)[:2500],
+            )
+            row = await conn.fetchrow(
+                """UPDATE support_tickets
+                   SET ticket_code='NYR-' || LPAD(id::text,6,'0')
+                   WHERE id=$1 RETURNING *""",
+                int(ticket_id),
+            )
+    return dict(row)
+
+
+async def get_support_ticket(ticket_code: str) -> dict | None:
+    row = await pool().fetchrow(
+        "SELECT * FROM support_tickets WHERE ticket_code=$1",
+        str(ticket_code or "").strip().upper(),
+    )
+    return dict(row) if row else None
+
+
+async def list_active_support_tickets(*, limit: int = 5, offset: int = 0) -> tuple[list[dict], int]:
+    """Return a page of open/replied tickets and the total active count."""
+    async with pool().acquire() as conn:
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','replied')"
+        )
+        rows = await conn.fetch(
+            """SELECT * FROM support_tickets
+               WHERE status IN ('open','replied')
+               ORDER BY updated_at DESC, id DESC
+               LIMIT $1 OFFSET $2""",
+            max(1, min(int(limit), 20)), max(0, int(offset)),
+        )
+    return [dict(row) for row in rows], int(total or 0)
+
+
+async def close_support_ticket(ticket_code: str, *, close_reason: str | None = None) -> bool:
+    result = await pool().execute(
+        """UPDATE support_tickets
+           SET status='closed', close_reason=$2, updated_at=NOW()
+           WHERE ticket_code=$1 AND status IN ('open','replied')""",
+        str(ticket_code or "").strip().upper(),
+        str(close_reason)[:1500] if close_reason else None,
+    )
+    return result.endswith(" 1")
+
+
+async def add_support_ticket_reply(ticket_code: str, admin_telegram_id: int, reply_text: str) -> None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket = await conn.fetchrow(
+                "SELECT id,status FROM support_tickets WHERE ticket_code=$1 FOR UPDATE",
+                str(ticket_code or "").strip().upper(),
+            )
+            if not ticket:
+                raise ValueError("Support ticket not found.")
+            if ticket["status"] == "closed":
+                raise ValueError("Support ticket is closed.")
+            await conn.execute(
+                """INSERT INTO support_ticket_replies(ticket_id,admin_telegram_id,reply_text)
+                   VALUES($1,$2,$3)""",
+                int(ticket["id"]), int(admin_telegram_id), str(reply_text)[:3500],
+            )
+            await conn.execute(
+                """UPDATE support_tickets
+                   SET status='replied',last_replied_at=NOW(),updated_at=NOW()
+                   WHERE id=$1""",
+                int(ticket["id"]),
+            )
+
+
+async def get_bot_setting(key: str, default: str = "") -> str:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key=$1",
+        str(key),
+    )
+    return str(row["value"]) if row else str(default)
+
+
+async def is_maintenance_mode() -> bool:
+    return (await get_bot_setting("maintenance_mode", "false")).lower() == "true"
+
+
+async def set_maintenance_mode(enabled: bool) -> bool:
+    """Persist maintenance mode and return True only when the state changes."""
+    value = "true" if enabled else "false"
+    event_key = "maintenance_mode_enabled_at" if enabled else "maintenance_mode_disabled_at"
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('maintenance_mode',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                WHERE bot_settings.value <> EXCLUDED.value
+                RETURNING value
+                """,
+                value,
+            )
+            if changed is None:
+                return False
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES($1,NOW()::text,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                event_key,
+            )
+            return True
+
+
+async def pause_generation(reason: str) -> bool:
+    """Atomically pause provider calls and return True only for the first worker."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_paused','true',NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value='true',updated_at=NOW()
+                WHERE bot_settings.value <> 'true'
+                RETURNING value
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_pause_reason',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                str(reason)[:4000],
+            )
+            return changed is not None
+
+
+async def resume_generation() -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_paused','false',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='false',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_pause_reason','',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_resumed_at',NOW()::text,NOW())
+        ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()
+        """
+    )
+
+
+def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+    if input_tokens is None or output_tokens is None:
+        return None
+    try:
+        pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
+        rates = pricing.get(model)
+        if not isinstance(rates, dict):
+            return None
+        input_rate = Decimal(str(rates["input_per_million_usd"]))
+        output_rate = Decimal(str(rates["output_per_million_usd"]))
+        if input_rate < 0 or output_rate < 0:
+            return None
+        return (Decimal(int(input_tokens or 0)) * input_rate + Decimal(int(output_tokens or 0)) * output_rate) / Decimal(1_000_000)
+    except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+        return None
+
+
+async def save_provider_usage(*, request_id: str, telegram_id: int, provider: str, model: str,
+                              request_type: str, mode: str, input_tokens: int | None,
+                              output_tokens: int | None, total_tokens: int | None) -> None:
+    if request_type not in {"generation", "judge"}:
+        raise ValueError("Invalid provider request type.")
+    cost = _model_cost_usd(model, input_tokens, output_tokens)
+    await pool().execute(
+        """INSERT INTO provider_usage_events(
+            request_id,telegram_id,provider,model,request_type,mode,
+            input_tokens,output_tokens,total_tokens,estimated_cost_usd
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+        str(request_id), int(telegram_id), str(provider), str(model), request_type,
+        str(mode or "basic"), input_tokens, output_tokens, total_tokens, cost,
+    )
+
+
+async def get_provider_usage_summary(days: int = 30) -> list[dict]:
+    clean_days = max(1, min(int(days), 365))
+    rows = await pool().fetch(
+        """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
+                  telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
+                  COALESCE(SUM(input_tokens),0) AS input_tokens,
+                  COALESCE(SUM(output_tokens),0) AS output_tokens,
+                  COALESCE(SUM(total_tokens),0) AS total_tokens,
+                  SUM(estimated_cost_usd) AS estimated_cost_usd
+           FROM provider_usage_events
+           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+           GROUP BY usage_date,telegram_id,provider,model,mode,request_type
+           ORDER BY usage_date DESC,provider,model,mode,request_type,telegram_id""",
+        clean_days,
+    )
+    return [dict(row) for row in rows]
+
+
+REPLY_MODES = {"basic", "custom", "plus", "ultra"}
+
+
+async def get_creator_reply_mode(telegram_id: int, role: str | None = None) -> str:
+    if role is None:
+        role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
+    row = await pool().fetchrow(
+        "SELECT reply_mode,reply_mode_selected FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    clean_role = str(role or "").lower()
+    if row and str(row["reply_mode"] or "").lower() in REPLY_MODES:
+        if bool(row["reply_mode_selected"]) or clean_role not in {"admin", "super_admin"}:
+            return str(row["reply_mode"]).lower()
+    return "plus" if clean_role in {"admin", "super_admin"} else "basic"
+
+
+async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
+    clean = str(mode or "").strip().lower()
+    if clean not in REPLY_MODES:
+        raise ValueError("Choose Basic, Custom, Plus or Ultra.")
+    await pool().execute(
+        """INSERT INTO creator_profiles(telegram_id,style_json,reply_mode,reply_mode_selected,updated_at)
+           VALUES($1,'{}'::jsonb,$2,TRUE,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET reply_mode=EXCLUDED.reply_mode,reply_mode_selected=TRUE,updated_at=NOW()""",
+        int(telegram_id), clean,
+    )
+
+
+async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
+    clean_role = str(role or "").strip().lower()
+    if clean_role == "super_admin":
+        return 0
+    mode = await get_creator_reply_mode(telegram_id, clean_role)
+    if clean_role == "admin":
+        return {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}[mode]
+    return {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}[mode]
+
+
+async def add_purchase_credits(
+    telegram_id: int,
+    amount: int,
+    *,
+    reference: str,
+    admin_telegram_id: int,
+) -> dict:
+    """Credit a Super Admin-issued P•C purchase and its locked referral commission atomically."""
+    target_id = int(telegram_id)
+    amount = int(amount)
+    if amount <= 0 or amount > 1_000_000_000:
+        raise ValueError("Purchase credits must be between 1 and 1,000,000,000.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            target = await conn.fetchrow(
+                """SELECT ua.telegram_id,uo.referred_by,tp.display_name,tp.username
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
+                   LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+                   WHERE ua.telegram_id=$1 AND ua.role='user' AND ua.account_status='active'
+                   FOR UPDATE OF ua""",
+                target_id,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            credited = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Purchased credits issued by Super Admin',$4::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                target_id, amount, str(reference),
+                json.dumps({"source":"admin_purchase","admin_telegram_id":int(admin_telegram_id)}),
+            )
+            if not credited:
+                raise ValueError("This P•C transaction was already processed.")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                   VALUES($1,$2,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                target_id, amount,
+            )
+            commission_info = None
+            referrer_id = int(target["referred_by"]) if target["referred_by"] else None
+            if referrer_id:
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       )
+                       SELECT $1,$2,
+                         CASE WHEN ua.role='super_admin' THEN 0
+                              WHEN ua.role='admin' OR EXISTS(
+                                SELECT 1 FROM reply_admins ra
+                                WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                              ) THEN 25 ELSE 5 END
+                       FROM user_accounts ua WHERE ua.telegram_id=$1
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer_id, target_id,
+                )
+                state = await conn.fetchrow(
+                    """SELECT purchased_credits,credited_commission,commission_percent
+                       FROM referral_commission_state
+                       WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
+                       FOR UPDATE""",
+                    referrer_id, target_id,
+                )
+                if state:
+                    percent = int(state["commission_percent"])
+                    purchased_total = int(state["purchased_credits"]) + amount
+                    commission_total = purchased_total * percent // 100
+                    commission = max(0, commission_total - int(state["credited_commission"]))
+                    await conn.execute(
+                        """UPDATE referral_commission_state
+                           SET purchased_credits=$3,credited_commission=$4,updated_at=NOW()
+                           WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2""",
+                        referrer_id, target_id, purchased_total,
+                        int(state["credited_commission"]) + commission,
+                    )
+                    if commission > 0:
+                        commission_ref = f"referral-purchase:{reference}"
+                        commission_row = await conn.fetchrow(
+                            """INSERT INTO credit_ledger(
+                                telegram_id,amount,entry_type,reference,description,metadata
+                            ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                            ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                            referrer_id, commission, commission_ref,
+                            f"{percent}% referral commission from {amount} purchased credits",
+                            json.dumps({"referred_user_id":target_id,"purchase_credits":amount,
+                                        "commission_percent":percent,"purchase_reference":reference}),
+                        )
+                        if commission_row:
+                            await conn.execute(
+                                """INSERT INTO credit_accounts(telegram_id,balance)
+                                   VALUES($1,$2)
+                                   ON CONFLICT(telegram_id) DO UPDATE
+                                   SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                                referrer_id, commission,
+                            )
+                            commission_info = {
+                                "referrer_telegram_id": referrer_id,
+                                "commission": commission,
+                                "percent": percent,
+                            }
+            return {
+                "telegram_id": target_id,
+                "amount": amount,
+                "display_name": str(target["display_name"] or ""),
+                "username": str(target["username"] or ""),
+                "referral_commission": commission_info,
+            }
+ THEN a.telegram_id::text=$2 ELSE FALSE END)
+           OR lower(COALESCE(tp.username,''))=lower($3)
+           OR lower(COALESCE(tp.display_name,''))=lower($3)
+        GROUP BY a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
+                 tp.display_name, tp.username
+        ORDER BY a.created_at DESC LIMIT 1
+        """,
+        normalized, normalized, normalized,
+    )
+
+
+async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
+    status = str(account_status or "").strip().lower()
+    if status not in {"active", "suspended"}:
+        raise ValueError("Account status must be active or suspended")
+    result = await pool().execute(
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
+        int(telegram_id), status,
+    )
+    try:
+        return int(str(result).split()[-1]) > 0
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
+    rows = await pool().fetch(
+        """
+        SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+               tp.display_name, tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+                 tp.display_name, tp.username
+        ORDER BY ua.created_at DESC LIMIT $1 OFFSET $2
+        """,
+        max(1, min(int(limit), 100)), max(0, int(offset)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_access(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            creator_id,
+
+            role,
+
+            active
+
+        FROM access_users
+
+        WHERE telegram_id=$1
+
+        """,
+
+        telegram_id,
+
+    )
+
+
+
+
+
+async def get_tweet_by_id(
+
+    tweet_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id=$1
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_tweets_by_ids(
+
+    tweet_ids: list[str],
+
+):
+
+    """
+
+    Bulk tweet-cache lookup for batch Noyra requests.
+
+    Returns {tweet_id: asyncpg.Record}.
+
+    """
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in tweet_ids
+
+            if str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id = ANY($1::text[])
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["tweet_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_tweet_by_quest(
+
+    quest_code: str | int,
+
+):
+
+    normalized = norm_quest_code(
+
+        quest_code
+
+    )
+
+
+
+    mapped = await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            st.tweet_id,
+
+            st.tweet_url,
+
+            st.tweet_text,
+
+            st.client_id,
+
+            st.client_x_user_id,
+
+            st.client_username,
+
+            qtm.quest_code AS quest_code,
+
+            st.source,
+
+            st.created_at,
+
+            st.received_at
+
+        FROM quest_tweet_mappings AS qtm
+
+        JOIN stream_tweets AS st
+
+          ON st.tweet_id=qtm.tweet_id
+
+        WHERE qtm.quest_code=$1
+
+        LIMIT 1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    if mapped:
+
+        return mapped
+
+
+
+    # Backward-compatible fallback for records created before the dedicated
+
+    # quest mapping table existed.
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE quest_code=$1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+
+
+async def get_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_ids(
+
+    client_ids: list[str],
+
+):
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in client_ids
+
+            if item is not None
+
+            and str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["client_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_usernames(
+
+    usernames: list[str],
+
+):
+
+    normalized = list(
+
+        dict.fromkeys(
+
+            norm_username(
+
+                item
+
+            )
+
+            for item in usernames
+
+            if (
+
+                item
+
+                and item.strip()
+
+            )
+
+        )
+
+    )
+
+
+
+    if not normalized:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["username_norm"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def save_fallback_tweet(
+
+    tweet_id: str,
+
+    tweet_url: str,
+
+    tweet_text: str,
+
+    username: str,
+
+    client_id: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+        tweet_url,
+
+        tweet_text,
+
+        (
+
+            str(
+
+                client_id
+
+            )
+
+            if client_id is not None
+
+            else None
+
+        ),
+
+        username,
+
+    )
+
+
+
+
+
+async def save_fallback_tweets(
+
+    items: list[dict],
+
+) -> None:
+
+    """
+
+    Bulk-save TwitterAPI.io fallback results in one acquired DB connection.
+
+    """
+
+    if not items:
+
+        return
+
+
+
+    records = [
+
+        (
+
+            str(
+
+                item["tweet_id"]
+
+            ),
+
+            str(
+
+                item["tweet_url"]
+
+            ),
+
+            str(
+
+                item["tweet_text"]
+
+            ),
+
+            (
+
+                str(
+
+                    item["client_id"]
+
+                )
+
+                if item.get(
+
+                    "client_id"
+
+                ) is not None
+
+                else None
+
+            ),
+
+            str(
+
+                item["username"]
+
+            ),
+
+        )
+
+        for item in items
+
+    ]
+
+
+
+    sql = """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+    """
+
+
+
+    async with pool().acquire() as conn:
+
+        async with conn.transaction():
+
+            await conn.executemany(
+
+                sql,
+
+                records,
+
+            )
+
+
+
+
+
+async def get_previous_replies(
+
+    tweet_id: str,
+
+    limit: int = 250,
+
+) -> list[str]:
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT reply_text AS text, created_at
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    attempts = await pool().fetch(
+
+        """
+
+        SELECT candidate_text AS text, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    combined = [
+
+        (
+
+            row["created_at"],
+
+            row["text"],
+
+        )
+
+        for row in [
+
+            *delivered,
+
+            *attempts,
+
+        ]
+
+        if row["text"]
+
+    ]
+
+
+
+    combined.sort(
+
+        key=lambda item: item[0],
+
+        reverse=True,
+
+    )
+
+
+
+    seen: set[
+
+        str
+
+    ] = set()
+
+
+
+    output: list[
+
+        str
+
+    ] = []
+
+
+
+    for _, value in combined:
+
+        clean = str(
+
+            value
+
+        ).strip()
+
+
+
+        if not clean:
+
+            continue
+
+
+
+        key = clean.lower()
+
+
+
+        if key in seen:
+
+            continue
+
+
+
+        seen.add(
+
+            key
+
+        )
+
+
+
+        output.append(
+
+            clean
+
+        )
+
+
+
+        if len(
+
+            output
+
+        ) >= limit:
+
+            break
+
+
+
+    return output
+
+
+
+
+
+async def get_used_angles(
+
+    tweet_id: str,
+
+    limit: int = 100,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT angle, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    if rows:
+
+        return [
+
+            str(
+
+                row["angle"]
+
+            )
+
+            for row in rows
+
+            if row["angle"]
+
+        ]
+
+
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT angle
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        str(
+
+            row["angle"]
+
+        )
+
+        for row in delivered
+
+        if row["angle"]
+
+    ]
+
+
+
+
+
+async def get_recent_creator_replies(
+
+    telegram_id: int,
+
+    limit: int = 20,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT reply_text
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        telegram_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        row[
+
+            "reply_text"
+
+        ]
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_client_policy(
+
+    client_id: str | None,
+
+) -> dict:
+
+    if not client_id:
+
+        return {}
+
+
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT policy_json
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+    if not row:
+
+        return {}
+
+
+
+    value = row["policy_json"]
+
+
+
+    if value is None:
+
+        return {}
+
+
+
+    if isinstance(
+
+        value,
+
+        dict,
+
+    ):
+
+        return value
+
+
+
+    if isinstance(
+
+        value,
+
+        str,
+
+    ):
+
+        try:
+
+            decoded = json.loads(
+
+                value
+
+            )
+
+        except (
+
+            json.JSONDecodeError,
+
+            TypeError,
+
+        ):
+
+            return {}
+
+
+
+        return (
+
+            decoded
+
+            if isinstance(
+
+                decoded,
+
+                dict,
+
+            )
+
+            else {}
+
+        )
+
+
+
+    try:
+
+        return dict(
+
+            value
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return {}
+
+
+
+
+
+async def save_attempt(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    provider: str,
+
+    model: str | None,
+
+    angle: str,
+
+    candidate_text: str,
+
+    normalized_hash: str,
+
+    accepted: bool,
+
+    reject_reason: str | None,
+
+    judge_json: dict | None,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO generation_attempts(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            provider,
+
+            model,
+
+            angle,
+
+            candidate_text,
+
+            normalized_hash,
+
+            accepted,
+
+            reject_reason,
+
+            judge_json
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        provider,
+
+        model,
+
+        angle,
+
+        candidate_text,
+
+        normalized_hash,
+
+        accepted,
+
+        reject_reason,
+
+        (
+
+            json.dumps(
+
+                judge_json
+
+            )
+
+            if judge_json is not None
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def save_delivered(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    reply_text: str,
+
+    normalized_hash: str,
+
+    angle: str,
+
+    provider: str,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO delivered_replies(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            reply_text,
+
+            normalized_hash,
+
+            angle,
+
+            provider
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        reply_text,
+
+        normalized_hash,
+
+        angle,
+
+        provider,
+
+    )
+
+
+
+
+
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
+    value = await pool().fetchval(
+
+        """
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
+        """,
+
+        int(
+
+            telegram_id
+
+        ),
+
+    )
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
+
+
+async def get_beta_daily_generation_limit() -> int:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'"
+    )
+    if not row:
+        return 20
+    try:
+        value = int(str(row["value"]).strip())
+    except (TypeError, ValueError):
+        return 20
+    return max(1, min(value, 1000))
+
+
+async def set_beta_daily_generation_limit(limit: int) -> None:
+    clean_limit = int(limit)
+    if clean_limit < 1 or clean_limit > 1000:
+        raise ValueError("Beta daily generation limit must be between 1 and 1000")
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key, value, updated_at)
+        VALUES('beta_daily_generation_limit', $1, NOW())
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        str(clean_limit),
+    )
+
+
+async def get_creator_external_daily_limit() -> int:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_daily_limit'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return 100
+
+
+
+    try:
+
+        value = int(
+
+            str(
+
+                row["value"]
+
+            ).strip()
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return 100
+
+
+
+    return max(
+
+        1,
+
+        value,
+
+    )
+
+
+
+
+
+async def set_creator_external_daily_limit(
+
+    limit: int,
+
+) -> None:
+
+    clean_limit = int(
+
+        limit
+
+    )
+
+
+
+    if clean_limit < 1:
+
+        raise ValueError(
+
+            "Creator daily limit must be at least 1"
+
+        )
+
+
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_daily_limit',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        str(
+
+            clean_limit
+
+        ),
+
+    )
+
+
+
+
+
+async def get_creator_external_replies_allowed() -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_replies'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return False
+
+
+
+    return (
+
+        str(
+
+            row["value"]
+
+        )
+
+        .strip()
+
+        .lower()
+
+        in {
+
+            "1",
+
+            "true",
+
+            "yes",
+
+            "on",
+
+        }
+
+    )
+
+
+
+
+
+async def set_creator_external_replies_allowed(
+
+    enabled: bool,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_replies',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        "true" if enabled else "false",
+
+    )
+
+
+
+
+
+REPLY_STYLE_OPTIONS = {
+    "balanced",
+    "standard",
+    "detailed",
+}
+
+
+async def get_creator_reply_style(
+    telegram_id: int,
+) -> str:
+    row = await pool().fetchrow(
+        """
+        SELECT style_json
+        FROM creator_profiles
+        WHERE telegram_id=$1
+        """,
+        int(
+            telegram_id
+        ),
+    )
+
+    if not row:
+        return "balanced"
+
+    value = row["style_json"]
+
+    if value is None:
+        return "balanced"
+
+    if isinstance(
+        value,
+        str,
+    ):
+        try:
+            value = json.loads(
+                value
+            )
+        except (
+            TypeError,
+            json.JSONDecodeError,
+        ):
+            return "balanced"
+
+    if not isinstance(
+        value,
+        dict,
+    ):
+        try:
+            value = dict(
+                value
+            )
+        except (
+            TypeError,
+            ValueError,
+        ):
+            return "balanced"
+
+    mode = str(
+        value.get(
+            "reply_style",
+            "balanced",
+        )
+        or "balanced"
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        return "balanced"
+
+    return mode
+
+
+async def set_creator_reply_style(
+    telegram_id: int,
+    reply_style: str,
+) -> None:
+    mode = (
+        reply_style
+        or ""
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        raise ValueError(
+            "Invalid reply style"
+        )
+
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(
+            telegram_id,
+            style_json,
+            updated_at
+        )
+        VALUES(
+            $1,
+            jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            NOW()
+        )
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(
+                creator_profiles.style_json,
+                '{}'::jsonb
+            ) || jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            updated_at=NOW()
+        """,
+        int(
+            telegram_id
+        ),
+        mode,
+    )
+
+
+async def get_creator_custom_prompt(telegram_id: int) -> str:
+    value = await pool().fetchval(
+        "SELECT style_json->>'custom_prompt' FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    return str(value or "").strip()
+
+
+async def set_creator_custom_prompt(telegram_id: int, prompt: str) -> None:
+    clean = str(prompt or "").strip()
+    if len(clean) > 1200:
+        raise ValueError("Custom prompt cannot exceed 1,200 characters.")
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(telegram_id, style_json, updated_at)
+        VALUES($1, jsonb_build_object('custom_prompt', $2::text), NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(creator_profiles.style_json, '{}'::jsonb)
+                || jsonb_build_object('custom_prompt', $2::text),
+            updated_at=NOW()
+        """,
+        int(telegram_id), clean,
+    )
+
+
+async def get_user_delivered_replies(telegram_id: int, tweet_ids: list[str]) -> list[dict]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return []
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT ON (tweet_id) tweet_id, reply_text, created_at
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        ORDER BY tweet_id, created_at DESC, id DESC
+        """,
+        int(telegram_id), ids,
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_user_delivered_tweet_ids(
+    telegram_id: int,
+    tweet_ids: list[str],
+) -> set[str]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return set()
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT tweet_id
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        """,
+        int(telegram_id),
+        ids,
+    )
+    return {str(row["tweet_id"]) for row in rows}
+
+
+async def get_link_review_timeout(telegram_id: int) -> int:
+    # Keep duplicate/reused-link review actions available long enough for users
+    # to inspect a batch and choose an action without rushing.
+    return 30
+
+
+async def set_link_review_timeout(telegram_id: int, minutes: int) -> None:
+    # Review expiry is intentionally fixed so stale account preferences cannot
+    # silently shorten a user's action window.
+    if int(minutes) != 30:
+        raise ValueError("Link review expiry is fixed at 30 minutes.")
+
+
+async def upsert_telegram_profile(
+
+    telegram_id: int,
+
+    *,
+
+    display_name: str | None,
+
+    username: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO telegram_profiles(
+
+            telegram_id,
+
+            display_name,
+
+            username,
+
+            first_seen_at,
+
+            last_active_at,
+
+            updated_at
+
+        )
+
+        VALUES($1,$2,$3,NOW(),NOW(),NOW())
+
+        ON CONFLICT(telegram_id) DO UPDATE SET
+
+            display_name=COALESCE(
+
+                NULLIF(EXCLUDED.display_name, ''),
+
+                telegram_profiles.display_name
+
+            ),
+
+            username=COALESCE(
+
+                NULLIF(EXCLUDED.username, ''),
+
+                telegram_profiles.username
+
+            ),
+
+            last_active_at=NOW(),
+
+            updated_at=NOW()
+
+        """,
+
+        int(telegram_id),
+
+        (
+
+            str(display_name).strip()
+
+            if display_name
+
+            else None
+
+        ),
+
+        (
+
+            str(username).strip().lstrip("@")
+
+            if username
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def get_telegram_profile(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            display_name,
+
+            username
+
+        FROM telegram_profiles
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+
+
+async def is_reply_admin(
+
+    telegram_id: int,
+
+) -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT active
+
+        FROM reply_admins
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+    return bool(
+
+        row
+
+        and row["active"]
+
+    )
+
+
+
+
+
+async def add_reply_admin(
+    telegram_id: int,
+    *,
+    added_by: int,
+) -> None:
+    """Grant admin access and initialize the full 200-credit UTC allowance."""
+    telegram_id = int(telegram_id)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO reply_admins(telegram_id,active,added_by,created_at,updated_at)
+                VALUES($1,TRUE,$2,NOW(),NOW())
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    active=TRUE,
+                    added_by=EXCLUDED.added_by,
+                    updated_at=NOW()
+                """,
+                telegram_id, int(added_by),
+            )
+            await conn.execute(
+                """
+                INSERT INTO user_accounts(telegram_id,role,account_status)
+                VALUES($1,'admin','active')
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    role=CASE WHEN user_accounts.role='super_admin' THEN 'super_admin' ELSE 'admin' END,
+                    account_status='active',
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,200)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=200,
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+
+
+async def demote_user_account_to_user(telegram_id: int) -> None:
+    """Remove stale database admin roles without touching account history."""
+    await pool().execute(
+        """
+        UPDATE user_accounts
+        SET role='user', updated_at=NOW()
+        WHERE telegram_id=$1 AND role='admin'
+        """,
+        int(telegram_id),
+    )
+
+
+async def remove_reply_admin(
+    telegram_id: int,
+) -> bool:
+    """Revoke admin grants and atomically restore the ordinary user role."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            admin_result = await conn.execute(
+                """
+                UPDATE reply_admins
+                SET active=FALSE, updated_at=NOW()
+                WHERE telegram_id=$1 AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            legacy_result = await conn.execute(
+                """
+                UPDATE access_users
+                SET role='creator', active=TRUE, updated_at=NOW()
+                WHERE telegram_id=$1
+                  AND role='admin'
+                  AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            account_result = await conn.execute(
+                """
+                UPDATE user_accounts
+                SET role='user', updated_at=NOW()
+                WHERE telegram_id=$1 AND role='admin'
+                """,
+                int(telegram_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    updated_at=NOW()
+                """,
+                int(telegram_id),
+            )
+
+    def _changed(result: str) -> bool:
+        try:
+            return int(str(result).split()[-1]) > 0
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    return any(_changed(result) for result in (
+        admin_result,
+        legacy_result,
+        account_result,
+    ))
+
+
+
+async def list_reply_admin_records() -> list[dict]:
+
+    rows = await pool().fetch(
+
+        """
+
+        WITH admin_ids AS (
+
+            SELECT
+
+                telegram_id,
+
+                'reply_admin'::text AS source,
+
+                'admin'::text AS role
+
+            FROM reply_admins
+
+            WHERE active=TRUE
+
+
+
+            UNION ALL
+
+
+
+            SELECT
+
+                telegram_id,
+
+                'production'::text AS source,
+
+                role
+
+            FROM access_users
+
+            WHERE active=TRUE
+
+              AND role IN ('admin', 'super_admin')
+
+        ),
+
+        ranked AS (
+
+            SELECT
+
+                telegram_id,
+
+                role,
+
+                source,
+
+                ROW_NUMBER() OVER (
+
+                    PARTITION BY telegram_id
+
+                    ORDER BY
+
+                        CASE
+
+                            WHEN role='super_admin' THEN 0
+
+                            WHEN source='reply_admin' THEN 1
+
+                            ELSE 2
+
+                        END
+
+                ) AS rn
+
+            FROM admin_ids
+
+        )
+
+        SELECT
+
+            ranked.telegram_id,
+
+            ranked.role,
+
+            ranked.source,
+
+            telegram_profiles.display_name,
+
+            telegram_profiles.username
+
+        FROM ranked
+
+        LEFT JOIN telegram_profiles
+
+          ON telegram_profiles.telegram_id=ranked.telegram_id
+
+        WHERE ranked.rn=1
+
+        ORDER BY
+
+            CASE
+
+                WHEN ranked.role='super_admin' THEN 0
+
+                ELSE 1
+
+            END,
+
+            COALESCE(
+
+                telegram_profiles.display_name,
+
+                telegram_profiles.username,
+
+                ranked.telegram_id::text
+
+            )
+
+        """
+
+    )
+
+
+
+    return [
+
+        dict(row)
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
+    clean_page = max(0, int(page))
+    clean_size = max(1, min(int(page_size), 50))
+    rows = await pool().fetch(
+        """
+        WITH accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
+            UNION ALL
+            SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        )
+        SELECT a.telegram_id, a.user_id, a.role,
+               COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
+               tp.username,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id)::BIGINT AS replies_total
+        FROM accounts a
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
+        LIMIT $1 OFFSET $2
+        """,
+        clean_size, clean_page * clean_size,
+    )
+    return [dict(row) for row in rows]
+
+
+async def count_usage_eligible_users() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT telegram_id FROM user_accounts
+            UNION
+            SELECT telegram_id FROM reply_admins WHERE active=TRUE
+            UNION
+            SELECT telegram_id FROM access_users WHERE active=TRUE AND role='super_admin'
+        ) accounts
+        """
+    )
+    return int(value or 0)
+
+
+async def get_total_user_replies_today() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        """
+    )
+    return int(value or 0)
+
+
+async def get_reply_bot_analytics() -> dict:
+    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    row = await pool().fetchrow(
+        """
+        WITH bounds AS (
+            SELECT
+                (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                NOW() - INTERVAL '7 days' AS seven_days_ago,
+                NOW() - INTERVAL '30 days' AS thirty_days_ago
+        ),
+        accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.created_at,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, ra.created_at, 'admin'::text
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            UNION ALL
+            SELECT au.telegram_id, au.updated_at, 'super_admin'::text
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+        )
+        SELECT
+            (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
+            (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
+            (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
+            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+        """
+    )
+    keys = (
+        "total_users", "total_admins", "total_super_admins", "new_users_today",
+        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "generators_30d", "tweets_today", "tweets_total",
+    )
+    return {key: int(row[key] or 0) for key in keys}
+
+
+async def bot_status_counts() -> dict:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (
+                SELECT COUNT(*) FROM user_accounts
+                WHERE account_status='active' AND role='user'
+            ) AS active_users,
+            (
+                SELECT COUNT(*) FROM reply_admins WHERE active=TRUE
+            ) AS reply_admins
+        """
+    )
+    return {
+        "active_users": int(row["active_users"] if row else 0),
+        "reply_admins": int(row["reply_admins"] if row else 0),
+    }
+
+
+
+async def list_broadcast_recipients() -> list[int]:
+    rows = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE role='user' AND account_status='active' ORDER BY telegram_id"
+    )
+    return [int(row["telegram_id"]) for row in rows]
+
+
+async def count_broadcast_recipients() -> int:
+    row = await pool().fetchrow(
+        "SELECT COUNT(*) AS total FROM user_accounts WHERE role='user' AND account_status='active'"
+    )
+    return int(row["total"] if row else 0)
+
+
+# Noyra credit wallet and immutable ledger.
+async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
+    role = await conn.fetchval(
+        """
+        SELECT CASE
+            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+                THEN 'admin'
+            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+        END
+        """,
+        int(telegram_id),
+    )
+    allowance = 200 if role == "admin" else 10
+    await conn.execute(
+        """
+        INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+        VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            allowance_date=EXCLUDED.allowance_date,
+            remaining=EXCLUDED.remaining,
+            updated_at=NOW()
+        WHERE daily_credit_allowances.allowance_date <> EXCLUDED.allowance_date
+        """,
+        int(telegram_id), allowance,
+    )
+
+    # Legacy admins may have been initialized with the standard 10-credit
+    # allowance. Reconcile today's admin balance against actual daily debits
+    # so the 200-credit allowance is correct without erasing prior usage.
+    if role == "admin":
+        await conn.execute(
+            """
+            UPDATE daily_credit_allowances AS d
+            SET remaining=GREATEST(
+                    0,
+                    200 - COALESCE((
+                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+                        FROM credit_ledger AS cl
+                        WHERE cl.telegram_id=$1
+                          AND cl.entry_type='debit'
+                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+                    ),0)
+                ),
+                updated_at=NOW()
+            WHERE d.telegram_id=$1
+              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+            """,
+            int(telegram_id),
+        )
+
+
+async def get_credit_balances(telegram_id: int) -> dict[str, int]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await _ensure_daily_allowance(conn, telegram_id)
+            row = await conn.fetchrow(
+                """
+                SELECT COALESCE(c.balance,0) AS purchased,
+                       COALESCE(d.remaining,CASE WHEN u.role='admin'
+                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END) AS daily,
+                       CASE WHEN u.role='admin'
+                                  OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                                  OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                            THEN 200 ELSE 10 END AS daily_limit
+                FROM user_accounts u
+                LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
+                LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
+                WHERE u.telegram_id=$1
+                """,
+                int(telegram_id),
+            )
+    purchased = int(row["purchased"]) if row else 0
+    daily = int(row["daily"]) if row else 0
+    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+
+
+async def get_credit_balance(telegram_id: int) -> int:
+    balances = await get_credit_balances(telegram_id)
+    return int(balances["total"])
+
+
+async def add_credits(telegram_id: int, amount: int, *, reference: str,
+                      description: str = "Credit purchase", metadata: dict | None = None) -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                int(telegram_id), amount, str(reference), description, json.dumps(metadata or {}),
+            )
+            if not inserted:
+                return False
+            source = str((metadata or {}).get("source") or "").lower()
+            # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
+            transferable = str(reference).startswith("payment:")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                int(telegram_id), amount, amount if transferable else 0,
+            )
+    return True
+
+
+
+
+async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: int | None,
+                                         *, admin_telegram_id: int) -> dict[str, int]:
+    """Lock or unlock purchased credits for gifting without changing total balance."""
+    action = str(action).lower()
+    if action not in {"lock", "unlock"}:
+        raise ValueError("Choose lock or unlock.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            # Repair any legacy overstatement before applying transferability changes.
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            if action == "lock":
+                locked = giftable if amount is None else min(int(amount), giftable)
+                if amount is not None and int(amount) > giftable:
+                    raise ValueError(f"Only {giftable:,} credits are currently transferable.")
+                new_giftable = giftable - locked
+            else:
+                locked = balance - giftable if amount is None else min(int(amount), balance - giftable)
+                if amount is not None and int(amount) > balance - giftable:
+                    raise ValueError(f"Only {balance - giftable:,} credits are currently locked.")
+                new_giftable = giftable + locked
+            if locked <= 0:
+                raise ValueError("There are no credits available for this adjustment.")
+            await conn.execute(
+                "UPDATE credit_accounts SET giftable_balance=$2,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,$3,$4,$5,$6::jsonb)""",
+                int(telegram_id), -locked if action == "lock" else locked,
+                "debit" if action == "lock" else "credit",
+                f"admin-credit-{action}:{uuid.uuid4().hex}",
+                f"Admin {'locked' if action == 'lock' else 'unlocked'} transferable credits",
+                json.dumps({"source": "admin_transferability_adjustment", "action": action, "amount": locked, "admin_telegram_id": int(admin_telegram_id)}),
+            )
+    return {"amount": locked, "balance": balance, "giftable_balance": new_giftable}
+
+
+async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
+                               admin_telegram_id: int) -> dict[str, int]:
+    """Deduct purchased credits, preserving daily allowance and keeping giftable balance valid."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            deducted = balance if amount is None else int(amount)
+            if deducted <= 0:
+                raise ValueError("There are no purchased credits to deduct.")
+            if deducted > balance:
+                raise ValueError(f"User has only {balance:,} purchased credits.")
+            new_balance = balance - deducted
+            # Keep the transferable portion within the remaining purchased balance,
+            # including accounts whose legacy giftable value was already inconsistent.
+            new_giftable = min(max(0, giftable - deducted), new_balance)
+            await conn.execute(
+                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_balance, new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
+                int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
+                json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
+                            "giftable_credits_removed": min(giftable, deducted)}),
+            )
+    return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
+
+
+async def debit_credits(telegram_id: int, amount: int, *, reference: str,
+                        description: str = "Successful reply generation") -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            await _ensure_daily_allowance(conn, telegram_id)
+            daily = await conn.fetchrow(
+                "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            daily_available = int(daily["remaining"]) if daily else 0
+            daily_used = min(daily_available, amount)
+            purchased_needed = amount - daily_used
+
+            account = None
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                if not account or int(account["balance"]) < purchased_needed:
+                    return False
+
+            # Recheck the idempotency key after acquiring both balance locks.
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            if daily_used:
+                await conn.execute(
+                    "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), daily_used,
+                )
+            giftable_used = 0
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                giftable_used = min(
+                    int(account["giftable_balance"]) if account else 0,
+                    purchased_needed,
+                )
+                await conn.execute(
+                    """UPDATE credit_accounts
+                       SET balance=balance-$2,
+                           giftable_balance=giftable_balance-$3,
+                           updated_at=NOW()
+                       WHERE telegram_id=$1""",
+                    int(telegram_id), purchased_needed, giftable_used,
+                )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING""",
+                int(telegram_id), -amount, str(reference), description,
+                json.dumps({
+                    "daily_credits_used": daily_used,
+                    "purchased_credits_used": purchased_needed,
+                    "giftable_credits_used": giftable_used,
+                }),
+            )
+    return True
+
+
+def launch_reward_for_position(position: int) -> int:
+    position = int(position)
+    if position <= 0:
+        return 0
+    if position <= 50:
+        return 500
+    if position <= 100:
+        return 250
+    if position <= 200:
+        return 100
+    return 0
+
+
+async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
+    """Register one new account, allocate launch reward and credit a valid referrer once."""
+    telegram_id = int(telegram_id)
+    referrer = int(referrer_telegram_id) if referrer_telegram_id else None
+    if referrer == telegram_id:
+        referrer = None
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                "SELECT referred_by,signup_bonus FROM user_onboarding WHERE telegram_id=$1 FOR UPDATE",
+                telegram_id,
+            )
+            if existing:
+                return {
+                    "is_new": False,
+                    "signup_bonus": int(existing["signup_bonus"] or 0),
+                    "referrer_reward": 0,
+                    "launch_position": None,
+                }
+
+            if referrer:
+                if referrer in {int(x) for x in get_settings().super_admin_ids}:
+                    await conn.execute(
+                        """INSERT INTO user_accounts(telegram_id,role,account_status)
+                           VALUES($1,'super_admin','active')
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET role='super_admin'
+                           WHERE user_accounts.account_status='active'""",
+                        referrer,
+                    )
+                valid = await conn.fetchrow(
+                    """SELECT ua.telegram_id,
+                              CASE WHEN COALESCE(ra.active,FALSE) THEN 'admin'
+                                   ELSE ua.role END AS role
+                       FROM user_accounts ua
+                       LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+                       WHERE ua.telegram_id=$1 AND ua.account_status='active'
+                         AND (ua.role IN ('user','admin','super_admin') OR ra.active=TRUE)""",
+                    referrer,
+                )
+                if not valid:
+                    referrer = None
+                    referrer_role = None
+                else:
+                    referrer_role = str(valid["role"])
+            else:
+                referrer_role = None
+
+            inserted = await conn.fetchrow(
+                "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id",
+                telegram_id, referrer,
+            )
+            if not inserted:
+                return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
+
+            if referrer:
+                commission_percent = 25 if referrer_role == "admin" else 0 if referrer_role == "super_admin" else 5
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       ) VALUES($1,$2,$3)
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer, telegram_id, commission_percent,
+                )
+
+            claim = await conn.fetchrow(
+                "UPDATE launch_reward_state SET next_position=next_position+1 "
+                "WHERE id=TRUE RETURNING next_position-1 AS position"
+            )
+            position = int(claim["position"])
+            await conn.execute(
+                "INSERT INTO launch_reward_claims(position,telegram_id) VALUES($1,$2)",
+                position, telegram_id,
+            )
+            bonus = launch_reward_for_position(position)
+
+            if bonus:
+                await conn.execute(
+                    "UPDATE user_onboarding SET signup_bonus=$2 WHERE telegram_id=$1",
+                    telegram_id, bonus,
+                )
+                ref = f"launch-signup:{telegram_id}"
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, bonus, ref, f"Launch signup reward #{position}",
+                    json.dumps({"launch_position": position}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, bonus,
+                    )
+
+            referrer_reward = 0
+            referral_signup_bonus = 0
+            if referrer and referrer_role in {"admin", "super_admin"}:
+                referral_signup_bonus = 1000
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}",
+                    json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, referral_signup_bonus,
+                    )
+            elif referrer and referrer_role == "user":
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    referrer, f"referral-signup:{telegram_id}",
+                    json.dumps({"referred_user_id": telegram_id}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        referrer,
+                    )
+                    referrer_reward = 50
+
+    return {
+        "is_new": True,
+        "signup_bonus": bonus,
+        "referral_signup_bonus": referral_signup_bonus,
+        "referrer_reward": referrer_reward,
+        "referrer_telegram_id": referrer,
+        "referrer_role": referrer_role if referrer else None,
+        "launch_position": position,
+    }
+
+
+async def get_super_admin_referral_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        total = await conn.fetchval("SELECT COUNT(*) FROM user_accounts WHERE role <> 'super_admin'")
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) FILTER (WHERE referral_count > 0) AS referrers,
+                      COALESCE(SUM(referral_count),0) AS total_referrals,
+                      COALESCE(SUM(rewards),0) AS total_rewards
+               FROM (
+                   SELECT ua.telegram_id,
+                          COUNT(uo.telegram_id) AS referral_count,
+                          COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                    WHERE cl.telegram_id=ua.telegram_id
+                                      AND cl.entry_type='credit'
+                                      AND cl.reference LIKE 'referral-%'),0) AS rewards
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+                   WHERE ua.role <> 'super_admin'
+                   GROUP BY ua.telegram_id
+               ) referral_totals"""
+        )
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COUNT(uo.telegram_id) AS referrals,
+                      COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                WHERE cl.telegram_id=ua.telegram_id
+                                  AND cl.entry_type='credit'
+                                  AND cl.reference LIKE 'referral-%'),0) AS rewards
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               GROUP BY ua.telegram_id,ua.user_id,tp.display_name,tp.username
+               ORDER BY referrals DESC,ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+    return {
+        "total": int(total or 0),
+        "referrers": int(summary["referrers"] or 0),
+        "total_referrals": int(summary["total_referrals"] or 0),
+        "total_rewards": int(summary["total_rewards"] or 0),
+        "items": [dict(row) for row in rows],
+    }
+
+
+async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COALESCE(c.balance,0) AS purchased,
+                      CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                      = (NOW() AT TIME ZONE 'UTC')::date
+                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END)
+                           ELSE CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END
+                      END AS daily,
+                      CASE WHEN ua.role='admin'
+                                 OR EXISTS(SELECT 1 FROM reply_admins ra
+                                           WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                 OR EXISTS(SELECT 1 FROM access_users au
+                                           WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END AS daily_limit
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               ORDER BY (COALESCE(c.balance,0) +
+                         CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                          = (NOW() AT TIME ZONE 'UTC')::date
+                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                              ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END END) DESC,
+                        ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(COALESCE(c.balance,0)),0) AS total_purchased,
+                      COALESCE(SUM(CASE
+                          WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                    = (NOW() AT TIME ZONE 'UTC')::date
+                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                          ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END
+                      END),0) AS total_daily
+               FROM user_accounts ua
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'"""
+        )
+    purchased = int(summary["total_purchased"] or 0)
+    daily = int(summary["total_daily"] or 0)
+    return {
+        "total": int(summary["total"] or 0),
+        "total_purchased": purchased,
+        "total_daily": daily,
+        "total_available": purchased + daily,
+        "items": [
+            {**dict(row), "purchased": int(row["purchased"] or 0),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
+            for row in rows
+        ],
+    }
+
+
+async def get_referral_stats(telegram_id: int) -> dict[str, int]:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM user_onboarding WHERE referred_by=$1) AS referrals,
+            (SELECT COALESCE(SUM(amount),0) FROM credit_ledger
+             WHERE telegram_id=$1 AND entry_type='credit'
+               AND (reference LIKE 'referral-%' OR reference LIKE 'referral-purchase:%')) AS rewards,
+            (SELECT COUNT(*) FROM user_onboarding uo
+             JOIN user_accounts ua ON ua.telegram_id=uo.referred_by
+             WHERE uo.referred_by=$1 AND ua.role='admin') AS admin_referrals
+        """,
+        int(telegram_id),
+    )
+    return {
+        "referrals": int(row["referrals"] if row else 0),
+        "rewards": int(row["rewards"] if row else 0),
+    }
+
+
+async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT amount,entry_type,reference,description,metadata,created_at
+           FROM credit_ledger WHERE telegram_id=$1 ORDER BY id DESC LIMIT $2""",
+        int(telegram_id), max(1, min(int(limit), 50)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_payment_mode() -> bool:
+    row = await pool().fetchrow("SELECT value FROM bot_settings WHERE key='payment_mode_enabled'")
+    return bool(row and str(row["value"]).lower() == "true")
+
+
+async def set_payment_mode(enabled: bool) -> None:
+    await pool().execute(
+        """INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_mode_enabled',$1,NOW())
+           ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()""",
+        "true" if enabled else "false",
+    )
+
+
+async def get_giftable_balance(telegram_id: int) -> int:
+    # Never expose transferable credits that exceed the user's actual purchased balance.
+    row = await pool().fetchrow(
+        """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
+                        GREATEST(COALESCE(balance,0),0)) AS giftable_balance
+           FROM credit_accounts WHERE telegram_id=$1""",
+        int(telegram_id),
+    )
+    return int(row["giftable_balance"]) if row else 0
+
+
+async def create_credit_gift(
+    sender_telegram_id: int,
+    recipient_telegram_id: int,
+    amount: int,
+    *,
+    gift_id: str,
+) -> dict:
+    sender = int(sender_telegram_id)
+    recipient = int(recipient_telegram_id)
+    amount = int(amount)
+    if sender == recipient:
+        raise ValueError("You cannot gift credits to yourself.")
+    if amount <= 0:
+        raise ValueError("Gift amount must be greater than zero.")
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            sender_account = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                sender,
+            )
+            if not sender_account:
+                raise ValueError("Your Noyra account is not active.")
+            target = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            wallet = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                sender,
+            )
+            balance = max(0, int(wallet["balance"])) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            if giftable < amount:
+                raise ValueError(
+                    f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
+                )
+            if int(wallet["balance"]) < amount:
+                raise ValueError("Your available credit balance is too low.")
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance-$2,giftable_balance=giftable_balance-$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Credit gift sent',$4::jsonb)""",
+                sender, -amount, f"gift-send:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": recipient,
+                            "giftable_credits_used": amount}),
+            )
+            await conn.execute(
+                """INSERT INTO credit_gifts(id,sender_telegram_id,recipient_telegram_id,amount)
+                   VALUES($1::uuid,$2,$3,$4)""",
+                gift_id, sender, recipient, amount,
+            )
+    return {"gift_id": gift_id, "amount": amount, "sender_telegram_id": sender,
+            "recipient_telegram_id": recipient}
+
+
+async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["recipient_telegram_id"]) != int(recipient_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            recipient = int(recipient_telegram_id)
+            active = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not active:
+                return {"status": "inactive", "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$2,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                recipient, int(gift["amount"]),
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Claimed credit gift',$4::jsonb)""",
+                recipient, int(gift["amount"]), f"gift-claim:{gift_id}",
+                json.dumps({"source": "user_gift", "sender_telegram_id": int(gift["sender_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='claimed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "claimed", "amount": int(gift["amount"]),
+                    "sender_telegram_id": int(gift["sender_telegram_id"])}
+
+
+async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["sender_telegram_id"]) != int(sender_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+            sender = int(sender_telegram_id)
+            amount = int(gift["amount"])
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance+$2,giftable_balance=giftable_balance+$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Reversed pending credit gift',$4::jsonb)""",
+                sender, amount, f"gift-reverse:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": int(gift["recipient_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='reversed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "reversed", "amount": amount,
+                    "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+
+
+
+async def create_support_ticket(
+    telegram_id: int,
+    *,
+    display_name: str,
+    username: str | None,
+    issue: str,
+) -> dict:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket_id = await conn.fetchval(
+                """INSERT INTO support_tickets(telegram_id,display_name,username,issue)
+                   VALUES($1,$2,$3,$4) RETURNING id""",
+                int(telegram_id), str(display_name or "")[:200],
+                str(username or "")[:100] or None, str(issue)[:2500],
+            )
+            row = await conn.fetchrow(
+                """UPDATE support_tickets
+                   SET ticket_code='NYR-' || LPAD(id::text,6,'0')
+                   WHERE id=$1 RETURNING *""",
+                int(ticket_id),
+            )
+    return dict(row)
+
+
+async def get_support_ticket(ticket_code: str) -> dict | None:
+    row = await pool().fetchrow(
+        "SELECT * FROM support_tickets WHERE ticket_code=$1",
+        str(ticket_code or "").strip().upper(),
+    )
+    return dict(row) if row else None
+
+
+async def list_active_support_tickets(*, limit: int = 5, offset: int = 0) -> tuple[list[dict], int]:
+    """Return a page of open/replied tickets and the total active count."""
+    async with pool().acquire() as conn:
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','replied')"
+        )
+        rows = await conn.fetch(
+            """SELECT * FROM support_tickets
+               WHERE status IN ('open','replied')
+               ORDER BY updated_at DESC, id DESC
+               LIMIT $1 OFFSET $2""",
+            max(1, min(int(limit), 20)), max(0, int(offset)),
+        )
+    return [dict(row) for row in rows], int(total or 0)
+
+
+async def close_support_ticket(ticket_code: str, *, close_reason: str | None = None) -> bool:
+    result = await pool().execute(
+        """UPDATE support_tickets
+           SET status='closed', close_reason=$2, updated_at=NOW()
+           WHERE ticket_code=$1 AND status IN ('open','replied')""",
+        str(ticket_code or "").strip().upper(),
+        str(close_reason)[:1500] if close_reason else None,
+    )
+    return result.endswith(" 1")
+
+
+async def add_support_ticket_reply(ticket_code: str, admin_telegram_id: int, reply_text: str) -> None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket = await conn.fetchrow(
+                "SELECT id,status FROM support_tickets WHERE ticket_code=$1 FOR UPDATE",
+                str(ticket_code or "").strip().upper(),
+            )
+            if not ticket:
+                raise ValueError("Support ticket not found.")
+            if ticket["status"] == "closed":
+                raise ValueError("Support ticket is closed.")
+            await conn.execute(
+                """INSERT INTO support_ticket_replies(ticket_id,admin_telegram_id,reply_text)
+                   VALUES($1,$2,$3)""",
+                int(ticket["id"]), int(admin_telegram_id), str(reply_text)[:3500],
+            )
+            await conn.execute(
+                """UPDATE support_tickets
+                   SET status='replied',last_replied_at=NOW(),updated_at=NOW()
+                   WHERE id=$1""",
+                int(ticket["id"]),
+            )
+
+
+async def get_bot_setting(key: str, default: str = "") -> str:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key=$1",
+        str(key),
+    )
+    return str(row["value"]) if row else str(default)
+
+
+async def is_maintenance_mode() -> bool:
+    return (await get_bot_setting("maintenance_mode", "false")).lower() == "true"
+
+
+async def set_maintenance_mode(enabled: bool) -> bool:
+    """Persist maintenance mode and return True only when the state changes."""
+    value = "true" if enabled else "false"
+    event_key = "maintenance_mode_enabled_at" if enabled else "maintenance_mode_disabled_at"
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('maintenance_mode',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                WHERE bot_settings.value <> EXCLUDED.value
+                RETURNING value
+                """,
+                value,
+            )
+            if changed is None:
+                return False
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES($1,NOW()::text,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                event_key,
+            )
+            return True
+
+
+async def pause_generation(reason: str) -> bool:
+    """Atomically pause provider calls and return True only for the first worker."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_paused','true',NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value='true',updated_at=NOW()
+                WHERE bot_settings.value <> 'true'
+                RETURNING value
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_pause_reason',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                str(reason)[:4000],
+            )
+            return changed is not None
+
+
+async def resume_generation() -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_paused','false',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='false',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_pause_reason','',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_resumed_at',NOW()::text,NOW())
+        ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()
+        """
+    )
+
+
+def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+    if input_tokens is None or output_tokens is None:
+        return None
+    try:
+        pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
+        rates = pricing.get(model)
+        if not isinstance(rates, dict):
+            return None
+        input_rate = Decimal(str(rates["input_per_million_usd"]))
+        output_rate = Decimal(str(rates["output_per_million_usd"]))
+        if input_rate < 0 or output_rate < 0:
+            return None
+        return (Decimal(int(input_tokens or 0)) * input_rate + Decimal(int(output_tokens or 0)) * output_rate) / Decimal(1_000_000)
+    except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+        return None
+
+
+async def save_provider_usage(*, request_id: str, telegram_id: int, provider: str, model: str,
+                              request_type: str, mode: str, input_tokens: int | None,
+                              output_tokens: int | None, total_tokens: int | None) -> None:
+    if request_type not in {"generation", "judge"}:
+        raise ValueError("Invalid provider request type.")
+    cost = _model_cost_usd(model, input_tokens, output_tokens)
+    await pool().execute(
+        """INSERT INTO provider_usage_events(
+            request_id,telegram_id,provider,model,request_type,mode,
+            input_tokens,output_tokens,total_tokens,estimated_cost_usd
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+        str(request_id), int(telegram_id), str(provider), str(model), request_type,
+        str(mode or "basic"), input_tokens, output_tokens, total_tokens, cost,
+    )
+
+
+async def get_provider_usage_summary(days: int = 30) -> list[dict]:
+    clean_days = max(1, min(int(days), 365))
+    rows = await pool().fetch(
+        """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
+                  telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
+                  COALESCE(SUM(input_tokens),0) AS input_tokens,
+                  COALESCE(SUM(output_tokens),0) AS output_tokens,
+                  COALESCE(SUM(total_tokens),0) AS total_tokens,
+                  SUM(estimated_cost_usd) AS estimated_cost_usd
+           FROM provider_usage_events
+           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+           GROUP BY usage_date,telegram_id,provider,model,mode,request_type
+           ORDER BY usage_date DESC,provider,model,mode,request_type,telegram_id""",
+        clean_days,
+    )
+    return [dict(row) for row in rows]
+
+
+REPLY_MODES = {"basic", "custom", "plus", "ultra"}
+
+
+async def get_creator_reply_mode(telegram_id: int, role: str | None = None) -> str:
+    if role is None:
+        role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
+    row = await pool().fetchrow(
+        "SELECT reply_mode,reply_mode_selected FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    clean_role = str(role or "").lower()
+    if row and str(row["reply_mode"] or "").lower() in REPLY_MODES:
+        if bool(row["reply_mode_selected"]) or clean_role not in {"admin", "super_admin"}:
+            return str(row["reply_mode"]).lower()
+    return "plus" if clean_role in {"admin", "super_admin"} else "basic"
+
+
+async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
+    clean = str(mode or "").strip().lower()
+    if clean not in REPLY_MODES:
+        raise ValueError("Choose Basic, Custom, Plus or Ultra.")
+    await pool().execute(
+        """INSERT INTO creator_profiles(telegram_id,style_json,reply_mode,reply_mode_selected,updated_at)
+           VALUES($1,'{}'::jsonb,$2,TRUE,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET reply_mode=EXCLUDED.reply_mode,reply_mode_selected=TRUE,updated_at=NOW()""",
+        int(telegram_id), clean,
+    )
+
+
+async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
+    clean_role = str(role or "").strip().lower()
+    if clean_role == "super_admin":
+        return 0
+    mode = await get_creator_reply_mode(telegram_id, clean_role)
+    if clean_role == "admin":
+        return {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}[mode]
+    return {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}[mode]
+
+
+async def add_purchase_credits(
+    telegram_id: int,
+    amount: int,
+    *,
+    reference: str,
+    admin_telegram_id: int,
+) -> dict:
+    """Credit a Super Admin-issued P•C purchase and its locked referral commission atomically."""
+    target_id = int(telegram_id)
+    amount = int(amount)
+    if amount <= 0 or amount > 1_000_000_000:
+        raise ValueError("Purchase credits must be between 1 and 1,000,000,000.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            target = await conn.fetchrow(
+                """SELECT ua.telegram_id,uo.referred_by,tp.display_name,tp.username
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
+                   LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+                   WHERE ua.telegram_id=$1 AND ua.role='user' AND ua.account_status='active'
+                   FOR UPDATE OF ua""",
+                target_id,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            credited = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Purchased credits issued by Super Admin',$4::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                target_id, amount, str(reference),
+                json.dumps({"source":"admin_purchase","admin_telegram_id":int(admin_telegram_id)}),
+            )
+            if not credited:
+                raise ValueError("This P•C transaction was already processed.")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                   VALUES($1,$2,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                target_id, amount,
+            )
+            commission_info = None
+            referrer_id = int(target["referred_by"]) if target["referred_by"] else None
+            if referrer_id:
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       )
+                       SELECT $1,$2,
+                         CASE WHEN ua.role='super_admin' THEN 0
+                              WHEN ua.role='admin' OR EXISTS(
+                                SELECT 1 FROM reply_admins ra
+                                WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                              ) THEN 25 ELSE 5 END
+                       FROM user_accounts ua WHERE ua.telegram_id=$1
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer_id, target_id,
+                )
+                state = await conn.fetchrow(
+                    """SELECT purchased_credits,credited_commission,commission_percent
+                       FROM referral_commission_state
+                       WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
+                       FOR UPDATE""",
+                    referrer_id, target_id,
+                )
+                if state:
+                    percent = int(state["commission_percent"])
+                    purchased_total = int(state["purchased_credits"]) + amount
+                    commission_total = purchased_total * percent // 100
+                    commission = max(0, commission_total - int(state["credited_commission"]))
+                    await conn.execute(
+                        """UPDATE referral_commission_state
+                           SET purchased_credits=$3,credited_commission=$4,updated_at=NOW()
+                           WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2""",
+                        referrer_id, target_id, purchased_total,
+                        int(state["credited_commission"]) + commission,
+                    )
+                    if commission > 0:
+                        commission_ref = f"referral-purchase:{reference}"
+                        commission_row = await conn.fetchrow(
+                            """INSERT INTO credit_ledger(
+                                telegram_id,amount,entry_type,reference,description,metadata
+                            ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                            ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                            referrer_id, commission, commission_ref,
+                            f"{percent}% referral commission from {amount} purchased credits",
+                            json.dumps({"referred_user_id":target_id,"purchase_credits":amount,
+                                        "commission_percent":percent,"purchase_reference":reference}),
+                        )
+                        if commission_row:
+                            await conn.execute(
+                                """INSERT INTO credit_accounts(telegram_id,balance)
+                                   VALUES($1,$2)
+                                   ON CONFLICT(telegram_id) DO UPDATE
+                                   SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                                referrer_id, commission,
+                            )
+                            commission_info = {
+                                "referrer_telegram_id": referrer_id,
+                                "commission": commission,
+                                "percent": percent,
+                            }
+            return {
+                "telegram_id": target_id,
+                "amount": amount,
+                "display_name": str(target["display_name"] or ""),
+                "username": str(target["username"] or ""),
+                "referral_commission": commission_info,
+            }
+ THEN a.telegram_id::text=$2 ELSE FALSE END)
+           OR lower(COALESCE(tp.username,''))=lower($3)
+           OR lower(COALESCE(tp.display_name,''))=lower($3)
+        GROUP BY a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
+                 tp.display_name, tp.username
+        ORDER BY a.created_at DESC LIMIT 1
+        """,
+        normalized, normalized, normalized,
+    )
+
+
+async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
+    status = str(account_status or "").strip().lower()
+    if status not in {"active", "suspended"}:
+        raise ValueError("Account status must be active or suspended")
+    result = await pool().execute(
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
+        int(telegram_id), status,
+    )
+    try:
+        return int(str(result).split()[-1]) > 0
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
+    rows = await pool().fetch(
+        """
+        SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+               tp.display_name, tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+                 tp.display_name, tp.username
+        ORDER BY ua.created_at DESC LIMIT $1 OFFSET $2
+        """,
+        max(1, min(int(limit), 100)), max(0, int(offset)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_access(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            creator_id,
+
+            role,
+
+            active
+
+        FROM access_users
+
+        WHERE telegram_id=$1
+
+        """,
+
+        telegram_id,
+
+    )
+
+
+
+
+
+async def get_tweet_by_id(
+
+    tweet_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id=$1
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_tweets_by_ids(
+
+    tweet_ids: list[str],
+
+):
+
+    """
+
+    Bulk tweet-cache lookup for batch Noyra requests.
+
+    Returns {tweet_id: asyncpg.Record}.
+
+    """
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in tweet_ids
+
+            if str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id = ANY($1::text[])
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["tweet_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_tweet_by_quest(
+
+    quest_code: str | int,
+
+):
+
+    normalized = norm_quest_code(
+
+        quest_code
+
+    )
+
+
+
+    mapped = await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            st.tweet_id,
+
+            st.tweet_url,
+
+            st.tweet_text,
+
+            st.client_id,
+
+            st.client_x_user_id,
+
+            st.client_username,
+
+            qtm.quest_code AS quest_code,
+
+            st.source,
+
+            st.created_at,
+
+            st.received_at
+
+        FROM quest_tweet_mappings AS qtm
+
+        JOIN stream_tweets AS st
+
+          ON st.tweet_id=qtm.tweet_id
+
+        WHERE qtm.quest_code=$1
+
+        LIMIT 1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    if mapped:
+
+        return mapped
+
+
+
+    # Backward-compatible fallback for records created before the dedicated
+
+    # quest mapping table existed.
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE quest_code=$1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+
+
+async def get_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_ids(
+
+    client_ids: list[str],
+
+):
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in client_ids
+
+            if item is not None
+
+            and str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["client_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_usernames(
+
+    usernames: list[str],
+
+):
+
+    normalized = list(
+
+        dict.fromkeys(
+
+            norm_username(
+
+                item
+
+            )
+
+            for item in usernames
+
+            if (
+
+                item
+
+                and item.strip()
+
+            )
+
+        )
+
+    )
+
+
+
+    if not normalized:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["username_norm"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def save_fallback_tweet(
+
+    tweet_id: str,
+
+    tweet_url: str,
+
+    tweet_text: str,
+
+    username: str,
+
+    client_id: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+        tweet_url,
+
+        tweet_text,
+
+        (
+
+            str(
+
+                client_id
+
+            )
+
+            if client_id is not None
+
+            else None
+
+        ),
+
+        username,
+
+    )
+
+
+
+
+
+async def save_fallback_tweets(
+
+    items: list[dict],
+
+) -> None:
+
+    """
+
+    Bulk-save TwitterAPI.io fallback results in one acquired DB connection.
+
+    """
+
+    if not items:
+
+        return
+
+
+
+    records = [
+
+        (
+
+            str(
+
+                item["tweet_id"]
+
+            ),
+
+            str(
+
+                item["tweet_url"]
+
+            ),
+
+            str(
+
+                item["tweet_text"]
+
+            ),
+
+            (
+
+                str(
+
+                    item["client_id"]
+
+                )
+
+                if item.get(
+
+                    "client_id"
+
+                ) is not None
+
+                else None
+
+            ),
+
+            str(
+
+                item["username"]
+
+            ),
+
+        )
+
+        for item in items
+
+    ]
+
+
+
+    sql = """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+    """
+
+
+
+    async with pool().acquire() as conn:
+
+        async with conn.transaction():
+
+            await conn.executemany(
+
+                sql,
+
+                records,
+
+            )
+
+
+
+
+
+async def get_previous_replies(
+
+    tweet_id: str,
+
+    limit: int = 250,
+
+) -> list[str]:
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT reply_text AS text, created_at
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    attempts = await pool().fetch(
+
+        """
+
+        SELECT candidate_text AS text, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    combined = [
+
+        (
+
+            row["created_at"],
+
+            row["text"],
+
+        )
+
+        for row in [
+
+            *delivered,
+
+            *attempts,
+
+        ]
+
+        if row["text"]
+
+    ]
+
+
+
+    combined.sort(
+
+        key=lambda item: item[0],
+
+        reverse=True,
+
+    )
+
+
+
+    seen: set[
+
+        str
+
+    ] = set()
+
+
+
+    output: list[
+
+        str
+
+    ] = []
+
+
+
+    for _, value in combined:
+
+        clean = str(
+
+            value
+
+        ).strip()
+
+
+
+        if not clean:
+
+            continue
+
+
+
+        key = clean.lower()
+
+
+
+        if key in seen:
+
+            continue
+
+
+
+        seen.add(
+
+            key
+
+        )
+
+
+
+        output.append(
+
+            clean
+
+        )
+
+
+
+        if len(
+
+            output
+
+        ) >= limit:
+
+            break
+
+
+
+    return output
+
+
+
+
+
+async def get_used_angles(
+
+    tweet_id: str,
+
+    limit: int = 100,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT angle, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    if rows:
+
+        return [
+
+            str(
+
+                row["angle"]
+
+            )
+
+            for row in rows
+
+            if row["angle"]
+
+        ]
+
+
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT angle
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        str(
+
+            row["angle"]
+
+        )
+
+        for row in delivered
+
+        if row["angle"]
+
+    ]
+
+
+
+
+
+async def get_recent_creator_replies(
+
+    telegram_id: int,
+
+    limit: int = 20,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT reply_text
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        telegram_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        row[
+
+            "reply_text"
+
+        ]
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_client_policy(
+
+    client_id: str | None,
+
+) -> dict:
+
+    if not client_id:
+
+        return {}
+
+
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT policy_json
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+    if not row:
+
+        return {}
+
+
+
+    value = row["policy_json"]
+
+
+
+    if value is None:
+
+        return {}
+
+
+
+    if isinstance(
+
+        value,
+
+        dict,
+
+    ):
+
+        return value
+
+
+
+    if isinstance(
+
+        value,
+
+        str,
+
+    ):
+
+        try:
+
+            decoded = json.loads(
+
+                value
+
+            )
+
+        except (
+
+            json.JSONDecodeError,
+
+            TypeError,
+
+        ):
+
+            return {}
+
+
+
+        return (
+
+            decoded
+
+            if isinstance(
+
+                decoded,
+
+                dict,
+
+            )
+
+            else {}
+
+        )
+
+
+
+    try:
+
+        return dict(
+
+            value
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return {}
+
+
+
+
+
+async def save_attempt(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    provider: str,
+
+    model: str | None,
+
+    angle: str,
+
+    candidate_text: str,
+
+    normalized_hash: str,
+
+    accepted: bool,
+
+    reject_reason: str | None,
+
+    judge_json: dict | None,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO generation_attempts(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            provider,
+
+            model,
+
+            angle,
+
+            candidate_text,
+
+            normalized_hash,
+
+            accepted,
+
+            reject_reason,
+
+            judge_json
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        provider,
+
+        model,
+
+        angle,
+
+        candidate_text,
+
+        normalized_hash,
+
+        accepted,
+
+        reject_reason,
+
+        (
+
+            json.dumps(
+
+                judge_json
+
+            )
+
+            if judge_json is not None
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def save_delivered(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    reply_text: str,
+
+    normalized_hash: str,
+
+    angle: str,
+
+    provider: str,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO delivered_replies(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            reply_text,
+
+            normalized_hash,
+
+            angle,
+
+            provider
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        reply_text,
+
+        normalized_hash,
+
+        angle,
+
+        provider,
+
+    )
+
+
+
+
+
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
+    value = await pool().fetchval(
+
+        """
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
+        """,
+
+        int(
+
+            telegram_id
+
+        ),
+
+    )
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
+
+
+async def get_beta_daily_generation_limit() -> int:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'"
+    )
+    if not row:
+        return 20
+    try:
+        value = int(str(row["value"]).strip())
+    except (TypeError, ValueError):
+        return 20
+    return max(1, min(value, 1000))
+
+
+async def set_beta_daily_generation_limit(limit: int) -> None:
+    clean_limit = int(limit)
+    if clean_limit < 1 or clean_limit > 1000:
+        raise ValueError("Beta daily generation limit must be between 1 and 1000")
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key, value, updated_at)
+        VALUES('beta_daily_generation_limit', $1, NOW())
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        str(clean_limit),
+    )
+
+
+async def get_creator_external_daily_limit() -> int:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_daily_limit'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return 100
+
+
+
+    try:
+
+        value = int(
+
+            str(
+
+                row["value"]
+
+            ).strip()
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return 100
+
+
+
+    return max(
+
+        1,
+
+        value,
+
+    )
+
+
+
+
+
+async def set_creator_external_daily_limit(
+
+    limit: int,
+
+) -> None:
+
+    clean_limit = int(
+
+        limit
+
+    )
+
+
+
+    if clean_limit < 1:
+
+        raise ValueError(
+
+            "Creator daily limit must be at least 1"
+
+        )
+
+
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_daily_limit',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        str(
+
+            clean_limit
+
+        ),
+
+    )
+
+
+
+
+
+async def get_creator_external_replies_allowed() -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_replies'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return False
+
+
+
+    return (
+
+        str(
+
+            row["value"]
+
+        )
+
+        .strip()
+
+        .lower()
+
+        in {
+
+            "1",
+
+            "true",
+
+            "yes",
+
+            "on",
+
+        }
+
+    )
+
+
+
+
+
+async def set_creator_external_replies_allowed(
+
+    enabled: bool,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_replies',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        "true" if enabled else "false",
+
+    )
+
+
+
+
+
+REPLY_STYLE_OPTIONS = {
+    "balanced",
+    "standard",
+    "detailed",
+}
+
+
+async def get_creator_reply_style(
+    telegram_id: int,
+) -> str:
+    row = await pool().fetchrow(
+        """
+        SELECT style_json
+        FROM creator_profiles
+        WHERE telegram_id=$1
+        """,
+        int(
+            telegram_id
+        ),
+    )
+
+    if not row:
+        return "balanced"
+
+    value = row["style_json"]
+
+    if value is None:
+        return "balanced"
+
+    if isinstance(
+        value,
+        str,
+    ):
+        try:
+            value = json.loads(
+                value
+            )
+        except (
+            TypeError,
+            json.JSONDecodeError,
+        ):
+            return "balanced"
+
+    if not isinstance(
+        value,
+        dict,
+    ):
+        try:
+            value = dict(
+                value
+            )
+        except (
+            TypeError,
+            ValueError,
+        ):
+            return "balanced"
+
+    mode = str(
+        value.get(
+            "reply_style",
+            "balanced",
+        )
+        or "balanced"
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        return "balanced"
+
+    return mode
+
+
+async def set_creator_reply_style(
+    telegram_id: int,
+    reply_style: str,
+) -> None:
+    mode = (
+        reply_style
+        or ""
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        raise ValueError(
+            "Invalid reply style"
+        )
+
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(
+            telegram_id,
+            style_json,
+            updated_at
+        )
+        VALUES(
+            $1,
+            jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            NOW()
+        )
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(
+                creator_profiles.style_json,
+                '{}'::jsonb
+            ) || jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            updated_at=NOW()
+        """,
+        int(
+            telegram_id
+        ),
+        mode,
+    )
+
+
+async def get_creator_custom_prompt(telegram_id: int) -> str:
+    value = await pool().fetchval(
+        "SELECT style_json->>'custom_prompt' FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    return str(value or "").strip()
+
+
+async def set_creator_custom_prompt(telegram_id: int, prompt: str) -> None:
+    clean = str(prompt or "").strip()
+    if len(clean) > 1200:
+        raise ValueError("Custom prompt cannot exceed 1,200 characters.")
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(telegram_id, style_json, updated_at)
+        VALUES($1, jsonb_build_object('custom_prompt', $2::text), NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(creator_profiles.style_json, '{}'::jsonb)
+                || jsonb_build_object('custom_prompt', $2::text),
+            updated_at=NOW()
+        """,
+        int(telegram_id), clean,
+    )
+
+
+async def get_user_delivered_replies(telegram_id: int, tweet_ids: list[str]) -> list[dict]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return []
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT ON (tweet_id) tweet_id, reply_text, created_at
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        ORDER BY tweet_id, created_at DESC, id DESC
+        """,
+        int(telegram_id), ids,
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_user_delivered_tweet_ids(
+    telegram_id: int,
+    tweet_ids: list[str],
+) -> set[str]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return set()
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT tweet_id
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        """,
+        int(telegram_id),
+        ids,
+    )
+    return {str(row["tweet_id"]) for row in rows}
+
+
+async def get_link_review_timeout(telegram_id: int) -> int:
+    # Keep duplicate/reused-link review actions available long enough for users
+    # to inspect a batch and choose an action without rushing.
+    return 30
+
+
+async def set_link_review_timeout(telegram_id: int, minutes: int) -> None:
+    # Review expiry is intentionally fixed so stale account preferences cannot
+    # silently shorten a user's action window.
+    if int(minutes) != 30:
+        raise ValueError("Link review expiry is fixed at 30 minutes.")
+
+
+async def upsert_telegram_profile(
+
+    telegram_id: int,
+
+    *,
+
+    display_name: str | None,
+
+    username: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO telegram_profiles(
+
+            telegram_id,
+
+            display_name,
+
+            username,
+
+            first_seen_at,
+
+            last_active_at,
+
+            updated_at
+
+        )
+
+        VALUES($1,$2,$3,NOW(),NOW(),NOW())
+
+        ON CONFLICT(telegram_id) DO UPDATE SET
+
+            display_name=COALESCE(
+
+                NULLIF(EXCLUDED.display_name, ''),
+
+                telegram_profiles.display_name
+
+            ),
+
+            username=COALESCE(
+
+                NULLIF(EXCLUDED.username, ''),
+
+                telegram_profiles.username
+
+            ),
+
+            last_active_at=NOW(),
+
+            updated_at=NOW()
+
+        """,
+
+        int(telegram_id),
+
+        (
+
+            str(display_name).strip()
+
+            if display_name
+
+            else None
+
+        ),
+
+        (
+
+            str(username).strip().lstrip("@")
+
+            if username
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def get_telegram_profile(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            display_name,
+
+            username
+
+        FROM telegram_profiles
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+
+
+async def is_reply_admin(
+
+    telegram_id: int,
+
+) -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT active
+
+        FROM reply_admins
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+    return bool(
+
+        row
+
+        and row["active"]
+
+    )
+
+
+
+
+
+async def add_reply_admin(
+    telegram_id: int,
+    *,
+    added_by: int,
+) -> None:
+    """Grant admin access and initialize the full 200-credit UTC allowance."""
+    telegram_id = int(telegram_id)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO reply_admins(telegram_id,active,added_by,created_at,updated_at)
+                VALUES($1,TRUE,$2,NOW(),NOW())
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    active=TRUE,
+                    added_by=EXCLUDED.added_by,
+                    updated_at=NOW()
+                """,
+                telegram_id, int(added_by),
+            )
+            await conn.execute(
+                """
+                INSERT INTO user_accounts(telegram_id,role,account_status)
+                VALUES($1,'admin','active')
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    role=CASE WHEN user_accounts.role='super_admin' THEN 'super_admin' ELSE 'admin' END,
+                    account_status='active',
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,200)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=200,
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+
+
+async def demote_user_account_to_user(telegram_id: int) -> None:
+    """Remove stale database admin roles without touching account history."""
+    await pool().execute(
+        """
+        UPDATE user_accounts
+        SET role='user', updated_at=NOW()
+        WHERE telegram_id=$1 AND role='admin'
+        """,
+        int(telegram_id),
+    )
+
+
+async def remove_reply_admin(
+    telegram_id: int,
+) -> bool:
+    """Revoke admin grants and atomically restore the ordinary user role."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            admin_result = await conn.execute(
+                """
+                UPDATE reply_admins
+                SET active=FALSE, updated_at=NOW()
+                WHERE telegram_id=$1 AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            legacy_result = await conn.execute(
+                """
+                UPDATE access_users
+                SET role='creator', active=TRUE, updated_at=NOW()
+                WHERE telegram_id=$1
+                  AND role='admin'
+                  AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            account_result = await conn.execute(
+                """
+                UPDATE user_accounts
+                SET role='user', updated_at=NOW()
+                WHERE telegram_id=$1 AND role='admin'
+                """,
+                int(telegram_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    updated_at=NOW()
+                """,
+                int(telegram_id),
+            )
+
+    def _changed(result: str) -> bool:
+        try:
+            return int(str(result).split()[-1]) > 0
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    return any(_changed(result) for result in (
+        admin_result,
+        legacy_result,
+        account_result,
+    ))
+
+
+
+async def list_reply_admin_records() -> list[dict]:
+
+    rows = await pool().fetch(
+
+        """
+
+        WITH admin_ids AS (
+
+            SELECT
+
+                telegram_id,
+
+                'reply_admin'::text AS source,
+
+                'admin'::text AS role
+
+            FROM reply_admins
+
+            WHERE active=TRUE
+
+
+
+            UNION ALL
+
+
+
+            SELECT
+
+                telegram_id,
+
+                'production'::text AS source,
+
+                role
+
+            FROM access_users
+
+            WHERE active=TRUE
+
+              AND role IN ('admin', 'super_admin')
+
+        ),
+
+        ranked AS (
+
+            SELECT
+
+                telegram_id,
+
+                role,
+
+                source,
+
+                ROW_NUMBER() OVER (
+
+                    PARTITION BY telegram_id
+
+                    ORDER BY
+
+                        CASE
+
+                            WHEN role='super_admin' THEN 0
+
+                            WHEN source='reply_admin' THEN 1
+
+                            ELSE 2
+
+                        END
+
+                ) AS rn
+
+            FROM admin_ids
+
+        )
+
+        SELECT
+
+            ranked.telegram_id,
+
+            ranked.role,
+
+            ranked.source,
+
+            telegram_profiles.display_name,
+
+            telegram_profiles.username
+
+        FROM ranked
+
+        LEFT JOIN telegram_profiles
+
+          ON telegram_profiles.telegram_id=ranked.telegram_id
+
+        WHERE ranked.rn=1
+
+        ORDER BY
+
+            CASE
+
+                WHEN ranked.role='super_admin' THEN 0
+
+                ELSE 1
+
+            END,
+
+            COALESCE(
+
+                telegram_profiles.display_name,
+
+                telegram_profiles.username,
+
+                ranked.telegram_id::text
+
+            )
+
+        """
+
+    )
+
+
+
+    return [
+
+        dict(row)
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
+    clean_page = max(0, int(page))
+    clean_size = max(1, min(int(page_size), 50))
+    rows = await pool().fetch(
+        """
+        WITH accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
+            UNION ALL
+            SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        )
+        SELECT a.telegram_id, a.user_id, a.role,
+               COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
+               tp.username,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id)::BIGINT AS replies_total
+        FROM accounts a
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
+        LIMIT $1 OFFSET $2
+        """,
+        clean_size, clean_page * clean_size,
+    )
+    return [dict(row) for row in rows]
+
+
+async def count_usage_eligible_users() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT telegram_id FROM user_accounts
+            UNION
+            SELECT telegram_id FROM reply_admins WHERE active=TRUE
+            UNION
+            SELECT telegram_id FROM access_users WHERE active=TRUE AND role='super_admin'
+        ) accounts
+        """
+    )
+    return int(value or 0)
+
+
+async def get_total_user_replies_today() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        """
+    )
+    return int(value or 0)
+
+
+async def get_reply_bot_analytics() -> dict:
+    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    row = await pool().fetchrow(
+        """
+        WITH bounds AS (
+            SELECT
+                (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                NOW() - INTERVAL '7 days' AS seven_days_ago,
+                NOW() - INTERVAL '30 days' AS thirty_days_ago
+        ),
+        accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.created_at,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, ra.created_at, 'admin'::text
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            UNION ALL
+            SELECT au.telegram_id, au.updated_at, 'super_admin'::text
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+        )
+        SELECT
+            (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
+            (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
+            (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
+            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+        """
+    )
+    keys = (
+        "total_users", "total_admins", "total_super_admins", "new_users_today",
+        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "generators_30d", "tweets_today", "tweets_total",
+    )
+    return {key: int(row[key] or 0) for key in keys}
+
+
+async def bot_status_counts() -> dict:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (
+                SELECT COUNT(*) FROM user_accounts
+                WHERE account_status='active' AND role='user'
+            ) AS active_users,
+            (
+                SELECT COUNT(*) FROM reply_admins WHERE active=TRUE
+            ) AS reply_admins
+        """
+    )
+    return {
+        "active_users": int(row["active_users"] if row else 0),
+        "reply_admins": int(row["reply_admins"] if row else 0),
+    }
+
+
+
+async def list_broadcast_recipients() -> list[int]:
+    rows = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE role='user' AND account_status='active' ORDER BY telegram_id"
+    )
+    return [int(row["telegram_id"]) for row in rows]
+
+
+async def count_broadcast_recipients() -> int:
+    row = await pool().fetchrow(
+        "SELECT COUNT(*) AS total FROM user_accounts WHERE role='user' AND account_status='active'"
+    )
+    return int(row["total"] if row else 0)
+
+
+# Noyra credit wallet and immutable ledger.
+async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
+    role = await conn.fetchval(
+        """
+        SELECT CASE
+            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+                THEN 'admin'
+            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+        END
+        """,
+        int(telegram_id),
+    )
+    allowance = 200 if role == "admin" else 10
+    await conn.execute(
+        """
+        INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+        VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            allowance_date=EXCLUDED.allowance_date,
+            remaining=EXCLUDED.remaining,
+            updated_at=NOW()
+        WHERE daily_credit_allowances.allowance_date <> EXCLUDED.allowance_date
+        """,
+        int(telegram_id), allowance,
+    )
+
+    # Legacy admins may have been initialized with the standard 10-credit
+    # allowance. Reconcile today's admin balance against actual daily debits
+    # so the 200-credit allowance is correct without erasing prior usage.
+    if role == "admin":
+        await conn.execute(
+            """
+            UPDATE daily_credit_allowances AS d
+            SET remaining=GREATEST(
+                    0,
+                    200 - COALESCE((
+                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+                        FROM credit_ledger AS cl
+                        WHERE cl.telegram_id=$1
+                          AND cl.entry_type='debit'
+                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+                    ),0)
+                ),
+                updated_at=NOW()
+            WHERE d.telegram_id=$1
+              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+            """,
+            int(telegram_id),
+        )
+
+
+async def get_credit_balances(telegram_id: int) -> dict[str, int]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await _ensure_daily_allowance(conn, telegram_id)
+            row = await conn.fetchrow(
+                """
+                SELECT COALESCE(c.balance,0) AS purchased,
+                       COALESCE(d.remaining,CASE WHEN u.role='admin'
+                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END) AS daily,
+                       CASE WHEN u.role='admin'
+                                  OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                                  OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                            THEN 200 ELSE 10 END AS daily_limit
+                FROM user_accounts u
+                LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
+                LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
+                WHERE u.telegram_id=$1
+                """,
+                int(telegram_id),
+            )
+    purchased = int(row["purchased"]) if row else 0
+    daily = int(row["daily"]) if row else 0
+    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+
+
+async def get_credit_balance(telegram_id: int) -> int:
+    balances = await get_credit_balances(telegram_id)
+    return int(balances["total"])
+
+
+async def add_credits(telegram_id: int, amount: int, *, reference: str,
+                      description: str = "Credit purchase", metadata: dict | None = None) -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                int(telegram_id), amount, str(reference), description, json.dumps(metadata or {}),
+            )
+            if not inserted:
+                return False
+            source = str((metadata or {}).get("source") or "").lower()
+            # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
+            transferable = str(reference).startswith("payment:")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                int(telegram_id), amount, amount if transferable else 0,
+            )
+    return True
+
+
+
+
+async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: int | None,
+                                         *, admin_telegram_id: int) -> dict[str, int]:
+    """Lock or unlock purchased credits for gifting without changing total balance."""
+    action = str(action).lower()
+    if action not in {"lock", "unlock"}:
+        raise ValueError("Choose lock or unlock.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            # Repair any legacy overstatement before applying transferability changes.
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            if action == "lock":
+                locked = giftable if amount is None else min(int(amount), giftable)
+                if amount is not None and int(amount) > giftable:
+                    raise ValueError(f"Only {giftable:,} credits are currently transferable.")
+                new_giftable = giftable - locked
+            else:
+                locked = balance - giftable if amount is None else min(int(amount), balance - giftable)
+                if amount is not None and int(amount) > balance - giftable:
+                    raise ValueError(f"Only {balance - giftable:,} credits are currently locked.")
+                new_giftable = giftable + locked
+            if locked <= 0:
+                raise ValueError("There are no credits available for this adjustment.")
+            await conn.execute(
+                "UPDATE credit_accounts SET giftable_balance=$2,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,$3,$4,$5,$6::jsonb)""",
+                int(telegram_id), -locked if action == "lock" else locked,
+                "debit" if action == "lock" else "credit",
+                f"admin-credit-{action}:{uuid.uuid4().hex}",
+                f"Admin {'locked' if action == 'lock' else 'unlocked'} transferable credits",
+                json.dumps({"source": "admin_transferability_adjustment", "action": action, "amount": locked, "admin_telegram_id": int(admin_telegram_id)}),
+            )
+    return {"amount": locked, "balance": balance, "giftable_balance": new_giftable}
+
+
+async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
+                               admin_telegram_id: int) -> dict[str, int]:
+    """Deduct purchased credits, preserving daily allowance and keeping giftable balance valid."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            deducted = balance if amount is None else int(amount)
+            if deducted <= 0:
+                raise ValueError("There are no purchased credits to deduct.")
+            if deducted > balance:
+                raise ValueError(f"User has only {balance:,} purchased credits.")
+            new_balance = balance - deducted
+            # Keep the transferable portion within the remaining purchased balance,
+            # including accounts whose legacy giftable value was already inconsistent.
+            new_giftable = min(max(0, giftable - deducted), new_balance)
+            await conn.execute(
+                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_balance, new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
+                int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
+                json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
+                            "giftable_credits_removed": min(giftable, deducted)}),
+            )
+    return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
+
+
+async def debit_credits(telegram_id: int, amount: int, *, reference: str,
+                        description: str = "Successful reply generation") -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            await _ensure_daily_allowance(conn, telegram_id)
+            daily = await conn.fetchrow(
+                "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            daily_available = int(daily["remaining"]) if daily else 0
+            daily_used = min(daily_available, amount)
+            purchased_needed = amount - daily_used
+
+            account = None
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                if not account or int(account["balance"]) < purchased_needed:
+                    return False
+
+            # Recheck the idempotency key after acquiring both balance locks.
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            if daily_used:
+                await conn.execute(
+                    "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), daily_used,
+                )
+            giftable_used = 0
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                giftable_used = min(
+                    int(account["giftable_balance"]) if account else 0,
+                    purchased_needed,
+                )
+                await conn.execute(
+                    """UPDATE credit_accounts
+                       SET balance=balance-$2,
+                           giftable_balance=giftable_balance-$3,
+                           updated_at=NOW()
+                       WHERE telegram_id=$1""",
+                    int(telegram_id), purchased_needed, giftable_used,
+                )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING""",
+                int(telegram_id), -amount, str(reference), description,
+                json.dumps({
+                    "daily_credits_used": daily_used,
+                    "purchased_credits_used": purchased_needed,
+                    "giftable_credits_used": giftable_used,
+                }),
+            )
+    return True
+
+
+def launch_reward_for_position(position: int) -> int:
+    position = int(position)
+    if position <= 0:
+        return 0
+    if position <= 50:
+        return 500
+    if position <= 100:
+        return 250
+    if position <= 200:
+        return 100
+    return 0
+
+
+async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
+    """Register one new account, allocate launch reward and credit a valid referrer once."""
+    telegram_id = int(telegram_id)
+    referrer = int(referrer_telegram_id) if referrer_telegram_id else None
+    if referrer == telegram_id:
+        referrer = None
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                "SELECT referred_by,signup_bonus FROM user_onboarding WHERE telegram_id=$1 FOR UPDATE",
+                telegram_id,
+            )
+            if existing:
+                return {
+                    "is_new": False,
+                    "signup_bonus": int(existing["signup_bonus"] or 0),
+                    "referrer_reward": 0,
+                    "launch_position": None,
+                }
+
+            if referrer:
+                if referrer in {int(x) for x in get_settings().super_admin_ids}:
+                    await conn.execute(
+                        """INSERT INTO user_accounts(telegram_id,role,account_status)
+                           VALUES($1,'super_admin','active')
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET role='super_admin'
+                           WHERE user_accounts.account_status='active'""",
+                        referrer,
+                    )
+                valid = await conn.fetchrow(
+                    """SELECT ua.telegram_id,
+                              CASE WHEN COALESCE(ra.active,FALSE) THEN 'admin'
+                                   ELSE ua.role END AS role
+                       FROM user_accounts ua
+                       LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+                       WHERE ua.telegram_id=$1 AND ua.account_status='active'
+                         AND (ua.role IN ('user','admin','super_admin') OR ra.active=TRUE)""",
+                    referrer,
+                )
+                if not valid:
+                    referrer = None
+                    referrer_role = None
+                else:
+                    referrer_role = str(valid["role"])
+            else:
+                referrer_role = None
+
+            inserted = await conn.fetchrow(
+                "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id",
+                telegram_id, referrer,
+            )
+            if not inserted:
+                return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
+
+            if referrer:
+                commission_percent = 25 if referrer_role == "admin" else 0 if referrer_role == "super_admin" else 5
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       ) VALUES($1,$2,$3)
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer, telegram_id, commission_percent,
+                )
+
+            claim = await conn.fetchrow(
+                "UPDATE launch_reward_state SET next_position=next_position+1 "
+                "WHERE id=TRUE RETURNING next_position-1 AS position"
+            )
+            position = int(claim["position"])
+            await conn.execute(
+                "INSERT INTO launch_reward_claims(position,telegram_id) VALUES($1,$2)",
+                position, telegram_id,
+            )
+            bonus = launch_reward_for_position(position)
+
+            if bonus:
+                await conn.execute(
+                    "UPDATE user_onboarding SET signup_bonus=$2 WHERE telegram_id=$1",
+                    telegram_id, bonus,
+                )
+                ref = f"launch-signup:{telegram_id}"
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, bonus, ref, f"Launch signup reward #{position}",
+                    json.dumps({"launch_position": position}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, bonus,
+                    )
+
+            referrer_reward = 0
+            referral_signup_bonus = 0
+            if referrer and referrer_role in {"admin", "super_admin"}:
+                referral_signup_bonus = 1000
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}",
+                    json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, referral_signup_bonus,
+                    )
+            elif referrer and referrer_role == "user":
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    referrer, f"referral-signup:{telegram_id}",
+                    json.dumps({"referred_user_id": telegram_id}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        referrer,
+                    )
+                    referrer_reward = 50
+
+    return {
+        "is_new": True,
+        "signup_bonus": bonus,
+        "referral_signup_bonus": referral_signup_bonus,
+        "referrer_reward": referrer_reward,
+        "referrer_telegram_id": referrer,
+        "referrer_role": referrer_role if referrer else None,
+        "launch_position": position,
+    }
+
+
+async def get_super_admin_referral_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        total = await conn.fetchval("SELECT COUNT(*) FROM user_accounts WHERE role <> 'super_admin'")
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) FILTER (WHERE referral_count > 0) AS referrers,
+                      COALESCE(SUM(referral_count),0) AS total_referrals,
+                      COALESCE(SUM(rewards),0) AS total_rewards
+               FROM (
+                   SELECT ua.telegram_id,
+                          COUNT(uo.telegram_id) AS referral_count,
+                          COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                    WHERE cl.telegram_id=ua.telegram_id
+                                      AND cl.entry_type='credit'
+                                      AND cl.reference LIKE 'referral-%'),0) AS rewards
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+                   WHERE ua.role <> 'super_admin'
+                   GROUP BY ua.telegram_id
+               ) referral_totals"""
+        )
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COUNT(uo.telegram_id) AS referrals,
+                      COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                WHERE cl.telegram_id=ua.telegram_id
+                                  AND cl.entry_type='credit'
+                                  AND cl.reference LIKE 'referral-%'),0) AS rewards
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               GROUP BY ua.telegram_id,ua.user_id,tp.display_name,tp.username
+               ORDER BY referrals DESC,ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+    return {
+        "total": int(total or 0),
+        "referrers": int(summary["referrers"] or 0),
+        "total_referrals": int(summary["total_referrals"] or 0),
+        "total_rewards": int(summary["total_rewards"] or 0),
+        "items": [dict(row) for row in rows],
+    }
+
+
+async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COALESCE(c.balance,0) AS purchased,
+                      CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                      = (NOW() AT TIME ZONE 'UTC')::date
+                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END)
+                           ELSE CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END
+                      END AS daily,
+                      CASE WHEN ua.role='admin'
+                                 OR EXISTS(SELECT 1 FROM reply_admins ra
+                                           WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                 OR EXISTS(SELECT 1 FROM access_users au
+                                           WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END AS daily_limit
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               ORDER BY (COALESCE(c.balance,0) +
+                         CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                          = (NOW() AT TIME ZONE 'UTC')::date
+                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                              ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END END) DESC,
+                        ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(COALESCE(c.balance,0)),0) AS total_purchased,
+                      COALESCE(SUM(CASE
+                          WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                    = (NOW() AT TIME ZONE 'UTC')::date
+                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                          ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END
+                      END),0) AS total_daily
+               FROM user_accounts ua
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'"""
+        )
+    purchased = int(summary["total_purchased"] or 0)
+    daily = int(summary["total_daily"] or 0)
+    return {
+        "total": int(summary["total"] or 0),
+        "total_purchased": purchased,
+        "total_daily": daily,
+        "total_available": purchased + daily,
+        "items": [
+            {**dict(row), "purchased": int(row["purchased"] or 0),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
+            for row in rows
+        ],
+    }
+
+
+async def get_referral_stats(telegram_id: int) -> dict[str, int]:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM user_onboarding WHERE referred_by=$1) AS referrals,
+            (SELECT COALESCE(SUM(amount),0) FROM credit_ledger
+             WHERE telegram_id=$1 AND entry_type='credit'
+               AND (reference LIKE 'referral-%' OR reference LIKE 'referral-purchase:%')) AS rewards,
+            (SELECT COUNT(*) FROM user_onboarding uo
+             JOIN user_accounts ua ON ua.telegram_id=uo.referred_by
+             WHERE uo.referred_by=$1 AND ua.role='admin') AS admin_referrals
+        """,
+        int(telegram_id),
+    )
+    return {
+        "referrals": int(row["referrals"] if row else 0),
+        "rewards": int(row["rewards"] if row else 0),
+    }
+
+
+async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT amount,entry_type,reference,description,metadata,created_at
+           FROM credit_ledger WHERE telegram_id=$1 ORDER BY id DESC LIMIT $2""",
+        int(telegram_id), max(1, min(int(limit), 50)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_payment_mode() -> bool:
+    row = await pool().fetchrow("SELECT value FROM bot_settings WHERE key='payment_mode_enabled'")
+    return bool(row and str(row["value"]).lower() == "true")
+
+
+async def set_payment_mode(enabled: bool) -> None:
+    await pool().execute(
+        """INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_mode_enabled',$1,NOW())
+           ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()""",
+        "true" if enabled else "false",
+    )
+
+
+async def get_giftable_balance(telegram_id: int) -> int:
+    # Never expose transferable credits that exceed the user's actual purchased balance.
+    row = await pool().fetchrow(
+        """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
+                        GREATEST(COALESCE(balance,0),0)) AS giftable_balance
+           FROM credit_accounts WHERE telegram_id=$1""",
+        int(telegram_id),
+    )
+    return int(row["giftable_balance"]) if row else 0
+
+
+async def create_credit_gift(
+    sender_telegram_id: int,
+    recipient_telegram_id: int,
+    amount: int,
+    *,
+    gift_id: str,
+) -> dict:
+    sender = int(sender_telegram_id)
+    recipient = int(recipient_telegram_id)
+    amount = int(amount)
+    if sender == recipient:
+        raise ValueError("You cannot gift credits to yourself.")
+    if amount <= 0:
+        raise ValueError("Gift amount must be greater than zero.")
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            sender_account = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                sender,
+            )
+            if not sender_account:
+                raise ValueError("Your Noyra account is not active.")
+            target = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            wallet = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                sender,
+            )
+            balance = max(0, int(wallet["balance"])) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            if giftable < amount:
+                raise ValueError(
+                    f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
+                )
+            if int(wallet["balance"]) < amount:
+                raise ValueError("Your available credit balance is too low.")
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance-$2,giftable_balance=giftable_balance-$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Credit gift sent',$4::jsonb)""",
+                sender, -amount, f"gift-send:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": recipient,
+                            "giftable_credits_used": amount}),
+            )
+            await conn.execute(
+                """INSERT INTO credit_gifts(id,sender_telegram_id,recipient_telegram_id,amount)
+                   VALUES($1::uuid,$2,$3,$4)""",
+                gift_id, sender, recipient, amount,
+            )
+    return {"gift_id": gift_id, "amount": amount, "sender_telegram_id": sender,
+            "recipient_telegram_id": recipient}
+
+
+async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["recipient_telegram_id"]) != int(recipient_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            recipient = int(recipient_telegram_id)
+            active = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not active:
+                return {"status": "inactive", "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$2,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                recipient, int(gift["amount"]),
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Claimed credit gift',$4::jsonb)""",
+                recipient, int(gift["amount"]), f"gift-claim:{gift_id}",
+                json.dumps({"source": "user_gift", "sender_telegram_id": int(gift["sender_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='claimed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "claimed", "amount": int(gift["amount"]),
+                    "sender_telegram_id": int(gift["sender_telegram_id"])}
+
+
+async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["sender_telegram_id"]) != int(sender_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+            sender = int(sender_telegram_id)
+            amount = int(gift["amount"])
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance+$2,giftable_balance=giftable_balance+$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Reversed pending credit gift',$4::jsonb)""",
+                sender, amount, f"gift-reverse:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": int(gift["recipient_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='reversed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "reversed", "amount": amount,
+                    "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+
+
+
+async def create_support_ticket(
+    telegram_id: int,
+    *,
+    display_name: str,
+    username: str | None,
+    issue: str,
+) -> dict:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket_id = await conn.fetchval(
+                """INSERT INTO support_tickets(telegram_id,display_name,username,issue)
+                   VALUES($1,$2,$3,$4) RETURNING id""",
+                int(telegram_id), str(display_name or "")[:200],
+                str(username or "")[:100] or None, str(issue)[:2500],
+            )
+            row = await conn.fetchrow(
+                """UPDATE support_tickets
+                   SET ticket_code='NYR-' || LPAD(id::text,6,'0')
+                   WHERE id=$1 RETURNING *""",
+                int(ticket_id),
+            )
+    return dict(row)
+
+
+async def get_support_ticket(ticket_code: str) -> dict | None:
+    row = await pool().fetchrow(
+        "SELECT * FROM support_tickets WHERE ticket_code=$1",
+        str(ticket_code or "").strip().upper(),
+    )
+    return dict(row) if row else None
+
+
+async def list_active_support_tickets(*, limit: int = 5, offset: int = 0) -> tuple[list[dict], int]:
+    """Return a page of open/replied tickets and the total active count."""
+    async with pool().acquire() as conn:
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','replied')"
+        )
+        rows = await conn.fetch(
+            """SELECT * FROM support_tickets
+               WHERE status IN ('open','replied')
+               ORDER BY updated_at DESC, id DESC
+               LIMIT $1 OFFSET $2""",
+            max(1, min(int(limit), 20)), max(0, int(offset)),
+        )
+    return [dict(row) for row in rows], int(total or 0)
+
+
+async def close_support_ticket(ticket_code: str, *, close_reason: str | None = None) -> bool:
+    result = await pool().execute(
+        """UPDATE support_tickets
+           SET status='closed', close_reason=$2, updated_at=NOW()
+           WHERE ticket_code=$1 AND status IN ('open','replied')""",
+        str(ticket_code or "").strip().upper(),
+        str(close_reason)[:1500] if close_reason else None,
+    )
+    return result.endswith(" 1")
+
+
+async def add_support_ticket_reply(ticket_code: str, admin_telegram_id: int, reply_text: str) -> None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket = await conn.fetchrow(
+                "SELECT id,status FROM support_tickets WHERE ticket_code=$1 FOR UPDATE",
+                str(ticket_code or "").strip().upper(),
+            )
+            if not ticket:
+                raise ValueError("Support ticket not found.")
+            if ticket["status"] == "closed":
+                raise ValueError("Support ticket is closed.")
+            await conn.execute(
+                """INSERT INTO support_ticket_replies(ticket_id,admin_telegram_id,reply_text)
+                   VALUES($1,$2,$3)""",
+                int(ticket["id"]), int(admin_telegram_id), str(reply_text)[:3500],
+            )
+            await conn.execute(
+                """UPDATE support_tickets
+                   SET status='replied',last_replied_at=NOW(),updated_at=NOW()
+                   WHERE id=$1""",
+                int(ticket["id"]),
+            )
+
+
+async def get_bot_setting(key: str, default: str = "") -> str:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key=$1",
+        str(key),
+    )
+    return str(row["value"]) if row else str(default)
+
+
+async def is_maintenance_mode() -> bool:
+    return (await get_bot_setting("maintenance_mode", "false")).lower() == "true"
+
+
+async def set_maintenance_mode(enabled: bool) -> bool:
+    """Persist maintenance mode and return True only when the state changes."""
+    value = "true" if enabled else "false"
+    event_key = "maintenance_mode_enabled_at" if enabled else "maintenance_mode_disabled_at"
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('maintenance_mode',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                WHERE bot_settings.value <> EXCLUDED.value
+                RETURNING value
+                """,
+                value,
+            )
+            if changed is None:
+                return False
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES($1,NOW()::text,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                event_key,
+            )
+            return True
+
+
+async def pause_generation(reason: str) -> bool:
+    """Atomically pause provider calls and return True only for the first worker."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_paused','true',NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value='true',updated_at=NOW()
+                WHERE bot_settings.value <> 'true'
+                RETURNING value
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_pause_reason',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                str(reason)[:4000],
+            )
+            return changed is not None
+
+
+async def resume_generation() -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_paused','false',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='false',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_pause_reason','',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_resumed_at',NOW()::text,NOW())
+        ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()
+        """
+    )
+
+
+def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+    if input_tokens is None or output_tokens is None:
+        return None
+    try:
+        pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
+        rates = pricing.get(model)
+        if not isinstance(rates, dict):
+            return None
+        input_rate = Decimal(str(rates["input_per_million_usd"]))
+        output_rate = Decimal(str(rates["output_per_million_usd"]))
+        if input_rate < 0 or output_rate < 0:
+            return None
+        return (Decimal(int(input_tokens or 0)) * input_rate + Decimal(int(output_tokens or 0)) * output_rate) / Decimal(1_000_000)
+    except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+        return None
+
+
+async def save_provider_usage(*, request_id: str, telegram_id: int, provider: str, model: str,
+                              request_type: str, mode: str, input_tokens: int | None,
+                              output_tokens: int | None, total_tokens: int | None) -> None:
+    if request_type not in {"generation", "judge"}:
+        raise ValueError("Invalid provider request type.")
+    cost = _model_cost_usd(model, input_tokens, output_tokens)
+    await pool().execute(
+        """INSERT INTO provider_usage_events(
+            request_id,telegram_id,provider,model,request_type,mode,
+            input_tokens,output_tokens,total_tokens,estimated_cost_usd
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+        str(request_id), int(telegram_id), str(provider), str(model), request_type,
+        str(mode or "basic"), input_tokens, output_tokens, total_tokens, cost,
+    )
+
+
+async def get_provider_usage_summary(days: int = 30) -> list[dict]:
+    clean_days = max(1, min(int(days), 365))
+    rows = await pool().fetch(
+        """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
+                  telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
+                  COALESCE(SUM(input_tokens),0) AS input_tokens,
+                  COALESCE(SUM(output_tokens),0) AS output_tokens,
+                  COALESCE(SUM(total_tokens),0) AS total_tokens,
+                  SUM(estimated_cost_usd) AS estimated_cost_usd
+           FROM provider_usage_events
+           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+           GROUP BY usage_date,telegram_id,provider,model,mode,request_type
+           ORDER BY usage_date DESC,provider,model,mode,request_type,telegram_id""",
+        clean_days,
+    )
+    return [dict(row) for row in rows]
+
+
+REPLY_MODES = {"basic", "custom", "plus", "ultra"}
+
+
+async def get_creator_reply_mode(telegram_id: int, role: str | None = None) -> str:
+    if role is None:
+        role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
+    row = await pool().fetchrow(
+        "SELECT reply_mode,reply_mode_selected FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    clean_role = str(role or "").lower()
+    if row and str(row["reply_mode"] or "").lower() in REPLY_MODES:
+        if bool(row["reply_mode_selected"]) or clean_role not in {"admin", "super_admin"}:
+            return str(row["reply_mode"]).lower()
+    return "plus" if clean_role in {"admin", "super_admin"} else "basic"
+
+
+async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
+    clean = str(mode or "").strip().lower()
+    if clean not in REPLY_MODES:
+        raise ValueError("Choose Basic, Custom, Plus or Ultra.")
+    await pool().execute(
+        """INSERT INTO creator_profiles(telegram_id,style_json,reply_mode,reply_mode_selected,updated_at)
+           VALUES($1,'{}'::jsonb,$2,TRUE,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET reply_mode=EXCLUDED.reply_mode,reply_mode_selected=TRUE,updated_at=NOW()""",
+        int(telegram_id), clean,
+    )
+
+
+async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
+    clean_role = str(role or "").strip().lower()
+    if clean_role == "super_admin":
+        return 0
+    mode = await get_creator_reply_mode(telegram_id, clean_role)
+    if clean_role == "admin":
+        return {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}[mode]
+    return {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}[mode]
+
+
+async def add_purchase_credits(
+    telegram_id: int,
+    amount: int,
+    *,
+    reference: str,
+    admin_telegram_id: int,
+) -> dict:
+    """Credit a Super Admin-issued P•C purchase and its locked referral commission atomically."""
+    target_id = int(telegram_id)
+    amount = int(amount)
+    if amount <= 0 or amount > 1_000_000_000:
+        raise ValueError("Purchase credits must be between 1 and 1,000,000,000.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            target = await conn.fetchrow(
+                """SELECT ua.telegram_id,uo.referred_by,tp.display_name,tp.username
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
+                   LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+                   WHERE ua.telegram_id=$1 AND ua.role='user' AND ua.account_status='active'
+                   FOR UPDATE OF ua""",
+                target_id,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            credited = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Purchased credits issued by Super Admin',$4::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                target_id, amount, str(reference),
+                json.dumps({"source":"admin_purchase","admin_telegram_id":int(admin_telegram_id)}),
+            )
+            if not credited:
+                raise ValueError("This P•C transaction was already processed.")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                   VALUES($1,$2,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                target_id, amount,
+            )
+            commission_info = None
+            referrer_id = int(target["referred_by"]) if target["referred_by"] else None
+            if referrer_id:
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       )
+                       SELECT $1,$2,
+                         CASE WHEN ua.role='super_admin' THEN 0
+                              WHEN ua.role='admin' OR EXISTS(
+                                SELECT 1 FROM reply_admins ra
+                                WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                              ) THEN 25 ELSE 5 END
+                       FROM user_accounts ua WHERE ua.telegram_id=$1
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer_id, target_id,
+                )
+                state = await conn.fetchrow(
+                    """SELECT purchased_credits,credited_commission,commission_percent
+                       FROM referral_commission_state
+                       WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
+                       FOR UPDATE""",
+                    referrer_id, target_id,
+                )
+                if state:
+                    percent = int(state["commission_percent"])
+                    purchased_total = int(state["purchased_credits"]) + amount
+                    commission_total = purchased_total * percent // 100
+                    commission = max(0, commission_total - int(state["credited_commission"]))
+                    await conn.execute(
+                        """UPDATE referral_commission_state
+                           SET purchased_credits=$3,credited_commission=$4,updated_at=NOW()
+                           WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2""",
+                        referrer_id, target_id, purchased_total,
+                        int(state["credited_commission"]) + commission,
+                    )
+                    if commission > 0:
+                        commission_ref = f"referral-purchase:{reference}"
+                        commission_row = await conn.fetchrow(
+                            """INSERT INTO credit_ledger(
+                                telegram_id,amount,entry_type,reference,description,metadata
+                            ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                            ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                            referrer_id, commission, commission_ref,
+                            f"{percent}% referral commission from {amount} purchased credits",
+                            json.dumps({"referred_user_id":target_id,"purchase_credits":amount,
+                                        "commission_percent":percent,"purchase_reference":reference}),
+                        )
+                        if commission_row:
+                            await conn.execute(
+                                """INSERT INTO credit_accounts(telegram_id,balance)
+                                   VALUES($1,$2)
+                                   ON CONFLICT(telegram_id) DO UPDATE
+                                   SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                                referrer_id, commission,
+                            )
+                            commission_info = {
+                                "referrer_telegram_id": referrer_id,
+                                "commission": commission,
+                                "percent": percent,
+                            }
+            return {
+                "telegram_id": target_id,
+                "amount": amount,
+                "display_name": str(target["display_name"] or ""),
+                "username": str(target["username"] or ""),
+                "referral_commission": commission_info,
+            }
+ THEN a.telegram_id::text=$2 ELSE FALSE END)
+           OR lower(COALESCE(tp.username,''))=lower($3)
+           OR lower(COALESCE(tp.display_name,''))=lower($3)
+        GROUP BY a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
+                 tp.display_name, tp.username
+        ORDER BY a.created_at DESC LIMIT 1
+        """,
+        normalized, normalized, normalized,
+    )
+
+
+async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
+    status = str(account_status or "").strip().lower()
+    if status not in {"active", "suspended"}:
+        raise ValueError("Account status must be active or suspended")
+    result = await pool().execute(
+        "UPDATE user_accounts SET account_status=$2,updated_at=NOW() WHERE telegram_id=$1 AND role='user'",
+        int(telegram_id), status,
+    )
+    try:
+        return int(str(result).split()[-1]) > 0
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
+    rows = await pool().fetch(
+        """
+        SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+               tp.display_name, tp.username,
+               COUNT(dr.id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(dr.id) AS generations_total
+        FROM user_accounts ua
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+        GROUP BY ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
+                 tp.display_name, tp.username
+        ORDER BY ua.created_at DESC LIMIT $1 OFFSET $2
+        """,
+        max(1, min(int(limit), 100)), max(0, int(offset)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_access(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            creator_id,
+
+            role,
+
+            active
+
+        FROM access_users
+
+        WHERE telegram_id=$1
+
+        """,
+
+        telegram_id,
+
+    )
+
+
+
+
+
+async def get_tweet_by_id(
+
+    tweet_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id=$1
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_tweets_by_ids(
+
+    tweet_ids: list[str],
+
+):
+
+    """
+
+    Bulk tweet-cache lookup for batch Noyra requests.
+
+    Returns {tweet_id: asyncpg.Record}.
+
+    """
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in tweet_ids
+
+            if str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE tweet_id = ANY($1::text[])
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["tweet_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_tweet_by_quest(
+
+    quest_code: str | int,
+
+):
+
+    normalized = norm_quest_code(
+
+        quest_code
+
+    )
+
+
+
+    mapped = await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            st.tweet_id,
+
+            st.tweet_url,
+
+            st.tweet_text,
+
+            st.client_id,
+
+            st.client_x_user_id,
+
+            st.client_username,
+
+            qtm.quest_code AS quest_code,
+
+            st.source,
+
+            st.created_at,
+
+            st.received_at
+
+        FROM quest_tweet_mappings AS qtm
+
+        JOIN stream_tweets AS st
+
+          ON st.tweet_id=qtm.tweet_id
+
+        WHERE qtm.quest_code=$1
+
+        LIMIT 1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    if mapped:
+
+        return mapped
+
+
+
+    # Backward-compatible fallback for records created before the dedicated
+
+    # quest mapping table existed.
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM stream_tweets
+
+        WHERE quest_code=$1
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+
+
+async def get_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_id(
+
+    client_id: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_ids(
+
+    client_ids: list[str],
+
+):
+
+    ids = list(
+
+        dict.fromkeys(
+
+            str(item)
+
+            for item in client_ids
+
+            if item is not None
+
+            and str(
+
+                item
+
+            ).strip()
+
+        )
+
+    )
+
+
+
+    if not ids:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE client_id = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        ids,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["client_id"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def get_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_client_by_username(
+
+    username: str,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm=$1
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        norm_username(
+
+            username
+
+        ),
+
+    )
+
+
+
+
+
+async def get_active_clients_by_usernames(
+
+    usernames: list[str],
+
+):
+
+    normalized = list(
+
+        dict.fromkeys(
+
+            norm_username(
+
+                item
+
+            )
+
+            for item in usernames
+
+            if (
+
+                item
+
+                and item.strip()
+
+            )
+
+        )
+
+    )
+
+
+
+    if not normalized:
+
+        return {}
+
+
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT *
+
+        FROM clients
+
+        WHERE username_norm = ANY($1::text[])
+
+          AND active=TRUE
+
+          AND reply_bot_enabled=TRUE
+
+        """,
+
+        normalized,
+
+    )
+
+
+
+    return {
+
+        str(
+
+            row["username_norm"]
+
+        ): row
+
+        for row in rows
+
+    }
+
+
+
+
+
+async def save_fallback_tweet(
+
+    tweet_id: str,
+
+    tweet_url: str,
+
+    tweet_text: str,
+
+    username: str,
+
+    client_id: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+        """,
+
+        str(
+
+            tweet_id
+
+        ),
+
+        tweet_url,
+
+        tweet_text,
+
+        (
+
+            str(
+
+                client_id
+
+            )
+
+            if client_id is not None
+
+            else None
+
+        ),
+
+        username,
+
+    )
+
+
+
+
+
+async def save_fallback_tweets(
+
+    items: list[dict],
+
+) -> None:
+
+    """
+
+    Bulk-save TwitterAPI.io fallback results in one acquired DB connection.
+
+    """
+
+    if not items:
+
+        return
+
+
+
+    records = [
+
+        (
+
+            str(
+
+                item["tweet_id"]
+
+            ),
+
+            str(
+
+                item["tweet_url"]
+
+            ),
+
+            str(
+
+                item["tweet_text"]
+
+            ),
+
+            (
+
+                str(
+
+                    item["client_id"]
+
+                )
+
+                if item.get(
+
+                    "client_id"
+
+                ) is not None
+
+                else None
+
+            ),
+
+            str(
+
+                item["username"]
+
+            ),
+
+        )
+
+        for item in items
+
+    ]
+
+
+
+    sql = """
+
+        INSERT INTO stream_tweets(
+
+            tweet_id,
+
+            tweet_url,
+
+            tweet_text,
+
+            client_id,
+
+            client_username,
+
+            source
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,'twitterapi')
+
+
+
+        ON CONFLICT(tweet_id) DO UPDATE SET
+
+            tweet_url=EXCLUDED.tweet_url,
+
+            tweet_text=EXCLUDED.tweet_text,
+
+            client_id=COALESCE(
+
+                EXCLUDED.client_id,
+
+                stream_tweets.client_id
+
+            ),
+
+            client_username=EXCLUDED.client_username,
+
+            received_at=NOW()
+
+    """
+
+
+
+    async with pool().acquire() as conn:
+
+        async with conn.transaction():
+
+            await conn.executemany(
+
+                sql,
+
+                records,
+
+            )
+
+
+
+
+
+async def get_previous_replies(
+
+    tweet_id: str,
+
+    limit: int = 250,
+
+) -> list[str]:
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT reply_text AS text, created_at
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    attempts = await pool().fetch(
+
+        """
+
+        SELECT candidate_text AS text, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    combined = [
+
+        (
+
+            row["created_at"],
+
+            row["text"],
+
+        )
+
+        for row in [
+
+            *delivered,
+
+            *attempts,
+
+        ]
+
+        if row["text"]
+
+    ]
+
+
+
+    combined.sort(
+
+        key=lambda item: item[0],
+
+        reverse=True,
+
+    )
+
+
+
+    seen: set[
+
+        str
+
+    ] = set()
+
+
+
+    output: list[
+
+        str
+
+    ] = []
+
+
+
+    for _, value in combined:
+
+        clean = str(
+
+            value
+
+        ).strip()
+
+
+
+        if not clean:
+
+            continue
+
+
+
+        key = clean.lower()
+
+
+
+        if key in seen:
+
+            continue
+
+
+
+        seen.add(
+
+            key
+
+        )
+
+
+
+        output.append(
+
+            clean
+
+        )
+
+
+
+        if len(
+
+            output
+
+        ) >= limit:
+
+            break
+
+
+
+    return output
+
+
+
+
+
+async def get_used_angles(
+
+    tweet_id: str,
+
+    limit: int = 100,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT angle, created_at
+
+        FROM generation_attempts
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY created_at DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    if rows:
+
+        return [
+
+            str(
+
+                row["angle"]
+
+            )
+
+            for row in rows
+
+            if row["angle"]
+
+        ]
+
+
+
+    delivered = await pool().fetch(
+
+        """
+
+        SELECT angle
+
+        FROM delivered_replies
+
+        WHERE tweet_id=$1
+
+          AND angle IS NOT NULL
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        tweet_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        str(
+
+            row["angle"]
+
+        )
+
+        for row in delivered
+
+        if row["angle"]
+
+    ]
+
+
+
+
+
+async def get_recent_creator_replies(
+
+    telegram_id: int,
+
+    limit: int = 20,
+
+) -> list[str]:
+
+    rows = await pool().fetch(
+
+        """
+
+        SELECT reply_text
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+        ORDER BY id DESC
+
+        LIMIT $2
+
+        """,
+
+        telegram_id,
+
+        limit,
+
+    )
+
+
+
+    return [
+
+        row[
+
+            "reply_text"
+
+        ]
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_client_policy(
+
+    client_id: str | None,
+
+) -> dict:
+
+    if not client_id:
+
+        return {}
+
+
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT policy_json
+
+        FROM clients
+
+        WHERE client_id=$1
+
+        """,
+
+        str(
+
+            client_id
+
+        ),
+
+    )
+
+
+
+    if not row:
+
+        return {}
+
+
+
+    value = row["policy_json"]
+
+
+
+    if value is None:
+
+        return {}
+
+
+
+    if isinstance(
+
+        value,
+
+        dict,
+
+    ):
+
+        return value
+
+
+
+    if isinstance(
+
+        value,
+
+        str,
+
+    ):
+
+        try:
+
+            decoded = json.loads(
+
+                value
+
+            )
+
+        except (
+
+            json.JSONDecodeError,
+
+            TypeError,
+
+        ):
+
+            return {}
+
+
+
+        return (
+
+            decoded
+
+            if isinstance(
+
+                decoded,
+
+                dict,
+
+            )
+
+            else {}
+
+        )
+
+
+
+    try:
+
+        return dict(
+
+            value
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return {}
+
+
+
+
+
+async def save_attempt(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    provider: str,
+
+    model: str | None,
+
+    angle: str,
+
+    candidate_text: str,
+
+    normalized_hash: str,
+
+    accepted: bool,
+
+    reject_reason: str | None,
+
+    judge_json: dict | None,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO generation_attempts(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            provider,
+
+            model,
+
+            angle,
+
+            candidate_text,
+
+            normalized_hash,
+
+            accepted,
+
+            reject_reason,
+
+            judge_json
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        provider,
+
+        model,
+
+        angle,
+
+        candidate_text,
+
+        normalized_hash,
+
+        accepted,
+
+        reject_reason,
+
+        (
+
+            json.dumps(
+
+                judge_json
+
+            )
+
+            if judge_json is not None
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def save_delivered(
+
+    request_id: str,
+
+    telegram_id: int,
+
+    tweet_id: str,
+
+    reply_text: str,
+
+    normalized_hash: str,
+
+    angle: str,
+
+    provider: str,
+
+):
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO delivered_replies(
+
+            request_id,
+
+            telegram_id,
+
+            tweet_id,
+
+            reply_text,
+
+            normalized_hash,
+
+            angle,
+
+            provider
+
+        )
+
+        VALUES($1,$2,$3,$4,$5,$6,$7)
+
+        """,
+
+        request_id,
+
+        telegram_id,
+
+        tweet_id,
+
+        reply_text,
+
+        normalized_hash,
+
+        angle,
+
+        provider,
+
+    )
+
+
+
+
+
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
+    value = await pool().fetchval(
+
+        """
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
+        """,
+
+        int(
+
+            telegram_id
+
+        ),
+
+    )
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
+
+
+async def get_beta_daily_generation_limit() -> int:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key='beta_daily_generation_limit'"
+    )
+    if not row:
+        return 20
+    try:
+        value = int(str(row["value"]).strip())
+    except (TypeError, ValueError):
+        return 20
+    return max(1, min(value, 1000))
+
+
+async def set_beta_daily_generation_limit(limit: int) -> None:
+    clean_limit = int(limit)
+    if clean_limit < 1 or clean_limit > 1000:
+        raise ValueError("Beta daily generation limit must be between 1 and 1000")
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key, value, updated_at)
+        VALUES('beta_daily_generation_limit', $1, NOW())
+        ON CONFLICT(key) DO UPDATE SET
+            value=EXCLUDED.value,
+            updated_at=NOW()
+        """,
+        str(clean_limit),
+    )
+
+
+async def get_creator_external_daily_limit() -> int:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_daily_limit'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return 100
+
+
+
+    try:
+
+        value = int(
+
+            str(
+
+                row["value"]
+
+            ).strip()
+
+        )
+
+    except (
+
+        TypeError,
+
+        ValueError,
+
+    ):
+
+        return 100
+
+
+
+    return max(
+
+        1,
+
+        value,
+
+    )
+
+
+
+
+
+async def set_creator_external_daily_limit(
+
+    limit: int,
+
+) -> None:
+
+    clean_limit = int(
+
+        limit
+
+    )
+
+
+
+    if clean_limit < 1:
+
+        raise ValueError(
+
+            "Creator daily limit must be at least 1"
+
+        )
+
+
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_daily_limit',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        str(
+
+            clean_limit
+
+        ),
+
+    )
+
+
+
+
+
+async def get_creator_external_replies_allowed() -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT value
+
+        FROM bot_settings
+
+        WHERE key='creator_external_replies'
+
+        """
+
+    )
+
+
+
+    if not row:
+
+        return False
+
+
+
+    return (
+
+        str(
+
+            row["value"]
+
+        )
+
+        .strip()
+
+        .lower()
+
+        in {
+
+            "1",
+
+            "true",
+
+            "yes",
+
+            "on",
+
+        }
+
+    )
+
+
+
+
+
+async def set_creator_external_replies_allowed(
+
+    enabled: bool,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO bot_settings(
+
+            key,
+
+            value,
+
+            updated_at
+
+        )
+
+        VALUES(
+
+            'creator_external_replies',
+
+            $1,
+
+            NOW()
+
+        )
+
+        ON CONFLICT(key) DO UPDATE SET
+
+            value=EXCLUDED.value,
+
+            updated_at=NOW()
+
+        """,
+
+        "true" if enabled else "false",
+
+    )
+
+
+
+
+
+REPLY_STYLE_OPTIONS = {
+    "balanced",
+    "standard",
+    "detailed",
+}
+
+
+async def get_creator_reply_style(
+    telegram_id: int,
+) -> str:
+    row = await pool().fetchrow(
+        """
+        SELECT style_json
+        FROM creator_profiles
+        WHERE telegram_id=$1
+        """,
+        int(
+            telegram_id
+        ),
+    )
+
+    if not row:
+        return "balanced"
+
+    value = row["style_json"]
+
+    if value is None:
+        return "balanced"
+
+    if isinstance(
+        value,
+        str,
+    ):
+        try:
+            value = json.loads(
+                value
+            )
+        except (
+            TypeError,
+            json.JSONDecodeError,
+        ):
+            return "balanced"
+
+    if not isinstance(
+        value,
+        dict,
+    ):
+        try:
+            value = dict(
+                value
+            )
+        except (
+            TypeError,
+            ValueError,
+        ):
+            return "balanced"
+
+    mode = str(
+        value.get(
+            "reply_style",
+            "balanced",
+        )
+        or "balanced"
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        return "balanced"
+
+    return mode
+
+
+async def set_creator_reply_style(
+    telegram_id: int,
+    reply_style: str,
+) -> None:
+    mode = (
+        reply_style
+        or ""
+    ).strip().lower()
+
+    if mode not in REPLY_STYLE_OPTIONS:
+        raise ValueError(
+            "Invalid reply style"
+        )
+
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(
+            telegram_id,
+            style_json,
+            updated_at
+        )
+        VALUES(
+            $1,
+            jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            NOW()
+        )
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(
+                creator_profiles.style_json,
+                '{}'::jsonb
+            ) || jsonb_build_object(
+                'reply_style',
+                $2::text
+            ),
+            updated_at=NOW()
+        """,
+        int(
+            telegram_id
+        ),
+        mode,
+    )
+
+
+async def get_creator_custom_prompt(telegram_id: int) -> str:
+    value = await pool().fetchval(
+        "SELECT style_json->>'custom_prompt' FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    return str(value or "").strip()
+
+
+async def set_creator_custom_prompt(telegram_id: int, prompt: str) -> None:
+    clean = str(prompt or "").strip()
+    if len(clean) > 1200:
+        raise ValueError("Custom prompt cannot exceed 1,200 characters.")
+    await pool().execute(
+        """
+        INSERT INTO creator_profiles(telegram_id, style_json, updated_at)
+        VALUES($1, jsonb_build_object('custom_prompt', $2::text), NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            style_json=COALESCE(creator_profiles.style_json, '{}'::jsonb)
+                || jsonb_build_object('custom_prompt', $2::text),
+            updated_at=NOW()
+        """,
+        int(telegram_id), clean,
+    )
+
+
+async def get_user_delivered_replies(telegram_id: int, tweet_ids: list[str]) -> list[dict]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return []
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT ON (tweet_id) tweet_id, reply_text, created_at
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        ORDER BY tweet_id, created_at DESC, id DESC
+        """,
+        int(telegram_id), ids,
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_user_delivered_tweet_ids(
+    telegram_id: int,
+    tweet_ids: list[str],
+) -> set[str]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return set()
+    rows = await pool().fetch(
+        """
+        SELECT DISTINCT tweet_id
+        FROM delivered_replies
+        WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])
+        """,
+        int(telegram_id),
+        ids,
+    )
+    return {str(row["tweet_id"]) for row in rows}
+
+
+async def get_link_review_timeout(telegram_id: int) -> int:
+    # Keep duplicate/reused-link review actions available long enough for users
+    # to inspect a batch and choose an action without rushing.
+    return 30
+
+
+async def set_link_review_timeout(telegram_id: int, minutes: int) -> None:
+    # Review expiry is intentionally fixed so stale account preferences cannot
+    # silently shorten a user's action window.
+    if int(minutes) != 30:
+        raise ValueError("Link review expiry is fixed at 30 minutes.")
+
+
+async def upsert_telegram_profile(
+
+    telegram_id: int,
+
+    *,
+
+    display_name: str | None,
+
+    username: str | None,
+
+) -> None:
+
+    await pool().execute(
+
+        """
+
+        INSERT INTO telegram_profiles(
+
+            telegram_id,
+
+            display_name,
+
+            username,
+
+            first_seen_at,
+
+            last_active_at,
+
+            updated_at
+
+        )
+
+        VALUES($1,$2,$3,NOW(),NOW(),NOW())
+
+        ON CONFLICT(telegram_id) DO UPDATE SET
+
+            display_name=COALESCE(
+
+                NULLIF(EXCLUDED.display_name, ''),
+
+                telegram_profiles.display_name
+
+            ),
+
+            username=COALESCE(
+
+                NULLIF(EXCLUDED.username, ''),
+
+                telegram_profiles.username
+
+            ),
+
+            last_active_at=NOW(),
+
+            updated_at=NOW()
+
+        """,
+
+        int(telegram_id),
+
+        (
+
+            str(display_name).strip()
+
+            if display_name
+
+            else None
+
+        ),
+
+        (
+
+            str(username).strip().lstrip("@")
+
+            if username
+
+            else None
+
+        ),
+
+    )
+
+
+
+
+
+async def get_telegram_profile(
+
+    telegram_id: int,
+
+):
+
+    return await pool().fetchrow(
+
+        """
+
+        SELECT
+
+            telegram_id,
+
+            display_name,
+
+            username
+
+        FROM telegram_profiles
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+
+
+async def is_reply_admin(
+
+    telegram_id: int,
+
+) -> bool:
+
+    row = await pool().fetchrow(
+
+        """
+
+        SELECT active
+
+        FROM reply_admins
+
+        WHERE telegram_id=$1
+
+        """,
+
+        int(telegram_id),
+
+    )
+
+
+
+    return bool(
+
+        row
+
+        and row["active"]
+
+    )
+
+
+
+
+
+async def add_reply_admin(
+    telegram_id: int,
+    *,
+    added_by: int,
+) -> None:
+    """Grant admin access and initialize the full 200-credit UTC allowance."""
+    telegram_id = int(telegram_id)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO reply_admins(telegram_id,active,added_by,created_at,updated_at)
+                VALUES($1,TRUE,$2,NOW(),NOW())
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    active=TRUE,
+                    added_by=EXCLUDED.added_by,
+                    updated_at=NOW()
+                """,
+                telegram_id, int(added_by),
+            )
+            await conn.execute(
+                """
+                INSERT INTO user_accounts(telegram_id,role,account_status)
+                VALUES($1,'admin','active')
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    role=CASE WHEN user_accounts.role='super_admin' THEN 'super_admin' ELSE 'admin' END,
+                    account_status='active',
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,200)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=200,
+                    updated_at=NOW()
+                """,
+                telegram_id,
+            )
+
+
+async def demote_user_account_to_user(telegram_id: int) -> None:
+    """Remove stale database admin roles without touching account history."""
+    await pool().execute(
+        """
+        UPDATE user_accounts
+        SET role='user', updated_at=NOW()
+        WHERE telegram_id=$1 AND role='admin'
+        """,
+        int(telegram_id),
+    )
+
+
+async def remove_reply_admin(
+    telegram_id: int,
+) -> bool:
+    """Revoke admin grants and atomically restore the ordinary user role."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            admin_result = await conn.execute(
+                """
+                UPDATE reply_admins
+                SET active=FALSE, updated_at=NOW()
+                WHERE telegram_id=$1 AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            legacy_result = await conn.execute(
+                """
+                UPDATE access_users
+                SET role='creator', active=TRUE, updated_at=NOW()
+                WHERE telegram_id=$1
+                  AND role='admin'
+                  AND active=TRUE
+                """,
+                int(telegram_id),
+            )
+            account_result = await conn.execute(
+                """
+                UPDATE user_accounts
+                SET role='user', updated_at=NOW()
+                WHERE telegram_id=$1 AND role='admin'
+                """,
+                int(telegram_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    allowance_date=EXCLUDED.allowance_date,
+                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    updated_at=NOW()
+                """,
+                int(telegram_id),
+            )
+
+    def _changed(result: str) -> bool:
+        try:
+            return int(str(result).split()[-1]) > 0
+        except (TypeError, ValueError, IndexError):
+            return False
+
+    return any(_changed(result) for result in (
+        admin_result,
+        legacy_result,
+        account_result,
+    ))
+
+
+
+async def list_reply_admin_records() -> list[dict]:
+
+    rows = await pool().fetch(
+
+        """
+
+        WITH admin_ids AS (
+
+            SELECT
+
+                telegram_id,
+
+                'reply_admin'::text AS source,
+
+                'admin'::text AS role
+
+            FROM reply_admins
+
+            WHERE active=TRUE
+
+
+
+            UNION ALL
+
+
+
+            SELECT
+
+                telegram_id,
+
+                'production'::text AS source,
+
+                role
+
+            FROM access_users
+
+            WHERE active=TRUE
+
+              AND role IN ('admin', 'super_admin')
+
+        ),
+
+        ranked AS (
+
+            SELECT
+
+                telegram_id,
+
+                role,
+
+                source,
+
+                ROW_NUMBER() OVER (
+
+                    PARTITION BY telegram_id
+
+                    ORDER BY
+
+                        CASE
+
+                            WHEN role='super_admin' THEN 0
+
+                            WHEN source='reply_admin' THEN 1
+
+                            ELSE 2
+
+                        END
+
+                ) AS rn
+
+            FROM admin_ids
+
+        )
+
+        SELECT
+
+            ranked.telegram_id,
+
+            ranked.role,
+
+            ranked.source,
+
+            telegram_profiles.display_name,
+
+            telegram_profiles.username
+
+        FROM ranked
+
+        LEFT JOIN telegram_profiles
+
+          ON telegram_profiles.telegram_id=ranked.telegram_id
+
+        WHERE ranked.rn=1
+
+        ORDER BY
+
+            CASE
+
+                WHEN ranked.role='super_admin' THEN 0
+
+                ELSE 1
+
+            END,
+
+            COALESCE(
+
+                telegram_profiles.display_name,
+
+                telegram_profiles.username,
+
+                ranked.telegram_id::text
+
+            )
+
+        """
+
+    )
+
+
+
+    return [
+
+        dict(row)
+
+        for row in rows
+
+    ]
+
+
+
+
+
+async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
+    clean_page = max(0, int(page))
+    clean_size = max(1, min(int(page_size), 50))
+    rows = await pool().fetch(
+        """
+        WITH accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
+            UNION ALL
+            SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        )
+        SELECT a.telegram_id, a.user_id, a.role,
+               COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
+               tp.username,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id)::BIGINT AS replies_total
+        FROM accounts a
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
+        LIMIT $1 OFFSET $2
+        """,
+        clean_size, clean_page * clean_size,
+    )
+    return [dict(row) for row in rows]
+
+
+async def count_usage_eligible_users() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT telegram_id FROM user_accounts
+            UNION
+            SELECT telegram_id FROM reply_admins WHERE active=TRUE
+            UNION
+            SELECT telegram_id FROM access_users WHERE active=TRUE AND role='super_admin'
+        ) accounts
+        """
+    )
+    return int(value or 0)
+
+
+async def get_total_user_replies_today() -> int:
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        """
+    )
+    return int(value or 0)
+
+
+async def get_reply_bot_analytics() -> dict:
+    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    row = await pool().fetchrow(
+        """
+        WITH bounds AS (
+            SELECT
+                (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                NOW() - INTERVAL '7 days' AS seven_days_ago,
+                NOW() - INTERVAL '30 days' AS thirty_days_ago
+        ),
+        accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.created_at,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, ra.created_at, 'admin'::text
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            UNION ALL
+            SELECT au.telegram_id, au.updated_at, 'super_admin'::text
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+        )
+        SELECT
+            (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
+            (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
+            (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
+            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+        """
+    )
+    keys = (
+        "total_users", "total_admins", "total_super_admins", "new_users_today",
+        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "generators_30d", "tweets_today", "tweets_total",
+    )
+    return {key: int(row[key] or 0) for key in keys}
+
+
+async def bot_status_counts() -> dict:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (
+                SELECT COUNT(*) FROM user_accounts
+                WHERE account_status='active' AND role='user'
+            ) AS active_users,
+            (
+                SELECT COUNT(*) FROM reply_admins WHERE active=TRUE
+            ) AS reply_admins
+        """
+    )
+    return {
+        "active_users": int(row["active_users"] if row else 0),
+        "reply_admins": int(row["reply_admins"] if row else 0),
+    }
+
+
+
+async def list_broadcast_recipients() -> list[int]:
+    rows = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE role='user' AND account_status='active' ORDER BY telegram_id"
+    )
+    return [int(row["telegram_id"]) for row in rows]
+
+
+async def count_broadcast_recipients() -> int:
+    row = await pool().fetchrow(
+        "SELECT COUNT(*) AS total FROM user_accounts WHERE role='user' AND account_status='active'"
+    )
+    return int(row["total"] if row else 0)
+
+
+# Noyra credit wallet and immutable ledger.
+async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
+    role = await conn.fetchval(
+        """
+        SELECT CASE
+            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+                THEN 'admin'
+            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+        END
+        """,
+        int(telegram_id),
+    )
+    allowance = 200 if role == "admin" else 10
+    await conn.execute(
+        """
+        INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+        VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            allowance_date=EXCLUDED.allowance_date,
+            remaining=EXCLUDED.remaining,
+            updated_at=NOW()
+        WHERE daily_credit_allowances.allowance_date <> EXCLUDED.allowance_date
+        """,
+        int(telegram_id), allowance,
+    )
+
+    # Legacy admins may have been initialized with the standard 10-credit
+    # allowance. Reconcile today's admin balance against actual daily debits
+    # so the 200-credit allowance is correct without erasing prior usage.
+    if role == "admin":
+        await conn.execute(
+            """
+            UPDATE daily_credit_allowances AS d
+            SET remaining=GREATEST(
+                    0,
+                    200 - COALESCE((
+                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+                        FROM credit_ledger AS cl
+                        WHERE cl.telegram_id=$1
+                          AND cl.entry_type='debit'
+                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+                    ),0)
+                ),
+                updated_at=NOW()
+            WHERE d.telegram_id=$1
+              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+            """,
+            int(telegram_id),
+        )
+
+
+async def get_credit_balances(telegram_id: int) -> dict[str, int]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await _ensure_daily_allowance(conn, telegram_id)
+            row = await conn.fetchrow(
+                """
+                SELECT COALESCE(c.balance,0) AS purchased,
+                       COALESCE(d.remaining,CASE WHEN u.role='admin'
+                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END) AS daily,
+                       CASE WHEN u.role='admin'
+                                  OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                                  OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                            THEN 200 ELSE 10 END AS daily_limit
+                FROM user_accounts u
+                LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
+                LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
+                WHERE u.telegram_id=$1
+                """,
+                int(telegram_id),
+            )
+    purchased = int(row["purchased"]) if row else 0
+    daily = int(row["daily"]) if row else 0
+    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+
+
+async def get_credit_balance(telegram_id: int) -> int:
+    balances = await get_credit_balances(telegram_id)
+    return int(balances["total"])
+
+
+async def add_credits(telegram_id: int, amount: int, *, reference: str,
+                      description: str = "Credit purchase", metadata: dict | None = None) -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                int(telegram_id), amount, str(reference), description, json.dumps(metadata or {}),
+            )
+            if not inserted:
+                return False
+            source = str((metadata or {}).get("source") or "").lower()
+            # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
+            transferable = str(reference).startswith("payment:")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                int(telegram_id), amount, amount if transferable else 0,
+            )
+    return True
+
+
+
+
+async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: int | None,
+                                         *, admin_telegram_id: int) -> dict[str, int]:
+    """Lock or unlock purchased credits for gifting without changing total balance."""
+    action = str(action).lower()
+    if action not in {"lock", "unlock"}:
+        raise ValueError("Choose lock or unlock.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            # Repair any legacy overstatement before applying transferability changes.
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            if action == "lock":
+                locked = giftable if amount is None else min(int(amount), giftable)
+                if amount is not None and int(amount) > giftable:
+                    raise ValueError(f"Only {giftable:,} credits are currently transferable.")
+                new_giftable = giftable - locked
+            else:
+                locked = balance - giftable if amount is None else min(int(amount), balance - giftable)
+                if amount is not None and int(amount) > balance - giftable:
+                    raise ValueError(f"Only {balance - giftable:,} credits are currently locked.")
+                new_giftable = giftable + locked
+            if locked <= 0:
+                raise ValueError("There are no credits available for this adjustment.")
+            await conn.execute(
+                "UPDATE credit_accounts SET giftable_balance=$2,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,$3,$4,$5,$6::jsonb)""",
+                int(telegram_id), -locked if action == "lock" else locked,
+                "debit" if action == "lock" else "credit",
+                f"admin-credit-{action}:{uuid.uuid4().hex}",
+                f"Admin {'locked' if action == 'lock' else 'unlocked'} transferable credits",
+                json.dumps({"source": "admin_transferability_adjustment", "action": action, "amount": locked, "admin_telegram_id": int(admin_telegram_id)}),
+            )
+    return {"amount": locked, "balance": balance, "giftable_balance": new_giftable}
+
+
+async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
+                               admin_telegram_id: int) -> dict[str, int]:
+    """Deduct purchased credits, preserving daily allowance and keeping giftable balance valid."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            balance = max(0, int(row["balance"])) if row else 0
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            deducted = balance if amount is None else int(amount)
+            if deducted <= 0:
+                raise ValueError("There are no purchased credits to deduct.")
+            if deducted > balance:
+                raise ValueError(f"User has only {balance:,} purchased credits.")
+            new_balance = balance - deducted
+            # Keep the transferable portion within the remaining purchased balance,
+            # including accounts whose legacy giftable value was already inconsistent.
+            new_giftable = min(max(0, giftable - deducted), new_balance)
+            await conn.execute(
+                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
+                int(telegram_id), new_balance, new_giftable,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
+                int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
+                json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
+                            "giftable_credits_removed": min(giftable, deducted)}),
+            )
+    return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
+
+
+async def debit_credits(telegram_id: int, amount: int, *, reference: str,
+                        description: str = "Successful reply generation") -> bool:
+    amount = int(amount)
+    if amount <= 0 or not reference:
+        raise ValueError("A positive credit amount and unique reference are required.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            await _ensure_daily_allowance(conn, telegram_id)
+            daily = await conn.fetchrow(
+                "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
+                int(telegram_id),
+            )
+            daily_available = int(daily["remaining"]) if daily else 0
+            daily_used = min(daily_available, amount)
+            purchased_needed = amount - daily_used
+
+            account = None
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                if not account or int(account["balance"]) < purchased_needed:
+                    return False
+
+            # Recheck the idempotency key after acquiring both balance locks.
+            prior = await conn.fetchrow(
+                "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
+                str(reference),
+            )
+            if prior:
+                return int(prior["telegram_id"]) == int(telegram_id)
+
+            if daily_used:
+                await conn.execute(
+                    "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), daily_used,
+                )
+            giftable_used = 0
+            if purchased_needed:
+                account = await conn.fetchrow(
+                    "SELECT giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                giftable_used = min(
+                    int(account["giftable_balance"]) if account else 0,
+                    purchased_needed,
+                )
+                await conn.execute(
+                    """UPDATE credit_accounts
+                       SET balance=balance-$2,
+                           giftable_balance=giftable_balance-$3,
+                           updated_at=NOW()
+                       WHERE telegram_id=$1""",
+                    int(telegram_id), purchased_needed, giftable_used,
+                )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,$4,$5::jsonb)
+                   ON CONFLICT(reference) DO NOTHING""",
+                int(telegram_id), -amount, str(reference), description,
+                json.dumps({
+                    "daily_credits_used": daily_used,
+                    "purchased_credits_used": purchased_needed,
+                    "giftable_credits_used": giftable_used,
+                }),
+            )
+    return True
+
+
+def launch_reward_for_position(position: int) -> int:
+    position = int(position)
+    if position <= 0:
+        return 0
+    if position <= 50:
+        return 500
+    if position <= 100:
+        return 250
+    if position <= 200:
+        return 100
+    return 0
+
+
+async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
+    """Register one new account, allocate launch reward and credit a valid referrer once."""
+    telegram_id = int(telegram_id)
+    referrer = int(referrer_telegram_id) if referrer_telegram_id else None
+    if referrer == telegram_id:
+        referrer = None
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                "SELECT referred_by,signup_bonus FROM user_onboarding WHERE telegram_id=$1 FOR UPDATE",
+                telegram_id,
+            )
+            if existing:
+                return {
+                    "is_new": False,
+                    "signup_bonus": int(existing["signup_bonus"] or 0),
+                    "referrer_reward": 0,
+                    "launch_position": None,
+                }
+
+            if referrer:
+                if referrer in {int(x) for x in get_settings().super_admin_ids}:
+                    await conn.execute(
+                        """INSERT INTO user_accounts(telegram_id,role,account_status)
+                           VALUES($1,'super_admin','active')
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET role='super_admin'
+                           WHERE user_accounts.account_status='active'""",
+                        referrer,
+                    )
+                valid = await conn.fetchrow(
+                    """SELECT ua.telegram_id,
+                              CASE WHEN COALESCE(ra.active,FALSE) THEN 'admin'
+                                   ELSE ua.role END AS role
+                       FROM user_accounts ua
+                       LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+                       WHERE ua.telegram_id=$1 AND ua.account_status='active'
+                         AND (ua.role IN ('user','admin','super_admin') OR ra.active=TRUE)""",
+                    referrer,
+                )
+                if not valid:
+                    referrer = None
+                    referrer_role = None
+                else:
+                    referrer_role = str(valid["role"])
+            else:
+                referrer_role = None
+
+            inserted = await conn.fetchrow(
+                "INSERT INTO user_onboarding(telegram_id,referred_by) VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id",
+                telegram_id, referrer,
+            )
+            if not inserted:
+                return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
+
+            if referrer:
+                commission_percent = 25 if referrer_role == "admin" else 0 if referrer_role == "super_admin" else 5
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       ) VALUES($1,$2,$3)
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer, telegram_id, commission_percent,
+                )
+
+            claim = await conn.fetchrow(
+                "UPDATE launch_reward_state SET next_position=next_position+1 "
+                "WHERE id=TRUE RETURNING next_position-1 AS position"
+            )
+            position = int(claim["position"])
+            await conn.execute(
+                "INSERT INTO launch_reward_claims(position,telegram_id) VALUES($1,$2)",
+                position, telegram_id,
+            )
+            bonus = launch_reward_for_position(position)
+
+            if bonus:
+                await conn.execute(
+                    "UPDATE user_onboarding SET signup_bonus=$2 WHERE telegram_id=$1",
+                    telegram_id, bonus,
+                )
+                ref = f"launch-signup:{telegram_id}"
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, bonus, ref, f"Launch signup reward #{position}",
+                    json.dumps({"launch_position": position}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, bonus,
+                    )
+
+            referrer_reward = 0
+            referral_signup_bonus = 0
+            if referrer and referrer_role in {"admin", "super_admin"}:
+                referral_signup_bonus = 1000
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}",
+                    json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        telegram_id, referral_signup_bonus,
+                    )
+            elif referrer and referrer_role == "user":
+                credited = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                       VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    referrer, f"referral-signup:{telegram_id}",
+                    json.dumps({"referred_user_id": telegram_id}),
+                )
+                if credited:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
+                           ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        referrer,
+                    )
+                    referrer_reward = 50
+
+    return {
+        "is_new": True,
+        "signup_bonus": bonus,
+        "referral_signup_bonus": referral_signup_bonus,
+        "referrer_reward": referrer_reward,
+        "referrer_telegram_id": referrer,
+        "referrer_role": referrer_role if referrer else None,
+        "launch_position": position,
+    }
+
+
+async def get_super_admin_referral_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        total = await conn.fetchval("SELECT COUNT(*) FROM user_accounts WHERE role <> 'super_admin'")
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) FILTER (WHERE referral_count > 0) AS referrers,
+                      COALESCE(SUM(referral_count),0) AS total_referrals,
+                      COALESCE(SUM(rewards),0) AS total_rewards
+               FROM (
+                   SELECT ua.telegram_id,
+                          COUNT(uo.telegram_id) AS referral_count,
+                          COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                    WHERE cl.telegram_id=ua.telegram_id
+                                      AND cl.entry_type='credit'
+                                      AND cl.reference LIKE 'referral-%'),0) AS rewards
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+                   WHERE ua.role <> 'super_admin'
+                   GROUP BY ua.telegram_id
+               ) referral_totals"""
+        )
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COUNT(uo.telegram_id) AS referrals,
+                      COALESCE((SELECT SUM(cl.amount) FROM credit_ledger cl
+                                WHERE cl.telegram_id=ua.telegram_id
+                                  AND cl.entry_type='credit'
+                                  AND cl.reference LIKE 'referral-%'),0) AS rewards
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN user_onboarding uo ON uo.referred_by=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               GROUP BY ua.telegram_id,ua.user_id,tp.display_name,tp.username
+               ORDER BY referrals DESC,ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+    return {
+        "total": int(total or 0),
+        "referrers": int(summary["referrers"] or 0),
+        "total_referrals": int(summary["total_referrals"] or 0),
+        "total_rewards": int(summary["total_rewards"] or 0),
+        "items": [dict(row) for row in rows],
+    }
+
+
+async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> dict:
+    clean_limit = max(1, min(int(limit), 50))
+    clean_offset = max(0, int(offset))
+    async with pool().acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+                      COALESCE(c.balance,0) AS purchased,
+                      CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                      = (NOW() AT TIME ZONE 'UTC')::date
+                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END)
+                           ELSE CASE WHEN ua.role='admin'
+                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                 THEN 200 ELSE 10 END
+                      END AS daily,
+                      CASE WHEN ua.role='admin'
+                                 OR EXISTS(SELECT 1 FROM reply_admins ra
+                                           WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                 OR EXISTS(SELECT 1 FROM access_users au
+                                           WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                           THEN 200 ELSE 10 END AS daily_limit
+               FROM user_accounts ua
+               LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'
+               ORDER BY (COALESCE(c.balance,0) +
+                         CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                          = (NOW() AT TIME ZONE 'UTC')::date
+                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                              ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END END) DESC,
+                        ua.created_at DESC
+               LIMIT $1 OFFSET $2""",
+            clean_limit, clean_offset,
+        )
+        summary = await conn.fetchrow(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(COALESCE(c.balance,0)),0) AS total_purchased,
+                      COALESCE(SUM(CASE
+                          WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                    = (NOW() AT TIME ZONE 'UTC')::date
+                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                          ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END
+                      END),0) AS total_daily
+               FROM user_accounts ua
+               LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
+               LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
+               WHERE ua.role <> 'super_admin'"""
+        )
+    purchased = int(summary["total_purchased"] or 0)
+    daily = int(summary["total_daily"] or 0)
+    return {
+        "total": int(summary["total"] or 0),
+        "total_purchased": purchased,
+        "total_daily": daily,
+        "total_available": purchased + daily,
+        "items": [
+            {**dict(row), "purchased": int(row["purchased"] or 0),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
+            for row in rows
+        ],
+    }
+
+
+async def get_referral_stats(telegram_id: int) -> dict[str, int]:
+    row = await pool().fetchrow(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM user_onboarding WHERE referred_by=$1) AS referrals,
+            (SELECT COALESCE(SUM(amount),0) FROM credit_ledger
+             WHERE telegram_id=$1 AND entry_type='credit'
+               AND (reference LIKE 'referral-%' OR reference LIKE 'referral-purchase:%')) AS rewards,
+            (SELECT COUNT(*) FROM user_onboarding uo
+             JOIN user_accounts ua ON ua.telegram_id=uo.referred_by
+             WHERE uo.referred_by=$1 AND ua.role='admin') AS admin_referrals
+        """,
+        int(telegram_id),
+    )
+    return {
+        "referrals": int(row["referrals"] if row else 0),
+        "rewards": int(row["rewards"] if row else 0),
+    }
+
+
+async def get_credit_ledger(telegram_id: int, limit: int = 10) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT amount,entry_type,reference,description,metadata,created_at
+           FROM credit_ledger WHERE telegram_id=$1 ORDER BY id DESC LIMIT $2""",
+        int(telegram_id), max(1, min(int(limit), 50)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def get_payment_mode() -> bool:
+    row = await pool().fetchrow("SELECT value FROM bot_settings WHERE key='payment_mode_enabled'")
+    return bool(row and str(row["value"]).lower() == "true")
+
+
+async def set_payment_mode(enabled: bool) -> None:
+    await pool().execute(
+        """INSERT INTO bot_settings(key,value,updated_at) VALUES('payment_mode_enabled',$1,NOW())
+           ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()""",
+        "true" if enabled else "false",
+    )
+
+
+async def get_giftable_balance(telegram_id: int) -> int:
+    # Never expose transferable credits that exceed the user's actual purchased balance.
+    row = await pool().fetchrow(
+        """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
+                        GREATEST(COALESCE(balance,0),0)) AS giftable_balance
+           FROM credit_accounts WHERE telegram_id=$1""",
+        int(telegram_id),
+    )
+    return int(row["giftable_balance"]) if row else 0
+
+
+async def create_credit_gift(
+    sender_telegram_id: int,
+    recipient_telegram_id: int,
+    amount: int,
+    *,
+    gift_id: str,
+) -> dict:
+    sender = int(sender_telegram_id)
+    recipient = int(recipient_telegram_id)
+    amount = int(amount)
+    if sender == recipient:
+        raise ValueError("You cannot gift credits to yourself.")
+    if amount <= 0:
+        raise ValueError("Gift amount must be greater than zero.")
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            sender_account = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                sender,
+            )
+            if not sender_account:
+                raise ValueError("Your Noyra account is not active.")
+            target = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            wallet = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                sender,
+            )
+            balance = max(0, int(wallet["balance"])) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            if giftable < amount:
+                raise ValueError(
+                    f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
+                )
+            if int(wallet["balance"]) < amount:
+                raise ValueError("Your available credit balance is too low.")
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance-$2,giftable_balance=giftable_balance-$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'Credit gift sent',$4::jsonb)""",
+                sender, -amount, f"gift-send:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": recipient,
+                            "giftable_credits_used": amount}),
+            )
+            await conn.execute(
+                """INSERT INTO credit_gifts(id,sender_telegram_id,recipient_telegram_id,amount)
+                   VALUES($1::uuid,$2,$3,$4)""",
+                gift_id, sender, recipient, amount,
+            )
+    return {"gift_id": gift_id, "amount": amount, "sender_telegram_id": sender,
+            "recipient_telegram_id": recipient}
+
+
+async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["recipient_telegram_id"]) != int(recipient_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            recipient = int(recipient_telegram_id)
+            active = await conn.fetchrow(
+                "SELECT telegram_id FROM user_accounts WHERE telegram_id=$1 AND role='user' AND account_status='active' FOR UPDATE",
+                recipient,
+            )
+            if not active:
+                return {"status": "inactive", "amount": int(gift["amount"]),
+                        "sender_telegram_id": int(gift["sender_telegram_id"])}
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$2,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                recipient, int(gift["amount"]),
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Claimed credit gift',$4::jsonb)""",
+                recipient, int(gift["amount"]), f"gift-claim:{gift_id}",
+                json.dumps({"source": "user_gift", "sender_telegram_id": int(gift["sender_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='claimed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "claimed", "amount": int(gift["amount"]),
+                    "sender_telegram_id": int(gift["sender_telegram_id"])}
+
+
+async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            gift = await conn.fetchrow(
+                "SELECT * FROM credit_gifts WHERE id=$1::uuid FOR UPDATE",
+                gift_id,
+            )
+            if not gift or int(gift["sender_telegram_id"]) != int(sender_telegram_id):
+                return None
+            if gift["status"] != "pending":
+                return {"status": str(gift["status"]), "amount": int(gift["amount"]),
+                        "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+            sender = int(sender_telegram_id)
+            amount = int(gift["amount"])
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance+$2,giftable_balance=giftable_balance+$2,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                sender, amount,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Reversed pending credit gift',$4::jsonb)""",
+                sender, amount, f"gift-reverse:{gift_id}",
+                json.dumps({"source": "user_gift", "recipient_telegram_id": int(gift["recipient_telegram_id"])}),
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET status='reversed',resolved_at=NOW() WHERE id=$1::uuid",
+                gift_id,
+            )
+            return {"status": "reversed", "amount": amount,
+                    "recipient_telegram_id": int(gift["recipient_telegram_id"])}
+
+
+
+async def create_support_ticket(
+    telegram_id: int,
+    *,
+    display_name: str,
+    username: str | None,
+    issue: str,
+) -> dict:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket_id = await conn.fetchval(
+                """INSERT INTO support_tickets(telegram_id,display_name,username,issue)
+                   VALUES($1,$2,$3,$4) RETURNING id""",
+                int(telegram_id), str(display_name or "")[:200],
+                str(username or "")[:100] or None, str(issue)[:2500],
+            )
+            row = await conn.fetchrow(
+                """UPDATE support_tickets
+                   SET ticket_code='NYR-' || LPAD(id::text,6,'0')
+                   WHERE id=$1 RETURNING *""",
+                int(ticket_id),
+            )
+    return dict(row)
+
+
+async def get_support_ticket(ticket_code: str) -> dict | None:
+    row = await pool().fetchrow(
+        "SELECT * FROM support_tickets WHERE ticket_code=$1",
+        str(ticket_code or "").strip().upper(),
+    )
+    return dict(row) if row else None
+
+
+async def list_active_support_tickets(*, limit: int = 5, offset: int = 0) -> tuple[list[dict], int]:
+    """Return a page of open/replied tickets and the total active count."""
+    async with pool().acquire() as conn:
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','replied')"
+        )
+        rows = await conn.fetch(
+            """SELECT * FROM support_tickets
+               WHERE status IN ('open','replied')
+               ORDER BY updated_at DESC, id DESC
+               LIMIT $1 OFFSET $2""",
+            max(1, min(int(limit), 20)), max(0, int(offset)),
+        )
+    return [dict(row) for row in rows], int(total or 0)
+
+
+async def close_support_ticket(ticket_code: str, *, close_reason: str | None = None) -> bool:
+    result = await pool().execute(
+        """UPDATE support_tickets
+           SET status='closed', close_reason=$2, updated_at=NOW()
+           WHERE ticket_code=$1 AND status IN ('open','replied')""",
+        str(ticket_code or "").strip().upper(),
+        str(close_reason)[:1500] if close_reason else None,
+    )
+    return result.endswith(" 1")
+
+
+async def add_support_ticket_reply(ticket_code: str, admin_telegram_id: int, reply_text: str) -> None:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            ticket = await conn.fetchrow(
+                "SELECT id,status FROM support_tickets WHERE ticket_code=$1 FOR UPDATE",
+                str(ticket_code or "").strip().upper(),
+            )
+            if not ticket:
+                raise ValueError("Support ticket not found.")
+            if ticket["status"] == "closed":
+                raise ValueError("Support ticket is closed.")
+            await conn.execute(
+                """INSERT INTO support_ticket_replies(ticket_id,admin_telegram_id,reply_text)
+                   VALUES($1,$2,$3)""",
+                int(ticket["id"]), int(admin_telegram_id), str(reply_text)[:3500],
+            )
+            await conn.execute(
+                """UPDATE support_tickets
+                   SET status='replied',last_replied_at=NOW(),updated_at=NOW()
+                   WHERE id=$1""",
+                int(ticket["id"]),
+            )
+
+
+async def get_bot_setting(key: str, default: str = "") -> str:
+    row = await pool().fetchrow(
+        "SELECT value FROM bot_settings WHERE key=$1",
+        str(key),
+    )
+    return str(row["value"]) if row else str(default)
+
+
+async def is_maintenance_mode() -> bool:
+    return (await get_bot_setting("maintenance_mode", "false")).lower() == "true"
+
+
+async def set_maintenance_mode(enabled: bool) -> bool:
+    """Persist maintenance mode and return True only when the state changes."""
+    value = "true" if enabled else "false"
+    event_key = "maintenance_mode_enabled_at" if enabled else "maintenance_mode_disabled_at"
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('maintenance_mode',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                WHERE bot_settings.value <> EXCLUDED.value
+                RETURNING value
+                """,
+                value,
+            )
+            if changed is None:
+                return False
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES($1,NOW()::text,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                event_key,
+            )
+            return True
+
+
+async def pause_generation(reason: str) -> bool:
+    """Atomically pause provider calls and return True only for the first worker."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_paused','true',NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value='true',updated_at=NOW()
+                WHERE bot_settings.value <> 'true'
+                RETURNING value
+                """
+            )
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('provider_generation_pause_reason',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                str(reason)[:4000],
+            )
+            return changed is not None
+
+
+async def resume_generation() -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_paused','false',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='false',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_pause_reason','',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='',updated_at=NOW()
+        """
+    )
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('provider_generation_resumed_at',NOW()::text,NOW())
+        ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()
+        """
+    )
+
+
+def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+    if input_tokens is None or output_tokens is None:
+        return None
+    try:
+        pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
+        rates = pricing.get(model)
+        if not isinstance(rates, dict):
+            return None
+        input_rate = Decimal(str(rates["input_per_million_usd"]))
+        output_rate = Decimal(str(rates["output_per_million_usd"]))
+        if input_rate < 0 or output_rate < 0:
+            return None
+        return (Decimal(int(input_tokens or 0)) * input_rate + Decimal(int(output_tokens or 0)) * output_rate) / Decimal(1_000_000)
+    except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
+        return None
+
+
+async def save_provider_usage(*, request_id: str, telegram_id: int, provider: str, model: str,
+                              request_type: str, mode: str, input_tokens: int | None,
+                              output_tokens: int | None, total_tokens: int | None) -> None:
+    if request_type not in {"generation", "judge"}:
+        raise ValueError("Invalid provider request type.")
+    cost = _model_cost_usd(model, input_tokens, output_tokens)
+    await pool().execute(
+        """INSERT INTO provider_usage_events(
+            request_id,telegram_id,provider,model,request_type,mode,
+            input_tokens,output_tokens,total_tokens,estimated_cost_usd
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+        str(request_id), int(telegram_id), str(provider), str(model), request_type,
+        str(mode or "basic"), input_tokens, output_tokens, total_tokens, cost,
+    )
+
+
+async def get_provider_usage_summary(days: int = 30) -> list[dict]:
+    clean_days = max(1, min(int(days), 365))
+    rows = await pool().fetch(
+        """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
+                  telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
+                  COALESCE(SUM(input_tokens),0) AS input_tokens,
+                  COALESCE(SUM(output_tokens),0) AS output_tokens,
+                  COALESCE(SUM(total_tokens),0) AS total_tokens,
+                  SUM(estimated_cost_usd) AS estimated_cost_usd
+           FROM provider_usage_events
+           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+           GROUP BY usage_date,telegram_id,provider,model,mode,request_type
+           ORDER BY usage_date DESC,provider,model,mode,request_type,telegram_id""",
+        clean_days,
+    )
+    return [dict(row) for row in rows]
+
+
+REPLY_MODES = {"basic", "custom", "plus", "ultra"}
+
+
+async def get_creator_reply_mode(telegram_id: int, role: str | None = None) -> str:
+    if role is None:
+        role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
+    row = await pool().fetchrow(
+        "SELECT reply_mode,reply_mode_selected FROM creator_profiles WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    clean_role = str(role or "").lower()
+    if row and str(row["reply_mode"] or "").lower() in REPLY_MODES:
+        if bool(row["reply_mode_selected"]) or clean_role not in {"admin", "super_admin"}:
+            return str(row["reply_mode"]).lower()
+    return "plus" if clean_role in {"admin", "super_admin"} else "basic"
+
+
+async def set_creator_reply_mode(telegram_id: int, mode: str) -> None:
+    clean = str(mode or "").strip().lower()
+    if clean not in REPLY_MODES:
+        raise ValueError("Choose Basic, Custom, Plus or Ultra.")
+    await pool().execute(
+        """INSERT INTO creator_profiles(telegram_id,style_json,reply_mode,reply_mode_selected,updated_at)
+           VALUES($1,'{}'::jsonb,$2,TRUE,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET reply_mode=EXCLUDED.reply_mode,reply_mode_selected=TRUE,updated_at=NOW()""",
+        int(telegram_id), clean,
+    )
+
+
+async def get_reply_credit_cost(telegram_id: int, role: str) -> int:
+    clean_role = str(role or "").strip().lower()
+    if clean_role == "super_admin":
+        return 0
+    mode = await get_creator_reply_mode(telegram_id, clean_role)
+    if clean_role == "admin":
+        return {"basic": 1, "custom": 1, "plus": 1, "ultra": 2}[mode]
+    return {"basic": 1, "custom": 2, "plus": 2, "ultra": 3}[mode]
+
+
+async def add_purchase_credits(
+    telegram_id: int,
+    amount: int,
+    *,
+    reference: str,
+    admin_telegram_id: int,
+) -> dict:
+    """Credit a Super Admin-issued P•C purchase and its locked referral commission atomically."""
+    target_id = int(telegram_id)
+    amount = int(amount)
+    if amount <= 0 or amount > 1_000_000_000:
+        raise ValueError("Purchase credits must be between 1 and 1,000,000,000.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            target = await conn.fetchrow(
+                """SELECT ua.telegram_id,uo.referred_by,tp.display_name,tp.username
+                   FROM user_accounts ua
+                   LEFT JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
+                   LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+                   WHERE ua.telegram_id=$1 AND ua.role='user' AND ua.account_status='active'
+                   FOR UPDATE OF ua""",
+                target_id,
+            )
+            if not target:
+                raise ValueError("The recipient is not an active Noyra user.")
+            credited = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'Purchased credits issued by Super Admin',$4::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                target_id, amount, str(reference),
+                json.dumps({"source":"admin_purchase","admin_telegram_id":int(admin_telegram_id)}),
+            )
+            if not credited:
+                raise ValueError("This P•C transaction was already processed.")
+            await conn.execute(
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                   VALUES($1,$2,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE
+                   SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       updated_at=NOW()""",
+                target_id, amount,
+            )
+            commission_info = None
+            referrer_id = int(target["referred_by"]) if target["referred_by"] else None
+            if referrer_id:
+                await conn.execute(
+                    """INSERT INTO referral_commission_state(
+                           referrer_telegram_id,referred_telegram_id,commission_percent
+                       )
+                       SELECT $1,$2,
+                         CASE WHEN ua.role='super_admin' THEN 0
+                              WHEN ua.role='admin' OR EXISTS(
+                                SELECT 1 FROM reply_admins ra
+                                WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                              ) THEN 25 ELSE 5 END
+                       FROM user_accounts ua WHERE ua.telegram_id=$1
+                       ON CONFLICT(referred_telegram_id) DO NOTHING""",
+                    referrer_id, target_id,
+                )
+                state = await conn.fetchrow(
+                    """SELECT purchased_credits,credited_commission,commission_percent
+                       FROM referral_commission_state
+                       WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2
+                       FOR UPDATE""",
+                    referrer_id, target_id,
+                )
+                if state:
+                    percent = int(state["commission_percent"])
+                    purchased_total = int(state["purchased_credits"]) + amount
+                    commission_total = purchased_total * percent // 100
+                    commission = max(0, commission_total - int(state["credited_commission"]))
+                    await conn.execute(
+                        """UPDATE referral_commission_state
+                           SET purchased_credits=$3,credited_commission=$4,updated_at=NOW()
+                           WHERE referrer_telegram_id=$1 AND referred_telegram_id=$2""",
+                        referrer_id, target_id, purchased_total,
+                        int(state["credited_commission"]) + commission,
+                    )
+                    if commission > 0:
+                        commission_ref = f"referral-purchase:{reference}"
+                        commission_row = await conn.fetchrow(
+                            """INSERT INTO credit_ledger(
+                                telegram_id,amount,entry_type,reference,description,metadata
+                            ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                            ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                            referrer_id, commission, commission_ref,
+                            f"{percent}% referral commission from {amount} purchased credits",
+                            json.dumps({"referred_user_id":target_id,"purchase_credits":amount,
+                                        "commission_percent":percent,"purchase_reference":reference}),
+                        )
+                        if commission_row:
+                            await conn.execute(
+                                """INSERT INTO credit_accounts(telegram_id,balance)
+                                   VALUES($1,$2)
+                                   ON CONFLICT(telegram_id) DO UPDATE
+                                   SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                                referrer_id, commission,
+                            )
+                            commission_info = {
+                                "referrer_telegram_id": referrer_id,
+                                "commission": commission,
+                                "percent": percent,
+                            }
+            return {
+                "telegram_id": target_id,
+                "amount": amount,
+                "display_name": str(target["display_name"] or ""),
+                "username": str(target["username"] or ""),
+                "referral_commission": commission_info,
+            }
+ THEN a.telegram_id::text=$2 ELSE FALSE END)
+           OR lower(COALESCE(tp.username,''))=lower($3)
+           OR lower(COALESCE(tp.display_name,''))=lower($3)
+        GROUP BY a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
+                 tp.display_name, tp.username
+        ORDER BY a.created_at DESC LIMIT 1
+        """,
+        normalized, normalized, normalized,
+    )
+
+
+async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
     status = str(account_status or "").strip().lower()
     if status not in {"active", "suspended"}:
         raise ValueError("Account status must be active or suspended")
