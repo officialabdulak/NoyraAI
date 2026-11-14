@@ -4306,8 +4306,9 @@ async def reply_admin_analytics(
         stats["generators_today"]
     )
 
+    account_tweets_today = int(stats["account_tweets_today"])
     average_today = (
-        replies_today / generating_today
+        account_tweets_today / generating_today
         if generating_today
         else 0.0
     )
