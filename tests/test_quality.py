@@ -175,8 +175,8 @@ def test_generation_prompt_keeps_shared_rules_in_a_stable_system_prefix():
     assert system_a == system_b
     assert "HUMAN REPLY BEHAVIOR" in system_a
     assert "SOURCE-WORDING RULE" in system_a
-    assert "A new wallet feature shipped today." in user_a
-    assert "A different protocol announced an upgrade." in user_b
+    assert user_a.startswith("TARGET POST\\nA new wallet feature shipped today.")
+    assert user_b.startswith("TARGET POST\\nA different protocol announced an upgrade.")
     assert "HUMAN REPLY BEHAVIOR" not in user_a
 
 
@@ -198,7 +198,7 @@ def test_custom_generation_prompt_keeps_creator_specific_content_after_stable_sy
 
     assert system_a == system_b
     assert "NON-NEGOTIABLE OUTPUT INTEGRITY" in system_a
+    assert user_a.startswith("TARGET X POST\\nPost A")
+    assert user_b.startswith("TARGET X POST\\nPost B")
     assert "Use a warm, concise voice." in user_a
     assert "Use a direct, technical voice." in user_b
-    assert "Post A" in user_a
-    assert "Post B" in user_b
