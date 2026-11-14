@@ -3568,17 +3568,41 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     user_id = str(user.get("user_id") or "Pending")
     telegram_id = int(user["telegram_id"])
     username_line = f"\nUsername: @{html.escape(username)}" if username else ""
-    credit_balance = await repository.get_credit_balance(telegram_id)
+    balances = await repository.get_credit_balances(telegram_id)
+    recent_credit_activity = await repository.get_credit_ledger(telegram_id, limit=5)
+    credit_lines = []
+    for entry in recent_credit_activity:
+        amount = int(entry.get("amount") or 0)
+        sign = "+" if amount > 0 else "−"
+        description = html.escape(str(entry.get("description") or entry.get("entry_type") or "Credit activity"))
+        metadata = entry.get("metadata") or {}
+        daily_used = int(metadata.get("daily_credits_used") or 0)
+        purchased_used = int(metadata.get("purchased_credits_used") or 0)
+        split = (
+            f" · Daily: {daily_used} · Purchased: {purchased_used}"
+            if amount < 0 and (daily_used or purchased_used) else ""
+        )
+        created_at = entry.get("created_at")
+        timestamp = created_at.strftime("%Y-%m-%d %H:%M UTC") if hasattr(created_at, "strftime") else str(created_at or "")
+        credit_lines.append(
+            f"{sign}{abs(amount):,} · {description}{split}"
+            + (f" · <code>{html.escape(timestamp)}</code>" if timestamp else "")
+        )
+    activity_text = "\n".join(credit_lines) if credit_lines else "No credit activity recorded yet."
     body = (
         "<b>Noyra User Profile</b>\n\n"
         f"Name: {html.escape(display_name)}{username_line}\n"
         f"Noyra User ID: <code>{html.escape(user_id)}</code>\n"
         f"Telegram ID: <code>{telegram_id}</code>\n"
         f"Registered: {html.escape(str(user.get('created_at') or 'Unknown'))}\n"
-        f"Status: <b>{html.escape(status.title())}</b>\n\n"
+        f"Status: <b>{html.escape(status.title())}</b>\n"
+        f"Role: <b>{html.escape(str(user.get('role') or 'user').replace('_', ' ').title())}</b>\n\n"
         f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
-        f"Successful generations total: {int(user.get('generations_total') or 0)}\n"
-        f"Credit balance: <b>{credit_balance:,}</b>"
+        f"Successful generations total: {int(user.get('generations_total') or 0)}\n\n"
+        f"Available credits: <b>{balances['total']:,}</b>\n"
+        f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
+        f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>\n\n"
+        f"<b>Recent credit activity</b>\n{activity_text}"
     )
     rows = []
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
