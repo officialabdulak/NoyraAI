@@ -4353,10 +4353,6 @@ async def reply_admin_analytics(
 
         f"Accounts Generating 30 Days: {stats['generators_30d']:,}\n"
 
-        f"Unique Tweets Replied To Today: {stats['tweets_today']:,}\n"
-
-        f"Unique Tweets Replied To All Time: {stats['tweets_total']:,}\n"
-
         f"Average Unique Tweets / Generating Account Today: {average_today:.1f}"
 
     )
