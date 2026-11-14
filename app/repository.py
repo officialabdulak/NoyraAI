@@ -431,7 +431,7 @@ async def get_user_profile(telegram_id: int):
         )
         SELECT a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
@@ -473,7 +473,7 @@ async def find_user_account(identifier: str):
         )
         SELECT a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
@@ -509,7 +509,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -4265,7 +4265,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -7922,7 +7922,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -11579,7 +11579,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -15236,7 +15236,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -18893,7 +18893,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -22550,7 +22550,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
@@ -26207,7 +26207,7 @@ async def list_user_accounts(limit: int = 20, offset: int = 0) -> list[dict]:
         """
         SELECT ua.telegram_id, ua.user_id, ua.role, ua.account_status, ua.created_at,
                tp.display_name, tp.username,
-               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= date_trunc('day', NOW())) AS generations_today,
+               COUNT(DISTINCT dr.tweet_id) FILTER (WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')) AS generations_today,
                COUNT(DISTINCT dr.tweet_id) AS generations_total
         FROM user_accounts ua
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
