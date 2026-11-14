@@ -154,109 +154,8 @@ _pending_link_batches: dict[tuple[int, int], dict] = {}
 
 _pending_link_batches_lock = asyncio.Lock()
 
-# Navigation history is scoped to the Telegram chat and user, NOT a
-# message ID. Menu callbacks may edit the current message or send a new one;
-# either way, Back must continue the same navigation stack.
-_navigation_history: dict[tuple[int, int], list[dict]] = {}
-_navigation_current_route: dict[tuple[int, int], str] = {}
-_NAVIGATION_HISTORY_LIMIT = 40
+# Navigation is screen-local: Back buttons target explicit parent callbacks.
 
-# The resume action ends on the dashboard. Store its safe screen route so
-# future Back operations never re-run the resume action as a renderer.
-_NAVIGATION_ROUTE_OVERRIDES = {
-    "reply_admin:resume_generation": "user_dashboard:open",
-}
-
-_NAVIGATION_ACTION_PREFIXES = (
-    # These handlers persist a setting and redraw the same screen. They are
-    # mutations, not navigation destinations, so they must not add a Back step.
-    "reply_mode:set:",
-    "reply_admin:maintenance_toggle",
-    "reply_admin:payment_method_remove:",
-    "reply_admin:sweep_retry:",
-    "reply_admin:user_status:",
-)
-
-
-def _is_navigation_action_callback(callback_data: str) -> bool:
-    """Return True only for callbacks known to mutate and redraw their page."""
-    value = str(callback_data or "")
-    return any(value.startswith(prefix) for prefix in _NAVIGATION_ACTION_PREFIXES)
-
-
-def _restore_navigation_route_pointer(
-    key: tuple[int, int],
-    route: str | None,
-) -> None:
-    """Make the route pointer match the screen just restored by Back."""
-    if route:
-        _navigation_current_route[key] = str(route)
-    else:
-        _navigation_current_route.pop(key, None)
-
-
-async def _render_navigation_route(call: CallbackQuery, route: str) -> bool:
-    """Re-render a saved screen by invoking the callback that owns its route.
-
-    Invoke the callback itself rather than HandlerObject.call(): the latter is
-    intended for dispatcher execution and can depend on filter-injected data.
-    Saved navigation routes are exact callback data and these screen handlers
-    receive the CallbackQuery directly.
-    """
-    refresh_call = call.model_copy(update={"data": route})
-    for registered_handler in router.callback_query.handlers:
-        matched, _filter_data = await registered_handler.check(refresh_call, {})
-        if not matched:
-            continue
-        callback = registered_handler.callback
-        await callback(refresh_call)
-        return True
-    return False
-
-
-async def _navigation_history_middleware(handler, event, data):
-    if not isinstance(event, CallbackQuery) or not event.message:
-        return await handler(event, data)
-    if event.data == "nav:back":
-        return await handler(event, data)
-
-    message = event.message
-    if not getattr(message, "text", None):
-        return await handler(event, data)
-
-    key = (int(message.chat.id), int(event.from_user.id))
-
-    # Every screen-opening callback must save the screen the user is leaving.
-    # Do not special-case report pages, user lists, or usage pages: they are
-    # navigation destinations too, and skipping the push makes Back jump over
-    # them to an older screen (often the dashboard).
-    #
-    # A setting/action callback usually updates the current screen in place.
-    # Do not push that pre-update screen onto history, or Back would return to
-    # the stale version of the same page instead of its actual parent.
-    if event.data and _is_navigation_action_callback(event.data):
-        return await handler(event, data)
-
-    stack = _navigation_history.setdefault(key, [])
-    stack.append({
-        "text": message.text,
-        "entities": list(message.entities or []),
-        "reply_markup": message.reply_markup,
-        "route": _navigation_current_route.get(key),
-    })
-    if len(stack) > _NAVIGATION_HISTORY_LIMIT:
-        del stack[:-_NAVIGATION_HISTORY_LIMIT]
-
-    result = await handler(event, data)
-    if event.data and not _is_navigation_action_callback(event.data):
-        _navigation_current_route[key] = _NAVIGATION_ROUTE_OVERRIDES.get(
-            event.data,
-            event.data,
-        )
-    return result
-
-
-router.callback_query.middleware(_navigation_history_middleware)
 
 
 
@@ -499,7 +398,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
+def _back_to_admin_keyboard(callback_data: str) -> InlineKeyboardMarkup:
 
     return InlineKeyboardMarkup(
 
@@ -511,7 +410,7 @@ def _back_to_admin_keyboard() -> InlineKeyboardMarkup:
 
                     text="← Back",
 
-                    callback_data="nav:back",
+                    callback_data=callback_data,
 
                 )
 
@@ -609,7 +508,7 @@ async def user_persona_open(call: CallbackQuery):
             ],
             [
                 InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
-                InlineKeyboardButton(text="← Back", callback_data="nav:back"),
+                InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open"),
             ],
         ]),
     )
@@ -845,7 +744,7 @@ def _credits_purchase_keyboard(*, allow_gifting: bool = True) -> InlineKeyboardM
         actions.append(InlineKeyboardButton(text="Gift Credits", callback_data="usergift:start"))
     return InlineKeyboardMarkup(inline_keyboard=[
         actions,
-        [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+        [InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")],
     ])
 
 
@@ -882,7 +781,7 @@ def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, h
     if has_next:
         nav.append(InlineKeyboardButton(text="Next →", callback_data=f"super_report:{report}:{offset+SUPER_ADMIN_REPORT_PAGE_SIZE}"))
     rows = [nav] if nav else []
-    rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -971,138 +870,6 @@ async def super_admin_report_page(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data == "nav:back")
-async def navigation_back(call: CallbackQuery):
-    key = (int(call.message.chat.id), int(call.from_user.id))
-    stack = _navigation_history.get(key, [])
-
-    # Try each saved screen, newest first. A stale/deleted Telegram message or
-    # an invalid old keyboard must not trap the user on a broken Back action.
-    while stack:
-        previous = stack.pop()
-        route = previous.get("route")
-        if route:
-            try:
-                if await _render_navigation_route(call, str(route)):
-                    _navigation_current_route[key] = str(route)
-                    try:
-                        await call.answer()
-                    except Exception:
-                        pass
-                    return
-            except Exception:
-                logger.warning(
-                    "[NAVIGATION] Could not refresh saved route %s; trying snapshot fallback",
-                    route,
-                    exc_info=True,
-                )
-        # A saved route represents a dynamic page. Never silently restore
-        # its old text snapshot when re-rendering fails: that is precisely how
-        # changed settings appear to revert when the user presses Back.
-        if route:
-            logger.error(
-                "[NAVIGATION] Saved route %s could not be refreshed; skipping stale snapshot",
-                route,
-            )
-            continue
-
-        try:
-            await call.message.edit_text(
-                previous["text"],
-                entities=previous.get("entities") or None,
-                parse_mode=None,
-                reply_markup=previous["reply_markup"],
-            )
-            # Restore the route pointer together with the visible snapshot.
-            # Without this, the next screen opened from a restored root page
-            # inherits the route from the page we just left, so the next Back
-            # skips the immediate parent and jumps to an older screen.
-            _restore_navigation_route_pointer(key, previous.get("route"))
-            try:
-                await call.answer()
-            except Exception:
-                pass
-            return
-        except Exception:
-            logger.warning(
-                "[NAVIGATION] Static saved page could not be restored; trying an older page",
-                exc_info=True,
-            )
-
-    _navigation_history.pop(key, None)
-    role = await role_for(call.from_user.id)
-
-    if role == "user":
-        fallback_text = await _user_dashboard_text(
-            call.from_user.id,
-            _display_name_from_user(call.from_user),
-        )
-        fallback_markup = _creator_home_keyboard()
-    elif role in {"admin", "super_admin"}:
-        is_super = role == "super_admin"
-        fallback_text = (
-            "<b>Noyra Admin Dashboard</b>\n\n"
-            + (
-                "Super Admin workspace. Manage operations, accounts and system health from here."
-                if is_super
-                else "Admin workspace. Manage users, your reply setup and account credits from here."
-            )
-        )
-        if role == "admin":
-            balances = await repository.get_credit_balances(call.from_user.id)
-            fallback_text += (
-                f"\n\n<b>Credits:</b> {balances['total']:,} available"
-                f"\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} "
-                "(resets at 00:00 UTC)"
-            )
-        fallback_markup = _admin_panel_keyboard(is_super_admin=is_super)
-    else:
-        await call.answer("Your account is unavailable.", show_alert=True)
-        return
-
-    # The original message itself may have expired or been deleted. If editing
-    # fails, send a fresh dashboard message instead of returning a Telegram error.
-    try:
-        await call.message.edit_text(
-            fallback_text,
-            parse_mode=ParseMode.HTML,
-            reply_markup=fallback_markup,
-        )
-    except Exception:
-        logger.warning(
-            "[NAVIGATION] Could not edit old menu; sending a fresh fallback dashboard",
-            exc_info=True,
-        )
-        try:
-            await call.message.answer(
-                fallback_text,
-                parse_mode=ParseMode.HTML,
-                reply_markup=fallback_markup,
-            )
-        except Exception:
-            logger.exception("[NAVIGATION] Could not send fallback dashboard")
-            try:
-                await call.bot.send_message(
-                    chat_id=call.message.chat.id,
-                    text=fallback_text,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=fallback_markup,
-                )
-            except Exception:
-                logger.exception("[NAVIGATION] Fallback dashboard delivery failed")
-                await call.answer(
-                    "This menu expired. Please open /start to continue.",
-                    show_alert=True,
-                )
-                return
-
-    # A dashboard fallback is now the active parent screen. Recording its
-    # route means the next Back from a child page can rebuild the live
-    # dashboard instead of relying on an old text snapshot.
-    _restore_navigation_route_pointer(key, "user_dashboard:open")
-    await call.answer("Previous page unavailable; opened your dashboard.")
-
-
 def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     expires_at = intent["expires_at"]
     if expires_at.tzinfo is None:
@@ -1137,7 +904,7 @@ async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+            [InlineKeyboardButton(text="← Back", callback_data=f'credits:methods:{int(intent["credits"])}')],
         ]),
     )
 
@@ -1211,7 +978,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
         await call.answer("No payment methods are currently available.", show_alert=True)
         return
     rows = _payment_method_keyboard_rows(methods, credits)
-    rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="credits:open")])
     await call.message.edit_text(
         f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits",
         parse_mode=ParseMode.HTML,
@@ -1276,7 +1043,7 @@ async def _send_referral_details(target, telegram_id: int) -> None:
         await target.message.edit_text(
             body, parse_mode=ParseMode.HTML, disable_web_page_preview=True,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="← Back", callback_data="nav:back")
+                InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")
             ]]),
         )
     else:
@@ -1315,6 +1082,23 @@ async def credits_open(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     await _show_credits(call, call.from_user.id)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("credits:methods:"))
+async def credits_methods_back(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    try:
+        credits = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid credit package.", show_alert=True)
+        return
+    if not 1 <= credits <= 100_000_000:
+        await call.answer("Invalid credit package.", show_alert=True)
+        return
+    await _show_payment_methods(call, credits)
     await call.answer()
 
 
@@ -1374,7 +1158,7 @@ async def credits_method(call: CallbackQuery):
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+            [InlineKeyboardButton(text="← Back", callback_data=f'credits:methods:{credits}')],
         ]),
     )
     await call.answer("Payment request ready.")
@@ -1659,7 +1443,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
         )
     keyboard_rows = [navigation] if navigation else []
     keyboard_rows.append([
-        InlineKeyboardButton(text="← Back", callback_data="nav:back")
+        InlineKeyboardButton(text="← Back", callback_data="reply_admin:status")
     ])
 
     await call.message.edit_text(
@@ -1706,7 +1490,7 @@ async def admin_payments_home(call: CallbackQuery):
             InlineKeyboardButton(text="Enable", callback_data="reply_admin:payment_method_action:1"),
             InlineKeyboardButton(text="Disable", callback_data="reply_admin:payment_method_action:0"),
         ],
-        [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+        [InlineKeyboardButton(text="← Back", callback_data="reply_admin:status")],
     ]
     await call.message.edit_text(
         "\n".join(lines),
@@ -1879,7 +1663,7 @@ async def reply_admin_payment_mode(call: CallbackQuery):
         f"Payment Mode is now {'ON' if new_state else 'OFF'}.\n\n"
         + ("Users need credits for successful replies." if new_state
            else "Users are back on the free beta allowance."),
-        reply_markup=_back_to_admin_keyboard(),
+        reply_markup=_back_to_admin_keyboard("reply_admin:status"),
     )
     await call.answer("Payment mode updated.")
 
@@ -1942,7 +1726,7 @@ def _reply_mode_keyboard(current: str, role: str) -> InlineKeyboardMarkup:
     for mode, (label, _price, _detail) in _REPLY_MODE_DETAILS.items():
         marker = " ✓" if mode == current else ""
         rows.append([InlineKeyboardButton(text=f"{label}{marker}", callback_data=f"reply_mode:set:{mode}")])
-    rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="user_persona:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -2018,7 +1802,7 @@ async def user_help_open(call: CallbackQuery):
                 InlineKeyboardButton(text="Support", callback_data="user_support:start"),
                 InlineKeyboardButton(text="Help", callback_data="user_help:faq"),
             ],
-            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+            [InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")],
         ]),
     )
     await call.answer()
@@ -2336,7 +2120,7 @@ async def review_timer_set(call: CallbackQuery):
     await call.message.edit_text(
         f"Review timer updated: {minutes} minute(s).",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Back", callback_data="nav:back")
+            InlineKeyboardButton(text="← Back", callback_data="review_timer:open")
         ]]),
     )
     await call.answer("Timer updated.")
@@ -2561,7 +2345,7 @@ def _reply_style_keyboard(
         [
             InlineKeyboardButton(
                 text="← Back",
-                callback_data="nav:back",
+                callback_data="reply_style:back",
             )
         ]
     )
@@ -2619,7 +2403,7 @@ def _manage_admins_keyboard() -> InlineKeyboardMarkup:
 
                     text="← Back",
 
-                    callback_data="nav:back",
+                    callback_data="reply_admin:status",
 
                 )
 
@@ -2740,20 +2524,6 @@ async def _render_admin_home(
 
 
 
-
-
-    # /start and /admin create dashboards outside callback middleware.
-    # Record their route so the first Back can rebuild the real parent.
-    message = target.message if isinstance(target, CallbackQuery) else target
-    navigation_user_id = (
-        target.from_user.id
-        if isinstance(target, CallbackQuery)
-        else getattr(getattr(target, "from_user", None), "id", None)
-    )
-    if message and navigation_user_id is not None:
-        _navigation_current_route[
-            (int(message.chat.id), int(navigation_user_id))
-        ] = "user_dashboard:open"
 
 
 async def _resolve_admin_identity(
@@ -3329,9 +3099,8 @@ async def start(message: Message):
         parse_mode=ParseMode.HTML,
         reply_markup=_creator_home_keyboard(),
     )
-    _navigation_current_route[
-        (int(dashboard_message.chat.id), int(message.from_user.id))
-    ] = "user_dashboard:open"
+    # /start only handles onboarding and dashboard entry. It does not
+    # participate in screen navigation.
 
 
 
@@ -3493,20 +3262,6 @@ async def send_mode_discovery_now(message: Message):
         "Mode discovery broadcast finished.\n\n"
         f"Sent: {result['sent']}\nFailed: {result['failed']}\nSkipped (not eligible): {result['skipped']}"
     )
-
-
-@router.callback_query(F.data == "user_dashboard:open")
-async def user_dashboard_open(call: CallbackQuery):
-    role = await role_for(call.from_user.id)
-    if role not in {"user", "admin", "super_admin"}:
-        await call.answer("Your account cannot use this option.", show_alert=True)
-        return
-    await call.message.edit_text(
-        await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
-        parse_mode=ParseMode.HTML,
-        reply_markup=_creator_home_keyboard(),
-    )
-    await call.answer()
 
 
 @router.message(Command("reply"))
@@ -3709,7 +3464,7 @@ async def _show_user_management(call: CallbackQuery) -> None:
     ]]
     if role == "super_admin":
         rows.append([InlineKeyboardButton(text="Suspend User", callback_data="reply_admin:suspend_search")])
-    rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         "<b>User Management</b>\n\nBrowse accounts or search by Noyra User ID, Telegram ID, or username."
         + ("\nOnly Super Admin can change account status." if role != "super_admin" else ""),
@@ -3766,7 +3521,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         label, action = ("Restore Account", "active") if status == "suspended" else ("Suspend Account", "suspended")
         rows.append([InlineKeyboardButton(text=label,
             callback_data=f"reply_admin:user_status:{telegram_id}:{action}")])
-    rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="reply_admin:users")])
     markup = InlineKeyboardMarkup(inline_keyboard=rows)
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
@@ -3843,7 +3598,7 @@ async def reply_admin_users_all(call: CallbackQuery):
         navigation.append(InlineKeyboardButton(
             text="Next →", callback_data=f"reply_admin:users_all:{offset+page_size}"))
     rows = [navigation] if navigation else []
-    rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="reply_admin:users")])
     await call.message.edit_text(
         "\n".join(lines),
         parse_mode=ParseMode.HTML,
@@ -3860,7 +3615,7 @@ async def reply_admin_user_search(call: CallbackQuery):
         return
     _pending_admin_actions[call.from_user.id] = "user_search"
     await call.message.edit_text("<b>Search Users</b>\n\nSend a Noyra User ID, Telegram ID, or username.",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:users"))
     await call.answer()
 
 
@@ -3872,7 +3627,7 @@ async def reply_admin_suspend_search(call: CallbackQuery):
     _pending_admin_actions[call.from_user.id] = "user_suspend_search"
     await call.message.edit_text("<b>Suspend User</b>\n\nSearch by Noyra User ID, Telegram ID, or username. "
         "You will review the profile before changing its status.",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard())
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:users"))
     await call.answer()
 
 
@@ -4159,7 +3914,7 @@ async def reply_admin_adjust_user(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="NT Credit", callback_data="reply_admin:adj_nt"),
              InlineKeyboardButton(text="DD Credit", callback_data="reply_admin:adj_dd")],
-            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+            [InlineKeyboardButton(text="← Back", callback_data=f'reply_admin:user:{pending["target_id"]}')],
         ]),
     )
     await call.answer()
@@ -4187,7 +3942,7 @@ async def reply_admin_adjust_choice(call: CallbackQuery):
     await call.message.edit_text(
         f"<b>{'NT Credit' if mode == 'nt' else 'DD Credit'}</b>\n\nUser: {name}\n\n{prompt}\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
-        reply_markup=_back_to_admin_keyboard(),
+        reply_markup=_back_to_admin_keyboard(f'reply_admin:user:{pending["target_id"]}'),
     )
     await call.answer()
 
@@ -4203,7 +3958,7 @@ async def reply_admin_gift_prompt(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="P•C", callback_data="reply_admin:credit_mode:purchase"),
              InlineKeyboardButton(text="G•C", callback_data="reply_admin:credit_mode:gift")],
-            [InlineKeyboardButton(text="← Back", callback_data="nav:back")],
+            [InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")],
         ]),
     )
     await call.answer()
@@ -4223,7 +3978,7 @@ async def reply_admin_credit_mode(call: CallbackQuery):
     label = "P•C · Purchased Credit" if mode == "purchase" else "G•C · Gift Credit"
     await call.message.edit_text(
         f"<b>{label}</b>\n\nSend the recipient's Noyra User ID, Telegram username, or Telegram ID.\n\nSend /cancel to stop.",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
     )
     await call.answer()
 
@@ -4247,7 +4002,7 @@ async def reply_admin_gift_user(call: CallbackQuery):
     name = html.escape(str(user.get("display_name") or user.get("username") or target_id))
     await call.message.edit_text(
         f"<b>Send Credit</b>\n\nRecipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{target_id}</code>\n\nSend the number of credits to gift.\nSend /cancel to stop.",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
     )
     await call.answer()
 
@@ -4336,7 +4091,7 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
         f"{action_label}: <b>{amount:,} credits</b>\n"
         f"New balance: <b>{new_balance:,} credits</b>\n"
         f"User notification: {'Sent' if notified else 'Could not be delivered'}",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
     )
     await call.answer("Credits issued.")
 
@@ -4349,7 +4104,7 @@ async def reply_admin_broadcast_prompt(call: CallbackQuery):
     _pending_admin_actions[call.from_user.id] = "broadcast_content"
     await call.message.edit_text(
         "<b>Broadcast Announcement</b>\n\nSend the announcement you want delivered to all active Noyra user accounts. Text, photos, videos, and documents with captions are supported.\n\nYou will review and confirm before anything is sent. Send /cancel to stop.",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
     )
     await call.answer()
 
@@ -4386,7 +4141,7 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
         f"Recipients: <b>{len(recipients):,}</b>\n"
         f"Delivered: <b>{delivered:,}</b>\n"
         f"Failed / unreachable: <b>{failed:,}</b>",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
     )
 
 
@@ -4397,7 +4152,7 @@ async def reply_admin_broadcast_cancel(call: CallbackQuery):
         return
     _pending_broadcasts.pop(call.from_user.id, None)
     _pending_admin_actions.pop(call.from_user.id, None)
-    await call.message.edit_text("Action cancelled.", reply_markup=_back_to_admin_keyboard())
+    await call.message.edit_text("Action cancelled.", reply_markup=_back_to_admin_keyboard("user_dashboard:open"))
     await call.answer()
 
 
@@ -4452,7 +4207,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
         nav.append(InlineKeyboardButton(text="Next", callback_data=f"reply_admin:user_usage:{page + 1}"))
     if nav:
         keyboard.append(nav)
-    keyboard.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    keyboard.append([InlineKeyboardButton(text="← Back", callback_data="reply_admin:status")])
     await call.message.edit_text(
         "\n".join(lines),
         parse_mode=ParseMode.HTML,
@@ -4585,7 +4340,7 @@ async def reply_admin_analytics(
 
         reply_markup=(
 
-            _back_to_admin_keyboard()
+            _back_to_admin_keyboard("reply_admin:status")
 
         ),
 
@@ -4612,7 +4367,7 @@ async def reply_admin_beta_limit(call: CallbackQuery):
         "Free Beta Daily Limit\n\n"
         f"Current limit: {current_limit} successful generations per user per day.\n\n"
         "Send the new limit as a whole number.",
-        reply_markup=_back_to_admin_keyboard(),
+        reply_markup=_back_to_admin_keyboard("reply_admin:status"),
     )
     await call.answer()
 
@@ -4731,7 +4486,7 @@ async def reply_admin_add_admin_prompt(
 
         reply_markup=(
 
-            _back_to_admin_keyboard()
+            _back_to_admin_keyboard("reply_admin:manage_admins")
 
         ),
 
@@ -4795,7 +4550,7 @@ async def reply_admin_remove_admin_prompt(
 
         reply_markup=(
 
-            _back_to_admin_keyboard()
+            _back_to_admin_keyboard("reply_admin:manage_admins")
 
         ),
 
@@ -4869,7 +4624,7 @@ async def reply_admin_view_admins(
 
                             text="← Back",
 
-                            callback_data="nav:back",
+                            callback_data="reply_admin:manage_admins",
 
                         )
 
@@ -4966,7 +4721,7 @@ async def reply_admin_status(
             ],
             [InlineKeyboardButton(text="Manage Admins", callback_data="reply_admin:manage_admins")],
         ])
-    rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
         parse_mode=ParseMode.HTML,
@@ -5041,7 +4796,7 @@ async def _handle_pending_admin_action(
             _pending_admin_actions.pop(message.from_user.id, None)
             _pending_credit_gifts.pop(message.from_user.id, None)
             _pending_broadcasts.pop(message.from_user.id, None)
-            await message.answer("Action cancelled.", reply_markup=_back_to_admin_keyboard())
+            await message.answer("Action cancelled.", reply_markup=_back_to_admin_keyboard(f"reply_admin:user:{_pending_credit_gifts[message.from_user.id]['target_id']}" if action in {"adj_input", "gift_amount"} and _pending_credit_gifts.get(message.from_user.id) else "user_dashboard:open"))
             return True
         if action == "adj_input":
             pending = _pending_credit_gifts.get(message.from_user.id)
@@ -5099,7 +4854,7 @@ async def _handle_pending_admin_action(
                 f"Transferable: <b>{await repository.get_giftable_balance(target_id):,}</b>\n"
                 f"Total available: <b>{balances['total']:,}</b>",
                 parse_mode=ParseMode.HTML,
-                reply_markup=_back_to_admin_keyboard(),
+                reply_markup=_back_to_admin_keyboard(f"reply_admin:user:{target_id}"),
             )
             return True
         if action in {"gift_target", "purchase_target"}:
@@ -5119,7 +4874,7 @@ async def _handle_pending_admin_action(
             label = "P•C · Purchased Credit" if mode == "purchase" else "G•C · Gift Credit"
             await message.answer(
                 f"<b>{label}</b>\n\nRecipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{int(user['telegram_id'])}</code>\n\nNow send the credit amount.",
-                parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(),
+                parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(f"reply_admin:user:{int(user['telegram_id'])}"),
             )
             return True
         if action == "gift_amount":
@@ -5198,7 +4953,7 @@ async def _handle_pending_admin_action(
         await message.answer(
             "Free Beta Daily Limit Updated\n\n"
             f"{new_limit} successful generations per user per day.",
-            reply_markup=_back_to_admin_keyboard(),
+            reply_markup=_back_to_admin_keyboard("reply_admin:status"),
         )
         return True
 
@@ -5233,7 +4988,7 @@ async def _handle_pending_admin_action(
 
                 reply_markup=(
 
-                    _back_to_admin_keyboard()
+                    _back_to_admin_keyboard("reply_admin:manage_admins")
 
                 ),
 
@@ -5315,7 +5070,7 @@ async def _handle_pending_admin_action(
 
             reply_markup=(
 
-                _back_to_admin_keyboard()
+                _back_to_admin_keyboard("reply_admin:manage_admins")
 
             ),
 
@@ -5333,7 +5088,7 @@ async def _handle_pending_admin_action(
 
                 reply_markup=(
 
-                    _back_to_admin_keyboard()
+                    _back_to_admin_keyboard("reply_admin:manage_admins")
 
                 ),
 
@@ -5368,7 +5123,7 @@ async def _handle_pending_admin_action(
                 "Admin Removed\n\n"
                 f"ID: <code>{target_id}</code>",
                 parse_mode=ParseMode.HTML,
-                reply_markup=_back_to_admin_keyboard(),
+                reply_markup=_back_to_admin_keyboard("reply_admin:manage_admins"),
             )
             try:
                 target_profile = await repository.get_telegram_profile(target_id)
@@ -5399,7 +5154,7 @@ async def _handle_pending_admin_action(
 
                 reply_markup=(
 
-                    _back_to_admin_keyboard()
+                    _back_to_admin_keyboard("reply_admin:manage_admins")
 
                 ),
 
@@ -7999,7 +7754,7 @@ async def generate_from_text(
             await message.answer("No payment methods are currently available.")
             return
         rows = _payment_method_keyboard_rows(methods, credits)
-        rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+        rows.append([InlineKeyboardButton(text="← Back", callback_data="credits:open")])
         await message.answer(f"Choose a payment network for {credits:,} credits:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
         return
 
