@@ -660,6 +660,10 @@ async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, di
 
 
 async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], *, role: str) -> None:
+    if await repository.is_maintenance_mode():
+        await call.answer("Noyra AI is under maintenance. Your saved links remain available.", show_alert=True)
+        await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
+        return
     telegram_id = call.from_user.id
     failed, blocks = {}, []
     delivered_replies = []
@@ -686,7 +690,13 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                 [item["url"] for _, item in selected],
                 role=role,
             )
+            if await repository.is_maintenance_mode():
+                await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
+                return
             for (tweet_id, item), resolved in zip(selected, resolved_rows):
+                if await repository.is_maintenance_mode():
+                    await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
+                    return
                 if not isinstance(resolved, ResolvedTweet):
                     failed[tweet_id] = item
                     continue
@@ -2222,6 +2232,10 @@ async def link_review_action(call: CallbackQuery):
         pending["items"].pop(tweet_id, None)
         await call.answer("Skipped.")
     elif action == "regenerate":
+        if await repository.is_maintenance_mode():
+            await call.answer("Noyra AI is under maintenance. Your saved link remains available.", show_alert=True)
+            await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
+            return
         await call.answer("Generating a fresh reply…")
         handled = False
         try:
@@ -2246,6 +2260,9 @@ async def link_review_action(call: CallbackQuery):
                             [item["url"]],
                             role=role,
                         )
+                    if await repository.is_maintenance_mode():
+                        await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
+                        return
                     resolved = resolved_results[0] if resolved_results else None
                     if not resolved_results:
                         pass
@@ -6685,6 +6702,9 @@ async def _generate_batch_with_retries(
                 on_done=on_attempt_done,
 
             )
+
+            if await repository.is_maintenance_mode():
+                break
 
         except Exception as exc:
 
