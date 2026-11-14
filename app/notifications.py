@@ -34,6 +34,10 @@ async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
         "You can now generate replies again.\n\n"
         "Thank you for your patience."
     )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+    ]])
     for row in users:
         telegram_id = int(row["telegram_id"])
         claimed = await pool().fetchval(
@@ -46,7 +50,7 @@ async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
             skipped += 1
             continue
         try:
-            await bot.send_message(telegram_id, message)
+            await bot.send_message(telegram_id, message, reply_markup=keyboard)
             await pool().execute(
                 """UPDATE notification_deliveries SET sent_at=NOW()
                    WHERE telegram_id=$1 AND notification_type='provider_resumed' AND period_key=$2""",
@@ -67,6 +71,67 @@ async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
         "[NOTIFICATIONS] Reply-generation resume broadcast finished sent=%s failed=%s skipped=%s",
         sent, failed, skipped,
     )
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
+async def send_maintenance_broadcast(bot, *, enabled: bool) -> dict[str, int]:
+    """Notify all active accounts once for a maintenance-mode transition."""
+    setting_key = "maintenance_mode_enabled_at" if enabled else "maintenance_mode_disabled_at"
+    period_key = await repository.get_bot_setting(setting_key, "")
+    if not period_key:
+        logger.warning("[NOTIFICATIONS] Maintenance broadcast skipped: no transition timestamp")
+        return {"sent": 0, "failed": 0, "skipped": 0}
+
+    notification_type = "maintenance_on" if enabled else "maintenance_off"
+    users = await pool().fetch(
+        """SELECT telegram_id FROM user_accounts
+           WHERE account_status='active' ORDER BY telegram_id"""
+    )
+    if enabled:
+        message = (
+            "Noyra AI is temporarily under maintenance.\n\n"
+            "Reply generation is paused while we carry out maintenance. "
+            "Your dashboard and persona remain available."
+        )
+    else:
+        message = (
+            "Noyra AI reply generation has resumed.\n\n"
+            "You can now generate replies again.\n\n"
+            "Thank you for your patience."
+        )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+    ]])
+    sent = failed = skipped = 0
+    for row in users:
+        telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, notification_type, period_key,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        try:
+            await bot.send_message(telegram_id, message, reply_markup=keyboard)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3""",
+                telegram_id, notification_type, period_key,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[NOTIFICATIONS] Maintenance notice failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3""",
+                telegram_id, notification_type, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    logger.info("[NOTIFICATIONS] Maintenance broadcast finished enabled=%s sent=%s failed=%s skipped=%s", enabled, sent, failed, skipped)
     return {"sent": sent, "failed": failed, "skipped": skipped}
 
 
