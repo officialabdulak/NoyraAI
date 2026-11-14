@@ -175,13 +175,20 @@ def _is_navigation_action_callback(callback_data: str) -> bool:
 
 
 async def _render_navigation_route(call: CallbackQuery, route: str) -> bool:
-    """Re-run the callback handler that originally rendered a saved screen."""
+    """Re-render a saved screen by invoking the callback that owns its route.
+
+    Invoke the callback itself rather than HandlerObject.call(): the latter is
+    intended for dispatcher execution and can depend on filter-injected data.
+    Saved navigation routes are exact callback data and these screen handlers
+    receive the CallbackQuery directly.
+    """
     refresh_call = call.model_copy(update={"data": route})
     for registered_handler in router.callback_query.handlers:
-        matched, filter_data = await registered_handler.check(refresh_call, {})
+        matched, _filter_data = await registered_handler.check(refresh_call, {})
         if not matched:
             continue
-        await registered_handler.call(refresh_call, **filter_data)
+        callback = registered_handler.callback
+        await callback(refresh_call)
         return True
     return False
 
@@ -969,6 +976,16 @@ async def navigation_back(call: CallbackQuery):
                     route,
                     exc_info=True,
                 )
+        # A saved route represents a dynamic page. Never silently restore
+        # its old text snapshot when re-rendering fails: that is precisely how
+        # changed settings appear to revert when the user presses Back.
+        if route:
+            logger.error(
+                "[NAVIGATION] Saved route %s could not be refreshed; skipping stale snapshot",
+                route,
+            )
+            continue
+
         try:
             await call.message.edit_text(
                 previous["text"],
@@ -976,8 +993,6 @@ async def navigation_back(call: CallbackQuery):
                 parse_mode=None,
                 reply_markup=previous["reply_markup"],
             )
-            if route:
-                _navigation_current_route[key] = str(route)
             try:
                 await call.answer()
             except Exception:
@@ -985,7 +1000,7 @@ async def navigation_back(call: CallbackQuery):
             return
         except Exception:
             logger.warning(
-                "[NAVIGATION] Saved page could not be restored; trying an older page",
+                "[NAVIGATION] Static saved page could not be restored; trying an older page",
                 exc_info=True,
             )
 
