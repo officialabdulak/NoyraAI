@@ -4206,7 +4206,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
         "<i>Successful replies delivered today · UTC</i>",
         "",
         f"<b>Total accounts:</b> {total_users:,}",
-        f"<b>Replies today:</b> {today_total:,}",
+        f"<b>Unique tweets today:</b> {today_total:,}",
         f"<b>Page:</b> {page + 1}/{total_pages}",
         "",
     ]
@@ -4335,7 +4335,7 @@ async def reply_admin_analytics(
 
         f"Super Admins: {stats['total_super_admins']:,}\n\n"
 
-        "Replies Generated\n"
+        "Unique Tweets Processed\n"
 
         f"Today: {stats['replies_today']:,}\n"
 
@@ -4357,7 +4357,7 @@ async def reply_admin_analytics(
 
         f"Unique Tweets Replied To All Time: {stats['tweets_total']:,}\n"
 
-        f"Average Replies / Generating Account Today: {average_today:.1f}"
+        f"Average Unique Tweets / Generating Account Today: {average_today:.1f}"
 
     )
 
