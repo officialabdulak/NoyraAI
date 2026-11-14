@@ -3584,21 +3584,21 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     status = str(user.get("account_status") or "active").lower()
     user_id = str(user.get("user_id") or "Pending")
     telegram_id = int(user["telegram_id"])
-    username_line = f"\\nUsername: @{html.escape(username)}" if username else ""
+    username_line = f"\nUsername: @{html.escape(username)}" if username else ""
     balances = await repository.get_credit_balances(telegram_id)
 
     body = (
-        "<b>Noyra User Profile</b>\\n\\n"
-        f"Name: {html.escape(display_name)}{username_line}\\n"
-        f"Noyra User ID: <code>{html.escape(user_id)}</code>\\n"
-        f"Telegram ID: <code>{telegram_id}</code>\\n"
-        f"Registered: {html.escape(_format_registered_at(user.get('created_at')))}\\n"
-        f"Status: <b>{html.escape(status.title())}</b>\\n"
-        f"Role: <b>{html.escape(str(user.get('role') or 'user').replace('_', ' ').title())}</b>\\n\\n"
-        f"Successful generations today: {int(user.get('generations_today') or 0)}\\n"
-        f"Successful generations total: {int(user.get('generations_total') or 0)}\\n\\n"
-        f"Available credits: <b>{balances['total']:,}</b>\\n"
-        f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\\n"
+        "<b>Noyra User Profile</b>\n\n"
+        f"Name: {html.escape(display_name)}{username_line}\n"
+        f"Noyra User ID: <code>{html.escape(user_id)}</code>\n"
+        f"Telegram ID: <code>{telegram_id}</code>\n"
+        f"Registered: {html.escape(_format_registered_at(user.get('created_at')))}\n"
+        f"Status: <b>{html.escape(status.title())}</b>\n"
+        f"Role: <b>{html.escape(str(user.get('role') or 'user').replace('_', ' ').title())}</b>\n\n"
+        f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
+        f"Successful generations total: {int(user.get('generations_total') or 0)}\n\n"
+        f"Available credits: <b>{balances['total']:,}</b>\n"
+        f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
         f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
     )
     rows = []
