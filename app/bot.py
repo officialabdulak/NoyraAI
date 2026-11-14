@@ -154,10 +154,36 @@ _pending_link_batches: dict[tuple[int, int], dict] = {}
 
 _pending_link_batches_lock = asyncio.Lock()
 
-# Per-chat navigation history for inline menu screens. A Back action restores
-# the exact text and keyboard shown immediately before the current screen.
+# Per-chat navigation history for inline menu screens. Each entry keeps a
+# visual fallback plus the callback route that rendered that screen. Back
+# re-runs that route so database-backed values are always current.
 _navigation_history: dict[tuple[int, int, int], list[dict]] = {}
+_navigation_current_route: dict[tuple[int, int, int], str] = {}
 _NAVIGATION_HISTORY_LIMIT = 40
+
+_NAVIGATION_ACTION_MARKERS = (
+    ":set:", ":save", ":toggle", ":delete", ":remove", ":add:",
+    ":confirm", ":cancel", ":approve", ":reject", ":submit",
+    ":regenerate", ":retry", ":clear", ":close", ":gift",
+)
+
+
+def _is_navigation_action_callback(callback_data: str) -> bool:
+    """Return True for actions that mutate/operate on the current screen."""
+    value = str(callback_data or "")
+    return any(marker in value for marker in _NAVIGATION_ACTION_MARKERS)
+
+
+async def _render_navigation_route(call: CallbackQuery, route: str) -> bool:
+    """Re-run the callback handler that originally rendered a saved screen."""
+    refresh_call = call.model_copy(update={"data": route})
+    for registered_handler in router.callback_query.handlers:
+        matched, filter_data = await registered_handler.check(refresh_call, {})
+        if not matched:
+            continue
+        await registered_handler.call(refresh_call, **filter_data)
+        return True
+    return False
 
 
 async def _navigation_history_middleware(handler, event, data):
@@ -165,28 +191,36 @@ async def _navigation_history_middleware(handler, event, data):
         return await handler(event, data)
     if event.data == "nav:back":
         return await handler(event, data)
+
+    message = event.message
+    if not getattr(message, "text", None):
+        return await handler(event, data)
+
+    key = (int(message.chat.id), int(event.from_user.id), int(message.message_id))
     if event.data and (
         event.data.startswith("super_report:")
         or event.data.startswith("reply_admin:users_all")
         or event.data.startswith("reply_admin:user_usage:")
     ):
-        return await handler(event, data)
-    message = event.message
-    if not getattr(message, "text", None):
-        return await handler(event, data)
-    key = (int(message.chat.id), int(event.from_user.id), int(message.message_id))
+        result = await handler(event, data)
+        if not _is_navigation_action_callback(event.data):
+            _navigation_current_route[key] = event.data
+        return result
+
     stack = _navigation_history.setdefault(key, [])
-    # Telegram returns rendered text separately from its formatting entities.
-    # Save both so Back can restore bold, italic, links, code, and other entities
-    # without trying to parse already-rendered plain text as HTML again.
     stack.append({
         "text": message.text,
         "entities": list(message.entities or []),
         "reply_markup": message.reply_markup,
+        "route": _navigation_current_route.get(key),
     })
     if len(stack) > _NAVIGATION_HISTORY_LIMIT:
         del stack[:-_NAVIGATION_HISTORY_LIMIT]
-    return await handler(event, data)
+
+    result = await handler(event, data)
+    if event.data and not _is_navigation_action_callback(event.data):
+        _navigation_current_route[key] = event.data
+    return result
 
 
 router.callback_query.middleware(_navigation_history_middleware)
@@ -913,6 +947,22 @@ async def navigation_back(call: CallbackQuery):
     # an invalid old keyboard must not trap the user on a broken Back action.
     while stack:
         previous = stack.pop()
+        route = previous.get("route")
+        if route:
+            try:
+                if await _render_navigation_route(call, str(route)):
+                    _navigation_current_route[key] = str(route)
+                    try:
+                        await call.answer()
+                    except Exception:
+                        pass
+                    return
+            except Exception:
+                logger.warning(
+                    "[NAVIGATION] Could not refresh saved route %s; trying snapshot fallback",
+                    route,
+                    exc_info=True,
+                )
         try:
             await call.message.edit_text(
                 previous["text"],
@@ -920,7 +970,12 @@ async def navigation_back(call: CallbackQuery):
                 parse_mode=None,
                 reply_markup=previous["reply_markup"],
             )
-            await call.answer()
+            if route:
+                _navigation_current_route[key] = str(route)
+            try:
+                await call.answer()
+            except Exception:
+                pass
             return
         except Exception:
             logger.warning(
@@ -929,6 +984,7 @@ async def navigation_back(call: CallbackQuery):
             )
 
     _navigation_history.pop(key, None)
+    _navigation_current_route.pop(key, None)
     role = await role_for(call.from_user.id)
 
     if role == "user":
