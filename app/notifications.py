@@ -65,13 +65,15 @@ async def _prepare_schedules(now: datetime) -> None:
             day_start + timedelta(seconds=random.randint(0, 86399)),
         )
         # Mode discovery: at most two randomized opportunities per day.
+        first_slot = random.randint(0, 17 * 3600)
+        second_slot = min(86399, first_slot + random.randint(3 * 3600, 6 * 3600))
         await _schedule_one(
             telegram_id, "mode_discovery", day_key + ":1",
-            day_start + timedelta(seconds=random.randint(0, 86399)),
+            day_start + timedelta(seconds=first_slot),
         )
         await _schedule_one(
             telegram_id, "mode_discovery", day_key + ":2",
-            day_start + timedelta(seconds=random.randint(0, 86399)),
+            day_start + timedelta(seconds=second_slot),
         )
         # Comeback nudge is tied to the last successful reply, so it only repeats
         # after the user generates replies again and starts a new inactive period.
@@ -232,7 +234,8 @@ async def _deliver_due(bot, now: datetime) -> None:
         period_key = str(row["period_key"])
         try:
             if kind == "daily_recap":
-                await _send_daily_recap(bot, telegram_id, day=now.date() - timedelta(days=1))
+                recap_day = datetime.fromisoformat(period_key).date() - timedelta(days=1)
+                await _send_daily_recap(bot, telegram_id, day=recap_day)
             elif kind == "comeback":
                 await _send_comeback(bot, telegram_id, period_key)
             elif kind == "mode_discovery":
