@@ -207,6 +207,12 @@ async def _navigation_history_middleware(handler, event, data):
             _navigation_current_route[key] = event.data
         return result
 
+    # A setting/action callback usually updates the current screen in place.
+    # Do not push that pre-update screen onto history, or Back would return to
+    # the stale version of the same page instead of its actual parent.
+    if event.data and _is_navigation_action_callback(event.data):
+        return await handler(event, data)
+
     stack = _navigation_history.setdefault(key, [])
     stack.append({
         "text": message.text,
