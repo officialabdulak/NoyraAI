@@ -1485,7 +1485,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
             f"Cache counters returned on {cache_tracked_calls:,}/{total_calls:,} calls"
             if total_calls else "No API calls recorded"
         ),
-        f"Estimated cost: <b>\${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not available",
+        f"Estimated cost: <b>${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not available",
         "",
         f"<b>Latest usage · Page {page + 1}/{total_pages}</b>",
         "<i>15 most recent grouped logs · 5 per page</i>",
@@ -1509,7 +1509,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
             mode = str(row.get("mode") or "basic").replace("_", " ").title()
             request_type = str(row.get("request_type") or "request").replace("_", " ").title()
             cost = row.get("estimated_cost_usd")
-            cost_text = f"\${float(cost):.6f}" if cost is not None else "Cost unavailable"
+            cost_text = f"${float(cost):.6f}" if cost is not None else "Cost unavailable"
             cache_calls = int(row.get("cache_counter_calls") or 0)
             if cache_calls:
                 cache_text = (
