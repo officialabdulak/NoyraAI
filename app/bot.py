@@ -1877,6 +1877,7 @@ def _support_ticket_markup(ticket: dict) -> InlineKeyboardMarkup:
 
 @router.callback_query(F.data.startswith("support:view:"))
 async def support_ticket_view(call: CallbackQuery):
+    _pending_support_closes.pop(call.from_user.id, None)
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Only Super Admin can view support tickets.", show_alert=True)
         return
@@ -7434,11 +7435,6 @@ async def generate_from_text(
             _pending_support_closes.pop(message.from_user.id, None)
             ticket = await repository.get_support_ticket(code)
             if ticket:
-                prompt = Message.model_construct(
-                    message_id=int(pending["message_id"]),
-                    date=message.date,
-                    chat=message.chat,
-                )
                 await message.bot.edit_message_text(
                     _support_ticket_text(ticket),
                     chat_id=int(pending["chat_id"]),
