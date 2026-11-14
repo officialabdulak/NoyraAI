@@ -195,6 +195,15 @@ def _dashboard_route_for_role(role: str | None) -> str:
     return routes.get(str(role or "").strip().lower(), "user_dashboard:open")
 
 
+def _reset_navigation_root(
+    key: tuple[int, int],
+    route: str,
+) -> None:
+    """Start a fresh navigation session from a newly opened root dashboard."""
+    _navigation_history.pop(key, None)
+    _navigation_current_route[key] = str(route)
+
+
 def _restore_navigation_route_pointer(
     key: tuple[int, int],
     route: str | None,
@@ -2776,9 +2785,16 @@ async def _render_admin_home(
         else getattr(getattr(target, "from_user", None), "id", None)
     )
     if message and navigation_user_id is not None:
-        _navigation_current_route[
-            (int(message.chat.id), int(navigation_user_id))
-        ] = _dashboard_route_for_role(role)
+        if isinstance(target, CallbackQuery):
+            _restore_navigation_route_pointer(
+                (int(message.chat.id), int(navigation_user_id)),
+                _dashboard_route_for_role(role),
+            )
+        else:
+            _reset_navigation_root(
+                (int(message.chat.id), int(navigation_user_id)),
+                _dashboard_route_for_role(role),
+            )
 
 
 async def _resolve_admin_identity(
@@ -3354,9 +3370,10 @@ async def start(message: Message):
         parse_mode=ParseMode.HTML,
         reply_markup=_creator_home_keyboard(),
     )
-    _navigation_current_route[
-        (int(dashboard_message.chat.id), int(message.from_user.id))
-    ] = "user_dashboard:open"
+    _reset_navigation_root(
+        (int(dashboard_message.chat.id), int(message.from_user.id)),
+        "user_dashboard:open",
+    )
 
 
 
