@@ -2933,6 +2933,31 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         int(telegram_id), allowance,
     )
 
+    # Legacy admins may have been initialized with the standard 10-credit
+    # allowance. Reconcile today's admin balance against actual daily debits
+    # so the 200-credit allowance is correct without erasing prior usage.
+    if role == "admin":
+        await conn.execute(
+            """
+            UPDATE daily_credit_allowances AS d
+            SET remaining=GREATEST(
+                    0,
+                    200 - COALESCE((
+                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+                        FROM credit_ledger AS cl
+                        WHERE cl.telegram_id=$1
+                          AND cl.entry_type='debit'
+                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+                    ),0)
+                ),
+                updated_at=NOW()
+            WHERE d.telegram_id=$1
+              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+            """,
+            int(telegram_id),
+        )
+
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
     async with pool().acquire() as conn:
