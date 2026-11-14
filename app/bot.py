@@ -185,6 +185,26 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
     username = f"@{user.username}" if getattr(user, "username", None) else "Not set"
     bonus = int(onboarding.get("signup_bonus") or 0)
     referrer = onboarding.get("referrer_telegram_id")
+    referrer_label = "No referral"
+    if referrer:
+        referrer_profile = await repository.get_telegram_profile(int(referrer))
+        referrer_username = (
+            str(referrer_profile["username"]).strip().lstrip("@")
+            if referrer_profile and referrer_profile.get("username")
+            else ""
+        )
+        if referrer_username:
+            referrer_label = f"@{referrer_username}"
+        else:
+            referrer_name = (
+                str(referrer_profile["display_name"]).strip()
+                if referrer_profile and referrer_profile.get("display_name")
+                else ""
+            )
+            referrer_label = (
+                f"{referrer_name} (Telegram username not set)"
+                if referrer_name else "Telegram username not set"
+            )
     body = (
         "🆕 <b>New Noyra Signup</b>\n\n"
         f"<b>Name:</b> {html.escape(_display_name_from_user(user))}\n"
@@ -193,7 +213,7 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
         f"<b>Telegram ID:</b> <code>{int(user.id)}</code>\n"
         f"<b>Signup time:</b> <code>{created_label}</code>\n"
         f"<b>Launch bonus claimed:</b> {bonus:,} credits\n"
-        f"<b>Referred by:</b> {int(referrer) if referrer else 'No referral'}"
+        f"<b>Referred by:</b> {html.escape(referrer_label)}"
     )
     for admin_id in settings.super_admin_ids:
         try:
