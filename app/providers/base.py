@@ -44,6 +44,8 @@ class ProviderResult:
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    cache_hit_input_tokens: int | None = None
+    cache_miss_input_tokens: int | None = None
 
 
 class AIProvider(ABC):
