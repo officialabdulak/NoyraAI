@@ -4203,7 +4203,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
     today_total = await repository.get_total_user_replies_today()
     lines = [
         "<b>Accounts Usage Analytics</b>",
-        "<i>Unique tweets delivered today · UTC</i>",
+        "<i>Per-account unique tweets delivered today · UTC</i>",
         "",
         f"<b>Total accounts:</b> {total_users:,}",
         f"<b>Unique tweets today:</b> {today_total:,}",
@@ -4224,7 +4224,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
                 f"<b>{index}. {html.escape(username_label)}</b> · "
                 f"Role: <b>{html.escape(str(row.get('role') or 'user').replace('_', ' ').title())}</b> · "
                 f"ID: <code>{html.escape(user_id)}</code> · "
-                f"Replies: <b>{replies:,}</b>"
+                f"Unique Tweets: <b>{replies:,}</b>"
             )
         lines.append("\n\n\n".join(account_records))
     keyboard = []
@@ -4335,7 +4335,12 @@ async def reply_admin_analytics(
 
         f"Super Admins: {stats['total_super_admins']:,}\n\n"
 
-        "Unique Tweets Processed\n"
+        "Successful Replies Delivered\n"
+        f"Today: {stats['successful_replies_today']:,}\n"
+        f"7 Days: {stats['successful_replies_7d']:,}\n"
+        f"30 Days: {stats['successful_replies_30d']:,}\n"
+        f"All Time: {stats['successful_replies_total']:,}\n\n"
+        "Unique Tweets Replied To\n"
 
         f"Today: {stats['replies_today']:,}\n"
 
