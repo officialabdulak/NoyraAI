@@ -3562,55 +3562,44 @@ async def _show_user_management(call: CallbackQuery) -> None:
     )
 
 
+def _format_registered_at(value) -> str:
+    if not value:
+        return "Unknown"
+    try:
+        if isinstance(value, datetime):
+            registered_at = value
+        else:
+            raw_value = str(value).strip()
+            registered_at = datetime.fromisoformat(raw_value.replace("Z", "+00:00"))
+        # Keep the date compact and the time readable instead of exposing
+        # the database's full ISO timestamp.
+        return registered_at.strftime("%b • %-d • %Y · %-I:%M %p")
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
+
+
 async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     username = str(user.get("username") or "").strip()
     display_name = str(user.get("display_name") or username or "Unknown")
     status = str(user.get("account_status") or "active").lower()
     user_id = str(user.get("user_id") or "Pending")
     telegram_id = int(user["telegram_id"])
-    username_line = f"\nUsername: @{html.escape(username)}" if username else ""
+    username_line = f"\\nUsername: @{html.escape(username)}" if username else ""
     balances = await repository.get_credit_balances(telegram_id)
-    recent_credit_activity = await repository.get_credit_ledger(telegram_id, limit=5)
-    credit_lines = []
-    for entry in recent_credit_activity:
-        amount = int(entry.get("amount") or 0)
-        sign = "+" if amount > 0 else "−"
-        description = html.escape(str(entry.get("description") or entry.get("entry_type") or "Credit activity"))
-        metadata = entry.get("metadata") or {}
-        if isinstance(metadata, str):
-            try:
-                metadata = json.loads(metadata)
-            except (TypeError, ValueError):
-                metadata = {}
-        if not isinstance(metadata, dict):
-            metadata = {}
-        daily_used = int(metadata.get("daily_credits_used") or 0)
-        purchased_used = int(metadata.get("purchased_credits_used") or 0)
-        split = (
-            f" · Daily: {daily_used} · Purchased: {purchased_used}"
-            if amount < 0 and (daily_used or purchased_used) else ""
-        )
-        created_at = entry.get("created_at")
-        timestamp = created_at.strftime("%Y-%m-%d %H:%M UTC") if hasattr(created_at, "strftime") else str(created_at or "")
-        credit_lines.append(
-            f"{sign}{abs(amount):,} · {description}{split}"
-            + (f" · <code>{html.escape(timestamp)}</code>" if timestamp else "")
-        )
-    activity_text = "\n".join(credit_lines) if credit_lines else "No credit activity recorded yet."
+
     body = (
-        "<b>Noyra User Profile</b>\n\n"
-        f"Name: {html.escape(display_name)}{username_line}\n"
-        f"Noyra User ID: <code>{html.escape(user_id)}</code>\n"
-        f"Telegram ID: <code>{telegram_id}</code>\n"
-        f"Registered: {html.escape(str(user.get('created_at') or 'Unknown'))}\n"
-        f"Status: <b>{html.escape(status.title())}</b>\n"
-        f"Role: <b>{html.escape(str(user.get('role') or 'user').replace('_', ' ').title())}</b>\n\n"
-        f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
-        f"Successful generations total: {int(user.get('generations_total') or 0)}\n\n"
-        f"Available credits: <b>{balances['total']:,}</b>\n"
-        f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
-        f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>\n\n"
-        f"<b>Recent credit activity</b>\n{activity_text}"
+        "<b>Noyra User Profile</b>\\n\\n"
+        f"Name: {html.escape(display_name)}{username_line}\\n"
+        f"Noyra User ID: <code>{html.escape(user_id)}</code>\\n"
+        f"Telegram ID: <code>{telegram_id}</code>\\n"
+        f"Registered: {html.escape(_format_registered_at(user.get('created_at')))}\\n"
+        f"Status: <b>{html.escape(status.title())}</b>\\n"
+        f"Role: <b>{html.escape(str(user.get('role') or 'user').replace('_', ' ').title())}</b>\\n\\n"
+        f"Successful generations today: {int(user.get('generations_today') or 0)}\\n"
+        f"Successful generations total: {int(user.get('generations_total') or 0)}\\n\\n"
+        f"Available credits: <b>{balances['total']:,}</b>\\n"
+        f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\\n"
+        f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
     )
     rows = []
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
