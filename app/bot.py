@@ -4226,10 +4226,10 @@ async def reply_admin_user_usage(call: CallbackQuery):
     rows = await repository.get_user_daily_usage(page=page, page_size=page_size)
     today_total = await repository.get_total_user_replies_today()
     lines = [
-        "<b>Users Usage Analytics</b>",
+        "<b>Accounts Usage Analytics</b>",
         "<i>Successful replies delivered today · UTC</i>",
         "",
-        f"<b>Total users:</b> {total_users:,}",
+        f"<b>Total accounts:</b> {total_users:,}",
         f"<b>Replies today:</b> {today_total:,}",
         f"<b>Page:</b> {page + 1}/{total_pages}",
         "",
@@ -4340,7 +4340,7 @@ async def reply_admin_analytics(
 
         "Noyra Analytics\n\n"
 
-        "Users\n"
+        "Accounts\n"
 
         f"Total Accounts: {stats['total_users']:,}\n"
 
