@@ -1475,17 +1475,17 @@ async def admin_ai_usage_report(call: CallbackQuery):
         "<i>Last 30 days · all provider activity</i>",
         balance_text,
         "",
-        f"<b>{total_calls:,}</b> API calls · <b>{total_tokens:,}</b> tokens",
-        f"Input {total_input:,} · Output {total_output:,}",
+        f"<b>API calls:</b> <code>{total_calls:,}</code> · <b>Tokens:</b> <code>{total_tokens:,}</code>",
+        f"<b>Input:</b> <code>{total_input:,}</code> · <b>Output:</b> <code>{total_output:,}</code>",
         (
-            f"Cache {cache_hit_tokens:,} hits / {cache_miss_tokens:,} misses · "
-            f"{cache_hit_rate:.2f}% hit rate"
+            f"<b>Cache:</b> <code>{cache_hit_tokens:,}</code> hits / "
+            f"<code>{cache_miss_tokens:,}</code> misses · <code>{cache_hit_rate:.2f}%</code> hit rate"
         ),
         (
-            f"Cache counters returned on {cache_tracked_calls:,}/{total_calls:,} calls"
+            f"<b>Cache counters:</b> <code>{cache_tracked_calls:,}/{total_calls:,}</code> calls"
             if total_calls else "No API calls recorded"
         ),
-        f"Estimated cost: <b>${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not available",
+        f"<b>Estimated cost:</b> <code>${total_cost:.6f}</code>" if priced_rows else "<b>Estimated cost:</b> Not available",
         "",
         f"<b>Latest usage · Page {page + 1}/{total_pages}</b>",
         "<i>15 most recent grouped logs · 5 per page</i>",
@@ -1529,11 +1529,11 @@ async def admin_ai_usage_report(call: CallbackQuery):
             log_entries.append(
                 f"<b>{index}. {html.escape(user_label)}</b> · "
                 f"{html.escape(mode)} · {html.escape(request_type)}\n"
-                f"{html.escape(model)} · {int(row.get('calls') or 0):,} calls · "
-                f"{int(row.get('total_tokens') or 0):,} tokens\n"
-                f"{cost_text} · In {int(row.get('input_tokens') or 0):,} / "
-                f"Out {int(row.get('output_tokens') or 0):,}\n"
-                f"{html.escape(cache_text)} · {html.escape(activity_text)}"
+                f"<code>{html.escape(model)}</code> · <code>{int(row.get('calls') or 0):,}</code> calls · "
+                f"<code>{int(row.get('total_tokens') or 0):,}</code> tokens\n"
+                f"<code>{html.escape(cost_text)}</code> · In <code>{int(row.get('input_tokens') or 0):,}</code> / "
+                f"Out <code>{int(row.get('output_tokens') or 0):,}</code>\n"
+                f"{html.escape(cache_text)} · <code>{html.escape(activity_text)}</code>"
             )
         lines.append("\n\n\n".join(log_entries))
 
