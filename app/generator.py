@@ -402,6 +402,8 @@ async def generate_reply(
                     request_type="generation", mode=mode,
                     input_tokens=result.input_tokens, output_tokens=result.output_tokens,
                     total_tokens=result.total_tokens,
+                    cache_hit_input_tokens=result.cache_hit_input_tokens,
+                    cache_miss_input_tokens=result.cache_miss_input_tokens,
                 )
             except Exception:
                 logger.exception("[USAGE] Could not persist generation usage request=%s", request_id)
