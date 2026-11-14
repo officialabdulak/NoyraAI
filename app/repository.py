@@ -3814,12 +3814,13 @@ async def list_active_support_tickets(*, limit: int = 5, offset: int = 0) -> tup
     return [dict(row) for row in rows], int(total or 0)
 
 
-async def close_support_ticket(ticket_code: str) -> bool:
+async def close_support_ticket(ticket_code: str, *, close_reason: str | None = None) -> bool:
     result = await pool().execute(
         """UPDATE support_tickets
-           SET status='closed', updated_at=NOW()
+           SET status='closed', close_reason=$2, updated_at=NOW()
            WHERE ticket_code=$1 AND status IN ('open','replied')""",
         str(ticket_code or "").strip().upper(),
+        str(close_reason)[:1500] if close_reason else None,
     )
     return result.endswith(" 1")
 
