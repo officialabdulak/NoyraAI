@@ -634,6 +634,7 @@ CREATE TABLE IF NOT EXISTS support_tickets (
     display_name TEXT NOT NULL DEFAULT '',
     username TEXT,
     issue TEXT NOT NULL,
+    close_reason TEXT,
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','replied','closed')),
     last_replied_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -643,6 +644,7 @@ CREATE TABLE IF NOT EXISTS support_tickets (
 ALTER TABLE support_tickets DROP CONSTRAINT IF EXISTS support_tickets_status_check;
 ALTER TABLE support_tickets ADD CONSTRAINT support_tickets_status_check
 CHECK (status IN ('open','replied','closed'));
+ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS close_reason TEXT;
 
 CREATE INDEX IF NOT EXISTS ix_support_tickets_user_created ON support_tickets(telegram_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_support_tickets_status_created ON support_tickets(status,created_at DESC);
