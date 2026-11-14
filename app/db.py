@@ -634,7 +634,7 @@ CREATE TABLE IF NOT EXISTS support_tickets (
     display_name TEXT NOT NULL DEFAULT '',
     username TEXT,
     issue TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','replied')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','replied','closed')),
     last_replied_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
