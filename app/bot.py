@@ -6,6 +6,7 @@ import asyncio
 
 import html
 import io
+import json
 
 import logging
 import uuid
@@ -3576,6 +3577,13 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         sign = "+" if amount > 0 else "−"
         description = html.escape(str(entry.get("description") or entry.get("entry_type") or "Credit activity"))
         metadata = entry.get("metadata") or {}
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except (TypeError, ValueError):
+                metadata = {}
+        if not isinstance(metadata, dict):
+            metadata = {}
         daily_used = int(metadata.get("daily_credits_used") or 0)
         purchased_used = int(metadata.get("purchased_credits_used") or 0)
         split = (
@@ -3623,11 +3631,21 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
 
 
 async def _open_user_profile(target, identifier: str, *, viewer_role: str) -> None:
-    user = await repository.find_user_account(identifier)
-    if not user:
-        await target.answer("No matching user was found. Check the ID or username and try again.")
-        return
-    await _render_user_profile(target, dict(user), viewer_role=viewer_role)
+    try:
+        user = await repository.find_user_account(identifier)
+        if not user:
+            await target.answer("No matching user was found. Check the ID or username and try again.")
+            return
+        await _render_user_profile(target, dict(user), viewer_role=viewer_role)
+    except Exception:
+        logger.exception(
+            "[USER SEARCH] Failed to load profile for identifier=%r viewer=%s",
+            identifier,
+            viewer_role,
+        )
+        await target.answer(
+            "I found a problem while loading that account. The error has been logged; please try again shortly."
+        )
 
 
 @router.callback_query(F.data == "reply_admin:users")
