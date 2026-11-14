@@ -1912,7 +1912,7 @@ async def _render_support_inbox(message: Message, *, page: int = 0, edit: bool =
     if navigation:
         rows.append(navigation)
     markup = InlineKeyboardMarkup(inline_keyboard=rows)
-    body = "\\n".join(lines)
+    body = "\n".join(lines)
     if edit:
         await message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
     else:
@@ -1930,9 +1930,9 @@ async def support_command(message: Message):
         return
     _pending_support_tickets.add(message.from_user.id)
     await message.answer(
-        "<b>Contact Noyra Support</b>\\n\\n"
+        "<b>Contact Noyra Support</b>\n\n"
         "Describe the issue you're experiencing. Include what happened and "
-        "any relevant details. Our team will respond here in Telegram.\\n\\n"
+        "any relevant details. Our team will respond here in Telegram.\n\n"
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
     )
