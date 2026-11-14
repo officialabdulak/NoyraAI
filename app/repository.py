@@ -4073,17 +4073,6 @@ async def add_purchase_credits(
                 "username": str(target["username"] or ""),
                 "referral_commission": commission_info,
             }
- THEN a.telegram_id::text=$2 ELSE FALSE END)
-           OR lower(COALESCE(tp.username,''))=lower($3)
-           OR lower(COALESCE(tp.display_name,''))=lower($3)
-        GROUP BY a.telegram_id, a.user_id, a.role, a.account_status, a.created_at,
-                 tp.display_name, tp.username
-        ORDER BY a.created_at DESC LIMIT 1
-        """,
-        normalized, normalized, normalized,
-    )
-
-
 async def set_user_account_status(telegram_id: int, account_status: str) -> bool:
     status = str(account_status or "").strip().lower()
     if status not in {"active", "suspended"}:
