@@ -5931,6 +5931,10 @@ async def link_batch_action(call: CallbackQuery):
             batch_balances_before=balances_before,
         )
         if batch_completed == "paused":
+            # Keep the batch retryable and preserve every original link message.
+            async with _pending_link_batches_lock:
+                if _pending_link_batches.get(key) is entry:
+                    entry["status"] = "collecting"
             # The progress message now contains the pause notice and navigation buttons.
             # Remove only the temporary confirmation prompt; preserve all submitted links.
             try:
