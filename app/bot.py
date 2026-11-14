@@ -1401,21 +1401,25 @@ async def credits_check_payment(call: CallbackQuery):
 
 
 @router.callback_query(F.data == "reply_admin:ai_usage")
+@router.callback_query(F.data.startswith("reply_admin:ai_usage:"))
 async def admin_ai_usage_report(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
 
+    try:
+        page = max(0, int(call.data.rsplit(":", 1)[1])) if call.data.count(":") > 2 else 0
+    except (ValueError, IndexError):
+        page = 0
+
     settings = get_settings()
-    balance_lines = ["<b>DeepSeek API Balance</b>"]
+    balance_lines = ["<b>DEEPSEEK API BALANCE</b>"]
     if not settings.DEEPSEEK_API_KEY:
         balance_lines.append("API key is not configured.")
     else:
         try:
             import httpx
 
-            # DeepSeek's account-balance endpoint is hosted at the API root.
-            # The generation base URL may include /v1, which is not part of this route.
             endpoint = "https://api.deepseek.com/user/balance"
             async with httpx.AsyncClient(timeout=15.0) as client:
                 response = await client.get(
@@ -1430,7 +1434,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
 
             available = bool(balance_data.get("is_available"))
             balance_lines.append(
-                f"<b>API status:</b> {'🟢 Available' if available else '🔴 Unavailable'}"
+                f"<b>API status:</b> {'🟢 AVAILABLE' if available else '🔴 UNAVAILABLE'}"
             )
             balance_infos = balance_data.get("balance_infos") or []
             if balance_infos:
@@ -1440,8 +1444,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
                     granted = html.escape(str(info.get("granted_balance", "N/A")))
                     topped_up = html.escape(str(info.get("topped_up_balance", "N/A")))
                     balance_lines.append(
-                        f"<b>{currency} balance:</b> {total}\n"
-                        f"Granted: {granted} · Topped up: {topped_up}"
+                        f"<b>{currency}:</b> {total}  ·  Granted {granted}  ·  Topped up {topped_up}"
                     )
             else:
                 balance_lines.append("No balance information was returned.")
@@ -1487,70 +1490,99 @@ async def admin_ai_usage_report(call: CallbackQuery):
         if row.get("estimated_cost_usd") is None
     )
 
+    latest_rows = rows[:15]
+    page_size = 5
+    total_pages = max(1, (len(latest_rows) + page_size - 1) // page_size)
+    page = min(page, total_pages - 1)
+    page_rows = latest_rows[page * page_size:(page + 1) * page_size]
+
     lines = [
-        "<b>AI Usage & Costs · Last 30 days</b>",
-        "",
+        "<b>NOYRA AI  /  USAGE INTELLIGENCE</b>",
+        "<i>Live balance · rolling 30-day usage</i>",
         *balance_lines,
-        "",
-        "<b>Usage summary · Last 30 days</b>",
-        f"API calls: <b>{total_calls:,}</b>",
-        f"Tokens: <b>{total_tokens:,}</b> (in {total_input:,} / out {total_output:,})",
-        f"Cache hit: <b>{cache_hit_tokens:,}</b> · Cache miss: <b>{cache_miss_tokens:,}</b>",
-        f"Cache hit rate: <b>{cache_hit_rate:.2f}%</b>" if cache_accounted_tokens else "Cache details: Waiting for provider cache counters",
-        f"Calls with cache counters: <b>{cache_tracked_calls:,}</b> / {total_calls:,}",
-        f"Estimated cost: <b>${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not priced",
+        "━━━━━━━━━━━━━━━━━━",
+        "<b>30-DAY PERFORMANCE</b>",
+        f"API calls  <b>{total_calls:,}</b>   ·   Tokens  <b>{total_tokens:,}</b>",
+        f"Input <b>{total_input:,}</b>  /  Output <b>{total_output:,}</b>",
+        f"Cache hit <b>{cache_hit_tokens:,}</b>  ·  Miss <b>{cache_miss_tokens:,}</b>",
+        f"Hit rate <b>{cache_hit_rate:.2f}%</b>  ·  Tracked calls <b>{cache_tracked_calls:,}/{total_calls:,}</b>" if cache_accounted_tokens else f"Tracked cache calls <b>{cache_tracked_calls:,}/{total_calls:,}</b>  ·  Cache data pending",
+        f"Estimated spend  <b>\${total_cost:.6f}</b>" if priced_rows else "Estimated spend  <b>Not priced</b>",
     ]
     if unpriced_calls:
-        lines.append(f"Calls without pricing data: {unpriced_calls:,}")
-    lines.extend(["", "<b>Latest 5 usage logs · from last 30 days</b>"])
-    if not rows:
+        lines.append(f"Unpriced calls  <b>{unpriced_calls:,}</b>")
+
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━",
+        f"<b>LATEST ACTIVITY  ·  PAGE {page + 1}/{total_pages}</b>",
+        f"<i>Showing {len(page_rows)} of {len(latest_rows)} latest grouped logs · 5 per page</i>",
+    ])
+
+    if not latest_rows:
         lines.append("No provider usage has been recorded yet.")
     else:
-        for row in rows[:5]:
+        for index, row in enumerate(page_rows, start=(page * page_size) + 1):
             cost = row.get("estimated_cost_usd")
             cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
             cache_calls = int(row.get("cache_counter_calls") or 0)
-            cache_detail = (
-                "Cache hit/miss: {}/{} tokens · tracked on {}/{} calls".format(
+            if cache_calls:
+                cache_detail = "Cache hit/miss: {:,}/{:,} · tracked {}/{} calls".format(
                     int(row.get("cache_hit_input_tokens") or 0),
                     int(row.get("cache_miss_input_tokens") or 0),
                     cache_calls,
                     int(row["calls"]),
                 )
-                if cache_calls
-                else "Cache counters: Not returned by provider"
-            )
+            else:
+                cache_detail = "Cache counters: not returned by provider"
             latest_at = row.get("latest_at")
             latest_text = latest_at.strftime("%H:%M:%S UTC") if hasattr(latest_at, "strftime") else str(latest_at or "")
-            lines.append(
-                "<b>{}</b> · TG <code>{}</code>\nLatest activity: {}\n{}/{} · {} · {}\nCalls: {} · Tokens: {} (in {}/out {}) · {}\n{}".format(
-                    html.escape(str(row["usage_date"])),
-                    int(row["telegram_id"]),
-                    html.escape(latest_text),
-                    html.escape(str(row["provider"])),
-                    html.escape(str(row["model"])),
-                    html.escape(str(row["mode"])),
-                    html.escape(str(row["request_type"])),
-                    int(row["calls"]),
-                    int(row["total_tokens"]),
-                    int(row["input_tokens"]),
-                    int(row["output_tokens"]),
-                    cost_text,
-                    cache_detail,
-                )
+            log_text = (
+                "#{:02d}  {}  ·  TG {}\n"
+                "{}  |  {}  |  {}  |  {}\n"
+                "{} calls  ·  {:,} tokens  ·  {}\n"
+                "IN {:,}  /  OUT {:,}\n"
+                "{}\n"
+                "Latest: {}"
+            ).format(
+                index,
+                str(row["usage_date"]),
+                int(row["telegram_id"]),
+                str(row["provider"]),
+                str(row["model"]),
+                str(row["mode"]),
+                str(row["request_type"]),
+                int(row["calls"]),
+                int(row["total_tokens"]),
+                cost_text,
+                int(row["input_tokens"]),
+                int(row["output_tokens"]),
+                cache_detail,
+                latest_text,
             )
-            # Separate each usage entry into its own readable paragraph.
-            lines.append("")
+            lines.append(f"<pre>{html.escape(log_text)}</pre>")
+
+    lines.append("<i>Tip: tap a log block to copy it, or long-press to select text.</i>")
 
     body = "\n".join(lines)
     if len(body) > 3900:
-        body = body[:3850] + "\n\n<i>Additional usage rows omitted from this view.</i>"
+        body = body[:3800] + "\n\n<i>Page content shortened to fit Telegram.</i>"
+
+    navigation = []
+    if page > 0:
+        navigation.append(
+            InlineKeyboardButton(text="← Previous", callback_data=f"reply_admin:ai_usage:{page - 1}")
+        )
+    if page < total_pages - 1:
+        navigation.append(
+            InlineKeyboardButton(text="Next →", callback_data=f"reply_admin:ai_usage:{page + 1}")
+        )
+    keyboard_rows = [navigation] if navigation else []
+    keyboard_rows.append([InlineKeyboardButton(text="↻ Refresh", callback_data=f"reply_admin:ai_usage:{page}")])
+    keyboard_rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+
     await call.message.edit_text(
         body,
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Back", callback_data="nav:back")
-        ]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
     await call.answer()
 
