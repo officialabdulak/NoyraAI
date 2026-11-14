@@ -1408,7 +1408,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
         return
 
     try:
-        page = max(0, int(call.data.rsplit(":", 1)[1])) if call.data.count(":") > 2 else 0
+        page = max(0, int(call.data.rsplit(":", 1)[1])) if call.data.count(":") > 1 else 0
     except (ValueError, IndexError):
         page = 0
 
@@ -1506,7 +1506,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
         f"Input <b>{total_input:,}</b>  /  Output <b>{total_output:,}</b>",
         f"Cache hit <b>{cache_hit_tokens:,}</b>  ·  Miss <b>{cache_miss_tokens:,}</b>",
         f"Hit rate <b>{cache_hit_rate:.2f}%</b>  ·  Tracked calls <b>{cache_tracked_calls:,}/{total_calls:,}</b>" if cache_accounted_tokens else f"Tracked cache calls <b>{cache_tracked_calls:,}/{total_calls:,}</b>  ·  Cache data pending",
-        f"Estimated spend  <b>\${total_cost:.6f}</b>" if priced_rows else "Estimated spend  <b>Not priced</b>",
+        f"Estimated spend  <b>${total_cost:.6f}</b>" if priced_rows else "Estimated spend  <b>Not priced</b>",
     ]
     if unpriced_calls:
         lines.append(f"Unpriced calls  <b>{unpriced_calls:,}</b>")
