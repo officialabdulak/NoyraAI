@@ -29218,7 +29218,7 @@ async def get_provider_usage_summary(days: int = 30) -> list[dict]:
     )
     rows = await pool().fetch(
         """SELECT (pue.created_at AT TIME ZONE 'UTC')::date AS usage_date,
-                  pue.telegram_id,tp.username, pue.provider,pue.model,pue.mode,pue.request_type,
+                  pue.telegram_id,tp.username,tp.display_name, pue.provider,pue.model,pue.mode,pue.request_type,
                   COUNT(*) AS calls,
                   COALESCE(SUM(pue.input_tokens),0) AS input_tokens,
                   COALESCE(SUM(pue.output_tokens),0) AS output_tokens,
@@ -29234,7 +29234,7 @@ async def get_provider_usage_summary(days: int = 30) -> list[dict]:
            FROM provider_usage_events pue
            LEFT JOIN telegram_profiles tp ON tp.telegram_id=pue.telegram_id
            WHERE pue.created_at >= NOW() - ($1::int * INTERVAL '1 day')
-           GROUP BY usage_date,pue.telegram_id,tp.username,pue.provider,pue.model,pue.mode,pue.request_type
+           GROUP BY usage_date,pue.telegram_id,tp.username,tp.display_name,pue.provider,pue.model,pue.mode,pue.request_type
            ORDER BY latest_at DESC,usage_date DESC,pue.provider,pue.model,pue.mode,pue.request_type,pue.telegram_id""",
         clean_days,
     )
