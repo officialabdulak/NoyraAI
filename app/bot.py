@@ -4474,16 +4474,14 @@ async def reply_admin_analytics(
 
 
 
+    generating_today = int(
+        stats["generators_today"]
+    )
+
     average_today = (
-
-        replies_today
-
-        / active_today
-
-        if active_today
-
+        replies_today / generating_today
+        if generating_today
         else 0.0
-
     )
 
 
@@ -4530,7 +4528,7 @@ async def reply_admin_analytics(
 
         f"Tweets Replied To All Time: {stats['tweets_total']:,}\n"
 
-        f"Average Replies / Active Account Today: {average_today:.1f}"
+        f"Average Replies / Generating Account Today: {average_today:.1f}"
 
     )
 
