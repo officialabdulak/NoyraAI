@@ -185,6 +185,16 @@ def _is_navigation_action_callback(callback_data: str) -> bool:
     return any(value.startswith(prefix) for prefix in _NAVIGATION_ACTION_PREFIXES)
 
 
+def _dashboard_route_for_role(role: str | None) -> str:
+    """Return the correct dashboard renderer for the account's current role."""
+    routes = {
+        "user": "user_dashboard:open",
+        "admin": "admin_dashboard:open",
+        "super_admin": "super_admin_dashboard:open",
+    }
+    return routes.get(str(role or "").strip().lower(), "user_dashboard:open")
+
+
 def _restore_navigation_route_pointer(
     key: tuple[int, int],
     route: str | None,
@@ -1100,14 +1110,7 @@ async def navigation_back(call: CallbackQuery):
     # A dashboard fallback is now the active parent screen. Recording its
     # route means the next Back from a child page can rebuild the live
     # dashboard instead of relying on an old text snapshot.
-    fallback_route = (
-        "super_admin_dashboard:open"
-        if role == "super_admin"
-        else "admin_dashboard:open"
-        if role == "admin"
-        else "user_dashboard:open"
-    )
-    _restore_navigation_route_pointer(key, fallback_route)
+    _restore_navigation_route_pointer(key, _dashboard_route_for_role(role))
     await call.answer("Previous page unavailable; opened your dashboard.")
 
 
@@ -2773,16 +2776,9 @@ async def _render_admin_home(
         else getattr(getattr(target, "from_user", None), "id", None)
     )
     if message and navigation_user_id is not None:
-        dashboard_route = (
-            "super_admin_dashboard:open"
-            if role == "super_admin"
-            else "admin_dashboard:open"
-            if role == "admin"
-            else "user_dashboard:open"
-        )
         _navigation_current_route[
             (int(message.chat.id), int(navigation_user_id))
-        ] = dashboard_route
+        ] = _dashboard_route_for_role(role)
 
 
 async def _resolve_admin_identity(
