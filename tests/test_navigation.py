@@ -30,9 +30,9 @@ def test_dashboard_fallback_becomes_the_active_parent_route():
 def test_only_callbacks_that_redraw_the_same_screen_are_navigation_actions():
     assert bot._is_navigation_action_callback("reply_mode:set:basic")
     assert bot._is_navigation_action_callback("reply_admin:maintenance_toggle")
-    assert bot._is_navigation_action_callback("reply_admin:resume_generation")
     assert bot._is_navigation_action_callback("reply_admin:payment_method_remove:7")
     assert bot._is_navigation_action_callback("reply_admin:sweep_retry:42")
+    assert bot._is_navigation_action_callback("reply_admin:user_status:42:suspended")
 
 
 def test_confirmation_and_pagination_callbacks_remain_navigation_steps():
