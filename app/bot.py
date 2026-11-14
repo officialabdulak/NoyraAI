@@ -1435,7 +1435,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
                 currency = html.escape(str(info.get("currency") or ""))
                 amount = html.escape(str(info.get("total_balance", "N/A")))
                 if currency:
-                    balances.append(f"{currency} {amount}")
+                    balances.append(f"{currency} <code>{amount}</code>")
             balance_text = (
                 f"DeepSeek API: <b>{status}</b>"
                 + (f" · {' · '.join(balances)}" if balances else "")
@@ -1513,9 +1513,9 @@ async def admin_ai_usage_report(call: CallbackQuery):
             cache_calls = int(row.get("cache_counter_calls") or 0)
             if cache_calls:
                 cache_text = (
-                    f"Cache {int(row.get('cache_hit_input_tokens') or 0):,} hits / "
-                    f"{int(row.get('cache_miss_input_tokens') or 0):,} misses "
-                    f"({cache_calls}/{int(row.get('calls') or 0)} calls)"
+                    f"Cache <code>{int(row.get('cache_hit_input_tokens') or 0):,}</code> hits / "
+                    f"<code>{int(row.get('cache_miss_input_tokens') or 0):,}</code> misses "
+                    f"(<code>{cache_calls}/{int(row.get('calls') or 0)}</code> calls)"
                 )
             else:
                 cache_text = "Cache counters not returned"
@@ -1533,7 +1533,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
                 f"<code>{int(row.get('total_tokens') or 0):,}</code> tokens\n"
                 f"<code>{html.escape(cost_text)}</code> · In <code>{int(row.get('input_tokens') or 0):,}</code> / "
                 f"Out <code>{int(row.get('output_tokens') or 0):,}</code>\n"
-                f"{html.escape(cache_text)} · <code>{html.escape(activity_text)}</code>"
+                f"{cache_text} · <code>{html.escape(activity_text)}</code>"
             )
         lines.append("\n\n\n".join(log_entries))
 
