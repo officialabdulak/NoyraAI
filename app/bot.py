@@ -1776,7 +1776,6 @@ async def admin_resume_reply_generation(call: CallbackQuery):
         await call.answer("Reply generation is already running.", show_alert=True)
         return
     await repository.resume_generation()
-    await call.answer("Reply generation resumed. Users are being notified.", show_alert=True)
     if await repository.is_maintenance_mode():
         await call.answer("Provider pause cleared. Maintenance mode is still ON, so replies remain paused.", show_alert=True)
     else:
