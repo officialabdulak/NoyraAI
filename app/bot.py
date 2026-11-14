@@ -968,11 +968,17 @@ def _payment_method_button_label(method: dict) -> str:
     return f"{token} • {network_code}"
 
 
-async def _show_payment_methods(call: CallbackQuery, credits: int) -> None:
-    active_intent = await payment_service.get_active_intent(call.from_user.id)
-    if active_intent:
-        await _show_active_payment(call, active_intent)
-        return
+async def _show_payment_methods(
+    call: CallbackQuery,
+    credits: int,
+    *,
+    resume_active: bool = True,
+) -> None:
+    if resume_active:
+        active_intent = await payment_service.get_active_intent(call.from_user.id)
+        if active_intent:
+            await _show_active_payment(call, active_intent)
+            return
     methods = await payment_service.list_methods(enabled_only=True)
     if not methods:
         await call.answer("No payment methods are currently available.", show_alert=True)
@@ -1098,7 +1104,7 @@ async def credits_methods_back(call: CallbackQuery):
     if not 1 <= credits <= 100_000_000:
         await call.answer("Invalid credit package.", show_alert=True)
         return
-    await _show_payment_methods(call, credits)
+    await _show_payment_methods(call, credits, resume_active=False)
     await call.answer()
 
 
