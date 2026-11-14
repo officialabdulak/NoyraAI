@@ -4793,10 +4793,16 @@ async def _handle_pending_admin_action(
             _pending_broadcasts.pop(message.from_user.id, None)
             return False
         if raw.lower() == "/cancel":
+            pending_credit = _pending_credit_gifts.get(message.from_user.id)
+            back_route = (
+                f"reply_admin:user:{pending_credit['target_id']}"
+                if action in {"adj_input", "gift_amount"} and pending_credit
+                else "user_dashboard:open"
+            )
             _pending_admin_actions.pop(message.from_user.id, None)
             _pending_credit_gifts.pop(message.from_user.id, None)
             _pending_broadcasts.pop(message.from_user.id, None)
-            await message.answer("Action cancelled.", reply_markup=_back_to_admin_keyboard(f"reply_admin:user:{_pending_credit_gifts[message.from_user.id]['target_id']}" if action in {"adj_input", "gift_amount"} and _pending_credit_gifts.get(message.from_user.id) else "user_dashboard:open"))
+            await message.answer("Action cancelled.", reply_markup=_back_to_admin_keyboard(back_route))
             return True
         if action == "adj_input":
             pending = _pending_credit_gifts.get(message.from_user.id)
