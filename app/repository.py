@@ -2859,7 +2859,8 @@ async def get_reply_bot_analytics() -> dict:
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
                 ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
         account_rows AS (
             SELECT
@@ -2926,31 +2927,39 @@ async def get_reply_bot_analytics() -> dict:
              FROM accounts a
              JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
              CROSS JOIN bounds
-             WHERE tp.last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
             (SELECT COUNT(DISTINCT a.telegram_id)
              FROM accounts a
              JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
              CROSS JOIN bounds
-             WHERE tp.last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
             (SELECT COUNT(*) FROM delivered_replies, bounds
              WHERE created_at >= bounds.today_start
                AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
             (SELECT COUNT(*) FROM delivered_replies, bounds
-             WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
             (SELECT COUNT(*) FROM delivered_replies, bounds
-             WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
-             WHERE dr.created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
-             WHERE dr.created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
             (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -6591,56 +6600,115 @@ async def get_total_user_replies_today() -> int:
 
 
 async def get_reply_bot_analytics() -> dict:
-    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    """Return deduplicated account and UTC-consistent delivery analytics."""
     row = await pool().fetchrow(
         """
         WITH bounds AS (
             SELECT
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
-        accounts AS (
+        account_rows AS (
             SELECT
                 ua.telegram_id,
                 ua.created_at,
                 CASE
-                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                    WHEN COALESCE(ra.active,FALSE)
-                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='super_admin'
+                    ) THEN 'super_admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM reply_admins ra
+                        WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                    ) OR EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='admin'
+                    ) THEN 'admin'
                     ELSE ua.role
                 END AS role
             FROM user_accounts ua
-            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
-            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, ra.created_at, 'admin'::text
             FROM reply_admins ra
             WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        ),
+        accounts AS (
+            SELECT
+                telegram_id,
+                MIN(created_at) AS created_at,
+                CASE
+                    WHEN BOOL_OR(role='super_admin') THEN 'super_admin'
+                    WHEN BOOL_OR(role='admin') THEN 'admin'
+                    ELSE 'user'
+                END AS role
+            FROM account_rows
+            GROUP BY telegram_id
         )
         SELECT
             (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
             (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
             (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
-            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM accounts, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.today_start
+               AND tp.last_active_at < bounds.tomorrow_start)::BIGINT AS active_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -10182,56 +10250,115 @@ async def get_total_user_replies_today() -> int:
 
 
 async def get_reply_bot_analytics() -> dict:
-    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    """Return deduplicated account and UTC-consistent delivery analytics."""
     row = await pool().fetchrow(
         """
         WITH bounds AS (
             SELECT
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
-        accounts AS (
+        account_rows AS (
             SELECT
                 ua.telegram_id,
                 ua.created_at,
                 CASE
-                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                    WHEN COALESCE(ra.active,FALSE)
-                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='super_admin'
+                    ) THEN 'super_admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM reply_admins ra
+                        WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                    ) OR EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='admin'
+                    ) THEN 'admin'
                     ELSE ua.role
                 END AS role
             FROM user_accounts ua
-            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
-            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, ra.created_at, 'admin'::text
             FROM reply_admins ra
             WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        ),
+        accounts AS (
+            SELECT
+                telegram_id,
+                MIN(created_at) AS created_at,
+                CASE
+                    WHEN BOOL_OR(role='super_admin') THEN 'super_admin'
+                    WHEN BOOL_OR(role='admin') THEN 'admin'
+                    ELSE 'user'
+                END AS role
+            FROM account_rows
+            GROUP BY telegram_id
         )
         SELECT
             (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
             (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
             (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
-            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM accounts, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.today_start
+               AND tp.last_active_at < bounds.tomorrow_start)::BIGINT AS active_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -13773,56 +13900,115 @@ async def get_total_user_replies_today() -> int:
 
 
 async def get_reply_bot_analytics() -> dict:
-    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    """Return deduplicated account and UTC-consistent delivery analytics."""
     row = await pool().fetchrow(
         """
         WITH bounds AS (
             SELECT
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
-        accounts AS (
+        account_rows AS (
             SELECT
                 ua.telegram_id,
                 ua.created_at,
                 CASE
-                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                    WHEN COALESCE(ra.active,FALSE)
-                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='super_admin'
+                    ) THEN 'super_admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM reply_admins ra
+                        WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                    ) OR EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='admin'
+                    ) THEN 'admin'
                     ELSE ua.role
                 END AS role
             FROM user_accounts ua
-            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
-            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, ra.created_at, 'admin'::text
             FROM reply_admins ra
             WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        ),
+        accounts AS (
+            SELECT
+                telegram_id,
+                MIN(created_at) AS created_at,
+                CASE
+                    WHEN BOOL_OR(role='super_admin') THEN 'super_admin'
+                    WHEN BOOL_OR(role='admin') THEN 'admin'
+                    ELSE 'user'
+                END AS role
+            FROM account_rows
+            GROUP BY telegram_id
         )
         SELECT
             (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
             (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
             (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
-            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM accounts, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.today_start
+               AND tp.last_active_at < bounds.tomorrow_start)::BIGINT AS active_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -17364,56 +17550,115 @@ async def get_total_user_replies_today() -> int:
 
 
 async def get_reply_bot_analytics() -> dict:
-    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    """Return deduplicated account and UTC-consistent delivery analytics."""
     row = await pool().fetchrow(
         """
         WITH bounds AS (
             SELECT
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
-        accounts AS (
+        account_rows AS (
             SELECT
                 ua.telegram_id,
                 ua.created_at,
                 CASE
-                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                    WHEN COALESCE(ra.active,FALSE)
-                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='super_admin'
+                    ) THEN 'super_admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM reply_admins ra
+                        WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                    ) OR EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='admin'
+                    ) THEN 'admin'
                     ELSE ua.role
                 END AS role
             FROM user_accounts ua
-            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
-            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, ra.created_at, 'admin'::text
             FROM reply_admins ra
             WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        ),
+        accounts AS (
+            SELECT
+                telegram_id,
+                MIN(created_at) AS created_at,
+                CASE
+                    WHEN BOOL_OR(role='super_admin') THEN 'super_admin'
+                    WHEN BOOL_OR(role='admin') THEN 'admin'
+                    ELSE 'user'
+                END AS role
+            FROM account_rows
+            GROUP BY telegram_id
         )
         SELECT
             (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
             (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
             (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
-            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM accounts, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.today_start
+               AND tp.last_active_at < bounds.tomorrow_start)::BIGINT AS active_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -20955,56 +21200,115 @@ async def get_total_user_replies_today() -> int:
 
 
 async def get_reply_bot_analytics() -> dict:
-    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    """Return deduplicated account and UTC-consistent delivery analytics."""
     row = await pool().fetchrow(
         """
         WITH bounds AS (
             SELECT
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
-        accounts AS (
+        account_rows AS (
             SELECT
                 ua.telegram_id,
                 ua.created_at,
                 CASE
-                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                    WHEN COALESCE(ra.active,FALSE)
-                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='super_admin'
+                    ) THEN 'super_admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM reply_admins ra
+                        WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                    ) OR EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='admin'
+                    ) THEN 'admin'
                     ELSE ua.role
                 END AS role
             FROM user_accounts ua
-            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
-            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, ra.created_at, 'admin'::text
             FROM reply_admins ra
             WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        ),
+        accounts AS (
+            SELECT
+                telegram_id,
+                MIN(created_at) AS created_at,
+                CASE
+                    WHEN BOOL_OR(role='super_admin') THEN 'super_admin'
+                    WHEN BOOL_OR(role='admin') THEN 'admin'
+                    ELSE 'user'
+                END AS role
+            FROM account_rows
+            GROUP BY telegram_id
         )
         SELECT
             (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
             (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
             (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
-            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM accounts, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.today_start
+               AND tp.last_active_at < bounds.tomorrow_start)::BIGINT AS active_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -24546,56 +24850,115 @@ async def get_total_user_replies_today() -> int:
 
 
 async def get_reply_bot_analytics() -> dict:
-    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    """Return deduplicated account and UTC-consistent delivery analytics."""
     row = await pool().fetchrow(
         """
         WITH bounds AS (
             SELECT
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
-        accounts AS (
+        account_rows AS (
             SELECT
                 ua.telegram_id,
                 ua.created_at,
                 CASE
-                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                    WHEN COALESCE(ra.active,FALSE)
-                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='super_admin'
+                    ) THEN 'super_admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM reply_admins ra
+                        WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                    ) OR EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='admin'
+                    ) THEN 'admin'
                     ELSE ua.role
                 END AS role
             FROM user_accounts ua
-            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
-            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, ra.created_at, 'admin'::text
             FROM reply_admins ra
             WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        ),
+        accounts AS (
+            SELECT
+                telegram_id,
+                MIN(created_at) AS created_at,
+                CASE
+                    WHEN BOOL_OR(role='super_admin') THEN 'super_admin'
+                    WHEN BOOL_OR(role='admin') THEN 'admin'
+                    ELSE 'user'
+                END AS role
+            FROM account_rows
+            GROUP BY telegram_id
         )
         SELECT
             (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
             (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
             (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
-            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM accounts, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.today_start
+               AND tp.last_active_at < bounds.tomorrow_start)::BIGINT AS active_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -28137,56 +28500,115 @@ async def get_total_user_replies_today() -> int:
 
 
 async def get_reply_bot_analytics() -> dict:
-    """Aggregate activity and successful reply analytics across all Noyra roles."""
+    """Return deduplicated account and UTC-consistent delivery analytics."""
     row = await pool().fetchrow(
         """
         WITH bounds AS (
             SELECT
                 (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
+                ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS tomorrow_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-                NOW() - INTERVAL '30 days' AS thirty_days_ago
+                NOW() - INTERVAL '30 days' AS thirty_days_ago,
+                NOW() AS current_time
         ),
-        accounts AS (
+        account_rows AS (
             SELECT
                 ua.telegram_id,
                 ua.created_at,
                 CASE
-                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                    WHEN COALESCE(ra.active,FALSE)
-                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='super_admin'
+                    ) THEN 'super_admin'
+                    WHEN EXISTS (
+                        SELECT 1 FROM reply_admins ra
+                        WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+                    ) OR EXISTS (
+                        SELECT 1 FROM access_users au
+                        WHERE au.telegram_id=ua.telegram_id
+                          AND au.active=TRUE AND au.role='admin'
+                    ) THEN 'admin'
                     ELSE ua.role
                 END AS role
             FROM user_accounts ua
-            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
-            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, ra.created_at, 'admin'::text
             FROM reply_admins ra
             WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        ),
+        accounts AS (
+            SELECT
+                telegram_id,
+                MIN(created_at) AS created_at,
+                CASE
+                    WHEN BOOL_OR(role='super_admin') THEN 'super_admin'
+                    WHEN BOOL_OR(role='admin') THEN 'admin'
+                    ELSE 'user'
+                END AS role
+            FROM account_rows
+            GROUP BY telegram_id
         )
         SELECT
             (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
             (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
             (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
-            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
-            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
-            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
-            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM accounts, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.today_start
+               AND tp.last_active_at < bounds.tomorrow_start)::BIGINT AS active_today,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.seven_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_7d,
+            (SELECT COUNT(DISTINCT a.telegram_id)
+             FROM accounts a
+             JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+             CROSS JOIN bounds
+             WHERE tp.last_active_at >= bounds.thirty_days_ago
+               AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
