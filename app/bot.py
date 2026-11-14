@@ -2742,6 +2742,15 @@ async def _render_admin_home(
 
 
 
+    # /start and /admin create dashboards outside callback middleware.
+    # Record their route so the first Back can rebuild the real parent.
+    message = target.message if isinstance(target, CallbackQuery) else target
+    if message and getattr(message, "from_user", None):
+        _navigation_current_route[
+            (int(message.chat.id), int(message.from_user.id))
+        ] = "user_dashboard:open"
+
+
 async def _resolve_admin_identity(
 
     bot,
@@ -3307,7 +3316,7 @@ async def start(message: Message):
                 except Exception:
                     logger.info("Could not notify referrer %s about signup", invited_by)
 
-    await message.answer(
+    dashboard_message = await message.answer(
         await _user_dashboard_text(
             telegram_id,
             _display_name_from_user(message.from_user),
@@ -3315,6 +3324,9 @@ async def start(message: Message):
         parse_mode=ParseMode.HTML,
         reply_markup=_creator_home_keyboard(),
     )
+    _navigation_current_route[
+        (int(dashboard_message.chat.id), int(message.from_user.id))
+    ] = "user_dashboard:open"
 
 
 
