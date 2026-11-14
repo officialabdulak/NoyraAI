@@ -1501,7 +1501,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
             if username:
                 user_label = "@" + username
             else:
-                user_label = "Telegram username unavailable"
+                user_label = str(row.get("display_name") or "Username unavailable").strip()
 
             model = str(row.get("model") or "Unknown model")
             if model.lower().startswith("deepseek/"):
