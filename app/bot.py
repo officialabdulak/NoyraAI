@@ -3984,7 +3984,7 @@ async def reply_admin_credit_mode(call: CallbackQuery):
     label = "P•C · Purchased Credit" if mode == "purchase" else "G•C · Gift Credit"
     await call.message.edit_text(
         f"<b>{label}</b>\n\nSend the recipient's Noyra User ID, Telegram username, or Telegram ID.\n\nSend /cancel to stop.",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:gift"),
     )
     await call.answer()
 
@@ -4003,12 +4003,17 @@ async def reply_admin_gift_user(call: CallbackQuery):
     if not user or str(user.get("role", "user")).lower() != "user":
         await call.answer("Only registered user accounts can receive gifts.", show_alert=True)
         return
-    _pending_credit_gifts[call.from_user.id] = {"target_id": target_id, "user": dict(user), "credit_mode": "gift"}
+    _pending_credit_gifts[call.from_user.id] = {
+        "target_id": target_id,
+        "user": dict(user),
+        "credit_mode": "gift",
+        "return_route": f"reply_admin:user:{target_id}",
+    }
     _pending_admin_actions[call.from_user.id] = "gift_amount"
     name = html.escape(str(user.get("display_name") or user.get("username") or target_id))
     await call.message.edit_text(
         f"<b>Send Credit</b>\n\nRecipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{target_id}</code>\n\nSend the number of credits to gift.\nSend /cancel to stop.",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(f"reply_admin:user:{target_id}"),
     )
     await call.answer()
 
@@ -4022,6 +4027,7 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     if not pending:
         await call.answer("This gift request expired. Start again.", show_alert=True)
         return
+    return_route = str(pending.get("return_route") or "user_dashboard:open")
     try:
         amount = int(call.data.rsplit(":", 1)[-1])
         target_id = int(pending["target_id"])
@@ -4097,7 +4103,7 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
         f"{action_label}: <b>{amount:,} credits</b>\n"
         f"New balance: <b>{new_balance:,} credits</b>\n"
         f"User notification: {'Sent' if notified else 'Could not be delivered'}",
-        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
+        parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(return_route),
     )
     await call.answer("Credits issued.")
 
@@ -4151,7 +4157,7 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
     )
 
 
-@router.callback_query(F.data.in_({"reply_admin:broadcast_cancel", "reply_admin:gift_cancel"}))
+@router.callback_query(F.data == "reply_admin:broadcast_cancel")
 async def reply_admin_broadcast_cancel(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
@@ -4159,6 +4165,22 @@ async def reply_admin_broadcast_cancel(call: CallbackQuery):
     _pending_broadcasts.pop(call.from_user.id, None)
     _pending_admin_actions.pop(call.from_user.id, None)
     await call.message.edit_text("Action cancelled.", reply_markup=_back_to_admin_keyboard("user_dashboard:open"))
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gift_cancel")
+async def reply_admin_gift_cancel(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    pending = _pending_credit_gifts.get(call.from_user.id) or {}
+    return_route = str(pending.get("return_route") or "user_dashboard:open")
+    _pending_credit_gifts.pop(call.from_user.id, None)
+    _pending_admin_actions.pop(call.from_user.id, None)
+    await call.message.edit_text(
+        "Credit action cancelled.",
+        reply_markup=_back_to_admin_keyboard(return_route),
+    )
     await call.answer()
 
 
@@ -4800,11 +4822,14 @@ async def _handle_pending_admin_action(
             return False
         if raw.lower() == "/cancel":
             pending_credit = _pending_credit_gifts.get(message.from_user.id)
-            back_route = (
-                f"reply_admin:user:{pending_credit['target_id']}"
-                if action in {"adj_input", "gift_amount"} and pending_credit
-                else "user_dashboard:open"
-            )
+            if action == "adj_input" and pending_credit:
+                back_route = f"reply_admin:user:{pending_credit['target_id']}"
+            elif action == "gift_amount" and pending_credit:
+                back_route = str(pending_credit.get("return_route") or "user_dashboard:open")
+            elif action in {"gift_target", "purchase_target"}:
+                back_route = "reply_admin:gift"
+            else:
+                back_route = "user_dashboard:open"
             _pending_admin_actions.pop(message.from_user.id, None)
             _pending_credit_gifts.pop(message.from_user.id, None)
             _pending_broadcasts.pop(message.from_user.id, None)
@@ -4879,14 +4904,17 @@ async def _handle_pending_admin_action(
                 return True
             mode = "purchase" if action == "purchase_target" else "gift"
             _pending_credit_gifts[message.from_user.id] = {
-                "target_id": int(user["telegram_id"]), "user": dict(user), "credit_mode": mode
+                "target_id": int(user["telegram_id"]),
+                "user": dict(user),
+                "credit_mode": mode,
+                "return_route": f"reply_admin:credit_mode:{mode}",
             }
             _pending_admin_actions[message.from_user.id] = "gift_amount"
             name = html.escape(str(user.get("display_name") or user.get("username") or user["telegram_id"]))
             label = "P•C · Purchased Credit" if mode == "purchase" else "G•C · Gift Credit"
             await message.answer(
                 f"<b>{label}</b>\n\nRecipient: {name}\nNoyra ID: <code>{html.escape(str(user.get('user_id') or ''))}</code>\nTelegram ID: <code>{int(user['telegram_id'])}</code>\n\nNow send the credit amount.",
-                parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(f"reply_admin:user:{int(user['telegram_id'])}"),
+                parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard(f"reply_admin:credit_mode:{mode}"),
             )
             return True
         if action == "gift_amount":
