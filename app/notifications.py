@@ -1,0 +1,299 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+from datetime import datetime, timedelta, timezone
+
+from aiogram.enums import ParseMode
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from . import repository
+from .db import pool
+
+logger = logging.getLogger(__name__)
+POLL_SECONDS = 60
+SEND_DELAY_SECONDS = 0.08
+MODE_LABELS = {"basic": "Basic", "custom": "Custom", "plus": "Plus", "ultra": "Ultra"}
+
+
+def _keyboard(*, second_label: str, second_callback: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(text=second_label, callback_data=second_callback),
+    ]])
+
+
+def _day_bounds(day):
+    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    return start, start + timedelta(days=1)
+
+
+async def _notification_users():
+    return await pool().fetch(
+        """SELECT ua.telegram_id, ua.role, ua.created_at,
+                  COALESCE(cp.reply_mode, CASE WHEN ua.role IN ('admin','super_admin') THEN 'plus' ELSE 'basic' END) AS reply_mode,
+                  COALESCE(tp.display_name,'there') AS display_name,
+                  tp.last_active_at,
+                  (SELECT MAX(dr.created_at) FROM delivered_replies dr
+                   WHERE dr.telegram_id=ua.telegram_id) AS last_reply_at
+           FROM user_accounts ua
+           LEFT JOIN creator_profiles cp ON cp.telegram_id=ua.telegram_id
+           LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+           WHERE ua.account_status='active'
+           ORDER BY ua.created_at""",
+    )
+
+
+async def _schedule_one(telegram_id: int, kind: str, period_key: str, scheduled_at: datetime) -> None:
+    await pool().execute(
+        """INSERT INTO notification_schedules(telegram_id,notification_type,period_key,scheduled_at)
+           VALUES($1,$2,$3,$4) ON CONFLICT(telegram_id,notification_type,period_key) DO NOTHING""",
+        int(telegram_id), kind, period_key, scheduled_at,
+    )
+
+
+async def _prepare_schedules(now: datetime) -> None:
+    users = await _notification_users()
+    day_start, day_end = _day_bounds(now.date())
+    day_key = now.date().isoformat()
+    for user in users:
+        telegram_id = int(user["telegram_id"])
+        # Daily recap: one per UTC day, at a different random time per user.
+        await _schedule_one(
+            telegram_id, "daily_recap", day_key,
+            day_start + timedelta(seconds=random.randint(0, 86399)),
+        )
+        # Mode discovery: at most two randomized opportunities per day.
+        first_slot = random.randint(0, 17 * 3600)
+        second_slot = min(86399, first_slot + random.randint(3 * 3600, 6 * 3600))
+        await _schedule_one(
+            telegram_id, "mode_discovery", day_key + ":1",
+            day_start + timedelta(seconds=first_slot),
+        )
+        await _schedule_one(
+            telegram_id, "mode_discovery", day_key + ":2",
+            day_start + timedelta(seconds=second_slot),
+        )
+        # Comeback nudge is tied to the last successful reply, so it only repeats
+        # after the user generates replies again and starts a new inactive period.
+        last_reply = user["last_reply_at"] or user["created_at"]
+        if last_reply and last_reply.tzinfo is None:
+            last_reply = last_reply.replace(tzinfo=timezone.utc)
+        if last_reply and last_reply <= now - timedelta(days=3):
+            inactive_key = last_reply.astimezone(timezone.utc).isoformat()
+            # A fresh successful reply cancels any older, not-yet-sent nudge.
+            await pool().execute(
+                """DELETE FROM notification_schedules
+                   WHERE telegram_id=$1 AND notification_type='comeback'
+                     AND sent_at IS NULL AND period_key<>$2""",
+                telegram_id, inactive_key,
+            )
+            await _schedule_one(
+                telegram_id, "comeback", inactive_key,
+                now + timedelta(seconds=random.randint(0, 6 * 3600)),
+            )
+        else:
+            await pool().execute(
+                """DELETE FROM notification_schedules
+                   WHERE telegram_id=$1 AND notification_type='comeback' AND sent_at IS NULL""",
+                telegram_id,
+            )
+
+
+async def _daily_recap_data(telegram_id: int, day):
+    start, end = _day_bounds(day)
+    row = await pool().fetchrow(
+        """SELECT
+             (SELECT COUNT(*) FROM delivered_replies
+              WHERE telegram_id=$1 AND created_at >= $2 AND created_at < $3) AS replies,
+             (SELECT COALESCE(SUM(-amount),0) FROM credit_ledger
+              WHERE telegram_id=$1 AND entry_type='debit' AND created_at >= $2 AND created_at < $3) AS credits_spent,
+             (SELECT mode FROM provider_usage_events
+              WHERE telegram_id=$1 AND request_type='generation'
+                AND created_at >= $2 AND created_at < $3
+              ORDER BY created_at DESC LIMIT 1) AS used_mode""",
+        int(telegram_id), start, end,
+    )
+    current_mode = await repository.get_creator_reply_mode(telegram_id)
+    mode = str(row["used_mode"] or current_mode or "basic").lower()
+    return int(row["replies"] or 0), int(row["credits_spent"] or 0), MODE_LABELS.get(mode, mode.title())
+
+
+async def _send_daily_recap(bot, telegram_id: int, *, day) -> None:
+    replies, spent, mode = await _daily_recap_data(telegram_id, day)
+    yesterday = day.strftime("%d %b %Y")
+    text = (
+        f"📊 <b>Your Noyra daily recap</b> · {yesterday}\n\n"
+        f"<b>Replies generated:</b> {replies:,}\n"
+        f"<b>Credits spent:</b> {spent:,}\n"
+        f"<b>Reply Mode:</b> {mode}\n\n"
+        "Use the buttons below to explore your Noyra setup."
+    )
+    await bot.send_message(
+        telegram_id, text, parse_mode=ParseMode.HTML,
+        reply_markup=_keyboard(second_label="Reply Mode", second_callback="reply_mode:open"),
+    )
+
+
+async def _send_comeback(bot, telegram_id: int, period_key: str) -> None:
+    row = await pool().fetchrow(
+        """SELECT COALESCE(MAX(dr.created_at), ua.created_at) AS last_reply
+           FROM user_accounts ua
+           LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+           WHERE ua.telegram_id=$1 GROUP BY ua.created_at""",
+        int(telegram_id),
+    )
+    last_reply = row["last_reply"] if row else None
+    if not last_reply:
+        return
+    if last_reply.tzinfo is None:
+        last_reply = last_reply.replace(tzinfo=timezone.utc)
+    days = max(3, (datetime.now(timezone.utc) - last_reply).days)
+    balances = await repository.get_credit_balances(telegram_id)
+    text = (
+        "👋 <b>Your Noyra workspace is ready</b>\n\n"
+        f"You haven't generated replies in <b>{days} days</b>.\n"
+        f"<b>Credits available:</b> {balances['total']:,}\n"
+        f"<b>Daily free credits:</b> {balances['daily']}/{balances['daily_limit']}\n\n"
+        "Send an X post link or paste a list to get started."
+    )
+    await bot.send_message(
+        telegram_id, text, parse_mode=ParseMode.HTML,
+        reply_markup=_keyboard(second_label="My Persona", second_callback="user_persona:open"),
+    )
+
+
+async def _send_mode_discovery(bot, telegram_id: int, slot: int) -> bool:
+    role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
+    mode = await repository.get_creator_reply_mode(telegram_id, str(role or "user"))
+    today_count = await repository.get_creator_daily_delivered_count(telegram_id)
+    # The two randomized opportunities are earned by genuine usage, not sent
+    # indiscriminately. The second requires heavier activity than the first.
+    threshold = 5 if slot == 1 else 15
+    if today_count < threshold:
+        return False
+    if mode == "basic":
+        text = (
+            "Want more natural, considered replies?\n\n"
+            "Explore <b>Plus</b> for stronger quality checks, <b>Custom</b> for your own instructions, "
+            "or <b>Ultra</b> for the most advanced reply workflow."
+        )
+    elif mode == "plus":
+        text = (
+            "Already using Plus? There's another level to explore.\n\n"
+            "<b>Ultra</b> adds a more intensive refinement process for creators who want to push reply quality further."
+        )
+    elif mode == "custom":
+        text = (
+            "Your voice is already in your hands with Custom Mode.\n\n"
+            "You can also explore <b>Plus</b> and <b>Ultra</b> for additional quality checks and refinement."
+        )
+    else:
+        return False
+    await bot.send_message(
+        telegram_id, text, parse_mode=ParseMode.HTML,
+        reply_markup=_keyboard(second_label="Reply Modes", second_callback="reply_mode:open"),
+    )
+    return True
+
+
+async def send_daily_recap_broadcast(bot) -> dict[str, int]:
+    """One-time Super Admin-triggered recap of the previous UTC day."""
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    users = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE account_status='active' ORDER BY telegram_id"
+    )
+    sent = failed = skipped = 0
+    campaign = "manual_daily_recap:" + today.isoformat()
+    for row in users:
+        telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'daily_recap',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, campaign,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        try:
+            await _send_daily_recap(bot, telegram_id, day=yesterday)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='daily_recap' AND period_key=$2""",
+                telegram_id, campaign,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[NOTIFICATIONS] Daily recap failed for %s", telegram_id, exc_info=True)
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
+async def _deliver_due(bot, now: datetime) -> None:
+    rows = await pool().fetch(
+        """SELECT telegram_id,notification_type,period_key
+           FROM notification_schedules
+           WHERE sent_at IS NULL AND scheduled_at <= $1
+           ORDER BY scheduled_at LIMIT 200""",
+        now,
+    )
+    for row in rows:
+        telegram_id = int(row["telegram_id"])
+        kind = str(row["notification_type"])
+        period_key = str(row["period_key"])
+        try:
+            if kind == "daily_recap":
+                claimed = await pool().fetchval(
+                    """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+                       VALUES($1,'daily_recap',$2)
+                       ON CONFLICT DO NOTHING RETURNING telegram_id""",
+                    telegram_id, period_key,
+                )
+                if claimed is not None:
+                    recap_day = datetime.fromisoformat(period_key).date() - timedelta(days=1)
+                    await _send_daily_recap(bot, telegram_id, day=recap_day)
+                    await pool().execute(
+                        """UPDATE notification_deliveries SET sent_at=NOW()
+                           WHERE telegram_id=$1 AND notification_type='daily_recap' AND period_key=$2""",
+                        telegram_id, period_key,
+                    )
+            elif kind == "comeback":
+                await _send_comeback(bot, telegram_id, period_key)
+            elif kind == "mode_discovery":
+                slot = int(period_key.rsplit(":", 1)[-1])
+                sent = await _send_mode_discovery(bot, telegram_id, slot)
+                if not sent:
+                    # Mark an unearned slot as consumed; the second slot remains.
+                    pass
+            await pool().execute(
+                """UPDATE notification_schedules SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3 AND sent_at IS NULL""",
+                telegram_id, kind, period_key,
+            )
+        except Exception:
+            logger.info("[NOTIFICATIONS] %s failed for %s", kind, telegram_id, exc_info=True)
+            # Avoid repeatedly hammering users whose chats are unavailable.
+            await pool().execute(
+                """UPDATE notification_schedules SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3 AND sent_at IS NULL""",
+                telegram_id, kind, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+
+
+async def notification_worker(bot) -> None:
+    logger.info("[NOTIFICATIONS] Randomized notification worker started")
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            await _prepare_schedules(now)
+            await _deliver_due(bot, now)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[NOTIFICATIONS] Worker iteration failed")
+        await asyncio.sleep(POLL_SECONDS)
