@@ -2949,6 +2949,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -2965,7 +2972,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -6698,6 +6705,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -6714,7 +6728,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -10348,6 +10362,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -10364,7 +10385,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -13998,6 +14019,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -14014,7 +14042,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -17648,6 +17676,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -17664,7 +17699,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -21298,6 +21333,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -21314,7 +21356,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -24948,6 +24990,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -24964,7 +25013,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
@@ -28598,6 +28647,13 @@ async def get_reply_bot_analytics() -> dict:
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.today_start
                AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
             (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
              WHERE dr.created_at >= bounds.seven_days_ago
                AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
@@ -28614,7 +28670,7 @@ async def get_reply_bot_analytics() -> dict:
     keys = (
         "total_users", "total_admins", "total_super_admins", "new_users_today",
         "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
-        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "replies_30d", "replies_total", "generators_today", "account_tweets_today", "generators_7d",
         "generators_30d", "tweets_today", "tweets_total",
     )
     return {key: int(row[key] or 0) for key in keys}
