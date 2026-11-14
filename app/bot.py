@@ -164,13 +164,14 @@ _NAVIGATION_HISTORY_LIMIT = 40
 # The resume action ends on the dashboard. Store its safe screen route so
 # future Back operations never re-run the resume action as a renderer.
 _NAVIGATION_ROUTE_OVERRIDES = {
-    "reply_admin:resume_generation": "user_dashboard:open",
+    "reply_admin:resume_generation": "super_admin_dashboard:open",
 }
 
 _NAVIGATION_ACTION_PREFIXES = (
     # These handlers persist a setting and redraw the same screen. They are
     # mutations, not navigation destinations, so they must not add a Back step.
     "reply_mode:set:",
+    "reply_style:set:",
     "reply_admin:maintenance_toggle",
     "reply_admin:payment_method_remove:",
     "reply_admin:sweep_retry:",
@@ -1099,7 +1100,14 @@ async def navigation_back(call: CallbackQuery):
     # A dashboard fallback is now the active parent screen. Recording its
     # route means the next Back from a child page can rebuild the live
     # dashboard instead of relying on an old text snapshot.
-    _restore_navigation_route_pointer(key, "user_dashboard:open")
+    fallback_route = (
+        "super_admin_dashboard:open"
+        if role == "super_admin"
+        else "admin_dashboard:open"
+        if role == "admin"
+        else "user_dashboard:open"
+    )
+    _restore_navigation_route_pointer(key, fallback_route)
     await call.answer("Previous page unavailable; opened your dashboard.")
 
 
@@ -1990,19 +1998,33 @@ async def reply_mode_set(call: CallbackQuery):
 
 @router.callback_query(F.data == "user_dashboard:open")
 async def user_dashboard_open(call: CallbackQuery):
-    role = await role_for(call.from_user.id)
-    if role == "user":
-        await call.message.edit_text(
-            await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
-            parse_mode=ParseMode.HTML,
-            reply_markup=_creator_home_keyboard(),
-        )
-        await call.answer()
-    elif role in {"admin", "super_admin"}:
-        await _render_admin_home(call, role=role)
-        await call.answer()
-    else:
-        await call.answer("Your account is unavailable.", show_alert=True)
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("This dashboard is for user accounts.", show_alert=True)
+        return
+    await call.message.edit_text(
+        await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
+        parse_mode=ParseMode.HTML,
+        reply_markup=_creator_home_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "admin_dashboard:open")
+async def admin_dashboard_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "admin":
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    await _render_admin_home(call, role="admin")
+    await call.answer()
+
+
+@router.callback_query(F.data == "super_admin_dashboard:open")
+async def super_admin_dashboard_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await _render_admin_home(call, role="super_admin")
+    await call.answer()
 
 
 @router.callback_query(F.data == "user_help:open")
@@ -2751,9 +2773,16 @@ async def _render_admin_home(
         else getattr(getattr(target, "from_user", None), "id", None)
     )
     if message and navigation_user_id is not None:
+        dashboard_route = (
+            "super_admin_dashboard:open"
+            if role == "super_admin"
+            else "admin_dashboard:open"
+            if role == "admin"
+            else "user_dashboard:open"
+        )
         _navigation_current_route[
             (int(message.chat.id), int(navigation_user_id))
-        ] = "user_dashboard:open"
+        ] = dashboard_route
 
 
 async def _resolve_admin_identity(
@@ -3493,20 +3522,6 @@ async def send_mode_discovery_now(message: Message):
         "Mode discovery broadcast finished.\n\n"
         f"Sent: {result['sent']}\nFailed: {result['failed']}\nSkipped (not eligible): {result['skipped']}"
     )
-
-
-@router.callback_query(F.data == "user_dashboard:open")
-async def user_dashboard_open(call: CallbackQuery):
-    role = await role_for(call.from_user.id)
-    if role not in {"user", "admin", "super_admin"}:
-        await call.answer("Your account cannot use this option.", show_alert=True)
-        return
-    await call.message.edit_text(
-        await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
-        parse_mode=ParseMode.HTML,
-        reply_markup=_creator_home_keyboard(),
-    )
-    await call.answer()
 
 
 @router.message(Command("reply"))
