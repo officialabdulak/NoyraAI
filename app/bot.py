@@ -2985,6 +2985,34 @@ async def reply_style_back(
     await call.answer()
 
 
+@router.message(Command("senddailyrecap"))
+async def send_daily_recap_now(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Only Super Admins can run this broadcast.")
+        return
+    from .notifications import send_daily_recap_broadcast
+    status = await message.answer("Sending yesterday's personalized recap to active Noyra accounts…")
+    result = await send_daily_recap_broadcast(message.bot)
+    await status.edit_text(
+        "Daily recap broadcast finished.\n\n"
+        f"Sent: {result['sent']}\nFailed: {result['failed']}\nAlready sent: {result['skipped']}"
+    )
+
+
+@router.callback_query(F.data == "user_dashboard:open")
+async def user_dashboard_open(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
+        parse_mode=ParseMode.HTML,
+        reply_markup=_creator_home_keyboard(),
+    )
+    await call.answer()
+
+
 @router.message(Command("reply"))
 async def support_reply_command(message: Message):
     if await role_for(message.from_user.id) != "super_admin":
