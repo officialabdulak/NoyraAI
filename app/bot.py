@@ -4786,7 +4786,7 @@ async def reply_admin_status(
         "<b>System / Bot Status</b>\n\n"
         f"<b>Maintenance Mode:</b> {'⚙︎ ON' if maintenance_mode else '⚙︎ OFF'}\n"
         f"<b>Reply Generation:</b> {'⏸ PAUSED' if generation_paused else '🟢 RUNNING'}\n"
-        f"<b>Payment Mode:</b> {'🟢 ON' if payment_mode else '🔴 OFF'}\n"
+        f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
