@@ -124,10 +124,10 @@ async def _send_daily_recap(bot, telegram_id: int, *, day) -> None:
     replies, spent, mode = await _daily_recap_data(telegram_id, day)
     yesterday = day.strftime("%d %b %Y")
     text = (
-        f"📊 <b>Your Noyra daily recap</b> · {yesterday}\n\n"
-        f"<b>Replies generated:</b> {replies:,}\n"
-        f"<b>Credits spent:</b> {spent:,}\n"
-        f"<b>Reply Mode:</b> {mode}\n\n"
+        f"Your Noyra daily recap · <b>{yesterday}</b>\n\n"
+        f"Replies generated: <b>{replies:,}</b>\n"
+        f"Credits spent: <b>{spent:,}</b>\n"
+        f"Reply Mode: <b>{mode}</b>\n\n"
         "Use the buttons below to explore your Noyra setup."
     )
     await bot.send_message(
@@ -297,3 +297,58 @@ async def notification_worker(bot) -> None:
         except Exception:
             logger.exception("[NOTIFICATIONS] Worker iteration failed")
         await asyncio.sleep(POLL_SECONDS)
+
+
+async def send_comeback_broadcast(bot) -> dict[str, int]:
+    """Send the comeback format only to accounts inactive for at least three days."""
+    now = datetime.now(timezone.utc)
+    users = await pool().fetch(
+        """SELECT ua.telegram_id,
+                  COALESCE(MAX(dr.created_at), ua.created_at) AS last_reply
+           FROM user_accounts ua
+           LEFT JOIN delivered_replies dr ON dr.telegram_id=ua.telegram_id
+           WHERE ua.account_status='active'
+           GROUP BY ua.telegram_id, ua.created_at
+           ORDER BY ua.telegram_id"""
+    )
+    sent = failed = skipped = 0
+    for row in users:
+        last_reply = row["last_reply"]
+        if not last_reply:
+            skipped += 1
+            continue
+        if last_reply.tzinfo is None:
+            last_reply = last_reply.replace(tzinfo=timezone.utc)
+        if last_reply > now - timedelta(days=3):
+            skipped += 1
+            continue
+        try:
+            await _send_comeback(bot, int(row["telegram_id"]), last_reply.isoformat())
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[NOTIFICATIONS] Comeback broadcast failed for %s", row["telegram_id"], exc_info=True)
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
+async def send_mode_discovery_broadcast(bot) -> dict[str, int]:
+    """Send mode discovery to users who meet the current usage and mode rules."""
+    users = await pool().fetch(
+        """SELECT telegram_id FROM user_accounts
+           WHERE account_status='active' ORDER BY telegram_id"""
+    )
+    sent = failed = skipped = 0
+    for row in users:
+        telegram_id = int(row["telegram_id"])
+        try:
+            delivered = await _send_mode_discovery(bot, telegram_id, slot=1)
+            if delivered:
+                sent += 1
+            else:
+                skipped += 1
+        except Exception:
+            failed += 1
+            logger.info("[NOTIFICATIONS] Mode discovery broadcast failed for %s", telegram_id, exc_info=True)
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    return {"sent": sent, "failed": failed, "skipped": skipped}
