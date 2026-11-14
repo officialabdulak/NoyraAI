@@ -682,6 +682,34 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
     PRIMARY KEY(telegram_id,notification_type,period_key)
 );
 
+-- Keep a durable mapping of each manual broadcast copy so Super Admins can
+-- inspect and delete the most recent broadcast from recipient chats.
+CREATE TABLE IF NOT EXISTS admin_broadcast_runs (
+    id BIGSERIAL PRIMARY KEY,
+    initiated_by BIGINT NOT NULL,
+    source_chat_id BIGINT NOT NULL,
+    source_message_id BIGINT NOT NULL,
+    recipient_count INTEGER NOT NULL DEFAULT 0,
+    delivered_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_admin_broadcast_runs_created
+ON admin_broadcast_runs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS admin_broadcast_deliveries (
+    broadcast_id BIGINT NOT NULL REFERENCES admin_broadcast_runs(id) ON DELETE CASCADE,
+    recipient_telegram_id BIGINT NOT NULL,
+    message_id BIGINT NOT NULL,
+    deleted_at TIMESTAMPTZ,
+    delete_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(broadcast_id,recipient_telegram_id)
+);
+CREATE INDEX IF NOT EXISTS ix_admin_broadcast_deliveries_pending
+ON admin_broadcast_deliveries(broadcast_id,deleted_at);
+
 """
 
 

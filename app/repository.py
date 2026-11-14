@@ -3024,6 +3024,97 @@ async def count_broadcast_recipients() -> int:
     return int(row["total"] if row else 0)
 
 
+async def create_admin_broadcast(
+    initiated_by: int, source_chat_id: int, source_message_id: int, recipient_count: int
+) -> int:
+    return int(await pool().fetchval(
+        """
+        INSERT INTO admin_broadcast_runs(
+            initiated_by,source_chat_id,source_message_id,recipient_count
+        ) VALUES($1,$2,$3,$4) RETURNING id
+        """,
+        int(initiated_by), int(source_chat_id), int(source_message_id), int(recipient_count),
+    ))
+
+
+async def record_admin_broadcast_delivery(
+    broadcast_id: int, recipient_telegram_id: int, message_id: int
+) -> None:
+    await pool().execute(
+        """
+        INSERT INTO admin_broadcast_deliveries(broadcast_id,recipient_telegram_id,message_id)
+        VALUES($1,$2,$3)
+        ON CONFLICT(broadcast_id,recipient_telegram_id) DO UPDATE
+        SET message_id=EXCLUDED.message_id, deleted_at=NULL, delete_error=NULL
+        """,
+        int(broadcast_id), int(recipient_telegram_id), int(message_id),
+    )
+
+
+async def finish_admin_broadcast(broadcast_id: int, delivered: int, failed: int) -> None:
+    await pool().execute(
+        """
+        UPDATE admin_broadcast_runs
+        SET delivered_count=$2, failed_count=$3, completed_at=NOW()
+        WHERE id=$1
+        """,
+        int(broadcast_id), int(delivered), int(failed),
+    )
+
+
+async def get_last_admin_broadcast():
+    row = await pool().fetchrow(
+        """
+        SELECT r.*,
+               COUNT(d.recipient_telegram_id)::BIGINT AS tracked_deliveries,
+               COUNT(d.deleted_at)::BIGINT AS deleted_deliveries
+        FROM admin_broadcast_runs r
+        LEFT JOIN admin_broadcast_deliveries d ON d.broadcast_id=r.id
+        GROUP BY r.id
+        ORDER BY r.id DESC
+        LIMIT 1
+        """
+    )
+    return dict(row) if row else None
+
+
+async def list_pending_admin_broadcast_deletions(broadcast_id: int) -> list[dict]:
+    rows = await pool().fetch(
+        """
+        SELECT recipient_telegram_id,message_id
+        FROM admin_broadcast_deliveries
+        WHERE broadcast_id=$1 AND deleted_at IS NULL
+        ORDER BY recipient_telegram_id
+        """,
+        int(broadcast_id),
+    )
+    return [dict(row) for row in rows]
+
+
+async def mark_admin_broadcast_delivery_deleted(broadcast_id: int, recipient_telegram_id: int) -> None:
+    await pool().execute(
+        """
+        UPDATE admin_broadcast_deliveries
+        SET deleted_at=NOW(),delete_error=NULL
+        WHERE broadcast_id=$1 AND recipient_telegram_id=$2
+        """,
+        int(broadcast_id), int(recipient_telegram_id),
+    )
+
+
+async def mark_admin_broadcast_delivery_delete_error(
+    broadcast_id: int, recipient_telegram_id: int, error: str
+) -> None:
+    await pool().execute(
+        """
+        UPDATE admin_broadcast_deliveries
+        SET delete_error=$3
+        WHERE broadcast_id=$1 AND recipient_telegram_id=$2
+        """,
+        int(broadcast_id), int(recipient_telegram_id), str(error)[:500],
+    )
+
+
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     role = await conn.fetchval(
