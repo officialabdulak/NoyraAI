@@ -164,15 +164,22 @@ async def _send_comeback(bot, telegram_id: int, period_key: str) -> None:
     )
 
 
-async def _send_mode_discovery(bot, telegram_id: int, slot: int) -> bool:
+async def _send_mode_discovery(
+    bot,
+    telegram_id: int,
+    slot: int,
+    *,
+    enforce_usage_threshold: bool = True,
+) -> bool:
     role = await pool().fetchval("SELECT role FROM user_accounts WHERE telegram_id=$1", int(telegram_id))
     mode = await repository.get_creator_reply_mode(telegram_id, str(role or "user"))
-    today_count = await repository.get_creator_daily_delivered_count(telegram_id)
-    # The two randomized opportunities are earned by genuine usage, not sent
-    # indiscriminately. The second requires heavier activity than the first.
-    threshold = 5 if slot == 1 else 15
-    if today_count < threshold:
-        return False
+    # Automatic notifications are earned through genuine usage. Manual
+    # Super Admin broadcasts bypass this threshold but still skip Ultra users.
+    if enforce_usage_threshold:
+        today_count = await repository.get_creator_daily_delivered_count(telegram_id)
+        threshold = 5 if slot == 1 else 15
+        if today_count < threshold:
+            return False
     if mode == "basic":
         text = (
             "Want more natural, considered replies?\n\n"
@@ -333,7 +340,7 @@ async def send_comeback_broadcast(bot) -> dict[str, int]:
 
 
 async def send_mode_discovery_broadcast(bot) -> dict[str, int]:
-    """Send mode discovery to users who meet the current usage and mode rules."""
+    """Manually broadcast mode discovery to all active non-Ultra users."""
     users = await pool().fetch(
         """SELECT telegram_id FROM user_accounts
            WHERE account_status='active' ORDER BY telegram_id"""
@@ -342,7 +349,9 @@ async def send_mode_discovery_broadcast(bot) -> dict[str, int]:
     for row in users:
         telegram_id = int(row["telegram_id"])
         try:
-            delivered = await _send_mode_discovery(bot, telegram_id, slot=1)
+            delivered = await _send_mode_discovery(
+                bot, telegram_id, slot=1, enforce_usage_threshold=False
+            )
             if delivered:
                 sent += 1
             else:
