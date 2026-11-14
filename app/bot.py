@@ -118,6 +118,7 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 # the pending action while the user sends a Telegram ID.
 
 _pending_admin_actions: dict[int, str] = {}
+_background_tasks: set[asyncio.Task] = set()
 _pending_credit_gifts: dict[int, dict] = {}
 _pending_user_gifts: dict[int, dict] = {}
 _pending_broadcasts: dict[int, dict] = {}
@@ -1730,10 +1731,12 @@ async def admin_resume_reply_generation(call: CallbackQuery):
         return
     await repository.resume_generation()
     await call.answer("Reply generation resumed. Users are being notified.", show_alert=True)
-    asyncio.create_task(
+    broadcast_task = asyncio.create_task(
         send_generation_resumed_broadcast(call.bot),
         name="noyra-generation-resumed-broadcast",
     )
+    _background_tasks.add(broadcast_task)
+    broadcast_task.add_done_callback(_background_tasks.discard)
     await _render_admin_home(call, role="super_admin")
 
 
