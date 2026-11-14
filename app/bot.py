@@ -751,12 +751,10 @@ async def _show_credits(target, telegram_id: int) -> None:
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
         f"Giftable: <b>{giftable_balance:,}</b>\n"
         f"{cost} credit(s) per successful reply\n\n"
-        + ("Purchase credits or send transferable credits to another Noyra user.\n\n"
-           if giftable_balance > 0 else
-           "Only transferable purchased credits can be gifted. You currently have none.\n\n")
+        + "Purchase credits or send transferable credits to another Noyra user.\n\n"
         + "Rate: 1,000 credits = $1.00."
     )
-    keyboard = _credits_purchase_keyboard(allow_gifting=(role == "user" and giftable_balance > 0))
+    keyboard = _credits_purchase_keyboard(allow_gifting=(role == "user"))
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
     else:
@@ -3366,9 +3364,6 @@ async def user_gift_start(call: CallbackQuery):
     if await role_for(call.from_user.id) != "user":
         await call.answer("Credit gifting is available to standard user accounts.", show_alert=True)
         return
-    if await repository.get_giftable_balance(call.from_user.id) <= 0:
-        await call.answer("You have no transferable credits to gift.", show_alert=True)
-        return
     _pending_user_gifts[call.from_user.id] = {"step": "recipient"}
     await call.message.answer(
         "<b>Gift Credits</b>\n\nSend a friend's Noyra ID, Telegram username, or Telegram ID.\n/cancel to stop.",
@@ -3381,9 +3376,6 @@ async def user_gift_start(call: CallbackQuery):
 async def user_gift_command(message: Message):
     if await role_for(message.from_user.id) != "user":
         await message.answer("Credit gifting is available to standard user accounts.")
-        return
-    if await repository.get_giftable_balance(message.from_user.id) <= 0:
-        await message.answer("You have no transferable credits to gift. Only transferable purchased credits can be gifted.")
         return
     _pending_user_gifts[message.from_user.id] = {"step": "recipient"}
     await message.answer(
@@ -3420,10 +3412,6 @@ async def _handle_user_gift_input(message: Message) -> bool:
         pending["step"] = "amount"
         name = html.escape(str(user.get("display_name") or user.get("username") or recipient_id))
         available = await repository.get_giftable_balance(sender_id)
-        if available <= 0:
-            _pending_user_gifts.pop(sender_id, None)
-            await message.answer("You have no transferable credits left to gift.")
-            return True
         await message.answer(
             f"<b>Recipient:</b> {name}\n"
             f"<b>Noyra ID:</b> <code>{html.escape(str(user.get('user_id') or ''))}</code>\n\n"
