@@ -162,6 +162,12 @@ def build_generation_prompt(
     # Keep this message limited to request-specific content. Stable behavioral
     # rules live in the system prompt above, so the shared prefix stays intact.
     user = f"""
+TARGET POST
+{target_text}
+
+TARGET AUTHOR
+@{target_author}
+
 REPLY CONTEXT
 {context_label}
 
@@ -175,12 +181,6 @@ Never use fewer than {min_words} words.
 Never use more than {max_words} words.
 The target changes from reply to reply, so do not make every reply the same length.
 A natural sentence inside the allowed range is more important than hitting the exact target.
-
-TARGET AUTHOR
-@{target_author}
-
-TARGET POST
-{target_text}
 
 ASSIGNED ANGLE
 {assigned_angle}
@@ -227,14 +227,14 @@ def build_custom_generation_prompt(
     history = _reply_history(previous_replies, limit=12)
     retry = (failure_note or "").strip() or "(none)"
     user = f"""
-CREATOR'S CUSTOM REPLY PROMPT — FOLLOW THIS AS THE PRIMARY INSTRUCTION
-{instructions}
+TARGET X POST
+{(tweet_text or "").strip()}
 
 TARGET AUTHOR
 @{(author_username or "").strip().lstrip("@")}
 
-TARGET X POST
-{(tweet_text or "").strip()}
+CREATOR'S CUSTOM REPLY PROMPT — FOLLOW THIS AS THE PRIMARY INSTRUCTION
+{instructions}
 
 PREVIOUS REPLIES TO AVOID DUPLICATING
 {history}
