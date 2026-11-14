@@ -82,9 +82,22 @@ async def _prepare_schedules(now: datetime) -> None:
             last_reply = last_reply.replace(tzinfo=timezone.utc)
         if last_reply and last_reply <= now - timedelta(days=3):
             inactive_key = last_reply.astimezone(timezone.utc).isoformat()
+            # A fresh successful reply cancels any older, not-yet-sent nudge.
+            await pool().execute(
+                """DELETE FROM notification_schedules
+                   WHERE telegram_id=$1 AND notification_type='comeback'
+                     AND sent_at IS NULL AND period_key<>$2""",
+                telegram_id, inactive_key,
+            )
             await _schedule_one(
                 telegram_id, "comeback", inactive_key,
                 now + timedelta(seconds=random.randint(0, 6 * 3600)),
+            )
+        else:
+            await pool().execute(
+                """DELETE FROM notification_schedules
+                   WHERE telegram_id=$1 AND notification_type='comeback' AND sent_at IS NULL""",
+                telegram_id,
             )
 
 
