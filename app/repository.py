@@ -3166,8 +3166,9 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
                 "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
-            balance = int(row["balance"]) if row else 0
-            giftable = int(row["giftable_balance"]) if row else 0
+            balance = max(0, int(row["balance"])) if row else 0
+            # Repair any legacy overstatement before applying transferability changes.
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
             if action == "lock":
                 locked = giftable if amount is None else min(int(amount), giftable)
                 if amount is not None and int(amount) > giftable:
@@ -3205,15 +3206,17 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                 "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
-            balance = int(row["balance"]) if row else 0
-            giftable = int(row["giftable_balance"]) if row else 0
+            balance = max(0, int(row["balance"])) if row else 0
+            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
             deducted = balance if amount is None else int(amount)
             if deducted <= 0:
                 raise ValueError("There are no purchased credits to deduct.")
             if deducted > balance:
                 raise ValueError(f"User has only {balance:,} purchased credits.")
             new_balance = balance - deducted
-            new_giftable = max(0, giftable - deducted)
+            # Keep the transferable portion within the remaining purchased balance,
+            # including accounts whose legacy giftable value was already inconsistent.
+            new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
                 "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
                 int(telegram_id), new_balance, new_giftable,
@@ -3612,8 +3615,11 @@ async def set_payment_mode(enabled: bool) -> None:
 
 
 async def get_giftable_balance(telegram_id: int) -> int:
+    # Never expose transferable credits that exceed the user's actual purchased balance.
     row = await pool().fetchrow(
-        "SELECT giftable_balance FROM credit_accounts WHERE telegram_id=$1",
+        """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
+                        GREATEST(COALESCE(balance,0),0)) AS giftable_balance
+           FROM credit_accounts WHERE telegram_id=$1""",
         int(telegram_id),
     )
     return int(row["giftable_balance"]) if row else 0
@@ -3652,7 +3658,8 @@ async def create_credit_gift(
                 "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 sender,
             )
-            giftable = int(wallet["giftable_balance"]) if wallet else 0
+            balance = max(0, int(wallet["balance"])) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
             if giftable < amount:
                 raise ValueError(
                     f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
