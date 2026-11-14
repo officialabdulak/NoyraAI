@@ -29217,23 +29217,25 @@ async def get_provider_usage_summary(days: int = 30) -> list[dict]:
         clean_days,
     )
     rows = await pool().fetch(
-        """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
-                  telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
-                  COALESCE(SUM(input_tokens),0) AS input_tokens,
-                  COALESCE(SUM(output_tokens),0) AS output_tokens,
-                  COALESCE(SUM(total_tokens),0) AS total_tokens,
-                  COALESCE(SUM(cache_hit_input_tokens),0) AS cache_hit_input_tokens,
-                  COALESCE(SUM(cache_miss_input_tokens),0) AS cache_miss_input_tokens,
+        """SELECT (pue.created_at AT TIME ZONE 'UTC')::date AS usage_date,
+                  pue.telegram_id,tp.username, pue.provider,pue.model,pue.mode,pue.request_type,
+                  COUNT(*) AS calls,
+                  COALESCE(SUM(pue.input_tokens),0) AS input_tokens,
+                  COALESCE(SUM(pue.output_tokens),0) AS output_tokens,
+                  COALESCE(SUM(pue.total_tokens),0) AS total_tokens,
+                  COALESCE(SUM(pue.cache_hit_input_tokens),0) AS cache_hit_input_tokens,
+                  COALESCE(SUM(pue.cache_miss_input_tokens),0) AS cache_miss_input_tokens,
                   COUNT(*) FILTER (
-                      WHERE cache_hit_input_tokens IS NOT NULL
-                         OR cache_miss_input_tokens IS NOT NULL
+                      WHERE pue.cache_hit_input_tokens IS NOT NULL
+                         OR pue.cache_miss_input_tokens IS NOT NULL
                   ) AS cache_counter_calls,
-                  MAX(created_at) AS latest_at,
-                  SUM(estimated_cost_usd) AS estimated_cost_usd
-           FROM provider_usage_events
-           WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-           GROUP BY usage_date,telegram_id,provider,model,mode,request_type
-           ORDER BY latest_at DESC,usage_date DESC,provider,model,mode,request_type,telegram_id""",
+                  MAX(pue.created_at) AS latest_at,
+                  SUM(pue.estimated_cost_usd) AS estimated_cost_usd
+           FROM provider_usage_events pue
+           LEFT JOIN telegram_profiles tp ON tp.telegram_id=pue.telegram_id
+           WHERE pue.created_at >= NOW() - ($1::int * INTERVAL '1 day')
+           GROUP BY usage_date,pue.telegram_id,tp.username,pue.provider,pue.model,pue.mode,pue.request_type
+           ORDER BY latest_at DESC,usage_date DESC,pue.provider,pue.model,pue.mode,pue.request_type,pue.telegram_id""",
         clean_days,
     )
     return [dict(row) for row in rows]
