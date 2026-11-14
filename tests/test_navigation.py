@@ -38,5 +38,6 @@ def test_only_callbacks_that_redraw_the_same_screen_are_navigation_actions():
 def test_confirmation_and_pagination_callbacks_remain_navigation_steps():
     assert not bot._is_navigation_action_callback("review_timer:set:5")
     assert not bot._is_navigation_action_callback("reply_admin:payment_mode")
+    assert not bot._is_navigation_action_callback("reply_admin:resume_generation")
     assert not bot._is_navigation_action_callback("super_report:credits:20")
     assert not bot._is_navigation_action_callback("reply_admin:user_usage:1")
