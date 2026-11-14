@@ -2545,7 +2545,7 @@ async def _render_admin_home(
     )
 
     if await repository.is_maintenance_mode():
-        text += "\n\n<b>🛠 UNDER MAINTENANCE</b>\nReply generation is temporarily unavailable."
+        text += "\n\n<b>UNDER MAINTENANCE</b>\nReply generation is temporarily unavailable."
 
 
 
