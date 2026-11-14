@@ -67,7 +67,7 @@ def test_ultra_judge_rejects_clear_low_relevance():
 
 
 
-def test_natural_topic_vocabulary_can_repeat_across_replies():
+def test_source_phrase_copying_is_rejected_even_when_topic_words_are_relevant():
     result = deterministic_check(
         "The market still needs reliable liquidity",
         ["Better liquidity makes the market easier to use"],
@@ -75,7 +75,8 @@ def test_natural_topic_vocabulary_can_repeat_across_replies():
         min_words=4,
         max_words=10,
     )
-    assert result.ok
+    assert not result.ok
+    assert result.reason == "source_copy:3gram:needs_reliable_liquidity"
 
 
 def test_source_two_word_overlap_is_not_rejected():

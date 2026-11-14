@@ -12,14 +12,19 @@ from app.repository import launch_reward_for_position
 
 
 def test_default_payment_methods_are_known_evm_stablecoins():
-    assert {method["code"] for method in DEFAULT_METHODS} == {
-        "usdc_base",
-        "usdc_arbitrum",
-        "usdc_ethereum",
-        "usdt_ethereum",
+    expected_decimals = {
+        "usdc_base": 6,
+        "usdc_arbitrum": 6,
+        "usdc_ethereum": 6,
+        "usdt_ethereum": 6,
+        "usdt_bnb": 18,
+        "usdc_bnb": 18,
+        "usdt_arbitrum": 6,
+        "usdt_polygon": 6,
     }
+    assert {method["code"] for method in DEFAULT_METHODS} == set(expected_decimals)
     assert all(method["token_symbol"] in {"USDC", "USDT"} for method in DEFAULT_METHODS)
-    assert all(method["token_decimals"] == 6 for method in DEFAULT_METHODS)
+    assert {method["code"]: method["token_decimals"] for method in DEFAULT_METHODS} == expected_decimals
     assert all(method["rpc_url"].startswith("https://") for method in DEFAULT_METHODS)
 
 
