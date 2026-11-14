@@ -3388,8 +3388,14 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                ORDER BY (COALESCE(c.balance,0) +
                          CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
                                           = (NOW() AT TIME ZONE 'UTC')::date
-                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin' THEN 200 ELSE 10 END)
-                              ELSE CASE WHEN ua.role='admin' THEN 200 ELSE 10 END END) DESC,
+                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                              ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -3400,8 +3406,14 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                       COALESCE(SUM(CASE
                           WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
                                     = (NOW() AT TIME ZONE 'UTC')::date
-                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin' THEN 200 ELSE 10 END)
-                          ELSE CASE WHEN ua.role='admin' THEN 200 ELSE 10 END
+                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END)
+                          ELSE CASE WHEN ua.role='admin'
+                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
+                                     THEN 200 ELSE 10 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
