@@ -71,9 +71,9 @@ async def _provider_generation_paused() -> bool:
 async def _pause_after_provider_error(exc: ProviderAPIError, request_id: str) -> None:
     status = f"HTTP {exc.status_code}" if exc.status_code is not None else "transport error"
     body = sanitize_error_body(exc.response_body)
-    incident = f"Provider: {exc.provider}\\nStatus: {status}\\nError: {str(exc)}"
+    incident = f"Provider: {exc.provider}\nStatus: {status}\nError: {str(exc)}"
     if body:
-        incident += f"\\nResponse: {body}"
+        incident += f"\nResponse: {body}"
     first = await repository.pause_generation(incident)
     if not first:
         return
@@ -82,15 +82,15 @@ async def _pause_after_provider_error(exc: ProviderAPIError, request_id: str) ->
         logger.error("[PROVIDER INCIDENT] No Super Admin IDs configured: %s", incident)
         return
     notice = (
-        "<b>Noyra AI provider incident</b>\\n\\n"
-        f"Request: <code>{html.escape(request_id)}</code>\\n"
-        f"Provider: <b>{html.escape(exc.provider)}</b>\\n"
-        f"Model: <code>{html.escape(str(exc.model or 'unknown'))}</code>\\n"
-        f"Status: <b>{html.escape(status)}</b>\\n"
+        "<b>Noyra AI provider incident</b>\n\n"
+        f"Request: <code>{html.escape(request_id)}</code>\n"
+        f"Provider: <b>{html.escape(exc.provider)}</b>\n"
+        f"Model: <code>{html.escape(str(exc.model or 'unknown'))}</code>\n"
+        f"Status: <b>{html.escape(status)}</b>\n"
         f"Error: <code>{html.escape(str(exc))}</code>"
     )
     if body:
-        notice += f"\\n\\n<b>Sanitized provider response</b>\\n<code>{html.escape(body[:2500])}</code>"
+        notice += f"\n\n<b>Sanitized provider response</b>\n<code>{html.escape(body[:2500])}</code>"
     bot = Bot(token=settings.BOT_TOKEN)
     try:
         for admin_id in settings.super_admin_ids:
