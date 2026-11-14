@@ -2728,25 +2728,53 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return ordinary users ranked by successful replies delivered today (UTC)."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
-        SELECT ua.telegram_id, ua.user_id,
-               COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed user') AS display_name,
+        WITH accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
+            UNION ALL
+            SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.created_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
+        )
+        SELECT a.telegram_id, a.user_id, a.role,
+               COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
                COUNT(dr.id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
                COUNT(dr.id)::BIGINT AS replies_total
-        FROM user_accounts ua
-        LEFT JOIN telegram_profiles tp ON tp.telegram_id = ua.telegram_id
-        LEFT JOIN delivered_replies dr ON dr.telegram_id = ua.telegram_id
-        WHERE ua.role = 'user'
-        GROUP BY ua.telegram_id, ua.user_id, tp.display_name, tp.username, ua.created_at
-        ORDER BY replies_today DESC, replies_total DESC, ua.created_at DESC
+        FROM accounts a
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -2755,7 +2783,17 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
 
 
 async def count_usage_eligible_users() -> int:
-    value = await pool().fetchval("SELECT COUNT(*) FROM user_accounts WHERE role='user'")
+    value = await pool().fetchval(
+        """
+        SELECT COUNT(*) FROM (
+            SELECT telegram_id FROM user_accounts
+            UNION
+            SELECT telegram_id FROM reply_admins WHERE active=TRUE
+            UNION
+            SELECT telegram_id FROM access_users WHERE active=TRUE AND role='super_admin'
+        ) accounts
+        """
+    )
     return int(value or 0)
 
 
@@ -2763,274 +2801,74 @@ async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
         SELECT COUNT(*)
-        FROM delivered_replies dr
-        JOIN user_accounts ua ON ua.telegram_id = dr.telegram_id
-        WHERE ua.role = 'user'
-          AND dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
 
 
 async def get_reply_bot_analytics() -> dict:
-
-    """
-
-    Aggregate Noyra usage analytics.
-
-
-
-    User activity comes from telegram_profiles.last_active_at.
-
-    Successful generated replies come from delivered_replies.
-
-    """
-
+    """Aggregate activity and successful reply analytics across all Noyra roles."""
     row = await pool().fetchrow(
-
         """
-
         WITH bounds AS (
-
             SELECT
-
-                (
-
-                    date_trunc(
-
-                        'day',
-
-                        NOW() AT TIME ZONE 'UTC'
-
-                    ) AT TIME ZONE 'UTC'
-
-                ) AS today_start,
-
+                (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_start,
                 NOW() - INTERVAL '7 days' AS seven_days_ago,
-
                 NOW() - INTERVAL '30 days' AS thirty_days_ago
-
+        ),
+        accounts AS (
+            SELECT
+                ua.telegram_id,
+                ua.created_at,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role
+            FROM user_accounts ua
+            LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
+            LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
+            UNION ALL
+            SELECT ra.telegram_id, ra.created_at, 'admin'::text
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            UNION ALL
+            SELECT au.telegram_id, au.created_at, 'super_admin'::text
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
         )
-
         SELECT
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM telegram_profiles
-
-            )::BIGINT AS total_users,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM telegram_profiles, bounds
-
-                WHERE first_seen_at >= bounds.today_start
-
-            )::BIGINT AS new_users_today,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM telegram_profiles, bounds
-
-                WHERE last_active_at >= bounds.today_start
-
-            )::BIGINT AS active_today,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM telegram_profiles, bounds
-
-                WHERE last_active_at >= bounds.seven_days_ago
-
-            )::BIGINT AS active_7d,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM telegram_profiles, bounds
-
-                WHERE last_active_at >= bounds.thirty_days_ago
-
-            )::BIGINT AS active_30d,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM delivered_replies, bounds
-
-                WHERE created_at >= bounds.today_start
-
-            )::BIGINT AS replies_today,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM delivered_replies, bounds
-
-                WHERE created_at >= bounds.seven_days_ago
-
-            )::BIGINT AS replies_7d,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM delivered_replies, bounds
-
-                WHERE created_at >= bounds.thirty_days_ago
-
-            )::BIGINT AS replies_30d,
-
-
-
-            (
-
-                SELECT COUNT(*)
-
-                FROM delivered_replies
-
-            )::BIGINT AS replies_total,
-
-
-
-            (
-
-                SELECT COUNT(DISTINCT telegram_id)
-
-                FROM delivered_replies, bounds
-
-                WHERE created_at >= bounds.today_start
-
-            )::BIGINT AS generators_today,
-
-
-
-            (
-
-                SELECT COUNT(DISTINCT telegram_id)
-
-                FROM delivered_replies, bounds
-
-                WHERE created_at >= bounds.seven_days_ago
-
-            )::BIGINT AS generators_7d,
-
-
-
-            (
-
-                SELECT COUNT(DISTINCT telegram_id)
-
-                FROM delivered_replies, bounds
-
-                WHERE created_at >= bounds.thirty_days_ago
-
-            )::BIGINT AS generators_30d,
-
-
-
-            (
-
-                SELECT COUNT(DISTINCT tweet_id)
-
-                FROM delivered_replies, bounds
-
-                WHERE created_at >= bounds.today_start
-
-            )::BIGINT AS tweets_today,
-
-
-
-            (
-
-                SELECT COUNT(DISTINCT tweet_id)
-
-                FROM delivered_replies
-
-            )::BIGINT AS tweets_total
-
+            (SELECT COUNT(*) FROM accounts)::BIGINT AS total_users,
+            (SELECT COUNT(*) FROM accounts WHERE role='admin')::BIGINT AS total_admins,
+            (SELECT COUNT(*) FROM accounts WHERE role='super_admin')::BIGINT AS total_super_admins,
+            (SELECT COUNT(*) FROM accounts, bounds WHERE created_at >= bounds.today_start)::BIGINT AS new_users_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.today_start)::BIGINT AS active_today,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.seven_days_ago)::BIGINT AS active_7d,
+            (SELECT COUNT(*) FROM telegram_profiles, bounds WHERE last_active_at >= bounds.thirty_days_ago)::BIGINT AS active_30d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies)::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS generators_today,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.seven_days_ago)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT telegram_id) FROM delivered_replies, bounds WHERE created_at >= bounds.thirty_days_ago)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds WHERE created_at >= bounds.today_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies)::BIGINT AS tweets_total
         """
-
     )
-
-
-
     keys = (
-
-        "total_users",
-
-        "new_users_today",
-
-        "active_today",
-
-        "active_7d",
-
-        "active_30d",
-
-        "replies_today",
-
-        "replies_7d",
-
-        "replies_30d",
-
-        "replies_total",
-
-        "generators_today",
-
-        "generators_7d",
-
-        "generators_30d",
-
-        "tweets_today",
-
-        "tweets_total",
-
+        "total_users", "total_admins", "total_super_admins", "new_users_today",
+        "active_today", "active_7d", "active_30d", "replies_today", "replies_7d",
+        "replies_30d", "replies_total", "generators_today", "generators_7d",
+        "generators_30d", "tweets_today", "tweets_total",
     )
-
-
-
-    return {
-
-        key: int(
-
-            row[key]
-
-            or 0
-
-        )
-
-        for key in keys
-
-    }
-
-
-
+    return {key: int(row[key] or 0) for key in keys}
 
 
 async def bot_status_counts() -> dict:
