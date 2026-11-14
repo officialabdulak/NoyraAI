@@ -53,12 +53,17 @@ from .generator import (
 from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
 from .payments import PaymentError, payment_service
+from .notifications import send_generation_resumed_broadcast
 
 
 
 
 
-PROVIDER_PAUSE_USER_NOTICE = "Noyra AI has temporarily paused reply generation due to a service issue. Our team has been notified and is working to restore service. Thank you for using Noyra AI."
+PROVIDER_PAUSE_USER_NOTICE = (
+    "Noyra AI has temporarily paused reply generation due to a service issue.\n\n"
+    "Our team has been notified and is working to restore service.\n\n"
+    "Thank you for using Noyra AI."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1724,7 +1729,11 @@ async def admin_resume_reply_generation(call: CallbackQuery):
         await call.answer("Reply generation is already running.", show_alert=True)
         return
     await repository.resume_generation()
-    await call.answer("Reply generation resumed.", show_alert=True)
+    await call.answer("Reply generation resumed. Users are being notified.", show_alert=True)
+    asyncio.create_task(
+        send_generation_resumed_broadcast(call.bot),
+        name="noyra-generation-resumed-broadcast",
+    )
     await _render_admin_home(call, role="super_admin")
 
 
