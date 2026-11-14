@@ -3240,6 +3240,9 @@ async def support_reply_command(message: Message):
     if not ticket:
         await message.answer(f"Ticket {ticket_code} was not found.")
         return
+    if ticket.get("status") == "closed":
+        await message.answer(f"Ticket {ticket_code} is already closed.")
+        return
     try:
         await message.bot.send_message(
             int(ticket["telegram_id"]),
