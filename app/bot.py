@@ -1474,6 +1474,10 @@ async def admin_ai_usage_report(call: CallbackQuery):
     total_input = sum(int(row.get("input_tokens") or 0) for row in rows)
     total_output = sum(int(row.get("output_tokens") or 0) for row in rows)
     total_tokens = sum(int(row.get("total_tokens") or 0) for row in rows)
+    cache_hit_tokens = sum(int(row.get("cache_hit_input_tokens") or 0) for row in rows)
+    cache_miss_tokens = sum(int(row.get("cache_miss_input_tokens") or 0) for row in rows)
+    cache_accounted_tokens = cache_hit_tokens + cache_miss_tokens
+    cache_hit_rate = (cache_hit_tokens / cache_accounted_tokens * 100) if cache_accounted_tokens else 0.0
     priced_rows = [row for row in rows if row.get("estimated_cost_usd") is not None]
     total_cost = sum(float(row["estimated_cost_usd"]) for row in priced_rows)
     unpriced_calls = sum(
@@ -1490,6 +1494,8 @@ async def admin_ai_usage_report(call: CallbackQuery):
         "<b>Usage summary · Last 30 days</b>",
         f"API calls: <b>{total_calls:,}</b>",
         f"Tokens: <b>{total_tokens:,}</b> (in {total_input:,} / out {total_output:,})",
+        f"Cache hit: <b>{cache_hit_tokens:,}</b> · Cache miss: <b>{cache_miss_tokens:,}</b>",
+        f"Cache hit rate: <b>{cache_hit_rate:.2f}%</b>" if cache_accounted_tokens else "Cache details: Waiting for provider cache counters",
         f"Estimated cost: <b>${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not priced",
     ]
     if unpriced_calls:
@@ -1502,7 +1508,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
             cost = row.get("estimated_cost_usd")
             cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
             lines.append(
-                "<b>{}</b> · TG <code>{}</code>\n{}/{} · {} · {}\nCalls: {} · Tokens: {} (in {}/out {}) · {}".format(
+                "<b>{}</b> · TG <code>{}</code>\n{}/{} · {} · {}\nCalls: {} · Tokens: {} (in {}/out {}) · {}\nCache hit/miss: {}/{} tokens".format(
                     html.escape(str(row["usage_date"])),
                     int(row["telegram_id"]),
                     html.escape(str(row["provider"])),
@@ -1514,6 +1520,8 @@ async def admin_ai_usage_report(call: CallbackQuery):
                     int(row["input_tokens"]),
                     int(row["output_tokens"]),
                     cost_text,
+                    int(row.get("cache_hit_input_tokens") or 0),
+                    int(row.get("cache_miss_input_tokens") or 0),
                 )
             )
             # Separate each usage entry into its own readable paragraph.

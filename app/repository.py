@@ -29118,6 +29118,7 @@ def _model_cost_usd(
     input_tokens: int | None,
     output_tokens: int | None,
     *,
+    cache_hit_input_tokens: int | None = None,
     at: datetime | None = None,
 ) -> Decimal | None:
     if input_tokens is None or output_tokens is None:
@@ -29132,72 +29133,87 @@ def _model_cost_usd(
         if isinstance(rates, dict):
             input_rate = Decimal(str(rates["input_per_million_usd"]))
             output_rate = Decimal(str(rates["output_per_million_usd"]))
+            cache_hit_rate = Decimal(str(rates.get("cache_hit_input_per_million_usd", input_rate)))
         elif model_key in {
-            "deepseek-v4-flash",
-            "deepseek-v4-flash-vision-exp",
-            "deepseek-flash",
-            "deepseek/deepseek-v4-flash",
-            "deepseek/deepseek-flash",
+            "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-flash",
+            "deepseek/deepseek-v4-flash", "deepseek/deepseek-flash",
         }:
             input_rate, output_rate = _deepseek_flash_rates(at)
+            cache_hit_rate = input_rate * Decimal("0.02")
         else:
             return None
-        if input_rate < 0 or output_rate < 0:
+        hit_tokens = max(0, min(int(input_tokens), int(cache_hit_input_tokens or 0)))
+        miss_tokens = max(0, int(input_tokens) - hit_tokens)
+        if min(input_rate, output_rate, cache_hit_rate) < 0:
             return None
         return (
-            Decimal(int(input_tokens or 0)) * input_rate
+            Decimal(miss_tokens) * input_rate
+            + Decimal(hit_tokens) * cache_hit_rate
             + Decimal(int(output_tokens or 0)) * output_rate
         ) / Decimal(1_000_000)
     except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
         return None
 
 
-async def save_provider_usage(*, request_id: str, telegram_id: int, provider: str, model: str,
-                              request_type: str, mode: str, input_tokens: int | None,
-                              output_tokens: int | None, total_tokens: int | None) -> None:
+async def save_provider_usage(
+    *, request_id: str, telegram_id: int, provider: str, model: str,
+    request_type: str, mode: str, input_tokens: int | None,
+    output_tokens: int | None, total_tokens: int | None,
+    cache_hit_input_tokens: int | None = None,
+    cache_miss_input_tokens: int | None = None,
+) -> None:
     if request_type not in {"generation", "judge"}:
         raise ValueError("Invalid provider request type.")
-    cost = _model_cost_usd(model, input_tokens, output_tokens)
+    hit_tokens = max(0, int(cache_hit_input_tokens or 0)) if cache_hit_input_tokens is not None else None
+    miss_tokens = max(0, int(cache_miss_input_tokens or 0)) if cache_miss_input_tokens is not None else None
+    cost = _model_cost_usd(
+        model, input_tokens, output_tokens,
+        cache_hit_input_tokens=hit_tokens,
+    )
     await pool().execute(
         """INSERT INTO provider_usage_events(
             request_id,telegram_id,provider,model,request_type,mode,
-            input_tokens,output_tokens,total_tokens,estimated_cost_usd
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
+            input_tokens,output_tokens,total_tokens,estimated_cost_usd,
+            cache_hit_input_tokens,cache_miss_input_tokens
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)""",
         str(request_id), int(telegram_id), str(provider), str(model), request_type,
         str(mode or "basic"), input_tokens, output_tokens, total_tokens, cost,
+        hit_tokens, miss_tokens,
     )
 
 
 async def get_provider_usage_summary(days: int = 30) -> list[dict]:
     clean_days = max(1, min(int(days), 365))
+    # Backfill only cache-aware rows where the provider supplied cache counters.
+    # Historical rows without those counters retain the conservative cache-miss estimate.
     await pool().execute(
         """UPDATE provider_usage_events
            SET estimated_cost_usd = (
-               input_tokens * CASE
-                   WHEN EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
-                    AND (
-                        EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3
-                        OR EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9
-                    )
-                   THEN 0.30 ELSE 0.15
-               END
-               + output_tokens * CASE
-                   WHEN EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
-                    AND (
-                        EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3
-                        OR EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9
-                    )
-                   THEN 1.20 ELSE 0.60
-               END
+               (GREATEST(input_tokens - COALESCE(cache_hit_input_tokens,0),0)
+                    * CASE
+                        WHEN EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
+                         AND (EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3
+                           OR EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9)
+                        THEN 0.30 ELSE 0.15 END)
+               + (LEAST(input_tokens,COALESCE(cache_hit_input_tokens,0))
+                    * CASE
+                        WHEN EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
+                         AND (EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3
+                           OR EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9)
+                        THEN 0.006 ELSE 0.003 END)
+               + (output_tokens * CASE
+                    WHEN EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
+                     AND (EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3
+                       OR EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9)
+                    THEN 1.20 ELSE 0.60 END)
            ) / 1000000.0
-           WHERE estimated_cost_usd IS NULL
-             AND LOWER(model) IN (
-                 'deepseek-v4-flash','deepseek-v4-flash-vision-exp',
-                 'deepseek-flash','deepseek/deepseek-v4-flash',
-                 'deepseek/deepseek-flash'
-             )
+           WHERE LOWER(model) IN (
+             'deepseek-v4-flash','deepseek-v4-flash-vision-exp','deepseek-flash',
+             'deepseek/deepseek-v4-flash','deepseek/deepseek-flash'
+           )
              AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL
-             AND created_at >= NOW() - ($1::int * INTERVAL '1 day')""",
+             AND created_at >= NOW() - ($1::int * INTERVAL '1 day')
+             AND (estimated_cost_usd IS NULL OR cache_hit_input_tokens IS NOT NULL)""",
         clean_days,
     )
     rows = await pool().fetch(
@@ -29206,6 +29222,8 @@ async def get_provider_usage_summary(days: int = 30) -> list[dict]:
                   COALESCE(SUM(input_tokens),0) AS input_tokens,
                   COALESCE(SUM(output_tokens),0) AS output_tokens,
                   COALESCE(SUM(total_tokens),0) AS total_tokens,
+                  COALESCE(SUM(cache_hit_input_tokens),0) AS cache_hit_input_tokens,
+                  COALESCE(SUM(cache_miss_input_tokens),0) AS cache_miss_input_tokens,
                   SUM(estimated_cost_usd) AS estimated_cost_usd
            FROM provider_usage_events
            WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')

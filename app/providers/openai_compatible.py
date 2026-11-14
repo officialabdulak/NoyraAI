@@ -147,6 +147,8 @@ class OpenAICompatibleProvider(AIProvider):
             input_tokens=int(prompt_tokens) if prompt_tokens is not None else None,
             output_tokens=int(completion_tokens) if completion_tokens is not None else None,
             total_tokens=int(usage.get("total_tokens")) if usage.get("total_tokens") is not None else None,
+        cache_hit_input_tokens=(int(usage.get("prompt_cache_hit_tokens", 0)) if usage.get("prompt_cache_hit_tokens") is not None else None),
+        cache_miss_input_tokens=(int(usage.get("prompt_cache_miss_tokens", 0)) if usage.get("prompt_cache_miss_tokens") is not None else None),
         )
 
 
