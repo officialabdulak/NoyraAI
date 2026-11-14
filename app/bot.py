@@ -2745,9 +2745,14 @@ async def _render_admin_home(
     # /start and /admin create dashboards outside callback middleware.
     # Record their route so the first Back can rebuild the real parent.
     message = target.message if isinstance(target, CallbackQuery) else target
-    if message and getattr(message, "from_user", None):
+    navigation_user_id = (
+        target.from_user.id
+        if isinstance(target, CallbackQuery)
+        else getattr(getattr(target, "from_user", None), "id", None)
+    )
+    if message and navigation_user_id is not None:
         _navigation_current_route[
-            (int(message.chat.id), int(message.from_user.id))
+            (int(message.chat.id), int(navigation_user_id))
         ] = "user_dashboard:open"
 
 
