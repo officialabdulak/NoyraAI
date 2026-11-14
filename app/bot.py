@@ -4235,7 +4235,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
         "",
     ]
     if not rows:
-        lines.append("No user accounts found.")
+        lines.append("No Noyra accounts found.")
     else:
         for index, row in enumerate(rows, start=(page * page_size) + 1):
             display = str(row.get("display_name") or "Unnamed user").strip()
@@ -4245,7 +4245,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
             handle = f" (@{html.escape(username)})" if username else ""
             lines.append(
                 f"<b>{index}. {html.escape(display)}</b>{handle}\n"
-                f"ID: <code>{html.escape(user_id)}</code> · Today: <b>{replies}</b>"
+                f"Role: <b>{html.escape(str(row.get('role') or 'user').replace('_', ' ').title())}</b> · ID: <code>{html.escape(user_id)}</code> · Today: <b>{replies}</b>"
             )
     keyboard = []
     nav = []
@@ -4342,15 +4342,19 @@ async def reply_admin_analytics(
 
         "Users\n"
 
-        f"Total Users: {stats['total_users']:,}\n"
+        f"Total Accounts: {stats['total_users']:,}\n"
 
-        f"New Today: {stats['new_users_today']:,}\n"
+        f"New Accounts Today: {stats['new_users_today']:,}\n"
 
-        f"Active Today: {stats['active_today']:,}\n"
+        f"Active Accounts Today: {stats['active_today']:,}\n"
 
-        f"Active 7 Days: {stats['active_7d']:,}\n"
+        f"Active Accounts 7 Days: {stats['active_7d']:,}\n"
 
-        f"Active 30 Days: {stats['active_30d']:,}\n\n"
+        f"Active Accounts 30 Days: {stats['active_30d']:,}\n"
+
+        f"Admins: {stats['total_admins']:,}\n"
+
+        f"Super Admins: {stats['total_super_admins']:,}\n\n"
 
         "Replies Generated\n"
 
@@ -4364,17 +4368,17 @@ async def reply_admin_analytics(
 
         "Usage\n"
 
-        f"Users Generating Today: {stats['generators_today']:,}\n"
+        f"Accounts Generating Today: {stats['generators_today']:,}\n"
 
-        f"Users Generating 7 Days: {stats['generators_7d']:,}\n"
+        f"Accounts Generating 7 Days: {stats['generators_7d']:,}\n"
 
-        f"Users Generating 30 Days: {stats['generators_30d']:,}\n"
+        f"Accounts Generating 30 Days: {stats['generators_30d']:,}\n"
 
         f"Tweets Replied To Today: {stats['tweets_today']:,}\n"
 
         f"Tweets Replied To All Time: {stats['tweets_total']:,}\n"
 
-        f"Average Replies / Active User Today: {average_today:.1f}"
+        f"Average Replies / Active Account Today: {average_today:.1f}"
 
     )
 
@@ -4760,7 +4764,7 @@ async def reply_admin_status(
                 InlineKeyboardButton(text="PM / SP", callback_data="reply_admin:payments"),
             ],
             [
-                InlineKeyboardButton(text="Users Usage Analytics", callback_data="reply_admin:user_usage:0")],
+                InlineKeyboardButton(text="Accounts Usage Analytics", callback_data="reply_admin:user_usage:0")],
             [
                 InlineKeyboardButton(text="Analytics", callback_data="reply_admin:analytics"),
                 InlineKeyboardButton(text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
