@@ -1,43 +1,43 @@
+import inspect
+
 from app import bot
 
 
-def test_back_restoring_a_dynamic_parent_keeps_its_route():
-    key = (123, 456)
-    bot._navigation_current_route[key] = "reply_mode:open"
-
-    bot._restore_navigation_route_pointer(key, "user_persona:open")
-
-    assert bot._navigation_current_route[key] == "user_persona:open"
+def _back_button(markup):
+    return markup.inline_keyboard[-1][0].callback_data
 
 
-def test_back_restoring_a_static_parent_clears_the_stale_route():
-    key = (123, 456)
-    bot._navigation_current_route[key] = "reply_mode:open"
+def test_shared_navigation_stack_and_global_back_handler_are_removed():
+    source = inspect.getsource(bot)
 
-    bot._restore_navigation_route_pointer(key, None)
-
-    assert key not in bot._navigation_current_route
-
-
-def test_dashboard_fallback_becomes_the_active_parent_route():
-    key = (123, 456)
-
-    bot._restore_navigation_route_pointer(key, "user_dashboard:open")
-
-    assert bot._navigation_current_route[key] == "user_dashboard:open"
+    assert not hasattr(bot, "_navigation_history")
+    assert not hasattr(bot, "_navigation_current_route")
+    assert not hasattr(bot, "_navigation_history_middleware")
+    assert not hasattr(bot, "navigation_back")
+    assert 'callback_data="nav:back"' not in source
+    assert 'F.data == "nav:back"' not in source
 
 
-def test_only_callbacks_that_redraw_the_same_screen_are_navigation_actions():
-    assert bot._is_navigation_action_callback("reply_mode:set:basic")
-    assert bot._is_navigation_action_callback("reply_admin:maintenance_toggle")
-    assert bot._is_navigation_action_callback("reply_admin:payment_method_remove:7")
-    assert bot._is_navigation_action_callback("reply_admin:sweep_retry:42")
-    assert bot._is_navigation_action_callback("reply_admin:user_status:42:suspended")
+def test_each_reusable_screen_keyboard_declares_its_parent():
+    assert _back_button(bot._back_to_admin_keyboard("reply_admin:status")) == "reply_admin:status"
+    assert _back_button(bot._credits_purchase_keyboard()) == "user_dashboard:open"
+    assert _back_button(bot._super_admin_report_keyboard("credits", 0, False, False)) == "user_dashboard:open"
+    assert _back_button(bot._reply_mode_keyboard("ultra", "user")) == "user_persona:open"
+    assert _back_button(bot._reply_style_keyboard("balanced")) == "reply_style:back"
+    assert _back_button(bot._manage_admins_keyboard()) == "reply_admin:status"
 
 
-def test_confirmation_and_pagination_callbacks_remain_navigation_steps():
-    assert not bot._is_navigation_action_callback("review_timer:set:5")
-    assert not bot._is_navigation_action_callback("reply_admin:payment_mode")
-    assert not bot._is_navigation_action_callback("reply_admin:resume_generation")
-    assert not bot._is_navigation_action_callback("super_report:credits:20")
-    assert not bot._is_navigation_action_callback("reply_admin:user_usage:1")
+def test_dashboard_callback_has_one_owner_and_payment_back_route_exists():
+    source = inspect.getsource(bot)
+
+    assert source.count('@router.callback_query(F.data == "user_dashboard:open")') == 1
+    assert hasattr(bot, "credits_methods_back")
+    assert 'F.data.startswith("credits:methods:")' in source
+
+
+def test_start_and_admin_home_do_not_write_navigation_state():
+    start_source = inspect.getsource(bot.start)
+    admin_home_source = inspect.getsource(bot._render_admin_home)
+
+    assert "_navigation_" not in start_source
+    assert "_navigation_" not in admin_home_source
