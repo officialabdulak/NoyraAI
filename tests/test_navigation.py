@@ -41,3 +41,7 @@ def test_confirmation_and_pagination_callbacks_remain_navigation_steps():
     assert not bot._is_navigation_action_callback("reply_admin:resume_generation")
     assert not bot._is_navigation_action_callback("super_report:credits:20")
     assert not bot._is_navigation_action_callback("reply_admin:user_usage:1")
+
+
+def test_admin_resume_action_records_the_safe_dashboard_route():
+    assert bot._NAVIGATION_ROUTE_OVERRIDES["reply_admin:resume_generation"] == "user_dashboard:open"
