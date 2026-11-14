@@ -29113,19 +29113,41 @@ async def resume_generation() -> None:
     )
 
 
-def _model_cost_usd(model: str, input_tokens: int | None, output_tokens: int | None) -> Decimal | None:
+def _model_cost_usd(
+    model: str,
+    input_tokens: int | None,
+    output_tokens: int | None,
+    *,
+    at: datetime | None = None,
+) -> Decimal | None:
     if input_tokens is None or output_tokens is None:
         return None
     try:
+        model_key = str(model or "").strip().lower()
         pricing = json.loads(get_settings().MODEL_PRICING_JSON or "{}")
-        rates = pricing.get(model)
-        if not isinstance(rates, dict):
+        rates = next(
+            (value for key, value in pricing.items() if str(key).strip().lower() == model_key),
+            None,
+        )
+        if isinstance(rates, dict):
+            input_rate = Decimal(str(rates["input_per_million_usd"]))
+            output_rate = Decimal(str(rates["output_per_million_usd"]))
+        elif model_key in {
+            "deepseek-v4-flash",
+            "deepseek-v4-flash-vision-exp",
+            "deepseek-flash",
+            "deepseek/deepseek-v4-flash",
+            "deepseek/deepseek-flash",
+        }:
+            input_rate, output_rate = _deepseek_flash_rates(at)
+        else:
             return None
-        input_rate = Decimal(str(rates["input_per_million_usd"]))
-        output_rate = Decimal(str(rates["output_per_million_usd"]))
         if input_rate < 0 or output_rate < 0:
             return None
-        return (Decimal(int(input_tokens or 0)) * input_rate + Decimal(int(output_tokens or 0)) * output_rate) / Decimal(1_000_000)
+        return (
+            Decimal(int(input_tokens or 0)) * input_rate
+            + Decimal(int(output_tokens or 0)) * output_rate
+        ) / Decimal(1_000_000)
     except (ValueError, TypeError, KeyError, InvalidOperation, json.JSONDecodeError):
         return None
 
@@ -29148,6 +29170,36 @@ async def save_provider_usage(*, request_id: str, telegram_id: int, provider: st
 
 async def get_provider_usage_summary(days: int = 30) -> list[dict]:
     clean_days = max(1, min(int(days), 365))
+    await pool().execute(
+        """UPDATE provider_usage_events
+           SET estimated_cost_usd = (
+               input_tokens * CASE
+                   WHEN EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
+                    AND (
+                        EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3
+                        OR EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9
+                    )
+                   THEN 0.30 ELSE 0.15
+               END
+               + output_tokens * CASE
+                   WHEN EXTRACT(ISODOW FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 5
+                    AND (
+                        EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 1 AND 3
+                        OR EXTRACT(HOUR FROM created_at AT TIME ZONE 'UTC') BETWEEN 6 AND 9
+                    )
+                   THEN 1.20 ELSE 0.60
+               END
+           ) / 1000000.0
+           WHERE estimated_cost_usd IS NULL
+             AND LOWER(model) IN (
+                 'deepseek-v4-flash','deepseek-v4-flash-vision-exp',
+                 'deepseek-flash','deepseek/deepseek-v4-flash',
+                 'deepseek/deepseek-flash'
+             )
+             AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL
+             AND created_at >= NOW() - ($1::int * INTERVAL '1 day')""",
+        clean_days,
+    )
     rows = await pool().fetch(
         """SELECT (created_at AT TIME ZONE 'UTC')::date AS usage_date,
                   telegram_id,provider,model,mode,request_type,COUNT(*) AS calls,
