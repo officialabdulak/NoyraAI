@@ -2999,6 +2999,34 @@ async def send_daily_recap_now(message: Message):
     )
 
 
+@router.message(Command("sendcomeback"))
+async def send_comeback_now(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Only Super Admins can run this broadcast.")
+        return
+    from .notifications import send_comeback_broadcast
+    status = await message.answer("Sending the comeback notification to accounts inactive for at least 3 days…")
+    result = await send_comeback_broadcast(message.bot)
+    await status.edit_text(
+        "Comeback notification broadcast finished.\\n\\n"
+        f"Sent: {result['sent']}\\nFailed: {result['failed']}\\nSkipped (not eligible): {result['skipped']}"
+    )
+
+
+@router.message(Command("sendmodediscovery"))
+async def send_mode_discovery_now(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Only Super Admins can run this broadcast.")
+        return
+    from .notifications import send_mode_discovery_broadcast
+    status = await message.answer("Sending the reply-mode discovery message to eligible active users…")
+    result = await send_mode_discovery_broadcast(message.bot)
+    await status.edit_text(
+        "Mode discovery broadcast finished.\\n\\n"
+        f"Sent: {result['sent']}\\nFailed: {result['failed']}\\nSkipped (not eligible): {result['skipped']}"
+    )
+
+
 @router.callback_query(F.data == "user_dashboard:open")
 async def user_dashboard_open(call: CallbackQuery):
     role = await role_for(call.from_user.id)
