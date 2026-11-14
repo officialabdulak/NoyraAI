@@ -2010,14 +2010,20 @@ async def reply_mode_set(call: CallbackQuery):
 
 @router.callback_query(F.data == "user_dashboard:open")
 async def user_dashboard_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "user":
-        await call.answer("This dashboard is for user accounts.", show_alert=True)
+    # Compatibility entry point used by older inline keyboards. Back history
+    # uses the distinct role-specific dashboard routes below.
+    role = await role_for(call.from_user.id)
+    if role == "user":
+        await call.message.edit_text(
+            await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_creator_home_keyboard(),
+        )
+    elif role in {"admin", "super_admin"}:
+        await _render_admin_home(call, role=role)
+    else:
+        await call.answer("Your account is unavailable.", show_alert=True)
         return
-    await call.message.edit_text(
-        await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
-        parse_mode=ParseMode.HTML,
-        reply_markup=_creator_home_keyboard(),
-    )
     await call.answer()
 
 
