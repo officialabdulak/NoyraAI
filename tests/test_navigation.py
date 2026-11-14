@@ -40,3 +40,15 @@ def test_confirmation_and_pagination_callbacks_remain_navigation_steps():
     assert not bot._is_navigation_action_callback("reply_admin:resume_generation")
     assert not bot._is_navigation_action_callback("super_report:credits:20")
     assert not bot._is_navigation_action_callback("reply_admin:user_usage:1")
+
+
+
+def test_opening_a_new_dashboard_root_clears_old_history():
+    key = (123, 456)
+    bot._navigation_history[key] = [{"route": "reply_mode:open"}]
+    bot._navigation_current_route[key] = "reply_mode:open"
+
+    bot._reset_navigation_root(key, "admin_dashboard:open")
+
+    assert key not in bot._navigation_history
+    assert bot._navigation_current_route[key] == "admin_dashboard:open"
