@@ -161,6 +161,12 @@ _navigation_history: dict[tuple[int, int], list[dict]] = {}
 _navigation_current_route: dict[tuple[int, int], str] = {}
 _NAVIGATION_HISTORY_LIMIT = 40
 
+# The resume action ends on the dashboard. Store its safe screen route so
+# future Back operations never re-run the resume action as a renderer.
+_NAVIGATION_ROUTE_OVERRIDES = {
+    "reply_admin:resume_generation": "user_dashboard:open",
+}
+
 _NAVIGATION_ACTION_PREFIXES = (
     # These handlers persist a setting and redraw the same screen. They are
     # mutations, not navigation destinations, so they must not add a Back step.
@@ -243,7 +249,10 @@ async def _navigation_history_middleware(handler, event, data):
 
     result = await handler(event, data)
     if event.data and not _is_navigation_action_callback(event.data):
-        _navigation_current_route[key] = event.data
+        _navigation_current_route[key] = _NAVIGATION_ROUTE_OVERRIDES.get(
+            event.data,
+            event.data,
+        )
     return result
 
 
