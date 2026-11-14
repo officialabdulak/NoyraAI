@@ -211,7 +211,7 @@ async def send_daily_recap_broadcast(bot) -> dict[str, int]:
         telegram_id = int(row["telegram_id"])
         claimed = await pool().fetchval(
             """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
-               VALUES($1,'manual_daily_recap',$2)
+               VALUES($1,'daily_recap',$2)
                ON CONFLICT DO NOTHING RETURNING telegram_id""",
             telegram_id, campaign,
         )
@@ -222,7 +222,7 @@ async def send_daily_recap_broadcast(bot) -> dict[str, int]:
             await _send_daily_recap(bot, telegram_id, day=yesterday)
             await pool().execute(
                 """UPDATE notification_deliveries SET sent_at=NOW()
-                   WHERE telegram_id=$1 AND notification_type='manual_daily_recap' AND period_key=$2""",
+                   WHERE telegram_id=$1 AND notification_type='daily_recap' AND period_key=$2""",
                 telegram_id, campaign,
             )
             sent += 1
@@ -247,8 +247,20 @@ async def _deliver_due(bot, now: datetime) -> None:
         period_key = str(row["period_key"])
         try:
             if kind == "daily_recap":
-                recap_day = datetime.fromisoformat(period_key).date() - timedelta(days=1)
-                await _send_daily_recap(bot, telegram_id, day=recap_day)
+                claimed = await pool().fetchval(
+                    """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+                       VALUES($1,'daily_recap',$2)
+                       ON CONFLICT DO NOTHING RETURNING telegram_id""",
+                    telegram_id, period_key,
+                )
+                if claimed is not None:
+                    recap_day = datetime.fromisoformat(period_key).date() - timedelta(days=1)
+                    await _send_daily_recap(bot, telegram_id, day=recap_day)
+                    await pool().execute(
+                        """UPDATE notification_deliveries SET sent_at=NOW()
+                           WHERE telegram_id=$1 AND notification_type='daily_recap' AND period_key=$2""",
+                        telegram_id, period_key,
+                    )
             elif kind == "comeback":
                 await _send_comeback(bot, telegram_id, period_key)
             elif kind == "mode_discovery":
