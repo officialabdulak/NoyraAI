@@ -166,9 +166,9 @@ _NAVIGATION_ACTION_PREFIXES = (
     # mutations, not navigation destinations, so they must not add a Back step.
     "reply_mode:set:",
     "reply_admin:maintenance_toggle",
-    "reply_admin:resume_generation",
     "reply_admin:payment_method_remove:",
     "reply_admin:sweep_retry:",
+    "reply_admin:user_status:",
 )
 
 
