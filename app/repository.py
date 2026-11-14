@@ -2755,7 +2755,7 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
                   SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
               )
             UNION ALL
-            SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.created_at
+            SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
               AND NOT EXISTS (
@@ -2838,7 +2838,7 @@ async def get_reply_bot_analytics() -> dict:
             WHERE ra.active=TRUE
               AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
             UNION ALL
-            SELECT au.telegram_id, au.created_at, 'super_admin'::text
+            SELECT au.telegram_id, au.updated_at, 'super_admin'::text
             FROM access_users au
             WHERE au.active=TRUE AND au.role='super_admin'
               AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
