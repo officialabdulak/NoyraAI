@@ -743,15 +743,16 @@ async def _show_credits(target, telegram_id: int) -> None:
     balances = await repository.get_credit_balances(telegram_id)
     daily_label = "Daily allowance" if role == "admin" else "Daily free"
     cost = await repository.get_reply_credit_cost(telegram_id, role)
+    giftable_balance = await repository.get_giftable_balance(telegram_id)
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
         f"{daily_label}: <b>{balances['daily']}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n"
         f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
-        f"Giftable: <b>{await repository.get_giftable_balance(telegram_id):,}</b>\n"
+        f"Giftable: <b>{giftable_balance:,}</b>\n"
         f"{cost} credit(s) per successful reply\n\n"
         + "Purchase credits or send transferable credits to another Noyra user.\n\n"
-        "Rate: 1,000 credits = $1.00."
+        + "Rate: 1,000 credits = $1.00."
     )
     keyboard = _credits_purchase_keyboard(allow_gifting=(role == "user"))
     if isinstance(target, CallbackQuery):
