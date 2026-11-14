@@ -3008,8 +3008,8 @@ async def send_comeback_now(message: Message):
     status = await message.answer("Sending the comeback notification to accounts inactive for at least 3 days…")
     result = await send_comeback_broadcast(message.bot)
     await status.edit_text(
-        "Comeback notification broadcast finished.\\n\\n"
-        f"Sent: {result['sent']}\\nFailed: {result['failed']}\\nSkipped (not eligible): {result['skipped']}"
+        "Comeback notification broadcast finished.\n\n"
+        f"Sent: {result['sent']}\nFailed: {result['failed']}\nSkipped (not eligible): {result['skipped']}"
     )
 
 
@@ -3022,8 +3022,8 @@ async def send_mode_discovery_now(message: Message):
     status = await message.answer("Sending the reply-mode discovery message to eligible active users…")
     result = await send_mode_discovery_broadcast(message.bot)
     await status.edit_text(
-        "Mode discovery broadcast finished.\\n\\n"
-        f"Sent: {result['sent']}\\nFailed: {result['failed']}\\nSkipped (not eligible): {result['skipped']}"
+        "Mode discovery broadcast finished.\n\n"
+        f"Sent: {result['sent']}\nFailed: {result['failed']}\nSkipped (not eligible): {result['skipped']}"
     )
 
 
