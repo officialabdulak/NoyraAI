@@ -15,6 +15,7 @@ from .bot import build_dispatcher
 from .config import get_settings
 from .db import close, connect
 from .payments import payment_service
+from .notifications import notification_worker
 
 
 settings = get_settings()
@@ -34,11 +35,12 @@ bot = Bot(token=settings.BOT_TOKEN)
 dp = build_dispatcher()
 
 polling_task: asyncio.Task | None = None
+notification_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global polling_task
+    global polling_task, notification_task
 
     logger.info("Starting Noyra AI...")
 
@@ -61,6 +63,10 @@ async def lifespan(app: FastAPI):
     )
 
     logger.info("Noyra AI polling started")
+    notification_task = asyncio.create_task(
+        notification_worker(bot),
+        name="noyra-random-notifications",
+    )
 
     try:
         yield
@@ -81,6 +87,16 @@ async def lifespan(app: FastAPI):
                 )
 
         polling_task = None
+
+        if notification_task and not notification_task.done():
+            notification_task.cancel()
+            try:
+                await notification_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Notification worker stopped with an error")
+        notification_task = None
 
         try:
             await bot.session.close()
