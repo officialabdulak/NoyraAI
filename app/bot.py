@@ -178,6 +178,17 @@ def _is_navigation_action_callback(callback_data: str) -> bool:
     return any(value.startswith(prefix) for prefix in _NAVIGATION_ACTION_PREFIXES)
 
 
+def _restore_navigation_route_pointer(
+    key: tuple[int, int],
+    route: str | None,
+) -> None:
+    """Make the route pointer match the screen just restored by Back."""
+    if route:
+        _navigation_current_route[key] = str(route)
+    else:
+        _navigation_current_route.pop(key, None)
+
+
 async def _render_navigation_route(call: CallbackQuery, route: str) -> bool:
     """Re-render a saved screen by invoking the callback that owns its route.
 
@@ -997,11 +1008,7 @@ async def navigation_back(call: CallbackQuery):
             # Without this, the next screen opened from a restored root page
             # inherits the route from the page we just left, so the next Back
             # skips the immediate parent and jumps to an older screen.
-            previous_route = previous.get("route")
-            if previous_route:
-                _navigation_current_route[key] = str(previous_route)
-            else:
-                _navigation_current_route.pop(key, None)
+            _restore_navigation_route_pointer(key, previous.get("route"))
             try:
                 await call.answer()
             except Exception:
@@ -1083,7 +1090,7 @@ async def navigation_back(call: CallbackQuery):
     # A dashboard fallback is now the active parent screen. Recording its
     # route means the next Back from a child page can rebuild the live
     # dashboard instead of relying on an old text snapshot.
-    _navigation_current_route[key] = "user_dashboard:open"
+    _restore_navigation_route_pointer(key, "user_dashboard:open")
     await call.answer("Previous page unavailable; opened your dashboard.")
 
 
