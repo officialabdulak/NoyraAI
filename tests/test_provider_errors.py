@@ -32,10 +32,14 @@ def test_provider_result_supports_optional_usage_metadata():
         input_tokens=120,
         output_tokens=18,
         total_tokens=138,
+        cache_hit_input_tokens=80,
+        cache_miss_input_tokens=40,
     )
     assert result.input_tokens == 120
     assert result.output_tokens == 18
     assert result.total_tokens == 138
+    assert result.cache_hit_input_tokens == 80
+    assert result.cache_miss_input_tokens == 40
 
 
 def test_provider_result_remains_backward_compatible():
@@ -124,3 +128,37 @@ def test_deepseek_legacy_model_alias_is_priced(monkeypatch):
         at=datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc),
     )
     assert cost == Decimal("0.15")
+
+
+
+def test_deepseek_flash_cost_uses_reported_cache_hits(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(MODEL_PRICING_JSON="{}"),
+    )
+    cost = repository._model_cost_usd(
+        "deepseek-v4-flash",
+        1_000_000,
+        0,
+        cache_hit_input_tokens=500_000,
+        at=datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc),
+    )
+    # 500K misses at $0.15/M + 500K hits at $0.003/M.
+    assert cost == Decimal("0.0765")
+
+
+def test_custom_model_can_define_cache_hit_rate(monkeypatch):
+    monkeypatch.setattr(
+        repository,
+        "get_settings",
+        lambda: SimpleNamespace(
+            MODEL_PRICING_JSON='{"test-model":{"input_per_million_usd":1.5,"cache_hit_input_per_million_usd":0.1,"output_per_million_usd":3.0}}'
+        ),
+    )
+    cost = repository._model_cost_usd(
+        "test-model", 1_000_000, 0, cache_hit_input_tokens=500_000
+    )
+    assert cost == Decimal("0.8")
