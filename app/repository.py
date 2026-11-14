@@ -3857,6 +3857,41 @@ async def get_bot_setting(key: str, default: str = "") -> str:
     return str(row["value"]) if row else str(default)
 
 
+async def is_maintenance_mode() -> bool:
+    return (await get_bot_setting("maintenance_mode", "false")).lower() == "true"
+
+
+async def set_maintenance_mode(enabled: bool) -> bool:
+    """Persist maintenance mode and return True only when the state changes."""
+    value = "true" if enabled else "false"
+    event_key = "maintenance_mode_enabled_at" if enabled else "maintenance_mode_disabled_at"
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            changed = await conn.fetchval(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES('maintenance_mode',$1,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                WHERE bot_settings.value <> EXCLUDED.value
+                RETURNING value
+                """,
+                value,
+            )
+            if changed is None:
+                return False
+            await conn.execute(
+                """
+                INSERT INTO bot_settings(key,value,updated_at)
+                VALUES($1,NOW()::text,NOW())
+                ON CONFLICT(key) DO UPDATE
+                SET value=EXCLUDED.value,updated_at=NOW()
+                """,
+                event_key,
+            )
+            return True
+
+
 async def pause_generation(reason: str) -> bool:
     """Atomically pause provider calls and return True only for the first worker."""
     async with pool().acquire() as conn:
