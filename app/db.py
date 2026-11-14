@@ -622,6 +622,8 @@ CREATE TABLE IF NOT EXISTS provider_usage_events (
     estimated_cost_usd NUMERIC(20,10),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE provider_usage_events ADD COLUMN IF NOT EXISTS cache_hit_input_tokens BIGINT;
+ALTER TABLE provider_usage_events ADD COLUMN IF NOT EXISTS cache_miss_input_tokens BIGINT;
 CREATE INDEX IF NOT EXISTS ix_provider_usage_created ON provider_usage_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_provider_usage_model_created ON provider_usage_events(provider,model,created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_provider_usage_user_created ON provider_usage_events(telegram_id,created_at DESC);
