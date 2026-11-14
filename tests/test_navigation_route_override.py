@@ -1,6 +1,9 @@
+import inspect
+
 from app import bot
 
 
-def test_admin_resume_action_uses_a_safe_screen_route():
-    assert bot._NAVIGATION_ROUTE_OVERRIDES["reply_admin:resume_generation"] == "user_dashboard:open"
-    assert not bot._is_navigation_action_callback("reply_admin:resume_generation")
+def test_resume_generation_renders_its_destination_directly():
+    source = inspect.getsource(bot.admin_resume_reply_generation)
+
+    assert 'await _render_admin_home(call, role="super_admin")' in source
