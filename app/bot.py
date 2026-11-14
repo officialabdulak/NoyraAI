@@ -3228,6 +3228,135 @@ async def reply_style_back(
     await call.answer()
 
 
+@router.message(Command("lastbroadcast"))
+async def last_broadcast_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Only Super Admins can view broadcast history.")
+        return
+    latest = await repository.get_last_admin_broadcast()
+    if not latest:
+        await message.answer(
+            "No tracked manual broadcasts yet. Older broadcasts cannot be recovered "
+            "because recipient message IDs were not saved."
+        )
+        return
+    created = latest.get("created_at")
+    await message.answer(
+        "<b>Last Manual Broadcast</b>\n\n"
+        f"ID: <code>{latest['id']}</code>\n"
+        f"Sent: {html.escape(str(created))}\n"
+        f"Recipients: {int(latest['recipient_count']):,}\n"
+        f"Delivered &amp; tracked: {int(latest['tracked_deliveries']):,}\n"
+        f"Already deleted: {int(latest['deleted_deliveries']):,}\n"
+        f"Failed during send: {int(latest['failed_count']):,}",
+        parse_mode=ParseMode.HTML,
+    )
+    try:
+        await message.bot.copy_message(
+            chat_id=message.chat.id,
+            from_chat_id=int(latest["source_chat_id"]),
+            message_id=int(latest["source_message_id"]),
+        )
+    except Exception:
+        await message.answer("I couldn't retrieve the original broadcast preview.")
+
+
+@router.message(Command("deletelastbroadcast"))
+async def delete_last_broadcast_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Only Super Admins can delete a broadcast.")
+        return
+    latest = await repository.get_last_admin_broadcast()
+    if not latest:
+        await message.answer(
+            "No tracked manual broadcast is available. Older broadcasts cannot be deleted "
+            "automatically because their recipient message IDs were not saved."
+        )
+        return
+    pending = await repository.list_pending_admin_broadcast_deletions(int(latest["id"]))
+    if not pending:
+        await message.answer("The last tracked broadcast has no remaining recorded copies to delete.")
+        return
+    await message.answer(
+        "<b>Delete Last Broadcast?</b>\n\n"
+        f"Broadcast ID: <code>{latest['id']}</code>\n"
+        f"Remaining recorded copies: <b>{len(pending):,}</b>\n\n"
+        "This will attempt to remove the message from every recorded recipient chat.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(
+                text="Delete From All Recipients",
+                callback_data=f"reply_admin:broadcast_delete_confirm:{int(latest['id'])}",
+            )],
+            [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:broadcast_delete_cancel")],
+        ]),
+    )
+
+
+@router.callback_query(F.data == "reply_admin:broadcast_delete_cancel")
+async def cancel_last_broadcast_delete(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.message.edit_text("Broadcast deletion cancelled.")
+    await call.answer("Cancelled.")
+
+
+@router.callback_query(F.data.startswith("reply_admin:broadcast_delete_confirm:"))
+async def confirm_last_broadcast_delete(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        broadcast_id = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid broadcast ID.", show_alert=True)
+        return
+    latest = await repository.get_last_admin_broadcast()
+    if not latest or int(latest["id"]) != broadcast_id:
+        await call.answer("That is no longer the latest broadcast.", show_alert=True)
+        return
+    pending = await repository.list_pending_admin_broadcast_deletions(broadcast_id)
+    if not pending:
+        await call.answer("No remaining recorded copies.", show_alert=True)
+        return
+    await call.answer("Deletion started.")
+    await call.message.edit_text(
+        f"Deleting broadcast <code>{broadcast_id}</code> from {len(pending):,} recipient chats…",
+        parse_mode=ParseMode.HTML,
+    )
+    deleted = 0
+    failed = 0
+    for item in pending:
+        recipient_id = int(item["recipient_telegram_id"])
+        try:
+            await call.bot.delete_message(
+                chat_id=recipient_id,
+                message_id=int(item["message_id"]),
+            )
+            await repository.mark_admin_broadcast_delivery_deleted(broadcast_id, recipient_id)
+            deleted += 1
+        except Exception as exc:
+            failed += 1
+            await repository.mark_admin_broadcast_delivery_delete_error(
+                broadcast_id, recipient_id, str(exc)
+            )
+            logger.info(
+                "Last broadcast deletion failed: broadcast=%s recipient=%s",
+                broadcast_id, recipient_id, exc_info=True,
+            )
+        await asyncio.sleep(0.04)
+    remaining = await repository.list_pending_admin_broadcast_deletions(broadcast_id)
+    await call.message.edit_text(
+        "<b>Broadcast Deletion Finished</b>\n\n"
+        f"Deleted: <b>{deleted:,}</b>\n"
+        f"Failed: <b>{failed:,}</b>\n"
+        f"Still recorded as undeleted: <b>{len(remaining):,}</b>\n\n"
+        "Some messages may be too old or no longer deletable. Revoke the exposed link separately.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 @router.message(Command("senddailyrecap"))
 async def send_daily_recap_now(message: Message):
     if await role_for(message.from_user.id) != "super_admin":
@@ -4134,25 +4263,53 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
     _pending_admin_actions.pop(call.from_user.id, None)
     await call.answer("Broadcast started.")
     recipients = await repository.list_broadcast_recipients()
+    broadcast_id = await repository.create_admin_broadcast(
+        initiated_by=call.from_user.id,
+        source_chat_id=int(pending["chat_id"]),
+        source_message_id=int(pending["message_id"]),
+        recipient_count=len(recipients),
+    )
     delivered = 0
     failed = 0
+    tracking_failed = False
     for recipient_id in recipients:
         try:
-            await call.bot.copy_message(
+            copied = await call.bot.copy_message(
                 chat_id=int(recipient_id),
                 from_chat_id=int(pending["chat_id"]),
                 message_id=int(pending["message_id"]),
             )
-            delivered += 1
+            try:
+                await repository.record_admin_broadcast_delivery(
+                    broadcast_id, int(recipient_id), int(copied.message_id)
+                )
+                delivered += 1
+            except Exception:
+                tracking_failed = True
+                failed += 1
+                logger.exception(
+                    "Broadcast delivery tracking failed; stopping to avoid untracked copies: user=%s",
+                    recipient_id,
+                )
+                try:
+                    await call.bot.delete_message(
+                        chat_id=int(recipient_id), message_id=int(copied.message_id)
+                    )
+                except Exception:
+                    logger.exception("Could not remove untracked broadcast copy for user=%s", recipient_id)
+                break
         except Exception:
             failed += 1
             logger.debug("Broadcast delivery failed for user %s", recipient_id, exc_info=True)
         await asyncio.sleep(0.04)
+    await repository.finish_admin_broadcast(broadcast_id, delivered, failed)
     await call.message.edit_text(
         "<b>Broadcast Finished</b>\n\n"
+        f"Broadcast ID: <code>{broadcast_id}</code>\n"
         f"Recipients: <b>{len(recipients):,}</b>\n"
-        f"Delivered: <b>{delivered:,}</b>\n"
-        f"Failed / unreachable: <b>{failed:,}</b>",
+        f"Delivered &amp; tracked: <b>{delivered:,}</b>\n"
+        f"Failed / unreachable: <b>{failed:,}</b>"
+        + ("\n\nTracking failed, so the broadcast stopped early." if tracking_failed else ""),
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("user_dashboard:open"),
     )
 
