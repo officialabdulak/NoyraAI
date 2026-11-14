@@ -3650,19 +3650,21 @@ async def reply_admin_users_all(call: CallbackQuery):
         offset = int(call.data.rsplit(":", 1)[1]) if call.data.count(":") > 1 else 0
     except ValueError:
         offset = 0
-    page_size = 20
+    page_size = 10
     users = await repository.list_user_accounts(page_size, offset)
     lines = [
         "<b>Registered Noyra Users</b>",
         f"Showing {offset + 1}–{offset + len(users)}",
         "",
     ]
-    for user in users:
+    for index, user in enumerate(users, start=offset + 1):
         name = str(user.get("display_name") or "Unknown")
         user_id = str(user.get("user_id") or "Pending")
         status = str(user.get("account_status") or "active").title()
         lines.append(
-            f"<b>{html.escape(name)}</b> · <code>{html.escape(user_id)}</code> · {html.escape(status)}"
+            f"<b>{index}. {html.escape(name)}</b>\n"
+            f"User ID: <code>{html.escape(user_id)}</code>\n"
+            f"Status: <b>{html.escape(status)}</b>"
         )
     if not users:
         lines.append("No more registered users.")
@@ -4243,7 +4245,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
         requested_page = max(0, int(call.data.rsplit(":", 1)[1]))
     except (ValueError, IndexError):
         requested_page = 0
-    page_size = 15
+    page_size = 10
     total_users = await repository.count_usage_eligible_users()
     total_pages = max(1, (total_users + page_size - 1) // page_size)
     page = min(requested_page, total_pages - 1)
@@ -4269,7 +4271,9 @@ async def reply_admin_user_usage(call: CallbackQuery):
             handle = f" (@{html.escape(username)})" if username else ""
             lines.append(
                 f"<b>{index}. {html.escape(display)}</b>{handle}\n"
-                f"Role: <b>{html.escape(str(row.get('role') or 'user').replace('_', ' ').title())}</b> · ID: <code>{html.escape(user_id)}</code> · Today: <b>{replies}</b>"
+                f"Role: <b>{html.escape(str(row.get('role') or 'user').replace('_', ' ').title())}</b>\n"
+                f"User ID: <code>{html.escape(user_id)}</code>\n"
+                f"Replies today: <b>{replies:,}</b>"
             )
     keyboard = []
     nav = []
