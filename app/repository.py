@@ -29224,11 +29224,16 @@ async def get_provider_usage_summary(days: int = 30) -> list[dict]:
                   COALESCE(SUM(total_tokens),0) AS total_tokens,
                   COALESCE(SUM(cache_hit_input_tokens),0) AS cache_hit_input_tokens,
                   COALESCE(SUM(cache_miss_input_tokens),0) AS cache_miss_input_tokens,
+                  COUNT(*) FILTER (
+                      WHERE cache_hit_input_tokens IS NOT NULL
+                         OR cache_miss_input_tokens IS NOT NULL
+                  ) AS cache_counter_calls,
+                  MAX(created_at) AS latest_at,
                   SUM(estimated_cost_usd) AS estimated_cost_usd
            FROM provider_usage_events
            WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
            GROUP BY usage_date,telegram_id,provider,model,mode,request_type
-           ORDER BY usage_date DESC,provider,model,mode,request_type,telegram_id""",
+           ORDER BY latest_at DESC,usage_date DESC,provider,model,mode,request_type,telegram_id""",
         clean_days,
     )
     return [dict(row) for row in rows]
