@@ -1413,17 +1413,14 @@ async def admin_ai_usage_report(call: CallbackQuery):
         page = 0
 
     settings = get_settings()
-    balance_lines = ["<b>DEEPSEEK API BALANCE</b>"]
-    if not settings.DEEPSEEK_API_KEY:
-        balance_lines.append("API key is not configured.")
-    else:
+    balance_text = "DeepSeek API: <b>Not configured</b>"
+    if settings.DEEPSEEK_API_KEY:
         try:
             import httpx
 
-            endpoint = "https://api.deepseek.com/user/balance"
             async with httpx.AsyncClient(timeout=15.0) as client:
                 response = await client.get(
-                    endpoint,
+                    "https://api.deepseek.com/user/balance",
                     headers={
                         "Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}",
                         "Accept": "application/json",
@@ -1432,45 +1429,24 @@ async def admin_ai_usage_report(call: CallbackQuery):
                 response.raise_for_status()
                 balance_data = response.json()
 
-            available = bool(balance_data.get("is_available"))
-            balance_lines.append(
-                f"<b>API status:</b> {'🟢 AVAILABLE' if available else '🔴 UNAVAILABLE'}"
+            status = "Available" if balance_data.get("is_available") else "Unavailable"
+            balances = []
+            for info in balance_data.get("balance_infos") or []:
+                currency = html.escape(str(info.get("currency") or ""))
+                amount = html.escape(str(info.get("total_balance", "N/A")))
+                if currency:
+                    balances.append(f"{currency} {amount}")
+            balance_text = (
+                f"DeepSeek API: <b>{status}</b>"
+                + (f" · {' · '.join(balances)}" if balances else "")
             )
-            balance_infos = balance_data.get("balance_infos") or []
-            if balance_infos:
-                for info in balance_infos:
-                    currency = html.escape(str(info.get("currency") or "Unknown"))
-                    total = html.escape(str(info.get("total_balance", "N/A")))
-                    granted = html.escape(str(info.get("granted_balance", "N/A")))
-                    topped_up = html.escape(str(info.get("topped_up_balance", "N/A")))
-                    balance_lines.append(
-                        f"<b>{currency}:</b> {total}  ·  Granted {granted}  ·  Topped up {topped_up}"
-                    )
-            else:
-                balance_lines.append("No balance information was returned.")
-        except httpx.HTTPStatusError as exc:
-            status_code = exc.response.status_code
-            logger.warning(
-                "[AI USAGE] DeepSeek balance endpoint returned HTTP %s",
-                status_code,
-            )
-            if status_code in {401, 403}:
-                balance_lines.append(
-                    f"DeepSeek rejected the API key (HTTP {status_code}). Check the DeepSeek key in Railway."
-                )
-            else:
-                balance_lines.append(
-                    f"DeepSeek balance endpoint returned HTTP {status_code}. Try again shortly."
-                )
         except Exception as exc:
             logger.warning(
-                "[AI USAGE] Could not retrieve DeepSeek balance (%s): %s",
+                "[AI USAGE] DeepSeek balance lookup failed (%s): %s",
                 type(exc).__name__,
                 exc,
             )
-            balance_lines.append(
-                "Could not reach DeepSeek's balance endpoint. Check the service connection and try again."
-            )
+            balance_text = "DeepSeek API: <b>Balance unavailable</b>"
 
     rows = await repository.get_provider_usage_summary(days=30)
     total_calls = sum(int(row.get("calls") or 0) for row in rows)
@@ -1481,14 +1457,12 @@ async def admin_ai_usage_report(call: CallbackQuery):
     cache_miss_tokens = sum(int(row.get("cache_miss_input_tokens") or 0) for row in rows)
     cache_accounted_tokens = cache_hit_tokens + cache_miss_tokens
     cache_tracked_calls = sum(int(row.get("cache_counter_calls") or 0) for row in rows)
-    cache_hit_rate = (cache_hit_tokens / cache_accounted_tokens * 100) if cache_accounted_tokens else 0.0
+    cache_hit_rate = (
+        cache_hit_tokens / cache_accounted_tokens * 100
+        if cache_accounted_tokens else 0.0
+    )
     priced_rows = [row for row in rows if row.get("estimated_cost_usd") is not None]
     total_cost = sum(float(row["estimated_cost_usd"]) for row in priced_rows)
-    unpriced_calls = sum(
-        int(row.get("calls") or 0)
-        for row in rows
-        if row.get("estimated_cost_usd") is None
-    )
 
     latest_rows = rows[:15]
     page_size = 5
@@ -1497,90 +1471,94 @@ async def admin_ai_usage_report(call: CallbackQuery):
     page_rows = latest_rows[page * page_size:(page + 1) * page_size]
 
     lines = [
-        "<b>NOYRA AI  /  USAGE INTELLIGENCE</b>",
-        "<i>Live balance · rolling 30-day usage</i>",
-        *balance_lines,
-        "━━━━━━━━━━━━━━━━━━",
-        "<b>30-DAY PERFORMANCE</b>",
-        f"API calls  <b>{total_calls:,}</b>   ·   Tokens  <b>{total_tokens:,}</b>",
-        f"Input <b>{total_input:,}</b>  /  Output <b>{total_output:,}</b>",
-        f"Cache hit <b>{cache_hit_tokens:,}</b>  ·  Miss <b>{cache_miss_tokens:,}</b>",
-        f"Hit rate <b>{cache_hit_rate:.2f}%</b>  ·  Tracked calls <b>{cache_tracked_calls:,}/{total_calls:,}</b>" if cache_accounted_tokens else f"Tracked cache calls <b>{cache_tracked_calls:,}/{total_calls:,}</b>  ·  Cache data pending",
-        f"Estimated spend  <b>${total_cost:.6f}</b>" if priced_rows else "Estimated spend  <b>Not priced</b>",
+        "<b>AI Usage &amp; Costs</b>",
+        "<i>Last 30 days · all provider activity</i>",
+        balance_text,
+        "",
+        f"<b>{total_calls:,}</b> API calls · <b>{total_tokens:,}</b> tokens",
+        f"Input {total_input:,} · Output {total_output:,}",
+        (
+            f"Cache {cache_hit_tokens:,} hits / {cache_miss_tokens:,} misses · "
+            f"{cache_hit_rate:.2f}% hit rate"
+        ),
+        (
+            f"Cache counters returned on {cache_tracked_calls:,}/{total_calls:,} calls"
+            if total_calls else "No API calls recorded"
+        ),
+        f"Estimated cost: <b>${total_cost:.6f}</b>" if priced_rows else "Estimated cost: Not available",
+        "",
+        f"<b>Latest usage · Page {page + 1}/{total_pages}</b>",
+        "<i>15 most recent grouped logs · 5 per page</i>",
+        "",
     ]
-    if unpriced_calls:
-        lines.append(f"Unpriced calls  <b>{unpriced_calls:,}</b>")
-
-    lines.extend([
-        "━━━━━━━━━━━━━━━━━━",
-        f"<b>LATEST ACTIVITY  ·  PAGE {page + 1}/{total_pages}</b>",
-        f"<i>Showing {len(page_rows)} of {len(latest_rows)} latest grouped logs · 5 per page</i>",
-    ])
 
     if not latest_rows:
-        lines.append("No provider usage has been recorded yet.")
+        lines.append("No provider usage recorded in the last 30 days.")
     else:
+        log_entries = []
         for index, row in enumerate(page_rows, start=(page * page_size) + 1):
+            username = str(row.get("username") or "").strip().lstrip("@")
+            if username:
+                user_label = "@" + username
+            else:
+                user_label = str(row.get("display_name") or "Username unavailable").strip()
+
+            model = str(row.get("model") or "Unknown model")
+            if model.lower().startswith("deepseek/"):
+                model = model.split("/", 1)[1]
+            mode = str(row.get("mode") or "basic").replace("_", " ").title()
+            request_type = str(row.get("request_type") or "request").replace("_", " ").title()
             cost = row.get("estimated_cost_usd")
-            cost_text = ("$" + format(float(cost), ".6f")) if cost is not None else "Not priced"
+            cost_text = f"${float(cost):.6f}" if cost is not None else "Cost unavailable"
             cache_calls = int(row.get("cache_counter_calls") or 0)
             if cache_calls:
-                cache_detail = "Cache hit/miss: {:,}/{:,} · tracked {}/{} calls".format(
-                    int(row.get("cache_hit_input_tokens") or 0),
-                    int(row.get("cache_miss_input_tokens") or 0),
-                    cache_calls,
-                    int(row["calls"]),
+                cache_text = (
+                    f"Cache {int(row.get('cache_hit_input_tokens') or 0):,} hits / "
+                    f"{int(row.get('cache_miss_input_tokens') or 0):,} misses "
+                    f"({cache_calls}/{int(row.get('calls') or 0)} calls)"
                 )
             else:
-                cache_detail = "Cache counters: not returned by provider"
+                cache_text = "Cache counters not returned"
+
             latest_at = row.get("latest_at")
-            latest_text = latest_at.strftime("%H:%M:%S UTC") if hasattr(latest_at, "strftime") else str(latest_at or "")
-            log_text = (
-                "#{:02d}  {}  ·  TG {}\n"
-                "{}  |  {}  |  {}  |  {}\n"
-                "{} calls  ·  {:,} tokens  ·  {}\n"
-                "IN {:,}  /  OUT {:,}\n"
-                "{}\n"
-                "Latest: {}"
-            ).format(
-                index,
-                str(row["usage_date"]),
-                int(row["telegram_id"]),
-                str(row["provider"]),
-                str(row["model"]),
-                str(row["mode"]),
-                str(row["request_type"]),
-                int(row["calls"]),
-                int(row["total_tokens"]),
-                cost_text,
-                int(row["input_tokens"]),
-                int(row["output_tokens"]),
-                cache_detail,
-                latest_text,
+            if hasattr(latest_at, "strftime"):
+                activity_text = latest_at.strftime("%d %b · %H:%M UTC")
+            else:
+                activity_text = str(row.get("usage_date") or "")
+
+            log_entries.append(
+                f"<b>{index}. {html.escape(user_label)}</b> · "
+                f"{html.escape(mode)} · {html.escape(request_type)}\n"
+                f"{html.escape(model)} · {int(row.get('calls') or 0):,} calls · "
+                f"{int(row.get('total_tokens') or 0):,} tokens\n"
+                f"{cost_text} · In {int(row.get('input_tokens') or 0):,} / "
+                f"Out {int(row.get('output_tokens') or 0):,}\n"
+                f"{html.escape(cache_text)} · {html.escape(activity_text)}"
             )
-            lines.append(f"<pre>{html.escape(log_text)}</pre>")
-
-    lines.append("<i>Tip: tap a log block to copy it, or long-press to select text.</i>")
-
-    body = "\n".join(lines)
-    if len(body) > 3900:
-        body = body[:3800] + "\n\n<i>Page content shortened to fit Telegram.</i>"
+        lines.append("\n\n\n".join(log_entries))
 
     navigation = []
     if page > 0:
         navigation.append(
-            InlineKeyboardButton(text="← Previous", callback_data=f"reply_admin:ai_usage:{page - 1}")
+            InlineKeyboardButton(
+                text="← Previous",
+                callback_data=f"reply_admin:ai_usage:{page - 1}",
+            )
         )
     if page < total_pages - 1:
         navigation.append(
-            InlineKeyboardButton(text="Next →", callback_data=f"reply_admin:ai_usage:{page + 1}")
+            InlineKeyboardButton(
+                text="Next →",
+                callback_data=f"reply_admin:ai_usage:{page + 1}",
+            )
         )
     keyboard_rows = [navigation] if navigation else []
-    keyboard_rows.append([InlineKeyboardButton(text="↻ Refresh", callback_data=f"reply_admin:ai_usage:{page}")])
-    keyboard_rows.append([InlineKeyboardButton(text="← Back", callback_data="nav:back")])
+    keyboard_rows.append([
+        InlineKeyboardButton(text="← Back", callback_data="nav:back")
+    ])
 
     await call.message.edit_text(
-        body,
+        "\n".join(lines),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
