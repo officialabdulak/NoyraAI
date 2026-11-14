@@ -4817,7 +4817,7 @@ async def reply_admin_status(
     maintenance_mode = await repository.is_maintenance_mode()
     text = (
         "<b>System / Bot Status</b>\n\n"
-        f"<b>Maintenance Mode:</b> {'⚙︎ ON' if maintenance_mode else '⚙︎ OFF'}\n"
+        f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
         f"<b>Reply Generation:</b> {'○ OFF' if generation_paused else '● ON'}\n"
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
