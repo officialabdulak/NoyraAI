@@ -3798,15 +3798,43 @@ async def get_support_ticket(ticket_code: str) -> dict | None:
     return dict(row) if row else None
 
 
+async def list_active_support_tickets(*, limit: int = 5, offset: int = 0) -> tuple[list[dict], int]:
+    """Return a page of open/replied tickets and the total active count."""
+    async with pool().acquire() as conn:
+        total = await conn.fetchval(
+            "SELECT COUNT(*) FROM support_tickets WHERE status IN ('open','replied')"
+        )
+        rows = await conn.fetch(
+            """SELECT * FROM support_tickets
+               WHERE status IN ('open','replied')
+               ORDER BY updated_at DESC, id DESC
+               LIMIT $1 OFFSET $2""",
+            max(1, min(int(limit), 20)), max(0, int(offset)),
+        )
+    return [dict(row) for row in rows], int(total or 0)
+
+
+async def close_support_ticket(ticket_code: str) -> bool:
+    result = await pool().execute(
+        """UPDATE support_tickets
+           SET status='closed', updated_at=NOW()
+           WHERE ticket_code=$1 AND status IN ('open','replied')""",
+        str(ticket_code or "").strip().upper(),
+    )
+    return result.endswith(" 1")
+
+
 async def add_support_ticket_reply(ticket_code: str, admin_telegram_id: int, reply_text: str) -> None:
     async with pool().acquire() as conn:
         async with conn.transaction():
             ticket = await conn.fetchrow(
-                "SELECT id FROM support_tickets WHERE ticket_code=$1 FOR UPDATE",
+                "SELECT id,status FROM support_tickets WHERE ticket_code=$1 FOR UPDATE",
                 str(ticket_code or "").strip().upper(),
             )
             if not ticket:
                 raise ValueError("Support ticket not found.")
+            if ticket["status"] == "closed":
+                raise ValueError("Support ticket is closed.")
             await conn.execute(
                 """INSERT INTO support_ticket_replies(ticket_id,admin_telegram_id,reply_text)
                    VALUES($1,$2,$3)""",

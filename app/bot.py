@@ -118,6 +118,7 @@ _pending_user_gifts: dict[int, dict] = {}
 _pending_broadcasts: dict[int, dict] = {}
 _pending_persona_prompts: set[int] = set()
 _pending_support_tickets: set[int] = set()
+_pending_support_replies: dict[int, str] = {}
 _pending_credit_purchases: set[int] = set()
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
 _pending_payment_method_action: dict[int, bool] = {}
@@ -1838,6 +1839,183 @@ async def user_support_cancel(call: CallbackQuery):
     await user_help_open(call)
 
 
+async def _render_support_inbox(message: Message, *, page: int = 0, edit: bool = False) -> None:
+    page_size = 5
+    tickets, total = await repository.list_active_support_tickets(
+        limit=page_size, offset=max(0, page) * page_size
+    )
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    page = max(0, min(page, total_pages - 1))
+    if not tickets and page > 0:
+        await _render_support_inbox(message, page=total_pages - 1, edit=edit)
+        return
+    if not tickets:
+        body = "<b>Noyra Support Inbox</b>\n\nNo active support tickets right now."
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Refresh", callback_data="support:page:0")
+        ]])
+    else:
+        chunks = [f"<b>Noyra Support Inbox</b> · {total} active ticket(s)\nPage {page + 1}/{total_pages}"]
+        rows = []
+        for ticket in tickets:
+            code = html.escape(str(ticket.get("ticket_code") or ""))
+            name = html.escape(str(ticket.get("display_name") or "Unknown"))
+            username = f"@{html.escape(str(ticket['username']))}" if ticket.get("username") else "username not set"
+            status = "Awaiting response" if ticket.get("status") == "open" else "Replied · still open"
+            issue = html.escape(str(ticket.get("issue") or ""))
+            if len(issue) > 280:
+                issue = issue[:277] + "..."
+            chunks.append(
+                f"\n\n<b>{code}</b> · {html.escape(status)}\n"
+                f"{name} ({username})\n{issue}"
+            )
+            rows.append([InlineKeyboardButton(text=f"Open {code}", callback_data=f"support:view:{code}")])
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton(text="← Previous", callback_data=f"support:page:{page - 1}"))
+        if page + 1 < total_pages:
+            nav.append(InlineKeyboardButton(text="Next →", callback_data=f"support:page:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton(text="Refresh", callback_data=f"support:page:{page}")])
+        body = "".join(chunks)
+        markup = InlineKeyboardMarkup(inline_keyboard=rows)
+    if edit:
+        await message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+    else:
+        await message.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+@router.message(Command("support"))
+async def support_command(message: Message):
+    role = await role_for(message.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await message.answer("Your account cannot use Support.")
+        return
+    if role == "super_admin":
+        await _render_support_inbox(message)
+        return
+    _pending_support_tickets.add(message.from_user.id)
+    await message.answer(
+        "<b>Contact Noyra Support</b>\n\n"
+        "Describe the issue you're experiencing. Include what happened and any relevant details. "
+        "Our team will respond here in Telegram.\n\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data.startswith("support:page:"))
+async def support_inbox_page(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only Super Admin can view support tickets.", show_alert=True)
+        return
+    try:
+        page = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid page.", show_alert=True)
+        return
+    await _render_support_inbox(call.message, page=page, edit=True)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("support:view:"))
+async def support_ticket_view(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only Super Admin can view support tickets.", show_alert=True)
+        return
+    code = call.data.split(":", 2)[2].strip().upper()
+    ticket = await repository.get_support_ticket(code)
+    if not ticket or ticket.get("status") == "closed":
+        await call.answer("This ticket is no longer active.", show_alert=True)
+        await _render_support_inbox(call.message, edit=True)
+        return
+    name = html.escape(str(ticket.get("display_name") or "Unknown"))
+    username = f"@{html.escape(str(ticket['username']))}" if ticket.get("username") else "not set"
+    issue = html.escape(str(ticket.get("issue") or ""))
+    status = "Awaiting response" if ticket.get("status") == "open" else "Replied · still open"
+    text = (
+        f"<b>Support Ticket {html.escape(code)}</b>\n"
+        f"Status: {html.escape(status)}\n"
+        f"User: {name}\nUsername: {username}\n"
+        f"Telegram ID: <code>{int(ticket['telegram_id'])}</code>\n\n"
+        f"<b>Issue</b>\n{issue}"
+    )
+    await call.message.edit_text(
+        text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="Reply Ticket", callback_data=f"support:reply:{code}"),
+                InlineKeyboardButton(text="Auto Fix", callback_data=f"support:autofix:{code}"),
+            ],
+            [InlineKeyboardButton(text="Close Ticket", callback_data=f"support:close:{code}")],
+            [InlineKeyboardButton(text="← Back to Inbox", callback_data="support:page:0")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("support:reply:"))
+async def support_ticket_reply_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only Super Admin can reply to support tickets.", show_alert=True)
+        return
+    code = call.data.split(":", 2)[2].strip().upper()
+    ticket = await repository.get_support_ticket(code)
+    if not ticket or ticket.get("status") == "closed":
+        await call.answer("This ticket is no longer active.", show_alert=True)
+        return
+    _pending_support_replies[call.from_user.id] = code
+    await call.message.answer(
+        f"Replying to <b>{html.escape(code)}</b>. Send your response now, or /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer("Send your reply.")
+
+
+@router.callback_query(F.data.startswith("support:autofix:"))
+async def support_ticket_auto_fix(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only Super Admin can resolve tickets.", show_alert=True)
+        return
+    code = call.data.split(":", 2)[2].strip().upper()
+    ticket = await repository.get_support_ticket(code)
+    if not ticket or ticket.get("status") == "closed":
+        await call.answer("This ticket is no longer active.", show_alert=True)
+        return
+    resolution = (
+        f"✅ Noyra Support — {code}\n\n"
+        "Your issue has been resolved. Thank you for using Noyra AI. "
+        "If you need help again, you can contact Support anytime."
+    )
+    try:
+        await call.bot.send_message(int(ticket["telegram_id"]), resolution)
+    except Exception:
+        logger.warning("[SUPPORT] Auto-fix notice could not be delivered for %s", code, exc_info=True)
+        await call.answer("Could not notify the user. Ticket remains active.", show_alert=True)
+        return
+    closed = await repository.close_support_ticket(code)
+    if not closed:
+        await call.answer("The user was notified, but the ticket status changed. Refresh the inbox.", show_alert=True)
+        return
+    await call.answer("User notified and ticket closed.")
+    await _render_support_inbox(call.message, edit=True)
+
+
+@router.callback_query(F.data.startswith("support:close:"))
+async def support_ticket_close(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Only Super Admin can close tickets.", show_alert=True)
+        return
+    code = call.data.split(":", 2)[2].strip().upper()
+    closed = await repository.close_support_ticket(code)
+    if not closed:
+        await call.answer("Ticket already closed or not found.", show_alert=True)
+        return
+    await call.answer("Ticket closed.")
+    await _render_support_inbox(call.message, edit=True)
+
+
 @router.callback_query(F.data == "user_help:faq")
 async def user_help_faq(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
@@ -3061,6 +3239,9 @@ async def support_reply_command(message: Message):
     ticket = await repository.get_support_ticket(ticket_code)
     if not ticket:
         await message.answer(f"Ticket {ticket_code} was not found.")
+        return
+    if ticket.get("status") == "closed":
+        await message.answer(f"Ticket {ticket_code} is already closed.")
         return
     try:
         await message.bot.send_message(
@@ -7241,6 +7422,38 @@ async def generate_from_text(
 
 ):
 
+    if message.from_user.id in _pending_support_replies:
+        code = _pending_support_replies.get(message.from_user.id, "")
+        response_text = (message.text or message.caption or "").strip()
+        if response_text.lower() == "/cancel":
+            _pending_support_replies.pop(message.from_user.id, None)
+            await message.answer("Support reply cancelled.")
+            return
+        if not response_text or response_text.startswith("/"):
+            await message.answer("Please send the reply text, or /cancel.")
+            return
+        if len(response_text) > 3500:
+            await message.answer("Keep the support reply under 3,500 characters.")
+            return
+        ticket = await repository.get_support_ticket(code)
+        if not ticket or ticket.get("status") == "closed":
+            _pending_support_replies.pop(message.from_user.id, None)
+            await message.answer("This ticket is no longer active.")
+            return
+        try:
+            await message.bot.send_message(
+                int(ticket["telegram_id"]),
+                f"💬 Noyra Support — {code}\n\n{response_text}",
+            )
+            await repository.add_support_ticket_reply(code, int(message.from_user.id), response_text)
+        except Exception:
+            logger.warning("[SUPPORT] Could not deliver reply for %s", code, exc_info=True)
+            await message.answer("The reply could not be delivered. The ticket remains active.")
+            return
+        _pending_support_replies.pop(message.from_user.id, None)
+        await message.answer(f"Your reply was delivered to the user for {code}.")
+        return
+
     if message.from_user.id in _pending_support_tickets:
         support_text = (message.text or message.caption or "").strip()
         if support_text.lower() == "/cancel":
@@ -7274,7 +7487,7 @@ async def generate_from_text(
             f"Username: {username}\n"
             f"Telegram ID: {message.from_user.id}\n\n"
             f"{support_text}\n\n"
-            f"Reply with: /reply {ticket['ticket_code']} Your response"
+            f"Open /support to manage this ticket."
         )
         delivered_to_admin = False
         for admin_id in admin_ids:
