@@ -489,7 +489,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
     maintenance_banner = (
-        "\n\n<b>🛠 UNDER MAINTENANCE</b>\n"
+        "\n\n<b>UNDER MAINTENANCE</b>\n"
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
