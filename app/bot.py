@@ -4049,7 +4049,7 @@ async def reply_admin_adjust_user(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="NT Credit", callback_data="reply_admin:adj_nt"),
              InlineKeyboardButton(text="DD Credit", callback_data="reply_admin:adj_dd")],
-            [InlineKeyboardButton(text="← Back", callback_data=f'reply_admin:user:{pending["target_id"]}')],
+            [InlineKeyboardButton(text="← Back", callback_data=f"reply_admin:user:{target_id}")],
         ]),
     )
     await call.answer()
