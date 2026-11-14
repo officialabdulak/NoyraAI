@@ -204,16 +204,12 @@ async def _navigation_history_middleware(handler, event, data):
         return await handler(event, data)
 
     key = (int(message.chat.id), int(event.from_user.id))
-    if event.data and (
-        event.data.startswith("super_report:")
-        or event.data.startswith("reply_admin:users_all")
-        or event.data.startswith("reply_admin:user_usage:")
-    ):
-        result = await handler(event, data)
-        if not _is_navigation_action_callback(event.data):
-            _navigation_current_route[key] = event.data
-        return result
 
+    # Every screen-opening callback must save the screen the user is leaving.
+    # Do not special-case report pages, user lists, or usage pages: they are
+    # navigation destinations too, and skipping the push makes Back jump over
+    # them to an older screen (often the dashboard).
+    #
     # A setting/action callback usually updates the current screen in place.
     # Do not push that pre-update screen onto history, or Back would return to
     # the stale version of the same page instead of its actual parent.
