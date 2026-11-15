@@ -9,6 +9,7 @@ from aiogram.enums import ParseMode
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .db import pool
+from .blocked_users import BlockedUserCleanupBot
 
 logger = logging.getLogger(__name__)
 DEFAULT_DAILY_TIME = "12:00"
@@ -220,6 +221,7 @@ async def _active_recipients(*, automatic_date: date | None = None):
 
 
 async def send_manual_campaign(bot) -> dict[str, int]:
+    bot = BlockedUserCleanupBot(bot)
     me = await bot.get_me()
     settings = await get_campaign_settings()
     users = await _active_recipients()
@@ -237,6 +239,7 @@ async def send_manual_campaign(bot) -> dict[str, int]:
 
 
 async def send_daily_campaign_if_due(bot, now: datetime | None = None) -> dict[str, int]:
+    bot = BlockedUserCleanupBot(bot)
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)

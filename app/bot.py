@@ -56,6 +56,7 @@ from .style import creator_style
 from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
+from .blocked_users import BlockedUserCleanupBot, is_blocked_user
 
 
 
@@ -241,6 +242,8 @@ async def role_for(telegram_id: int) -> str | None:
     settings = get_settings()
     if telegram_id in settings.super_admin_ids:
         return "super_admin"
+    if await is_blocked_user(telegram_id):
+        return None
 
     account = await repository.ensure_user_account(telegram_id)
     if not account or str(account["account_status"]).lower() != "active":
@@ -3074,6 +3077,10 @@ async def start(message: Message):
 
 
 
+    if await is_blocked_user(telegram_id):
+        await message.answer("This Noyra account has been permanently removed and cannot be reactivated.")
+        return
+
     await _remember_user(
 
         message.from_user
@@ -4352,6 +4359,7 @@ async def reply_admin_broadcast_prompt(call: CallbackQuery):
 
 @router.callback_query(F.data == "reply_admin:broadcast_confirm")
 async def reply_admin_broadcast_confirm(call: CallbackQuery):
+    broadcast_bot = BlockedUserCleanupBot(call.bot)
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
@@ -4374,7 +4382,7 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
     tracking_failed = False
     for recipient_id in recipients:
         try:
-            copied = await call.bot.copy_message(
+            copied = await broadcast_bot.copy_message(
                 chat_id=int(recipient_id),
                 from_chat_id=int(pending["chat_id"]),
                 message_id=int(pending["message_id"]),
