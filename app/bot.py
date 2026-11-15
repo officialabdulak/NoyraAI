@@ -777,7 +777,7 @@ async def _show_credits(target, telegram_id: int) -> None:
 SUPER_ADMIN_REPORT_PAGE_SIZE = 10
 
 
-def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, has_next: bool) -> InlineKeyboardMarkup:
+def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, has_next: bool, *, auto_enabled: bool = False) -> InlineKeyboardMarkup:
     nav = []
     if has_previous:
         nav.append(InlineKeyboardButton(text="← Previous", callback_data=f"super_report:{report}:{max(0, offset-SUPER_ADMIN_REPORT_PAGE_SIZE)}"))
@@ -788,7 +788,7 @@ def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, h
         rows.extend([
             [
                 InlineKeyboardButton(text="Send Now", callback_data="refcampaign:send"),
-                InlineKeyboardButton(text="Auto Delivery: ON/OFF", callback_data="refcampaign:toggle"),
+                InlineKeyboardButton(text=f"Auto Delivery: {'ON' if auto_enabled else 'OFF'}", callback_data="refcampaign:toggle"),
             ],
             [
                 InlineKeyboardButton(text="Set Daily Time", callback_data="refcampaign:time"),
@@ -838,7 +838,10 @@ async def _show_super_admin_referral_overview(target, offset: int) -> None:
         ),
     ])
     text_body = "\n".join(lines).strip()
-    markup = _super_admin_report_keyboard("referrals", offset, offset > 0, offset + len(rows) < total)
+    markup = _super_admin_report_keyboard(
+        "referrals", offset, offset > 0, offset + len(rows) < total,
+        auto_enabled=bool(campaign_settings["auto_enabled"]),
+    )
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(text_body, parse_mode=ParseMode.HTML, reply_markup=markup)
     else:
@@ -906,13 +909,17 @@ async def referral_campaign_admin_actions(call: CallbackQuery):
     action = call.data.split(":", 1)[1]
     if action == "send":
         async def deliver():
-            result = await referral_campaigns.send_manual_campaign(call.bot)
-            await call.bot.send_message(
-                call.from_user.id,
-                "Referral campaign sending finished.\n\n"
-                f"Sent: {result['sent']}\nFailed: {result['failed']}\n"
-                f"Total accounts: {result['total']}",
-            )
+            try:
+                result = await referral_campaigns.send_manual_campaign(call.bot)
+                await call.bot.send_message(
+                    call.from_user.id,
+                    "Referral campaign sending finished.\n\n"
+                    f"Sent: {result['sent']}\nFailed: {result['failed']}\n"
+                    f"Total accounts: {result['total']}",
+                )
+            except Exception:
+                logger.exception("[REFERRAL CAMPAIGN] Manual delivery task failed")
+                await call.bot.send_message(call.from_user.id, "Referral campaign sending stopped unexpectedly. Check the service logs.")
         task = asyncio.create_task(deliver(), name=f"manual-referral-campaign-{call.from_user.id}")
         _background_tasks.add(task)
         task.add_done_callback(_background_tasks.discard)
