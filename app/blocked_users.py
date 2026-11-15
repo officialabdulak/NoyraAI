@@ -52,6 +52,13 @@ def _fingerprint(telegram_id: int) -> str:
     return hashlib.sha256(f"noyra-blocked-user:{int(telegram_id)}".encode()).hexdigest()
 
 
+async def is_blocked_user(telegram_id: int) -> bool:
+    return bool(await pool().fetchval(
+        "SELECT EXISTS(SELECT 1 FROM blocked_user_fingerprints WHERE fingerprint=$1)",
+        _fingerprint(telegram_id),
+    ))
+
+
 async def cleanup_blocked_user(bot, telegram_id: int, *, context: str) -> dict:
     """Anonymize financial history, erase personal account data, and notify Super Admins."""
     telegram_id = int(telegram_id)
