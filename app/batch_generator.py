@@ -231,6 +231,7 @@ async def _process_chunk(
             "done": False,
         })
 
+    last_provider_error: Exception | None = None
     for attempt in range(max_attempts):
         pending = [state for state in states if not state["done"]]
         if not pending:
@@ -261,6 +262,15 @@ async def _process_chunk(
         except ProviderAPIError as exc:
             await _pause_after_provider_error(exc, generation_request_id)
             raise
+        except Exception as exc:
+            last_provider_error = exc
+            logger.exception("[BATCH] Generation request failed request=%s attempt=%s/%s", generation_request_id, attempt + 1, max_attempts)
+            for state in pending:
+                state["failure_note"] = (
+                    "The previous generation request failed. Return one usable reply "
+                    "for this item only, following its own instructions."
+                )
+            continue
         try:
             parsed = _parse_items(
                 generated.text,
@@ -389,7 +399,7 @@ async def _process_chunk(
             output[state["original_index"]] = RuntimeError(
                 f"Reply quality checks rejected every candidate. Last reason: {reason}"
                 if reason else "Reply provider did not return a usable reply after all generation attempts."
-            )
+            ) from last_provider_error
     return output
 
 
