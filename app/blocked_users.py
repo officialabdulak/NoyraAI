@@ -244,7 +244,7 @@ async def request_blocked_user_recovery(telegram_id: int, display_name: str, use
                        requested_at=NOW(),
                        reviewed_at=NULL,
                        reviewed_by=NULL
-                   WHERE blocked_user_recovery_requests.status='rejected'
+                   WHERE blocked_user_recovery_requests.status IN ('rejected','approved')
                    RETURNING id,status,requested_at""",
                 telegram_id, clean_name, clean_username or None,
             )
