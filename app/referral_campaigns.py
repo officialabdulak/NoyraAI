@@ -74,7 +74,10 @@ async def set_auto_enabled(enabled: bool) -> None:
 
 
 async def set_daily_time(value: str) -> None:
-    parsed = time.fromisoformat(value)
+    clean = str(value).strip()
+    if clean.upper().endswith(" UTC"):
+        clean = clean[:-4].strip()
+    parsed = time.fromisoformat(clean)
     if parsed.second or parsed.microsecond:
         raise ValueError("Use HH:MM format.")
     await _set_setting("referral_campaign_daily_time", parsed.strftime("%H:%M"))
@@ -98,9 +101,9 @@ def build_referral_message(
     milestone_reward: str = "",
 ) -> str:
     if role == "admin":
-        referral_reward = "1,000 bonus credits and 25% of every successful credit purchase"
+        referral_reward = "25% of every successful credit purchase your referrals make"
     else:
-        referral_reward = "50 credits and 5% of every successful credit purchase"
+        referral_reward = "50 credits and 5% of every successful credit purchase your referrals make"
     link = f"https://t.me/{bot_username.lstrip('@')}?start=ref_{int(telegram_id)}"
     lines = [
         "<b>Invite friends. Earn rewards with Noyra AI.</b>",
