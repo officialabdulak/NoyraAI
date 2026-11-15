@@ -101,14 +101,19 @@ def build_referral_message(
     milestone_reward: str = "",
 ) -> str:
     if role == "admin":
-        referral_reward = "25% of every successful credit purchase your referrals make"
+        reward_line = (
+            "Earn <b>25%</b> of every successful credit purchase made by your referrals."
+        )
     else:
-        referral_reward = "50 credits and 5% of every successful credit purchase your referrals make"
+        reward_line = (
+            "Earn <b>50 credits</b> for every successful referral, plus "
+            "<b>5%</b> of their successful credit purchases."
+        )
     link = f"https://t.me/{bot_username.lstrip('@')}?start=ref_{int(telegram_id)}"
     lines = [
         "<b>Invite friends. Earn rewards with Noyra AI.</b>",
         "",
-        f"Earn <b>{escape(referral_reward)}</b> for every successful referral.",
+        reward_line,
         "",
         "Your friends receive <b>1,000 bonus credits</b> when they join using your referral link.",
     ]
