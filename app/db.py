@@ -710,6 +710,31 @@ CREATE TABLE IF NOT EXISTS admin_broadcast_deliveries (
 CREATE INDEX IF NOT EXISTS ix_admin_broadcast_deliveries_pending
 ON admin_broadcast_deliveries(broadcast_id,deleted_at);
 
+
+-- Blocked-user privacy cleanup. Store only a one-way fingerprint so the same
+-- Telegram account cannot be reintroduced into future broadcast cohorts.
+CREATE TABLE IF NOT EXISTS blocked_user_fingerprints (
+    fingerprint TEXT PRIMARY KEY,
+    reason TEXT NOT NULL DEFAULT '',
+    blocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Preserve accounting evidence while severing the deleted account identity.
+ALTER TABLE credit_ledger ALTER COLUMN telegram_id DROP NOT NULL;
+ALTER TABLE credit_ledger DROP CONSTRAINT IF EXISTS credit_ledger_telegram_id_fkey;
+ALTER TABLE credit_ledger ADD CONSTRAINT credit_ledger_telegram_id_fkey
+    FOREIGN KEY (telegram_id) REFERENCES user_accounts(telegram_id) ON DELETE SET NULL;
+
+ALTER TABLE payment_intents ALTER COLUMN telegram_id DROP NOT NULL;
+ALTER TABLE payment_intents DROP CONSTRAINT IF EXISTS payment_intents_telegram_id_fkey;
+ALTER TABLE payment_intents ADD CONSTRAINT payment_intents_telegram_id_fkey
+    FOREIGN KEY (telegram_id) REFERENCES user_accounts(telegram_id) ON DELETE SET NULL;
+
+ALTER TABLE payments ALTER COLUMN telegram_id DROP NOT NULL;
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_telegram_id_fkey;
+ALTER TABLE payments ADD CONSTRAINT payments_telegram_id_fkey
+    FOREIGN KEY (telegram_id) REFERENCES user_accounts(telegram_id) ON DELETE SET NULL;
+
 """
 
 
