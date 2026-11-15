@@ -56,6 +56,7 @@ from .style import creator_style
 from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
+from .blocked_users import BlockedUserCleanupBot
 
 
 
@@ -4352,6 +4353,7 @@ async def reply_admin_broadcast_prompt(call: CallbackQuery):
 
 @router.callback_query(F.data == "reply_admin:broadcast_confirm")
 async def reply_admin_broadcast_confirm(call: CallbackQuery):
+    broadcast_bot = BlockedUserCleanupBot(call.bot)
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
@@ -4374,7 +4376,7 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
     tracking_failed = False
     for recipient_id in recipients:
         try:
-            copied = await call.bot.copy_message(
+            copied = await broadcast_bot.copy_message(
                 chat_id=int(recipient_id),
                 from_chat_id=int(pending["chat_id"]),
                 message_id=int(pending["message_id"]),
