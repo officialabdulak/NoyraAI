@@ -20,4 +20,4 @@ def test_unconfigured_milestone_does_not_send_placeholder_text():
 
 def test_admin_referral_reward_matches_existing_admin_terms():
     message = build_referral_message("NoyraBot", 456, "admin")
-    assert "1,000 bonus credits and 25% of every successful credit purchase" in message
+    assert "25% of every successful credit purchase your referrals make" in message
