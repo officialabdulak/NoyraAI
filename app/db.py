@@ -735,6 +735,16 @@ ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_telegram_id_fkey;
 ALTER TABLE payments ADD CONSTRAINT payments_telegram_id_fkey
     FOREIGN KEY (telegram_id) REFERENCES user_accounts(telegram_id) ON DELETE SET NULL;
 
+-- Keep credit-gift accounting rows while removing both account identities.
+ALTER TABLE credit_gifts ALTER COLUMN sender_telegram_id DROP NOT NULL;
+ALTER TABLE credit_gifts ALTER COLUMN recipient_telegram_id DROP NOT NULL;
+ALTER TABLE credit_gifts DROP CONSTRAINT IF EXISTS credit_gifts_sender_telegram_id_fkey;
+ALTER TABLE credit_gifts DROP CONSTRAINT IF EXISTS credit_gifts_recipient_telegram_id_fkey;
+ALTER TABLE credit_gifts ADD CONSTRAINT credit_gifts_sender_telegram_id_fkey
+    FOREIGN KEY (sender_telegram_id) REFERENCES user_accounts(telegram_id) ON DELETE SET NULL;
+ALTER TABLE credit_gifts ADD CONSTRAINT credit_gifts_recipient_telegram_id_fkey
+    FOREIGN KEY (recipient_telegram_id) REFERENCES user_accounts(telegram_id) ON DELETE SET NULL;
+
 """
 
 
