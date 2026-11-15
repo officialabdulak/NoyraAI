@@ -95,20 +95,14 @@ async def cleanup_blocked_user(bot, telegram_id: int, *, context: str) -> dict:
             await conn.execute("UPDATE payments SET telegram_id=NULL WHERE telegram_id=$1", telegram_id)
 
             # Remove non-FK personal/activity records and any pending credit transfers.
-            for table, column in (
-                ("credit_gifts", "sender_telegram_id"),
-                ("admin_broadcast_deliveries", "recipient_telegram_id"),
-            ):
-                if table == "credit_gifts":
-                    await conn.execute(
-                        "DELETE FROM credit_gifts WHERE sender_telegram_id=$1 OR recipient_telegram_id=$1",
-                        telegram_id,
-                    )
-                else:
-                    await conn.execute(
-                        "DELETE FROM admin_broadcast_deliveries WHERE recipient_telegram_id=$1",
-                        telegram_id,
-                    )
+            await conn.execute(
+                "DELETE FROM credit_gifts WHERE sender_telegram_id=$1 OR recipient_telegram_id=$1",
+                telegram_id,
+            )
+            await conn.execute(
+                "DELETE FROM admin_broadcast_deliveries WHERE recipient_telegram_id=$1",
+                telegram_id,
+            )
 
             for table in (
                 "telegram_profiles",
