@@ -681,227 +681,23 @@ async def generate_reply(
 
 
 async def generate_replies_batch(
-
     *,
-
     telegram_id: int,
-
     items: list[dict],
-
     role: str,
-
     concurrency: int = 24,
-
     on_done: Callable[
-
-        [
-
-            int,
-
-            GeneratedReply | None,
-
-            Exception | None,
-
-        ],
-
+        [int, GeneratedReply | None, Exception | None],
         Awaitable[None] | None,
-
     ] | None = None,
+) -> list[GeneratedReply | Exception]:
+    """Generate replies in provider-side batches of at most ten tweets."""
+    from .batch_generator import generate_replies_batch as _generate_replies_batch
 
-) -> list[
-
-    GeneratedReply | Exception
-
-]:
-
-    if not items:
-
-        return []
-
-
-
-    semaphore = asyncio.Semaphore(
-
-        max(
-
-            1,
-
-            int(
-
-                concurrency
-
-            ),
-
-        )
-
+    return await _generate_replies_batch(
+        telegram_id=telegram_id,
+        items=items,
+        role=role,
+        concurrency=concurrency,
+        on_done=on_done,
     )
-
-
-
-    results: list[
-
-        GeneratedReply | Exception | None
-
-    ] = [
-
-        None
-
-        for _ in items
-
-    ]
-
-
-
-    async def worker(
-
-        index: int,
-
-        item: dict,
-
-    ) -> None:
-
-        generated: GeneratedReply | None = None
-
-        error: Exception | None = None
-
-
-
-        try:
-
-            async with semaphore:
-
-                generated = await generate_reply(
-
-                    telegram_id=telegram_id,
-
-                    tweet=item,
-
-                    role=role,
-
-                )
-
-
-
-            results[
-
-                index
-
-            ] = generated
-
-
-
-        except Exception as exc:
-
-            error = exc
-
-            results[
-
-                index
-
-            ] = exc
-
-
-
-            logger.warning(
-
-                "[BATCH] Reply failed index=%s tweet=%s error=%s",
-
-                index,
-
-                item.get(
-
-                    "tweet_id"
-
-                ),
-
-                exc,
-
-            )
-
-
-
-        finally:
-
-            if on_done is not None:
-
-                try:
-
-                    callback_result = on_done(
-
-                        index,
-
-                        generated,
-
-                        error,
-
-                    )
-
-
-
-                    if inspect.isawaitable(
-
-                        callback_result
-
-                    ):
-
-                        await callback_result
-
-
-
-                except Exception:
-
-                    logger.exception(
-
-                        "[BATCH] Progress callback failed"
-
-                    )
-
-
-
-    await asyncio.gather(
-
-        *[
-
-            asyncio.create_task(
-
-                worker(
-
-                    index,
-
-                    item,
-
-                )
-
-            )
-
-            for index, item in enumerate(
-
-                items
-
-            )
-
-        ]
-
-    )
-
-
-
-    return [
-
-        (
-
-            result
-
-            if result is not None
-
-            else RuntimeError(
-
-                "Reply generation did not return a result."
-
-            )
-
-        )
-
-        for result in results
-
-    ]
