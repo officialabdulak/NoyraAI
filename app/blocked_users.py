@@ -316,6 +316,6 @@ async def review_blocked_user_recovery(
     except Exception:
         logger.info("[RECOVERY] Could not notify user %s after %s", telegram_id, status, exc_info=True)
         result["user_notified"] = False
-    logger.info("[RECOVERY] Request %s %s by Super Admin %s for Telegram ID %s",
+    logger.info("[RECOVERY] Request %s %s by Admin %s for Telegram ID %s",
                 request_id, status, admin_id, telegram_id)
     return result
