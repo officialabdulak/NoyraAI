@@ -3090,12 +3090,12 @@ async def blocked_recovery_request(call: CallbackQuery):
         username = str(getattr(call.from_user, "username", None) or "").strip()
         username_label = f"@{html.escape(username)}" if username else "Not set"
         notice = (
-            "<b>NOYRA AI — ACCOUNT RECOVERY REQUEST</b>\\n\\n"
-            f"Name: <b>{html.escape(_display_name_from_user(call.from_user))}</b>\\n"
-            f"Username: <b>{username_label}</b>\\n"
-            f"Telegram ID: <code>{telegram_id}</code>\\n"
-            f"Request ID: <code>{result['id']}</code>\\n\\n"
-            "The user is requesting permission to create a new Noyra account. "
+            "<b>NOYRA AI — ACCOUNT RECOVERY REQUEST</b>\n\n"
+            f"Name: <b>{html.escape(_display_name_from_user(call.from_user))}</b>\n"
+            f"Username: <b>{username_label}</b>\n"
+            f"Telegram ID: <code>{telegram_id}</code>\n"
+            f"Request ID: <code>{result['id']}</code>\n\n"
+            "The user is requesting permission to create a new Noyra account.\n\n"
             "Their deleted profile and cleared credits will not be restored."
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
@@ -3106,9 +3106,9 @@ async def blocked_recovery_request(call: CallbackQuery):
             try:
                 await call.bot.send_message(admin_id, notice, parse_mode=ParseMode.HTML, reply_markup=keyboard)
             except Exception:
-                logger.exception("[RECOVERY] Could not notify Super Admin %s", admin_id)
+                logger.exception("[RECOVERY] Could not notify Admin %s", admin_id)
     await call.message.answer(
-        "Your recovery request has been sent to Noyra AI Super Admins.\\n\\n"
+        "Your recovery request has been sent to the Noyra AI Admin.\n\n"
         "You'll receive a message here after they review it."
     )
     await call.answer("Request submitted.")
@@ -3117,7 +3117,7 @@ async def blocked_recovery_request(call: CallbackQuery):
 @router.callback_query(F.data.startswith("blocked_recovery:approve:") | F.data.startswith("blocked_recovery:reject:"))
 async def blocked_recovery_review(call: CallbackQuery):
     if int(call.from_user.id) not in get_settings().super_admin_ids:
-        await call.answer("Super Admin access is required.", show_alert=True)
+        await call.answer("Admin access is required.", show_alert=True)
         return
     parts = call.data.split(":")
     action = parts[1]
@@ -3137,7 +3137,7 @@ async def blocked_recovery_review(call: CallbackQuery):
     decision = "APPROVED" if result["status"] == "approved" else "REJECTED"
     await call.message.edit_reply_markup(reply_markup=None)
     await call.message.answer(
-        f"Recovery request <code>#{request_id}</code> <b>{decision}</b>.\\n"
+        f"Recovery request <code>#{request_id}</code> <b>{decision}</b>.\n\n"
         f"Telegram ID: <code>{result['telegram_id']}</code>",
         parse_mode=ParseMode.HTML,
     )
@@ -3154,9 +3154,9 @@ async def start(message: Message):
 
     if await is_blocked_user(telegram_id):
         await message.answer(
-            "<b>This Noyra account was previously removed.</b>\\n\\n"
-            "If you'd like to use Noyra again, you can submit a recovery request. "
-            "A Super Admin must approve it before you can create a new account. "
+            "<b>This Noyra account was previously removed.</b>\n\n"
+            "If you'd like to use Noyra again, you can submit a recovery request.\n\n"
+            "An Admin must approve it before you can create a new account. "
             "Your previous profile and cleared credits cannot be restored.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
