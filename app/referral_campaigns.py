@@ -191,11 +191,23 @@ async def _send_to_user(bot, row, bot_username: str, *, delivery_type: str, peri
         return "failed"
 
 
-async def _active_recipients():
+async def _active_recipients(*, automatic_date: date | None = None):
+    if automatic_date is None:
+        return await pool().fetch(
+            """SELECT telegram_id,role FROM user_accounts
+               WHERE account_status='active' AND role IN ('user','admin')
+               ORDER BY telegram_id"""
+        )
     return await pool().fetch(
-        """SELECT telegram_id,role FROM user_accounts
-           WHERE account_status='active' AND role IN ('user','admin')
-           ORDER BY telegram_id"""
+        """SELECT ua.telegram_id,ua.role FROM user_accounts ua
+           WHERE ua.account_status='active' AND ua.role IN ('user','admin')
+             AND NOT EXISTS (
+                 SELECT 1 FROM referral_campaign_deliveries d
+                 WHERE d.telegram_id=ua.telegram_id
+                   AND d.delivery_type='automatic' AND d.period_key=$1
+             )
+           ORDER BY ua.telegram_id""",
+        automatic_date,
     )
 
 
@@ -234,7 +246,7 @@ async def send_daily_campaign_if_due(bot, now: datetime | None = None) -> dict[s
 
     me = await bot.get_me()
     today = now.date()
-    users = await _active_recipients()
+    users = await _active_recipients(automatic_date=today)
     counts = {"sent": 0, "failed": 0, "skipped": 0, "total": len(users)}
     for row in users:
         result = await _send_to_user(
