@@ -238,6 +238,10 @@ async def _process_chunk(
         if await _provider_generation_paused():
             raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
         for state in pending:
+            state.pop("candidate", None)
+            state.pop("candidate_hash", None)
+            state.pop("judge_json", None)
+            state["reject_reason"] = None
             state["angle"] = choose_angle(
                 state["tweet_id"], telegram_id, state["used_angles"], attempt
             )
@@ -257,11 +261,15 @@ async def _process_chunk(
         except ProviderAPIError as exc:
             await _pause_after_provider_error(exc, generation_request_id)
             raise
-        parsed = _parse_items(
-            generated.text,
-            "generation",
-            {state["batch_id"] for state in pending},
-        )
+        try:
+            parsed = _parse_items(
+                generated.text,
+                "generation",
+                {state["batch_id"] for state in pending},
+            )
+        except (ValueError, TypeError, json.JSONDecodeError):
+            logger.warning("[BATCH] Malformed generation batch response request=%s", generation_request_id)
+            parsed = {}
         candidates = []
         for state in pending:
             item = parsed.get(state["batch_id"])
@@ -306,11 +314,15 @@ async def _process_chunk(
             except ProviderAPIError as exc:
                 await _pause_after_provider_error(exc, judge_request_id)
                 raise
-            verdicts = _parse_items(
-                judged.text,
-                "judge",
-                {state["batch_id"] for state in candidates},
-            )
+            try:
+                verdicts = _parse_items(
+                    judged.text,
+                    "judge",
+                    {state["batch_id"] for state in candidates},
+                )
+            except (ValueError, TypeError, json.JSONDecodeError):
+                logger.warning("[BATCH] Malformed judge batch response request=%s", judge_request_id)
+                verdicts = {}
             for state in candidates:
                 verdict = verdicts.get(state["batch_id"])
                 if verdict is None:
