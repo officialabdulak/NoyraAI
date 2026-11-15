@@ -216,3 +216,106 @@ async def cleanup_historical_blocked_users(bot) -> int:
     if cleaned:
         logger.warning("[BLOCKED USER] Historical cleanup completed: deleted=%s", cleaned)
     return cleaned
+
+
+async def request_blocked_user_recovery(telegram_id: int, display_name: str, username: str | None) -> dict:
+    """Create or re-open a recovery request without restoring the deleted account."""
+    telegram_id = int(telegram_id)
+    clean_name = str(display_name or "Unknown").strip()[:200] or "Unknown"
+    clean_username = str(username or "").strip().lstrip("@")[:64]
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            secret = await _fingerprint_secret(conn)
+            fingerprint = _fingerprint(telegram_id, secret)
+            blocked = await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM blocked_user_fingerprints WHERE fingerprint=$1)",
+                fingerprint,
+            )
+            if not blocked:
+                return {"ok": False, "reason": "not_blocked"}
+            row = await conn.fetchrow(
+                """INSERT INTO blocked_user_recovery_requests
+                       (telegram_id,display_name,username,status,requested_at)
+                   VALUES($1,$2,$3,'pending',NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                       display_name=EXCLUDED.display_name,
+                       username=EXCLUDED.username,
+                       status='pending',
+                       requested_at=NOW(),
+                       reviewed_at=NULL,
+                       reviewed_by=NULL
+                   WHERE blocked_user_recovery_requests.status='rejected'
+                   RETURNING id,status,requested_at""",
+                telegram_id, clean_name, clean_username or None,
+            )
+            if row:
+                return {"ok": True, "created": True, "id": int(row["id"]), "status": str(row["status"])}
+            row = await conn.fetchrow(
+                """SELECT id,status,requested_at FROM blocked_user_recovery_requests
+                   WHERE telegram_id=$1""",
+                telegram_id,
+            )
+            if row and str(row["status"]) == "pending":
+                return {"ok": True, "created": False, "id": int(row["id"]), "status": "pending"}
+            return {"ok": False, "reason": "request_unavailable"}
+
+
+async def review_blocked_user_recovery(
+    bot, request_id: int, admin_id: int, *, approve: bool
+) -> dict:
+    """Approve or reject a pending request; approval only lifts the access block."""
+    request_id = int(request_id)
+    status = "approved" if approve else "rejected"
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                """SELECT id,telegram_id,display_name,username,status
+                   FROM blocked_user_recovery_requests WHERE id=$1 FOR UPDATE""",
+                request_id,
+            )
+            if not row:
+                return {"ok": False, "reason": "not_found"}
+            if str(row["status"]) != "pending":
+                return {"ok": False, "reason": "already_reviewed", "status": str(row["status"])}
+            if approve:
+                secret = await _fingerprint_secret(conn)
+                fingerprint = _fingerprint(int(row["telegram_id"]), secret)
+                await conn.execute(
+                    "DELETE FROM blocked_user_fingerprints WHERE fingerprint=$1",
+                    fingerprint,
+                )
+            await conn.execute(
+                """UPDATE blocked_user_recovery_requests
+                   SET status=$2,reviewed_at=NOW(),reviewed_by=$3 WHERE id=$1""",
+                request_id, status, int(admin_id),
+            )
+            result = {
+                "ok": True,
+                "id": request_id,
+                "telegram_id": int(row["telegram_id"]),
+                "display_name": str(row["display_name"] or "Unknown"),
+                "username": str(row["username"] or ""),
+                "status": status,
+            }
+
+    telegram_id = result["telegram_id"]
+    if approve:
+        user_text = (
+            "<b>Your Noyra AI recovery request was approved.</b>\n\n"
+            "You can now send /start to create a new account and begin again. "
+            "Your previous account data and cleared credits cannot be restored."
+        )
+    else:
+        user_text = (
+            "<b>Your Noyra AI recovery request was not approved.</b>\n\n"
+            "Your account remains restricted. You may submit another request later."
+        )
+    try:
+        await bot.send_message(telegram_id, user_text, parse_mode="HTML")
+        result["user_notified"] = True
+    except Exception:
+        logger.info("[RECOVERY] Could not notify user %s after %s", telegram_id, status, exc_info=True)
+        result["user_notified"] = False
+    logger.info("[RECOVERY] Request %s %s by Super Admin %s for Telegram ID %s",
+                request_id, status, admin_id, telegram_id)
+    return result
