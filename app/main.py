@@ -16,6 +16,7 @@ from .config import get_settings
 from .db import close, connect
 from .payments import payment_service
 from .notifications import notification_worker
+from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 
 
 settings = get_settings()
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    await ensure_referral_campaign_schema()
     await payment_service.seed_default_methods()
     await bot.set_my_commands([
         BotCommand(command="start", description="Open your Noyra dashboard"),

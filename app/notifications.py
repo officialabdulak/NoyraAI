@@ -10,6 +10,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from . import repository
 from .db import pool
+from .referral_campaigns import send_daily_campaign_if_due
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 60
@@ -417,6 +418,7 @@ async def notification_worker(bot) -> None:
             now = datetime.now(timezone.utc)
             await _prepare_schedules(now)
             await _deliver_due(bot, now)
+            await send_daily_campaign_if_due(bot, now)
         except asyncio.CancelledError:
             raise
         except Exception:
