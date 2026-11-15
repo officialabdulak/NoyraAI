@@ -138,8 +138,6 @@ async def _process_chunk(
 ) -> dict[int, object]:
     from .generator import (
         GeneratedReply,
-        MIN_REPLY_WORDS,
-        REPLY_STYLE_RANGES,
         _pause_after_provider_error,
         _random_target_words,
         _reply_bounds,
