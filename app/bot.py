@@ -56,7 +56,12 @@ from .style import creator_style
 from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
-from .blocked_users import BlockedUserCleanupBot, is_blocked_user
+from .blocked_users import (
+    BlockedUserCleanupBot,
+    is_blocked_user,
+    request_blocked_user_recovery,
+    review_blocked_user_recovery,
+)
 
 
 
@@ -3069,6 +3074,76 @@ async def _admin_list_text(
 
 
 
+
+@router.callback_query(F.data == "blocked_recovery:request")
+async def blocked_recovery_request(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    result = await request_blocked_user_recovery(
+        telegram_id,
+        _display_name_from_user(call.from_user),
+        getattr(call.from_user, "username", None),
+    )
+    if not result.get("ok"):
+        await call.answer("This recovery request is no longer available.", show_alert=True)
+        return
+    if result.get("created"):
+        username = str(getattr(call.from_user, "username", None) or "").strip()
+        username_label = f"@{html.escape(username)}" if username else "Not set"
+        notice = (
+            "<b>NOYRA AI — ACCOUNT RECOVERY REQUEST</b>\\n\\n"
+            f"Name: <b>{html.escape(_display_name_from_user(call.from_user))}</b>\\n"
+            f"Username: <b>{username_label}</b>\\n"
+            f"Telegram ID: <code>{telegram_id}</code>\\n"
+            f"Request ID: <code>{result['id']}</code>\\n\\n"
+            "The user is requesting permission to create a new Noyra account. "
+            "Their deleted profile and cleared credits will not be restored."
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Approve recovery", callback_data=f"blocked_recovery:approve:{result['id']}"),
+            InlineKeyboardButton(text="Reject", callback_data=f"blocked_recovery:reject:{result['id']}"),
+        ]])
+        for admin_id in get_settings().super_admin_ids:
+            try:
+                await call.bot.send_message(admin_id, notice, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            except Exception:
+                logger.exception("[RECOVERY] Could not notify Super Admin %s", admin_id)
+    await call.message.answer(
+        "Your recovery request has been sent to Noyra AI Super Admins.\\n\\n"
+        "You'll receive a message here after they review it."
+    )
+    await call.answer("Request submitted.")
+
+
+@router.callback_query(F.data.startswith("blocked_recovery:approve:") | F.data.startswith("blocked_recovery:reject:"))
+async def blocked_recovery_review(call: CallbackQuery):
+    if int(call.from_user.id) not in get_settings().super_admin_ids:
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    parts = call.data.split(":")
+    action = parts[1]
+    try:
+        request_id = int(parts[2])
+    except (IndexError, ValueError):
+        await call.answer("Invalid recovery request.", show_alert=True)
+        return
+    result = await review_blocked_user_recovery(
+        call.bot, request_id, int(call.from_user.id), approve=(action == "approve")
+    )
+    if not result.get("ok"):
+        reason = result.get("reason")
+        message = "This request was already reviewed." if reason == "already_reviewed" else "Recovery request not found."
+        await call.answer(message, show_alert=True)
+        return
+    decision = "APPROVED" if result["status"] == "approved" else "REJECTED"
+    await call.message.edit_reply_markup(reply_markup=None)
+    await call.message.answer(
+        f"Recovery request <code>#{request_id}</code> <b>{decision}</b>.\\n"
+        f"Telegram ID: <code>{result['telegram_id']}</code>",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer(f"Recovery {result['status']}.")
+
+
 @router.message(CommandStart())
 
 async def start(message: Message):
@@ -3078,7 +3153,16 @@ async def start(message: Message):
 
 
     if await is_blocked_user(telegram_id):
-        await message.answer("This Noyra account has been permanently removed and cannot be reactivated.")
+        await message.answer(
+            "<b>This Noyra account was previously removed.</b>\\n\\n"
+            "If you'd like to use Noyra again, you can submit a recovery request. "
+            "A Super Admin must approve it before you can create a new account. "
+            "Your previous profile and cleared credits cannot be restored.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Request Account Recovery", callback_data="blocked_recovery:request")
+            ]]),
+        )
         return
 
     await _remember_user(

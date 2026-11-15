@@ -719,6 +719,23 @@ CREATE TABLE IF NOT EXISTS blocked_user_fingerprints (
     blocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Recovery requests keep only the identity details voluntarily resubmitted by
+-- a blocked user. Approval removes the fingerprint but never restores old data.
+CREATE TABLE IF NOT EXISTS blocked_user_recovery_requests (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL DEFAULT 'Unknown',
+    username TEXT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','approved','rejected')),
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reviewed_at TIMESTAMPTZ,
+    reviewed_by BIGINT
+);
+CREATE INDEX IF NOT EXISTS ix_blocked_user_recovery_pending
+    ON blocked_user_recovery_requests(status, requested_at DESC);
+
+
 -- Preserve accounting evidence while severing the deleted account identity.
 ALTER TABLE credit_ledger ALTER COLUMN telegram_id DROP NOT NULL;
 ALTER TABLE credit_ledger DROP CONSTRAINT IF EXISTS credit_ledger_telegram_id_fkey;
