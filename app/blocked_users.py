@@ -28,6 +28,8 @@ class BlockedUserCleanupBot:
         try:
             return await self._bot.send_message(*args, **kwargs)
         except TelegramForbiddenError as exc:
+            if not _is_user_blocked_error(exc):
+                raise
             if chat_id is not None:
                 await cleanup_blocked_user(self._bot, int(chat_id), context="send_message")
             raise from_blocked_cleanup(exc)
@@ -37,6 +39,8 @@ class BlockedUserCleanupBot:
         try:
             return await self._bot.copy_message(*args, **kwargs)
         except TelegramForbiddenError as exc:
+            if not _is_user_blocked_error(exc):
+                raise
             if chat_id is not None:
                 await cleanup_blocked_user(self._bot, int(chat_id), context="copy_message")
             raise from_blocked_cleanup(exc)
@@ -44,6 +48,10 @@ class BlockedUserCleanupBot:
 
 class BlockedUserDeliveryError(Exception):
     pass
+
+
+def _is_user_blocked_error(exc: TelegramForbiddenError) -> bool:
+    return "bot was blocked by the user" in str(exc).lower()
 
 
 def from_blocked_cleanup(exc: TelegramForbiddenError) -> BlockedUserDeliveryError:
