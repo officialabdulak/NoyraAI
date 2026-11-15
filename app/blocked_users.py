@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+from html import escape
+
+from aiogram.exceptions import TelegramForbiddenError
+
+from .config import get_settings
+from .db import pool
+
+logger = logging.getLogger(__name__)
+
+
+class BlockedUserCleanupBot:
+    """Bot proxy that permanently cleans ordinary accounts after Telegram confirms a block."""
+
+    def __init__(self, bot):
+        self._bot = bot
+
+    def __getattr__(self, name):
+        return getattr(self._bot, name)
+
+    async def send_message(self, chat_id, *args, **kwargs):
+        try:
+            return await self._bot.send_message(chat_id, *args, **kwargs)
+        except TelegramForbiddenError as exc:
+            await cleanup_blocked_user(self._bot, int(chat_id), context="send_message")
+            raise from_blocked_cleanup(exc)
+
+    async def copy_message(self, chat_id, *args, **kwargs):
+        try:
+            return await self._bot.copy_message(chat_id, *args, **kwargs)
+        except TelegramForbiddenError as exc:
+            await cleanup_blocked_user(self._bot, int(chat_id), context="copy_message")
+            raise from_blocked_cleanup(exc)
+
+
+class BlockedUserDeliveryError(Exception):
+    pass
+
+
+def from_blocked_cleanup(exc: TelegramForbiddenError) -> BlockedUserDeliveryError:
+    return BlockedUserDeliveryError(str(exc))
+
+
+def _fingerprint(telegram_id: int) -> str:
+    return hashlib.sha256(f"noyra-blocked-user:{int(telegram_id)}".encode()).hexdigest()
+
+
+async def cleanup_blocked_user(bot, telegram_id: int, *, context: str) -> dict:
+    """Anonymize financial history, erase personal account data, and notify Super Admins."""
+    telegram_id = int(telegram_id)
+    fingerprint = _fingerprint(telegram_id)
+    account = None
+    credits_removed = 0
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            account = await conn.fetchrow(
+                """SELECT ua.role, ua.user_id, tp.display_name, tp.username,
+                          COALESCE(ca.balance,0) AS balance,
+                          COALESCE(ca.giftable_balance,0) AS giftable_balance,
+                          COALESCE(dca.remaining,0) AS daily_remaining
+                   FROM user_accounts ua
+                   LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+                   LEFT JOIN credit_accounts ca ON ca.telegram_id=ua.telegram_id
+                   LEFT JOIN daily_credit_allowances dca ON dca.telegram_id=ua.telegram_id
+                   WHERE ua.telegram_id=$1
+                   FOR UPDATE OF ua""",
+                telegram_id,
+            )
+            if not account or str(account["role"]) == "super_admin":
+                return {"deleted": False, "reason": "account_missing_or_protected"}
+
+            claimed = await conn.fetchval(
+                """INSERT INTO blocked_user_fingerprints(fingerprint,reason)
+                   VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING fingerprint""",
+                fingerprint, f"Telegram Forbidden during {context}",
+            )
+            if claimed is None:
+                return {"deleted": False, "reason": "already_cleaned"}
+
+            credits_removed = int(account["balance"] or 0) + int(account["daily_remaining"] or 0)
+
+            # Keep payment and credit-ledger audit rows, but sever their account link
+            # and remove descriptive metadata that could identify the deleted user.
+            await conn.execute(
+                """UPDATE credit_ledger SET telegram_id=NULL,
+                       description='Anonymized after account deletion', metadata='{}'::jsonb
+                   WHERE telegram_id=$1""",
+                telegram_id,
+            )
+            await conn.execute("UPDATE payment_intents SET telegram_id=NULL WHERE telegram_id=$1", telegram_id)
+            await conn.execute("UPDATE payments SET telegram_id=NULL WHERE telegram_id=$1", telegram_id)
+
+            # Remove non-FK personal/activity records and any pending credit transfers.
+            for table, column in (
+                ("credit_gifts", "sender_telegram_id"),
+                ("admin_broadcast_deliveries", "recipient_telegram_id"),
+            ):
+                if table == "credit_gifts":
+                    await conn.execute(
+                        "DELETE FROM credit_gifts WHERE sender_telegram_id=$1 OR recipient_telegram_id=$1",
+                        telegram_id,
+                    )
+                else:
+                    await conn.execute(
+                        "DELETE FROM admin_broadcast_deliveries WHERE recipient_telegram_id=$1",
+                        telegram_id,
+                    )
+
+            for table in (
+                "telegram_profiles",
+                "access_users",
+                "creator_profiles",
+                "reply_admins",
+                "delivered_replies",
+                "generation_attempts",
+                "provider_usage_events",
+                "referral_campaign_deliveries",
+            ):
+                await conn.execute(f"DELETE FROM {table} WHERE telegram_id=$1", telegram_id)
+
+            await conn.execute("DELETE FROM user_accounts WHERE telegram_id=$1", telegram_id)
+
+    username = str(account["username"] or "").strip()
+    display_name = str(account["display_name"] or "").strip() or "Unknown"
+    username_text = f"@{escape(username)}" if username else "Not available"
+    notice = (
+        "<b>NOYRA AI — BLOCKED USER CLEANUP</b>\n\n"
+        "Telegram confirmed that this user blocked the bot.\n"
+        "The ordinary user account and personal data were permanently deleted.\n"
+        "Remaining credits were cleared; payment and credit audit records were anonymized and retained.\n\n"
+        f"Name: <b>{escape(display_name)}</b>\n"
+        f"Username: <b>{username_text}</b>\n"
+        f"Telegram ID: <code>{telegram_id}</code>\n"
+        f"Credits cleared: <b>{credits_removed:,}</b>\n"
+        f"Trigger: <code>{escape(context)}</code>"
+    )
+    for admin_id in sorted(get_settings().super_admin_ids):
+        try:
+            await bot.send_message(admin_id, notice, parse_mode="HTML")
+        except Exception:
+            logger.exception("[BLOCKED USER] Could not notify Super Admin %s", admin_id)
+
+    logger.warning(
+        "[BLOCKED USER] Account deleted and personal data erased telegram_id=%s username=%s context=%s",
+        telegram_id, username or "none", context,
+    )
+    return {"deleted": True, "telegram_id": telegram_id, "username": username}
