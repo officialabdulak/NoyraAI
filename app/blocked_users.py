@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
+import secrets
 from html import escape
 
 from aiogram.exceptions import TelegramForbiddenError
@@ -48,26 +50,48 @@ def from_blocked_cleanup(exc: TelegramForbiddenError) -> BlockedUserDeliveryErro
     return BlockedUserDeliveryError(str(exc))
 
 
-def _fingerprint(telegram_id: int) -> str:
-    return hashlib.sha256(f"noyra-blocked-user:{int(telegram_id)}".encode()).hexdigest()
+async def _fingerprint_secret(conn) -> str:
+    secret = await conn.fetchval(
+        "SELECT value FROM bot_settings WHERE key='blocked_user_fingerprint_secret'"
+    )
+    if not secret:
+        candidate = secrets.token_urlsafe(48)
+        await conn.execute(
+            """INSERT INTO bot_settings(key,value) VALUES('blocked_user_fingerprint_secret',$1)
+               ON CONFLICT(key) DO NOTHING""",
+            candidate,
+        )
+        secret = await conn.fetchval(
+            "SELECT value FROM bot_settings WHERE key='blocked_user_fingerprint_secret'"
+        )
+    return str(secret)
+
+
+def _fingerprint(telegram_id: int, secret: str) -> str:
+    payload = f"noyra-blocked-user:{int(telegram_id)}".encode()
+    return hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
 
 
 async def is_blocked_user(telegram_id: int) -> bool:
-    return bool(await pool().fetchval(
-        "SELECT EXISTS(SELECT 1 FROM blocked_user_fingerprints WHERE fingerprint=$1)",
-        _fingerprint(telegram_id),
-    ))
+    async with pool().acquire() as conn:
+        secret = await _fingerprint_secret(conn)
+        fingerprint = _fingerprint(telegram_id, secret)
+        return bool(await conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM blocked_user_fingerprints WHERE fingerprint=$1)",
+            fingerprint,
+        ))
 
 
 async def cleanup_blocked_user(bot, telegram_id: int, *, context: str) -> dict:
     """Anonymize financial history, erase personal account data, and notify Super Admins."""
     telegram_id = int(telegram_id)
-    fingerprint = _fingerprint(telegram_id)
     account = None
     credits_removed = 0
 
     async with pool().acquire() as conn:
         async with conn.transaction():
+            secret = await _fingerprint_secret(conn)
+            fingerprint = _fingerprint(telegram_id, secret)
             account = await conn.fetchrow(
                 """SELECT ua.role, ua.user_id, tp.display_name, tp.username,
                           COALESCE(ca.balance,0) AS balance,
