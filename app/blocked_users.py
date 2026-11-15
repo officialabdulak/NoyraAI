@@ -21,18 +21,22 @@ class BlockedUserCleanupBot:
     def __getattr__(self, name):
         return getattr(self._bot, name)
 
-    async def send_message(self, chat_id, *args, **kwargs):
+    async def send_message(self, *args, **kwargs):
+        chat_id = kwargs.get("chat_id", args[0] if args else None)
         try:
-            return await self._bot.send_message(chat_id, *args, **kwargs)
+            return await self._bot.send_message(*args, **kwargs)
         except TelegramForbiddenError as exc:
-            await cleanup_blocked_user(self._bot, int(chat_id), context="send_message")
+            if chat_id is not None:
+                await cleanup_blocked_user(self._bot, int(chat_id), context="send_message")
             raise from_blocked_cleanup(exc)
 
-    async def copy_message(self, chat_id, *args, **kwargs):
+    async def copy_message(self, *args, **kwargs):
+        chat_id = kwargs.get("chat_id", args[0] if args else None)
         try:
-            return await self._bot.copy_message(chat_id, *args, **kwargs)
+            return await self._bot.copy_message(*args, **kwargs)
         except TelegramForbiddenError as exc:
-            await cleanup_blocked_user(self._bot, int(chat_id), context="copy_message")
+            if chat_id is not None:
+                await cleanup_blocked_user(self._bot, int(chat_id), context="copy_message")
             raise from_blocked_cleanup(exc)
 
 
