@@ -122,6 +122,7 @@ async def cleanup_blocked_user(bot, telegram_id: int, *, context: str) -> dict:
             # and remove descriptive metadata that could identify the deleted user.
             await conn.execute(
                 """UPDATE credit_ledger SET telegram_id=NULL,
+                       reference='anonymized-ledger:' || id::text,
                        description='Anonymized after account deletion', metadata='{}'::jsonb
                    WHERE telegram_id=$1""",
                 telegram_id,
@@ -131,7 +132,11 @@ async def cleanup_blocked_user(bot, telegram_id: int, *, context: str) -> dict:
 
             # Remove non-FK personal/activity records and any pending credit transfers.
             await conn.execute(
-                "DELETE FROM credit_gifts WHERE sender_telegram_id=$1 OR recipient_telegram_id=$1",
+                "UPDATE credit_gifts SET sender_telegram_id=NULL WHERE sender_telegram_id=$1",
+                telegram_id,
+            )
+            await conn.execute(
+                "UPDATE credit_gifts SET recipient_telegram_id=NULL WHERE recipient_telegram_id=$1",
                 telegram_id,
             )
             await conn.execute(
