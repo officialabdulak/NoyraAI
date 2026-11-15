@@ -394,10 +394,13 @@ async def _process_chunk(
             output[state["original_index"]] = state["result"]
         else:
             reason = state.get("last_reject_reason")
-            output[state["original_index"]] = RuntimeError(
+            error = RuntimeError(
                 f"Reply quality checks rejected every candidate. Last reason: {reason}"
                 if reason else "Reply provider did not return a usable reply after all generation attempts."
-            ) from last_provider_error
+            )
+            if last_provider_error is not None:
+                error.__cause__ = last_provider_error
+            output[state["original_index"]] = error
     return output
 
 
