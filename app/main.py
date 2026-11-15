@@ -17,6 +17,7 @@ from .db import close, connect
 from .payments import payment_service
 from .notifications import notification_worker
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
+from .blocked_users import cleanup_historical_blocked_users
 
 
 settings = get_settings()
@@ -47,6 +48,7 @@ async def lifespan(app: FastAPI):
 
     await connect(settings.DATABASE_URL)
     await ensure_referral_campaign_schema()
+    await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
     await bot.set_my_commands([
         BotCommand(command="start", description="Open your Noyra dashboard"),
