@@ -2,8 +2,8 @@ from app.blocked_users import BlockedUserCleanupBot, _fingerprint
 
 
 def test_blocked_user_fingerprint_is_stable_and_non_reversible_by_design():
-    first = _fingerprint(5212571825)
-    second = _fingerprint(5212571825)
+    first = _fingerprint(5212571825, "test-secret")
+    second = _fingerprint(5212571825, "test-secret")
 
     assert first == second
     assert len(first) == 64
