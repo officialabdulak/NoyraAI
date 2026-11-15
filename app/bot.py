@@ -55,6 +55,7 @@ from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
 from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
+from . import referral_campaigns
 
 
 
@@ -143,6 +144,8 @@ _pending_support_closes: dict[int, dict] = {}
 _pending_credit_purchases: set[int] = set()
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
 _pending_payment_method_action: dict[int, bool] = {}
+_pending_referral_campaign_time: set[int] = set()
+_pending_referral_campaign_milestone: set[int] = set()
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -781,6 +784,18 @@ def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, h
     if has_next:
         nav.append(InlineKeyboardButton(text="Next →", callback_data=f"super_report:{report}:{offset+SUPER_ADMIN_REPORT_PAGE_SIZE}"))
     rows = [nav] if nav else []
+    if report == "referrals":
+        rows.extend([
+            [
+                InlineKeyboardButton(text="Send Now", callback_data="refcampaign:send"),
+                InlineKeyboardButton(text="Auto Delivery: ON/OFF", callback_data="refcampaign:toggle"),
+            ],
+            [
+                InlineKeyboardButton(text="Set Daily Time", callback_data="refcampaign:time"),
+                InlineKeyboardButton(text="Campaign Stats", callback_data="refcampaign:stats"),
+            ],
+            [InlineKeyboardButton(text="Set Milestone Bonus", callback_data="refcampaign:milestone")],
+        ])
     rows.append([InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -809,6 +824,19 @@ async def _show_super_admin_referral_overview(target, offset: int) -> None:
             f"Noyra ID: <code>{html.escape(str(row.get('user_id') or 'Pending'))}</code> · TG: <code>{int(row['telegram_id'])}</code>"
         )
         lines.append("")
+    campaign_settings = await referral_campaigns.get_campaign_settings()
+    lines.extend([
+        "",
+        "<b>Referral Campaign Delivery</b>",
+        f"Automatic delivery: <b>{'ON' if campaign_settings['auto_enabled'] else 'OFF'}</b>",
+        f"Daily send time: <b>{html.escape(str(campaign_settings['daily_time']))} UTC</b>",
+        (
+            f"Milestone: <b>{html.escape(str(campaign_settings['milestone_count']))} referrals</b> · "
+            f"Bonus: <b>{html.escape(str(campaign_settings['milestone_reward']))}</b>"
+            if campaign_settings["milestone_count"] and campaign_settings["milestone_reward"]
+            else "Milestone bonus: <b>Not configured</b>"
+        ),
+    ])
     text_body = "\n".join(lines).strip()
     markup = _super_admin_report_keyboard("referrals", offset, offset > 0, offset + len(rows) < total)
     if isinstance(target, CallbackQuery):
@@ -868,6 +896,71 @@ async def super_admin_report_page(call: CallbackQuery):
         await call.answer("Unknown report.", show_alert=True)
         return
     await call.answer()
+
+
+@router.callback_query(F.data.startswith("refcampaign:"))
+async def referral_campaign_admin_actions(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    action = call.data.split(":", 1)[1]
+    if action == "send":
+        async def deliver():
+            result = await referral_campaigns.send_manual_campaign(call.bot)
+            await call.bot.send_message(
+                call.from_user.id,
+                "Referral campaign sending finished.\n\n"
+                f"Sent: {result['sent']}\nFailed: {result['failed']}\n"
+                f"Total accounts: {result['total']}",
+            )
+        task = asyncio.create_task(deliver(), name=f"manual-referral-campaign-{call.from_user.id}")
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+        await call.answer("Manual referral delivery started.")
+        return
+    if action == "toggle":
+        current = await referral_campaigns.get_campaign_settings()
+        await referral_campaigns.set_auto_enabled(not bool(current["auto_enabled"]))
+        await _show_super_admin_referral_overview(call, 0)
+        await call.answer("Automatic daily delivery setting updated.")
+        return
+    if action == "time":
+        _pending_referral_campaign_time.add(call.from_user.id)
+        await call.answer()
+        await call.message.answer("Send the daily delivery time in HH:MM UTC. Send /cancel to leave it unchanged.")
+        return
+    if action == "milestone":
+        _pending_referral_campaign_milestone.add(call.from_user.id)
+        await call.answer()
+        await call.message.answer(
+            "Send the milestone as: number | reward\n"
+            "Example: 10 | 500 credits\n"
+            "Send /cancel to leave it unchanged."
+        )
+        return
+    if action == "stats":
+        stats = await referral_campaigns.get_campaign_stats()
+        settings = await referral_campaigns.get_campaign_settings()
+        await call.message.edit_text(
+            "<b>Referral Campaign Stats</b>\n\n"
+            f"Automatic messages sent: <b>{stats['automatic_sent']:,}</b>\n"
+            f"Manual messages sent: <b>{stats['manual_sent']:,}</b>\n"
+            f"Failed deliveries: <b>{stats['failed']:,}</b>\n"
+            f"Recorded deliveries: <b>{stats['total']:,}</b>\n\n"
+            f"Automatic delivery: <b>{'ON' if settings['auto_enabled'] else 'OFF'}</b>\n"
+            f"Daily time: <b>{html.escape(str(settings['daily_time']))} UTC</b>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="← Back to Referrals", callback_data="refcampaign:back")
+            ]]),
+        )
+        await call.answer()
+        return
+    if action == "back":
+        await _show_super_admin_referral_overview(call, 0)
+        await call.answer()
+        return
+    await call.answer("Unknown referral campaign action.", show_alert=True)
 
 
 def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
@@ -7761,6 +7854,42 @@ async def generate_from_text(
     message: Message,
 
 ):
+
+    telegram_id = int(message.from_user.id)
+
+    if telegram_id in _pending_referral_campaign_time:
+        raw_time = (message.text or "").strip()
+        if raw_time.lower() == "/cancel":
+            _pending_referral_campaign_time.discard(telegram_id)
+            await message.answer("Daily delivery time left unchanged.")
+            return
+        try:
+            await referral_campaigns.set_daily_time(raw_time)
+        except ValueError:
+            await message.answer("Use a valid 24-hour time in HH:MM format, such as 12:00 UTC, or send /cancel.")
+            return
+        _pending_referral_campaign_time.discard(telegram_id)
+        await message.answer(f"Daily referral delivery time saved: {raw_time} UTC.")
+        return
+
+    if telegram_id in _pending_referral_campaign_milestone:
+        raw_bonus = (message.text or "").strip()
+        if raw_bonus.lower() == "/cancel":
+            _pending_referral_campaign_milestone.discard(telegram_id)
+            await message.answer("Milestone bonus left unchanged.")
+            return
+        parts = [part.strip() for part in raw_bonus.split("|", 1)]
+        if len(parts) != 2 or not parts[0].isdigit():
+            await message.answer("Use this format: 10 | 500 credits. Or send /cancel.")
+            return
+        try:
+            await referral_campaigns.set_milestone_bonus(int(parts[0]), parts[1])
+        except ValueError as exc:
+            await message.answer(str(exc) + " Or send /cancel.")
+            return
+        _pending_referral_campaign_milestone.discard(telegram_id)
+        await message.answer("Referral milestone bonus saved.")
+        return
 
     if message.from_user.id in _pending_support_open:
         pending = _pending_support_open.get(message.from_user.id, {})
