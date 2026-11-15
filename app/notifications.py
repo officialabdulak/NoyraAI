@@ -20,8 +20,8 @@ MODE_LABELS = {"basic": "Basic", "custom": "Custom", "plus": "Plus", "ultra": "U
 
 
 async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
-    bot = BlockedUserCleanupBot(bot)
     """Notify every active Noyra account once for the latest generation-resume event."""
+    bot = BlockedUserCleanupBot(bot)
     period_key = await repository.get_bot_setting("provider_generation_resumed_at", "")
     if not period_key:
         logger.warning("[NOTIFICATIONS] Resume broadcast skipped: no resume event timestamp")
@@ -78,8 +78,8 @@ async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
 
 
 async def send_maintenance_broadcast(bot, *, enabled: bool) -> dict[str, int]:
-    bot = BlockedUserCleanupBot(bot)
     """Notify all active accounts once for a maintenance-mode transition."""
+    bot = BlockedUserCleanupBot(bot)
     setting_key = "maintenance_mode_enabled_at" if enabled else "maintenance_mode_disabled_at"
     period_key = await repository.get_bot_setting(setting_key, "")
     if not period_key:
@@ -328,8 +328,8 @@ async def _send_mode_discovery(
 
 
 async def send_daily_recap_broadcast(bot) -> dict[str, int]:
-    bot = BlockedUserCleanupBot(bot)
     """One-time Super Admin-triggered recap of the previous UTC day."""
+    bot = BlockedUserCleanupBot(bot)
     today = datetime.now(timezone.utc).date()
     yesterday = today - timedelta(days=1)
     users = await pool().fetch(
@@ -432,8 +432,8 @@ async def notification_worker(bot) -> None:
 
 
 async def send_comeback_broadcast(bot) -> dict[str, int]:
-    bot = BlockedUserCleanupBot(bot)
     """Send the comeback format only to accounts inactive for at least three days."""
+    bot = BlockedUserCleanupBot(bot)
     now = datetime.now(timezone.utc)
     users = await pool().fetch(
         """SELECT ua.telegram_id,
@@ -466,8 +466,8 @@ async def send_comeback_broadcast(bot) -> dict[str, int]:
 
 
 async def send_mode_discovery_broadcast(bot) -> dict[str, int]:
-    bot = BlockedUserCleanupBot(bot)
     """Manually broadcast mode discovery to all active non-Ultra users."""
+    bot = BlockedUserCleanupBot(bot)
     users = await pool().fetch(
         """SELECT telegram_id FROM user_accounts
            WHERE account_status='active' ORDER BY telegram_id"""
