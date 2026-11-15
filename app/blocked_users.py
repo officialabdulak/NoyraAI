@@ -191,3 +191,28 @@ async def cleanup_blocked_user(bot, telegram_id: int, *, context: str) -> dict:
         telegram_id, username or "none", context,
     )
     return {"deleted": True, "telegram_id": telegram_id, "username": username}
+
+
+
+async def cleanup_historical_blocked_users(bot) -> int:
+    """Clean accounts whose earlier referral deliveries already recorded an explicit block error."""
+    rows = await pool().fetch(
+        """SELECT DISTINCT telegram_id
+           FROM referral_campaign_deliveries
+           WHERE status='failed'
+             AND error ILIKE '%bot was blocked by the user%'
+           ORDER BY telegram_id"""
+    )
+    cleaned = 0
+    for row in rows:
+        telegram_id = int(row["telegram_id"])
+        if await is_blocked_user(telegram_id):
+            continue
+        result = await cleanup_blocked_user(
+            bot, telegram_id, context="historical_referral_campaign_failure"
+        )
+        if result.get("deleted"):
+            cleaned += 1
+    if cleaned:
+        logger.warning("[BLOCKED USER] Historical cleanup completed: deleted=%s", cleaned)
+    return cleaned
