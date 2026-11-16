@@ -10,6 +10,7 @@ import json
 
 import logging
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -6089,43 +6090,33 @@ def _split_result_blocks(
 
 
 
-def _generation_lock(
-
-    telegram_id: int,
-
-) -> asyncio.Lock:
-
-    lock = _user_generation_locks.get(
-
-        int(
-
-            telegram_id
-
-        )
-
-    )
-
-
-
+@asynccontextmanager
+async def _generation_lock(telegram_id: int):
+    telegram_id = int(telegram_id)
+    lock = _user_generation_locks.get(telegram_id)
     if lock is None:
-
         lock = asyncio.Lock()
+        _user_generation_locks[telegram_id] = lock
 
-        _user_generation_locks[
-
-            int(
-
-                telegram_id
-
+    async with lock:
+        session_id = uuid.uuid4()
+        tracked = False
+        try:
+            await pool().execute(
+                "INSERT INTO active_generation_sessions(session_id,telegram_id) VALUES($1,$2)",
+                session_id, telegram_id,
             )
-
-        ] = lock
-
-
-
-    return lock
-
-
+            tracked = True
+        except Exception:
+            logger.warning("Could not register active generation session for %s", telegram_id, exc_info=True)
+        try:
+            yield
+        finally:
+            if tracked:
+                await pool().execute(
+                    "DELETE FROM active_generation_sessions WHERE session_id=$1",
+                    session_id,
+                )
 
 
 
