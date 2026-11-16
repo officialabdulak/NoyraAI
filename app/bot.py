@@ -1604,7 +1604,7 @@ async def credits_check_payment(call: CallbackQuery):
             success_text = (
                 "<b>Subscription activated!</b>\n"
                 f"Plan: <b>{plan_name}</b>\n"
-                f"Daily allowance: <b>1,000 generations</b>\n"
+                f"Daily allowance: <b>1,000 credits</b>\n"
                 f"Expires: <b>{expiry}</b>{amount_line}"
             )
         else:
