@@ -458,6 +458,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
             ],
             [
+                InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
+            ],
+            [
                 InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
                 InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
             ],
@@ -473,12 +476,6 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast"),
             ],
         ])
-    else:
-        # Keep My Plans as the final row beneath every other Admin button.
-        rows.append([
-            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
-        ])
-
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def _back_to_admin_keyboard(callback_data: str) -> InlineKeyboardMarkup:
