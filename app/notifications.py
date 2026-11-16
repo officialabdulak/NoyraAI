@@ -13,6 +13,7 @@ from .db import pool
 from .blocked_users import BlockedUserCleanupBot
 from .referral_campaigns import send_daily_campaign_if_due
 from . import subscriptions
+from .config import get_settings
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 60
@@ -431,6 +432,7 @@ async def notification_worker(bot) -> None:
                    LEFT JOIN subscription_prompt_deliveries d
                      ON d.telegram_id=u.telegram_id
                    WHERE u.account_status='active' AND u.role IN ('user','admin')
+                     AND u.telegram_id <> ALL($1::bigint[])
                      AND (d.last_sent_at IS NULL
                           OR d.last_sent_at <= NOW()-INTERVAL '72 hours')
                      AND NOT EXISTS (
@@ -451,7 +453,8 @@ async def notification_worker(bot) -> None:
                        WHERE e.telegram_id=u.telegram_id
                          AND e.created_at>NOW()-INTERVAL '15 minutes'
                      )
-                   ORDER BY random() LIMIT 20"""
+                   ORDER BY random() LIMIT 20""",
+                list(get_settings().super_admin_ids),
             )
             for recipient in due_subscription_prompts:
                 await subscriptions.deliver_subscription_prompt(
