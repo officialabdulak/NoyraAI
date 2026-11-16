@@ -425,6 +425,39 @@ async def notification_worker(bot) -> None:
             await _prepare_schedules(now)
             await _deliver_due(bot, now)
             await send_daily_campaign_if_due(bot, now)
+            due_subscription_prompts = await pool().fetch(
+                """SELECT u.telegram_id
+                   FROM user_accounts u
+                   LEFT JOIN subscription_prompt_deliveries d
+                     ON d.telegram_id=u.telegram_id
+                   WHERE u.account_status='active' AND u.role IN ('user','admin')
+                     AND (d.last_sent_at IS NULL
+                          OR d.last_sent_at <= NOW()-INTERVAL '72 hours')
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_subscriptions s
+                       WHERE s.telegram_id=u.telegram_id
+                         AND s.status='active' AND s.expires_at>NOW()
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM subscription_whitelist w
+                       WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM active_generation_sessions gs
+                       WHERE gs.telegram_id=u.telegram_id
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM provider_usage_events e
+                       WHERE e.telegram_id=u.telegram_id
+                         AND e.created_at>NOW()-INTERVAL '15 minutes'
+                     )
+                   ORDER BY random() LIMIT 20"""
+            )
+            for recipient in due_subscription_prompts:
+                await subscriptions.deliver_subscription_prompt(
+                    bot, int(recipient["telegram_id"])
+                )
+                await asyncio.sleep(SEND_DELAY_SECONDS)
             if random.random() < 0.04:
                 recipients = await pool().fetch(
                     """SELECT u.telegram_id FROM user_accounts u
