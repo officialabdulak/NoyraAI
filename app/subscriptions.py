@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS subscription_plans (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 INSERT INTO subscription_plans(id,name,duration_days,price_usd,daily_allowance)
-VALUES ('3m','3 Months',90,5,1000),('6m','6 Months',180,10,1000),('1y','1 Year',365,15,1000)
+VALUES ('3m','3 Months',90,5,1000),('6m','6 Months',180,10,1000),('1y','1 Year',365,15,1000),
+       ('standard_1m','1 Month',30,3,500),('standard_3m','3 Months',90,7,500),('standard_6m','6 Months',180,12,500)
 ON CONFLICT(id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS user_subscriptions (
@@ -48,10 +49,21 @@ ON user_subscriptions(telegram_id,expires_at DESC);
 
 CREATE TABLE IF NOT EXISTS subscription_whitelist (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
-    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
     updated_by BIGINT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS subscription_whitelist_migrations (
+    migration_key TEXT PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+DO $ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM subscription_whitelist_migrations WHERE migration_key='reset_all_whitelists_2026_11') THEN
+        UPDATE subscription_whitelist SET enabled=FALSE, updated_at=NOW();
+        INSERT INTO subscription_whitelist_migrations(migration_key) VALUES('reset_all_whitelists_2026_11');
+    END IF;
+END $;
 
 CREATE TABLE IF NOT EXISTS subscription_payment_events (
     payment_id BIGINT PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
@@ -97,10 +109,18 @@ CREATE INDEX IF NOT EXISTS ix_ad_deliveries_user_sent ON ad_deliveries(telegram_
 async def ensure_schema() -> None:
     await pool().execute(SCHEMA)
 
-async def list_plans(active_only: bool = True) -> list[dict[str, Any]]:
+async def is_whitelisted(telegram_id: int) -> bool:
+    return bool(await pool().fetchval(
+        "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1", int(telegram_id)
+    ))
+
+async def list_plans(active_only: bool = True, *, whitelisted: bool = False) -> list[dict[str, Any]]:
+    eligibility = "id NOT LIKE 'standard_%'" if whitelisted else "id IN ('standard_1m','standard_3m','standard_6m')"
+    conditions = [eligibility]
+    if active_only:
+        conditions.append("active=TRUE")
     rows = await pool().fetch(
-        "SELECT * FROM subscription_plans " + ("WHERE active=TRUE " if active_only else "") +
-        "ORDER BY duration_days,id"
+        "SELECT * FROM subscription_plans WHERE " + " AND ".join(conditions) + " ORDER BY duration_days,id"
     )
     return [dict(r) for r in rows]
 
