@@ -682,6 +682,16 @@ class PaymentService:
         contract = w3.eth.contract(address=token_address, abi=[
             {"inputs":[{"name":"owner","type":"address"}],"name":"balanceOf","outputs":[{"type":"uint256"}],"stateMutability":"view","type":"function"},
             {"inputs":[{"name":"to","type":"address"},{"name":"value","type":"uint256"}],"name":"transfer","outputs":[{"type":"bool"}],"stateMutability":"nonpayable","type":"function"},
+            {
+                "anonymous": False,
+                "inputs": [
+                    {"indexed": True, "name": "from", "type": "address"},
+                    {"indexed": True, "name": "to", "type": "address"},
+                    {"indexed": False, "name": "value", "type": "uint256"},
+                ],
+                "name": "Transfer",
+                "type": "event",
+            },
         ])
         amount = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
         if int(amount) <= 0:
