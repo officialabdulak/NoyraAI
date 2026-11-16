@@ -1964,10 +1964,18 @@ async def credits_check_payment(call: CallbackQuery):
             active_sub = await subscriptions.get_subscription(call.from_user.id)
             plan_name = html.escape(str(active_sub["plan_name"])) if active_sub else "Subscription"
             expiry = active_sub["expires_at"].strftime("%d %b %Y, %H:%M UTC") if active_sub else "Please contact Support"
+            paid_role = await role_for(call.from_user.id)
+            allowance_label = (
+                "Unlimited generation while active"
+                if paid_role == "admin"
+                else f"{int(active_sub['daily_allowance']):,} daily credits"
+                if active_sub
+                else "Please contact Support"
+            )
             success_text = (
                 "<b>Subscription activated!</b>\n"
                 f"Plan: <b>{plan_name}</b>\n"
-                f"Daily allowance: <b>1,000 credits</b>\n"
+                f"Daily allowance: <b>{allowance_label}</b>\n"
                 f"Expires: <b>{expiry}</b>{amount_line}"
             )
         else:
