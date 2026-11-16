@@ -56,6 +56,7 @@ from .style import creator_style
 from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
+from . import subscriptions
 from .blocked_users import (
     BlockedUserCleanupBot,
     is_blocked_user,
@@ -459,6 +460,7 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
+        [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ])
 
@@ -1189,6 +1191,193 @@ async def referral_open(call: CallbackQuery):
     await _send_referral_details(call, call.from_user.id)
     await call.answer()
 
+
+@router.callback_query(F.data == "subscribe:open")
+async def subscribe_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    plans = await subscriptions.list_plans()
+    rows = []
+    for plan in plans:
+        rows.append([InlineKeyboardButton(
+            text=f"{plan['name']} · ${Decimal(str(plan['price_usd'])):,.2f}",
+            callback_data=f"subscribe:plan:{plan['id']}",
+        )])
+    rows.append([InlineKeyboardButton(text="Custom plan · Contact Admin", callback_data="subscribe:custom")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")])
+    active = await subscriptions.get_subscription(call.from_user.id)
+    note = ""
+    if active:
+        note = (
+            f"\\n\\n<b>Current plan:</b> {html.escape(str(active['plan_name']))}"
+            f"\\n<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
+        )
+    await call.message.edit_text(
+        "<b>Noyra AI Subscriptions</b>\\n\\n"
+        "Choose a plan to receive 1,000 daily generation credits. "
+        "Unused daily allowance expires at 00:00 UTC; it does not roll over."
+        + note,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+@router.callback_query(F.data.startswith("subscribe:plan:"))
+async def subscribe_plan(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    plan_id = call.data.rsplit(":", 1)[-1]
+    plan = next((p for p in await subscriptions.list_plans() if str(p["id"]) == plan_id), None)
+    if not plan:
+        await call.answer("That plan is no longer available.", show_alert=True)
+        return
+    methods = await payment_service.list_methods(enabled_only=True)
+    rows = [[InlineKeyboardButton(
+        text=f"{m['display_name']} · {m['token_symbol']}",
+        callback_data=f"subscribe:method:{plan_id}:{m['id']}",
+    )] for m in methods]
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="subscribe:open")])
+    await call.message.edit_text(
+        f"<b>{html.escape(str(plan['name']))}</b>\\n"
+        f"Price: <b>${Decimal(str(plan['price_usd'])):,.2f}</b>\\n"
+        f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\\n"
+        f"Duration: <b>{int(plan['duration_days'])} days</b>\\n\\n"
+        "Choose a payment network:",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+@router.callback_query(F.data.startswith("subscribe:method:"))
+async def subscribe_method(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    try:
+        _, _, plan_id, method_id = call.data.split(":")
+        intent = await payment_service.create_subscription_intent(
+            call.from_user.id, plan_id, int(method_id)
+        )
+    except (ValueError, PaymentError) as exc:
+        await call.answer(str(exc) or "Could not create checkout.", show_alert=True)
+        return
+    method = intent["method"]
+    address = html.escape(str(intent["deposit_address"]))
+    amount = html.escape(str(intent["display_amount"]))
+    symbol = html.escape(str(method["token_symbol"]))
+    network = html.escape(str(method["network_name"]))
+    checkout = (
+        f"<b>{html.escape(str(intent['plan_name']))} subscription checkout</b>\\n\\n"
+        f"Send exactly: <b>{amount} {symbol}</b>\\n"
+        f"Network: <b>{network}</b>\\n"
+        f"Deposit address:\\n<code>{address}</code>\\n\\n"
+        "After sending, tap I Paid. This checkout expires in 30 minutes."
+    )
+    await call.message.edit_text(
+        checkout, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(text="Cancel / Back", callback_data="subscribe:open")],
+        ]),
+        disable_web_page_preview=True,
+    )
+    await call.answer()
+
+@router.callback_query(F.data == "subscribe:custom")
+async def subscribe_custom(call: CallbackQuery):
+    await call.answer(
+        "Custom subscription durations and pricing are arranged directly with the Noyra Admin.",
+        show_alert=True,
+    )
+
+@router.callback_query(F.data.startswith("reply_admin:subscription:"))
+async def admin_subscription_action(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    try:
+        _, _, action, target_text = call.data.split(":")
+        target_id = int(target_text)
+    except (ValueError, TypeError):
+        await call.answer("Invalid subscription action.", show_alert=True)
+        return
+    if action == "whitelist":
+        current = bool(await pool().fetchval(
+            "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1", target_id
+        ))
+        await subscriptions.set_whitelist(target_id, not current, call.from_user.id)
+        notice = "Unlimited whitelist access enabled." if not current else "Whitelist access removed."
+    elif action in {"3m", "6m", "1y"}:
+        plan = next((x for x in await subscriptions.list_plans() if x["id"] == action), None)
+        if not plan:
+            await call.answer("Plan not found.", show_alert=True)
+            return
+        await subscriptions.activate_subscription(target_id, action, admin_id=call.from_user.id)
+        notice = f"{plan['name']} subscription activated or extended."
+    else:
+        await call.answer("Unknown action.", show_alert=True)
+        return
+    user = await repository.find_user_account(str(target_id))
+    if user:
+        await _render_user_profile(call, dict(user), viewer_role="super_admin")
+    await call.answer(notice)
+
+@router.message(Command("grant_subscription"))
+async def grant_custom_subscription(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) not in {3, 4} or not parts[1].isdigit() or not parts[2].isdigit():
+        await message.answer("Use: /grant_subscription TELEGRAM_ID DAYS [PRICE_USD]")
+        return
+    target_id, days = int(parts[1]), int(parts[2])
+    price = parts[3] if len(parts) == 4 else "0"
+    try:
+        sub = await subscriptions.activate_subscription(
+            target_id, None, admin_id=message.from_user.id,
+            duration_days=days, price_usd=price,
+        )
+    except (ValueError, Exception) as exc:
+        await message.answer(f"Could not activate subscription: {html.escape(str(exc))}")
+        return
+    await message.answer(
+        f"Custom subscription activated for <code>{target_id}</code>.\\n"
+        f"Plan: <b>{html.escape(str(sub['plan_name']))}</b>\\n"
+        f"Expires: <b>{sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+@router.message(Command("ad_create"))
+async def admin_ad_create(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    raw = (message.text or "").partition(" ")[2]
+    parts = raw.split("|", 1)
+    if len(parts) != 2 or not all(x.strip() for x in parts):
+        await message.answer("Use: /ad_create Campaign title | Advertisement message")
+        return
+    campaign_id = await subscriptions.create_ad_campaign(parts[0], parts[1], message.from_user.id)
+    await message.answer(
+        f"Ad campaign <code>#{campaign_id}</code> created inactive.\\n"
+        f"Activate it with /ad_toggle {campaign_id} on.",
+        parse_mode=ParseMode.HTML,
+    )
+
+@router.message(Command("ad_toggle"))
+async def admin_ad_toggle(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
+        await message.answer("Use: /ad_toggle CAMPAIGN_ID on|off")
+        return
+    changed = await subscriptions.set_ad_campaign_active(int(parts[1]), parts[2].lower() == "on")
+    await message.answer("Campaign updated." if changed else "Campaign not found.")
 
 @router.callback_query(F.data == "credits:open")
 async def credits_open(call: CallbackQuery):
@@ -3822,6 +4011,14 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     telegram_id = int(user["telegram_id"])
     username_line = f"\nUsername: @{html.escape(username)}" if username else ""
     balances = await repository.get_credit_balances(telegram_id)
+    subscription_info = await subscriptions.profile_details(telegram_id)
+    current_sub = subscription_info.get("subscription")
+    plan_line = (
+        f"\\nSubscription: <b>{html.escape(str(current_sub['plan_name']))}</b>"
+        f"\\nSubscription expiry: <b>{current_sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>"
+        if current_sub else "\\nSubscription: <b>None active</b>"
+    )
+    whitelist_line = "\\nWhitelist: <b>Unlimited generation</b>" if subscription_info["whitelisted"] else "\\nWhitelist: Off"
 
     body = (
         "<b>Noyra User Profile</b>\n\n"
@@ -3836,8 +4033,17 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"Available credits: <b>{balances['total']:,}</b>\n"
         f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
         f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
+        f"{plan_line}{whitelist_line}"
     )
     rows = []
+    if viewer_role == "super_admin":
+        white_label = "Remove Whitelist" if subscription_info["whitelisted"] else "Enable Unlimited Whitelist"
+        rows.append([InlineKeyboardButton(text=white_label, callback_data=f"reply_admin:subscription:whitelist:{telegram_id}")])
+        rows.append([
+            InlineKeyboardButton(text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
+            InlineKeyboardButton(text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
+        ])
+        rows.append([InlineKeyboardButton(text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         rows.append([
             InlineKeyboardButton(text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}"),
