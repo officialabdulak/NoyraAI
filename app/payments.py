@@ -360,24 +360,24 @@ class PaymentService:
                                WHERE id=$1 AND status='pending'""",
                             uuid.UUID(str(existing["id"])),
                         )
-                        amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
-                        quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
-                        amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
-                        if amount <= 0:
-                            raise PaymentError("The amount is below this token's precision.")
-                        updated_row = await conn.fetchrow(
-                            """UPDATE payment_intents
-                               SET payment_method_id=$3, token_symbol=$4,
-                                   token_decimals=$5, expected_amount=$6,
-                                   updated_at=NOW()
-                               WHERE id=$1 AND telegram_id=$2 AND status='pending'
-                               RETURNING *""",
-                            uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
-                            method["token_symbol"], method["token_decimals"], amount,
-                        )
-                        if not updated_row:
-                            raise PaymentError("The order changed while switching networks. Please reopen it.")
-                        updated = dict(updated_row)
+                    amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
+                    quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
+                    amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
+                    if amount <= 0:
+                        raise PaymentError("The amount is below this token's precision.")
+                    updated_row = await conn.fetchrow(
+                        """UPDATE payment_intents
+                           SET payment_method_id=$3, token_symbol=$4,
+                               token_decimals=$5, expected_amount=$6,
+                               updated_at=NOW()
+                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                           RETURNING *""",
+                        uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
+                        method["token_symbol"], method["token_decimals"], amount,
+                    )
+                    if not updated_row:
+                        raise PaymentError("The order changed while switching networks. Please reopen it.")
+                    updated = dict(updated_row)
         return {
             **updated,
             "method": dict(method),
