@@ -157,6 +157,13 @@ async def activate_subscription(
                 int(telegram_id), plan_id, name, days, price, allowance, starts, expires,
                 int(admin_id) if admin_id else None, payment_id
             )
+            await conn.execute(
+                """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                   VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                     allowance_date=EXCLUDED.allowance_date,remaining=EXCLUDED.remaining,updated_at=NOW()""",
+                int(telegram_id), allowance
+            )
             if payment_id is not None and tx_hash:
                 await conn.execute(
                     """INSERT INTO subscription_payment_events(payment_id,subscription_id,tx_hash)
@@ -241,3 +248,17 @@ async def deliver_one_ad(bot, telegram_id: int) -> bool:
             int(campaign["id"]), int(telegram_id)
         )
         return False
+
+async def profile_details(telegram_id: int) -> dict[str, Any]:
+    sub = await get_subscription(telegram_id)
+    whitelist = bool(await pool().fetchval(
+        "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1", int(telegram_id)
+    ))
+    payments = await pool().fetch(
+        """SELECT p.amount,pm.token_symbol,p.tx_hash,p.created_at
+           FROM payments p JOIN payment_intents i ON i.id=p.intent_id
+           JOIN payment_methods pm ON pm.id=p.payment_method_id
+           WHERE p.telegram_id=$1 AND COALESCE(i.purpose,'credits')='subscription'
+           ORDER BY p.created_at DESC LIMIT 5""", int(telegram_id)
+    )
+    return {"subscription": sub, "whitelisted": whitelist, "payments": [dict(x) for x in payments]}
