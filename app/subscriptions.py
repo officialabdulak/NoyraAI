@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from .db import pool
+from .config import get_settings
 
 SCHEMA = """
 ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'credits';
@@ -395,6 +396,7 @@ async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = Fa
                 """SELECT 1
                    FROM user_accounts u
                    WHERE u.telegram_id=$1
+                     AND u.telegram_id <> ALL($2::bigint[])
                      AND u.account_status='active'
                      AND u.role IN ('user','admin')
                      AND NOT EXISTS (
@@ -416,7 +418,7 @@ async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = Fa
                          AND e.created_at>NOW()-INTERVAL '15 minutes'
                      )
                    FOR UPDATE OF u""",
-                telegram_id,
+                telegram_id, list(get_settings().super_admin_ids),
             )
             if not eligible:
                 return False
@@ -424,11 +426,11 @@ async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = Fa
                 """INSERT INTO subscription_prompt_deliveries(telegram_id,last_sent_at)
                    VALUES($1,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE SET last_sent_at=NOW()
-                   WHERE $2::boolean
+                   WHERE $3::boolean
                       OR subscription_prompt_deliveries.last_sent_at
-                         <= NOW()-($3 * INTERVAL '1 hour')
+                         <= NOW()-($4 * INTERVAL '1 hour')
                    RETURNING telegram_id""",
-                telegram_id, bool(force), SUBSCRIPTION_PROMPT_COOLDOWN_HOURS,
+                telegram_id, list(get_settings().super_admin_ids), bool(force), SUBSCRIPTION_PROMPT_COOLDOWN_HOURS,
             )
             if claimed is None:
                 return False
@@ -456,6 +458,7 @@ async def send_subscription_prompt_broadcast(bot) -> dict[str, int]:
         """SELECT u.telegram_id
            FROM user_accounts u
            WHERE u.account_status='active' AND u.role IN ('user','admin')
+             AND u.telegram_id <> ALL($1::bigint[])
              AND NOT EXISTS (
                SELECT 1 FROM user_subscriptions s
                WHERE s.telegram_id=u.telegram_id
@@ -474,7 +477,8 @@ async def send_subscription_prompt_broadcast(bot) -> dict[str, int]:
                WHERE e.telegram_id=u.telegram_id
                  AND e.created_at>NOW()-INTERVAL '15 minutes'
              )
-           ORDER BY u.telegram_id"""
+           ORDER BY u.telegram_id""",
+        list(get_settings().super_admin_ids),
     )
     sent = failed = skipped = 0
     for recipient in recipients:
