@@ -84,7 +84,7 @@ DEFAULT_METHODS = [
         "token_decimals": 18,
     },
     {
-        "code": "usdt_arbitrum", "display_name": "USDT · Arbitrum",
+        "code": "usdt_arbitrum", "display_name": "USDT0 · Arbitrum",
         "network_name": "Arbitrum One", "chain_id": 42161,
         "rpc_url": "https://arb1.arbitrum.io/rpc",
         "explorer_url": "https://arbiscan.io",
@@ -751,20 +751,44 @@ class PaymentService:
         method = dict(intent)
         w3 = await self._web3_for_method(method)
         latest = int(await asyncio.to_thread(lambda: w3.eth.block_number))
-        # The checkout expires after 30 minutes. A 5,000-block window covers
-        # that period on supported networks, with bounded RPC log requests.
-        first_block = max(0, latest - 5000)
         recipient = Web3.to_checksum_address(str(intent["deposit_address"]))
         token = Web3.to_checksum_address(str(intent["token_address"]))
-        topic_to = "0x" + ("0" * 24) + recipient[2:].lower()
-        transfer_topic = Web3.to_hex(Web3.keccak(text="Transfer(address,address,uint256)"))
+        token_contract = w3.eth.contract(address=token, abi=[
+            {
+                "inputs": [{"name": "account", "type": "address"}],
+                "name": "balanceOf",
+                "outputs": [{"name": "", "type": "uint256"}],
+                "stateMutability": "view",
+                "type": "function",
+            }
+        ])
+        # Read the actual token balance first. Funds may have arrived before
+        # the user opened checkout, so order creation time is not a valid
+        # lower bound for payment detection.
+        wallet_balance_raw = int(await asyncio.to_thread(
+            token_contract.functions.balanceOf(recipient).call
+        ))
         expected_raw = int(
             Decimal(str(intent["expected_amount"])) * (Decimal(10) ** int(intent["token_decimals"]))
         )
-        created_at = intent["created_at"]
-        created_timestamp = created_at.replace(tzinfo=timezone.utc).timestamp() if created_at.tzinfo is None else created_at.timestamp()
+        wallet_balance = Decimal(wallet_balance_raw) / (Decimal(10) ** int(intent["token_decimals"]))
+        if wallet_balance_raw < expected_raw:
+            return {
+                "found": False,
+                "credits": int(intent["credits"]),
+                "wallet_balance": str(wallet_balance),
+                "required_amount": str(intent["expected_amount"]),
+                "symbol": str(intent["method_symbol"]),
+                "insufficient_balance": True,
+            }
+
+        # Search recent incoming transfer history irrespective of whether it
+        # predates the order. The live balance is the gate; transaction receipts
+        # remain mandatory evidence before any sweep or credit.
+        first_block = max(0, latest - 5000)
+        topic_to = "0x" + ("0" * 24) + recipient[2:].lower()
+        transfer_topic = Web3.to_hex(Web3.keccak(text="Transfer(address,address,uint256)"))
         matching_hashes: list[str] = []
-        block_times: dict[int, int] = {}
 
         for start in range(first_block, latest + 1, 1000):
             end = min(latest, start + 999)
@@ -778,12 +802,6 @@ class PaymentService:
                 },
             )
             for log in logs:
-                block_number = int(log["blockNumber"])
-                if block_number not in block_times:
-                    block = await asyncio.to_thread(w3.eth.get_block, block_number)
-                    block_times[block_number] = int(block["timestamp"])
-                if block_times[block_number] < created_timestamp:
-                    continue
                 try:
                     amount_raw = int.from_bytes(bytes(log["data"]), "big")
                 except Exception:
@@ -794,7 +812,14 @@ class PaymentService:
                         matching_hashes.append(tx_hash)
 
         if not matching_hashes:
-            return {"found": False, "credits": int(intent["credits"])}
+            return {
+                "found": False,
+                "credits": int(intent["credits"]),
+                "wallet_balance": str(wallet_balance),
+                "required_amount": str(intent["expected_amount"]),
+                "symbol": str(intent["method_symbol"]),
+                "balance_detected_but_tx_missing": True,
+            }
 
         # Oldest qualifying payment first; verify_and_credit performs receipt,
         # confirmation, token, recipient, amount, replay, and sweep checks.

@@ -26,6 +26,10 @@ def test_default_payment_methods_are_known_evm_stablecoins():
     assert all(method["token_symbol"] in {"USDC", "USDT"} for method in DEFAULT_METHODS)
     assert {method["code"]: method["token_decimals"] for method in DEFAULT_METHODS} == expected_decimals
     assert all(method["rpc_url"].startswith("https://") for method in DEFAULT_METHODS)
+    arb_usdt0 = next(method for method in DEFAULT_METHODS if method["code"] == "usdt_arbitrum")
+    assert arb_usdt0["token_address"].lower() == "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9"
+    assert arb_usdt0["token_decimals"] == 6
+    assert "USDT0" in arb_usdt0["display_name"]
 
 
 def test_custom_volatile_tokens_are_rejected_before_database_access():
