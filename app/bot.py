@@ -1206,6 +1206,8 @@ async def subscribe_open(call: CallbackQuery):
     plans = await subscriptions.list_plans()
     rows = []
     for plan in plans:
+        if bool(plan.get("is_custom")):
+            continue
         rows.append([InlineKeyboardButton(
             text=f"{plan['name']} · ${Decimal(str(plan['price_usd'])):,.2f}",
             callback_data=f"subscribe:plan:{plan['id']}",
@@ -1221,7 +1223,7 @@ async def subscribe_open(call: CallbackQuery):
         )
     await call.message.edit_text(
         "<b>Noyra AI Subscriptions</b>\n\n"
-        "Choose a plan to receive 1,000 daily generation credits. "
+        "Choose a plan to receive 1,000 daily credits. "
         "Unused daily allowance expires at 00:00 UTC; it does not roll over."
         + note,
         parse_mode=ParseMode.HTML,
