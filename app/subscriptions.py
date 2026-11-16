@@ -60,6 +60,14 @@ CREATE TABLE IF NOT EXISTS subscription_payment_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS active_generation_sessions (
+    session_id UUID PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_active_generation_sessions_user
+ON active_generation_sessions(telegram_id,started_at);
+
 CREATE TABLE IF NOT EXISTS whitelisted_generation_events (
     reference TEXT PRIMARY KEY,
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
@@ -237,6 +245,9 @@ async def deliver_one_ad(bot, telegram_id: int) -> bool:
                        SELECT 1 FROM user_accounts u
                        WHERE u.telegram_id=$1 AND u.account_status='active'
                          AND u.created_at <= NOW()-(c.min_account_age_days * INTERVAL '1 day')
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM active_generation_sessions gs WHERE gs.telegram_id=$1
                      )
                      AND NOT EXISTS (
                        SELECT 1 FROM provider_usage_events e
