@@ -1396,7 +1396,7 @@ async def admin_subscription_action(call: CallbackQuery):
         ))
         await subscriptions.set_whitelist(target_id, not current, call.from_user.id)
         notice = "Unlimited whitelist access enabled." if not current else "Whitelist access removed."
-    elif action in {"3m", "6m", "1y"}:
+    elif action in {"3m", "6m", "1y", "standard_1m", "standard_3m", "standard_6m"}:
         target_whitelisted = await subscriptions.is_whitelisted(target_id)
         plan = next((x for x in await subscriptions.list_plans(whitelisted=target_whitelisted) if x["id"] == action), None)
         if not plan:
@@ -4392,15 +4392,21 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     target_role = str(user.get("role") or "user").lower()
     can_manage_subscription = viewer_role in {"admin", "super_admin"} and target_role in {"user", "admin"}
     if viewer_role == "super_admin":
-        white_label = "Remove Whitelist" if subscription_info["whitelisted"] else "Enable Unlimited Whitelist"
+        white_label = "Remove Insider Access" if subscription_info["whitelisted"] else "Enable Insider Access"
         rows.append([InlineKeyboardButton(text=white_label, callback_data=f"reply_admin:subscription:whitelist:{telegram_id}")])
     if can_manage_subscription:
-        rows.append([
-            InlineKeyboardButton(text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
-            InlineKeyboardButton(text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
-        ])
         if subscription_info["whitelisted"]:
+            rows.append([
+                InlineKeyboardButton(text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
+                InlineKeyboardButton(text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
+            ])
             rows.append([InlineKeyboardButton(text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
+        else:
+            rows.append([
+                InlineKeyboardButton(text="Grant / Extend 1 Month", callback_data=f"reply_admin:subscription:standard_1m:{telegram_id}"),
+                InlineKeyboardButton(text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:standard_3m:{telegram_id}"),
+            ])
+            rows.append([InlineKeyboardButton(text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:standard_6m:{telegram_id}")])
         if current_sub and (
             viewer_role == "super_admin"
             or int(current_sub.get("activated_by") or 0) == int(target.from_user.id if isinstance(target, CallbackQuery) else 0)
