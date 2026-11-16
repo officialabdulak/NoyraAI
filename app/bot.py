@@ -1036,6 +1036,10 @@ async def _show_active_payment(
         keyboard_rows.append([
             InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")
         ])
+    if not processing and str(intent.get("status") or "") == "pending":
+        keyboard_rows.append([
+            InlineKeyboardButton(text="Cancel Order", callback_data=f'credits:cancel:{intent["id"]}')
+        ])
     keyboard_rows.extend([
         [InlineKeyboardButton(text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
         [InlineKeyboardButton(text="← Back", callback_data="credits:open")],
@@ -1667,6 +1671,40 @@ def _payment_success_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
         ],
     ])
+
+
+@router.callback_query(F.data.startswith("credits:cancel:"))
+async def credits_cancel_order(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+
+    intent_id = call.data.rsplit(":", 1)[-1]
+    try:
+        cancelled = await payment_service.cancel_intent(call.from_user.id, intent_id)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    except Exception:
+        logger.exception("Payment order cancellation failed for Telegram ID %s", call.from_user.id)
+        await call.answer("Could not cancel this order. Please try again.", show_alert=True)
+        return
+
+    await call.answer("Order cancelled.")
+    await call.message.edit_text(
+        "<b>Order cancelled successfully.</b>\n"
+        "This checkout is no longer active. Do not send funds to its deposit address.\n\n"
+        "You can choose another payment method whenever you're ready.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(
+                text="Choose Payment Method",
+                callback_data=f'credits:methods:{int(cancelled["credits"])}',
+            )],
+            [InlineKeyboardButton(text="← Back to Credits", callback_data="credits:open")],
+        ]),
+        disable_web_page_preview=True,
+    )
 
 
 @router.callback_query(F.data.startswith("credits:check:"))
