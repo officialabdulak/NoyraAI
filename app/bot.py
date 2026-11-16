@@ -4034,6 +4034,13 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         if current_sub else "\\nSubscription: <b>None active</b>"
     )
     whitelist_line = "\\nWhitelist: <b>Unlimited generation</b>" if subscription_info["whitelisted"] else "\\nWhitelist: Off"
+    payment_history = subscription_info.get("payments") or []
+    payment_line = ""
+    if payment_history:
+        payment_line = "\nRecent subscription payments:\n" + "\n".join(
+            f"• {html.escape(str(p['amount']))} {html.escape(str(p['token_symbol']))} · {p['created_at'].strftime('%d %b %Y')}"
+            for p in payment_history[:3]
+        )
 
     body = (
         "<b>Noyra User Profile</b>\n\n"
@@ -4048,7 +4055,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"Available credits: <b>{balances['total']:,}</b>\n"
         f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
         f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
-        f"{plan_line}{whitelist_line}"
+        f"{plan_line}{whitelist_line}{payment_line}"
     )
     rows = []
     if viewer_role == "super_admin":
