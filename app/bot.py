@@ -1685,7 +1685,7 @@ async def credits_amounts(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>How many credits would you like to buy?</b>\\n\\nChoose a suggested amount or select Custom.",
+        "<b>How many credits would you like to buy?</b>\n\nChoose a suggested amount or select Custom.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
@@ -1747,7 +1747,7 @@ async def credits_custom(call: CallbackQuery):
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<b>Enter your custom credit amount</b>\\n\\nSend a whole number from 1 to 100,000,000.",
+        "<b>Enter your custom credit amount</b>\n\nSend a whole number from 1 to 100,000,000.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Cancel", callback_data="credits:purchase_cancel")
@@ -8923,7 +8923,7 @@ async def generate_from_text(
             return
         if not raw.isdigit() or not 1 <= int(raw) <= 100_000_000:
             await message.bot.edit_message_text(
-                "<b>Invalid credit amount.</b>\\n\\nEnter a whole number from 1 to 100,000,000.",
+                "<b>Invalid credit amount.</b>\n\nEnter a whole number from 1 to 100,000,000.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(text="Cancel", callback_data="credits:purchase_cancel")
@@ -8948,7 +8948,7 @@ async def generate_from_text(
         rows = _payment_method_keyboard_rows(methods, credits)
         rows.append([InlineKeyboardButton(text="Cancel", callback_data="credits:purchase_cancel")])
         await message.bot.edit_message_text(
-            f"<b>Choose a payment network</b>\\n\\nPurchase: {credits:,} credits",
+            f"<b>Choose a payment network</b>\n\nPurchase: {credits:,} credits",
             chat_id=chat_id, message_id=message_id,
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
