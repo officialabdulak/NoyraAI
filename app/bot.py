@@ -1584,6 +1584,21 @@ async def set_subscription_plan(message: Message):
         return
     await message.answer(f"Custom plan <b>{html.escape(name)}</b> saved.", parse_mode=ParseMode.HTML)
 
+@router.message(Command("subscription_prompt_send"))
+async def super_admin_subscription_prompt_send(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    await message.answer("Sending the subscription prompt to eligible Free users and Admins...")
+    result = await subscriptions.send_subscription_prompt_broadcast(message.bot)
+    await message.answer(
+        "<b>Subscription prompt broadcast finished</b>\\n\\n"
+        f"Sent: <b>{result['sent']}</b>\\n"
+        f"Skipped: <b>{result['skipped']}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 @router.message(Command("ad_create"))
 async def admin_ad_create(message: Message):
     if await role_for(message.from_user.id) != "super_admin":
