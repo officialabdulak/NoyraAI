@@ -29,6 +29,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton
 
 
 from .config import get_settings
+from .db import pool
 
 from . import repository
 
