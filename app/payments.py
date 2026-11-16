@@ -623,6 +623,12 @@ class PaymentService:
         )
         if not plan or bool(plan["is_custom"]):
             raise PaymentError("That subscription plan is not available for online checkout.")
+        whitelisted = bool(await pool().fetchval(
+            "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1", int(telegram_id)
+        ))
+        allowed_plan_ids = {"3m", "6m", "1y"} if whitelisted else {"standard_1m", "standard_3m", "standard_6m"}
+        if str(plan_id) not in allowed_plan_ids:
+            raise PaymentError("That subscription plan is not available for this account.")
         amount_credits = int(Decimal(str(plan["price_usd"])) * Decimal(self.credits_per_usd))
         intent = await self.create_intent(telegram_id, amount_credits, method_id)
         await pool().execute(
