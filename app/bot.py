@@ -151,6 +151,7 @@ _pending_support_replies: dict[int, str] = {}
 _pending_support_open: dict[int, dict] = {}
 _pending_support_closes: dict[int, dict] = {}
 _pending_credit_purchases: set[int] = set()
+_pending_credit_purchase_messages: dict[int, dict[str, int]] = {}
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
 _pending_payment_method_action: dict[int, bool] = {}
 _pending_referral_campaign_time: set[int] = set()
@@ -838,7 +839,7 @@ async def link_review_action(call: CallbackQuery):
 
 
 def _credits_purchase_keyboard(*, allow_gifting: bool = True) -> InlineKeyboardMarkup:
-    actions = [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom")]
+    actions = [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:amounts")]
     if allow_gifting:
         actions.append(InlineKeyboardButton(text="Gift Credits", callback_data="usergift:start"))
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -1678,6 +1679,29 @@ async def credits_open(call: CallbackQuery):
     await call.answer()
 
 
+@router.callback_query(F.data == "credits:amounts")
+async def credits_amounts(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>How many credits would you like to buy?</b>\\n\\nChoose a suggested amount or select Custom.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="100", callback_data="credits:package:100"),
+                InlineKeyboardButton(text="500", callback_data="credits:package:500"),
+            ],
+            [
+                InlineKeyboardButton(text="1,000", callback_data="credits:package:1000"),
+                InlineKeyboardButton(text="Custom", callback_data="credits:custom"),
+            ],
+            [InlineKeyboardButton(text="Cancel", callback_data="credits:purchase_cancel")],
+        ]),
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data.startswith("credits:methods:"))
 async def credits_methods_back(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
@@ -1718,8 +1742,29 @@ async def credits_custom(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     _pending_credit_purchases.add(call.from_user.id)
-    await call.message.answer("How many credits would you like to buy?\n\nEnter any whole number from 1 to 100,000,000. Send /cancel to stop.")
+    _pending_credit_purchase_messages[call.from_user.id] = {
+        "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<b>Enter your custom credit amount</b>\\n\\nSend a whole number from 1 to 100,000,000.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Cancel", callback_data="credits:purchase_cancel")
+        ]]),
+    )
     await call.answer()
+
+
+@router.callback_query(F.data == "credits:purchase_cancel")
+async def credits_purchase_cancel(call: CallbackQuery):
+    _pending_credit_purchases.discard(call.from_user.id)
+    _pending_credit_purchase_messages.pop(call.from_user.id, None)
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await _show_credits(call, call.from_user.id)
+    await call.answer("Purchase cancelled.")
 
 
 @router.callback_query(F.data.startswith("credits:method:"))
@@ -8865,25 +8910,51 @@ async def generate_from_text(
 
     if message.text and message.from_user.id in _pending_credit_purchases:
         raw = message.text.strip()
+        pending_message = _pending_credit_purchase_messages.get(message.from_user.id, {})
+        chat_id = int(pending_message.get("chat_id", message.chat.id))
+        message_id = int(pending_message.get("message_id", 0))
         if raw.lower() == "/cancel":
             _pending_credit_purchases.discard(message.from_user.id)
-            await message.answer("Credit purchase cancelled.")
+            _pending_credit_purchase_messages.pop(message.from_user.id, None)
+            await message.bot.edit_message_text(
+                "<b>Credit purchase cancelled.</b>",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+            )
             return
         if not raw.isdigit() or not 1 <= int(raw) <= 100_000_000:
-            await message.answer("Enter a whole number between 1 and 100,000,000 credits, or send /cancel.")
+            await message.bot.edit_message_text(
+                "<b>Invalid credit amount.</b>\\n\\nEnter a whole number from 1 to 100,000,000.",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="Cancel", callback_data="credits:purchase_cancel")
+                ]]),
+            )
             return
-        _pending_credit_purchases.discard(message.from_user.id)
         if await role_for(message.from_user.id) not in {"user", "admin"}:
+            _pending_credit_purchases.discard(message.from_user.id)
+            _pending_credit_purchase_messages.pop(message.from_user.id, None)
             await message.answer("Purchases are available to user and admin accounts.")
             return
         credits = int(raw)
         methods = await payment_service.list_methods(enabled_only=True)
         if not methods:
-            await message.answer("No payment methods are currently available.")
+            await message.bot.edit_message_text(
+                "No payment methods are currently available.",
+                chat_id=chat_id, message_id=message_id,
+            )
+            _pending_credit_purchases.discard(message.from_user.id)
+            _pending_credit_purchase_messages.pop(message.from_user.id, None)
             return
         rows = _payment_method_keyboard_rows(methods, credits)
-        rows.append([InlineKeyboardButton(text="← Back", callback_data="credits:open")])
-        await message.answer(f"Choose a payment network for {credits:,} credits:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        rows.append([InlineKeyboardButton(text="Cancel", callback_data="credits:purchase_cancel")])
+        await message.bot.edit_message_text(
+            f"<b>Choose a payment network</b>\\n\\nPurchase: {credits:,} credits",
+            chat_id=chat_id, message_id=message_id,
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+        _pending_credit_purchases.discard(message.from_user.id)
+        _pending_credit_purchase_messages.pop(message.from_user.id, None)
         return
 
     if message.text and message.from_user.id in _pending_persona_prompts:
