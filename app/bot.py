@@ -477,8 +477,12 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
+    unlimited_label = "Unlimited (whitelist)"
+    if balances.get("unlimited"):
+        if await role_for(telegram_id) == "admin" and await subscriptions.get_subscription(telegram_id):
+            unlimited_label = "Unlimited (active subscription)"
     daily_text = (
-        "<b>Generation:</b> Unlimited (whitelist)\n\n"
+        f"<b>Generation:</b> {unlimited_label}\n\n"
         if balances.get("unlimited")
         else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
     )
@@ -1268,12 +1272,18 @@ async def subscribe_plan(call: CallbackQuery):
         return
     rows = _payment_method_keyboard_rows(methods, 0, subscription_plan_id=plan_id)
     rows.append([InlineKeyboardButton(text="← Back", callback_data="subscribe:open")])
+    is_admin = await role_for(call.from_user.id) == "admin"
+    allowance_line = (
+        "Generation: <b>Unlimited while active</b>\n"
+        if is_admin
+        else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
+    )
     await call.message.edit_text(
         f"<b>{html.escape(str(plan['name']))}</b>\n"
         f"Price: <b>${Decimal(str(plan['price_usd'])):,.2f}</b>\n"
-        f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
-        f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
-        "Choose a payment network:",
+        + allowance_line
+        + f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
+        + "Choose a payment network:",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
@@ -1337,7 +1347,7 @@ async def admin_subscription_action(call: CallbackQuery):
         await call.answer("Invalid subscription action.", show_alert=True)
         return
     target_user = await repository.find_user_account(str(target_id))
-    if not target_user or str(target_user.get("role") or "user").lower() not in {"user", "admin"}:
+    if not target_user or str(dict(target_user).get("role") or "user").lower() not in {"user", "admin"}:
         await call.answer("Subscriptions can only be managed for users and Admins.", show_alert=True)
         return
     if action == "whitelist":
@@ -4164,8 +4174,14 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
         f"Successful generations total: {int(user.get('generations_total') or 0)}\n\n"
         f"Available credits: <b>{balances['total']:,}</b>\n"
-        f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
-        f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
+        (
+            "Generation: <b>Unlimited (active subscription)</b>\n"
+            if balances.get("unlimited") and str(user.get("role") or "").lower() == "admin"
+            else "Generation: <b>Unlimited (whitelist)</b>\n"
+            if balances.get("unlimited")
+            else f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
+        )
+        + f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
         f"{plan_line}{whitelist_line}{payment_line}"
     )
     rows = []
