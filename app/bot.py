@@ -478,7 +478,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
-    unlimited_label = "Unlimited (whitelist)"
+    unlimited_label = "Unlimited"
     if balances.get("unlimited"):
         if await role_for(telegram_id) == "admin" and await subscriptions.get_subscription(telegram_id):
             unlimited_label = "Unlimited (active subscription)"
