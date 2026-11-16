@@ -297,7 +297,7 @@ class PaymentService:
             WHERE pi.telegram_id=$1
               AND pi.status IN ('pending','verifying','sweeping')
               AND pi.expires_at > NOW()
-            ORDER BY pi.created_at DESC
+            ORDER BY pi.updated_at DESC, pi.created_at DESC
             LIMIT 1
             """,
             int(telegram_id),
@@ -352,16 +352,18 @@ class PaymentService:
                             "Please wait and reopen that checkout."
                         )
                     if existing and existing["expires_at"] > datetime.now(timezone.utc):
-                        # Keep the destination order intact. Expire only the
-                        # order the user was switching away from, then show
-                        # the already-existing destination order.
-                        await conn.execute(
+                        # Reopen the destination order without expiring the
+                        # source order: the user may already have deposited on
+                        # that other network. Touch updated_at so it becomes
+                        # the active checkout shown by get_active_intent().
+                        existing_row = await conn.fetchrow(
                             """UPDATE payment_intents
-                               SET status='expired',updated_at=NOW()
-                               WHERE id=$1 AND status='pending'""",
-                            uuid.UUID(str(intent_id)),
+                               SET updated_at=NOW()
+                               WHERE id=$1 AND status='pending'
+                               RETURNING *""",
+                            uuid.UUID(str(existing["id"])),
                         )
-                        updated = dict(existing)
+                        updated = dict(existing_row or existing)
                     else:
                         # Expired pending rows still participate in the
                         # partial unique index until their status is changed.
