@@ -1040,6 +1040,12 @@ async def _show_active_payment(
         keyboard_rows.append([
             InlineKeyboardButton(text="Cancel Order", callback_data=f'credits:cancel:{intent["id"]}')
         ])
+    keyboard_rows.append([
+        InlineKeyboardButton(
+            text="Cancel All Orders",
+            callback_data=f'credits:cancel_all:{int(intent["credits"])}',
+        )
+    ])
     keyboard_rows.extend([
         [InlineKeyboardButton(text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
         [InlineKeyboardButton(text="← Back", callback_data="credits:open")],
@@ -1642,7 +1648,7 @@ async def credits_method(call: CallbackQuery):
     except (ValueError, PaymentError) as exc:
         error_text = html.escape(str(exc) or "Could not create checkout.")
         await call.message.edit_text(
-            f"<b>Couldn't create this checkout.</b>\\n{error_text}\\n\\n"
+            f"<b>Couldn't create this checkout.</b>\n{error_text}\n\n"
             "You can cancel all safe, unpaid orders below. Orders with detected funds "
             "or payments already processing will be protected.",
             parse_mode=ParseMode.HTML,
@@ -1716,7 +1722,7 @@ async def credits_cancel_all_orders(call: CallbackQuery):
     except Exception:
         logger.exception("Cancel-all payment orders failed for Telegram ID %s", call.from_user.id)
         await call.message.edit_text(
-            "<b>Couldn't cancel your orders.</b>\\nPlease try again. No order was intentionally cancelled.",
+            "<b>Couldn't cancel your orders.</b>\nPlease try again. No order was intentionally cancelled.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(
@@ -1728,7 +1734,7 @@ async def credits_cancel_all_orders(call: CallbackQuery):
         return
 
     summary = (
-        "<b>Order cleanup complete.</b>\\n"
+        "<b>Order cleanup complete.</b>\n"
         f"Cancelled: <b>{counts['cancelled']}</b> pending order(s)."
     )
     protected = []
@@ -1739,11 +1745,11 @@ async def credits_cancel_all_orders(call: CallbackQuery):
     if counts["payment_records"]:
         protected.append(f"{counts['payment_records']} order(s) with existing payment records")
     if protected:
-        summary += "\\n\\n<b>Protected orders were left untouched:</b>\\n• " + "\\n• ".join(protected)
+        summary += "\n\n<b>Protected orders were left untouched:</b>\n• " + "\n• ".join(protected)
     summary += (
-        "\\n\\nDo not send funds to any cancelled order's deposit address."
+        "\n\nDo not send funds to any cancelled order's deposit address."
         if counts["cancelled"] else
-        "\\n\\nNo pending order was safe to cancel."
+        "\n\nNo pending order was safe to cancel."
     )
     await call.message.edit_text(
         summary,
