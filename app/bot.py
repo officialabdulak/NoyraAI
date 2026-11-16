@@ -1391,6 +1391,47 @@ async def admin_ad_create(message: Message):
         parse_mode=ParseMode.HTML,
     )
 
+
+@router.message(Command("ads"))
+async def admin_ads_list(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    rows = await pool().fetch(
+        "SELECT id,title,active,cooldown_hours FROM ad_campaigns ORDER BY id DESC LIMIT 30"
+    )
+    if not rows:
+        await message.answer("No ad campaigns have been created yet.")
+        return
+    lines = ["<b>Noyra Ad Campaigns</b>"]
+    for row in rows:
+        status = "Active" if row["active"] else "Inactive"
+        lines.append(
+            f"\\n#{int(row['id'])} · <b>{html.escape(str(row['title']))}</b>"
+            f"\\nStatus: {status} · Cooldown: {int(row['cooldown_hours'])}h"
+        )
+    await message.answer("\\n".join(lines), parse_mode=ParseMode.HTML)
+
+@router.message(Command("ad_edit"))
+async def admin_ad_edit(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    raw = (message.text or "").partition(" ")[2]
+    parts = raw.split("|", 2)
+    if len(parts) != 3 or not parts[0].strip().isdigit():
+        await message.answer("Use: /ad_edit ID | New title | New advertisement message")
+        return
+    campaign_id, title, body = int(parts[0].strip()), parts[1].strip(), parts[2].strip()
+    if not title or not body or len(body) > 3500:
+        await message.answer("Add a title and a message under 3,500 characters.")
+        return
+    status = await pool().execute(
+        "UPDATE ad_campaigns SET title=$2,message=$3,updated_at=NOW() WHERE id=$1",
+        campaign_id, title, body
+    )
+    await message.answer("Campaign updated." if status.endswith("1") else "Campaign not found.")
+
 @router.message(Command("ad_toggle"))
 async def admin_ad_toggle(message: Message):
     if await role_for(message.from_user.id) != "super_admin":
