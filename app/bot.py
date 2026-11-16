@@ -1312,8 +1312,6 @@ async def subscribe_plan(call: CallbackQuery):
         if is_admin
         else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
     )
-    await call.message.edit_text(
-        f"<b>{html.escape(str(plan['name']))}</b>\n"
     price_text = (f"{Decimal(str(plan['price_usd'])):,.2f}" if whitelisted
                   else format(Decimal(str(plan['price_usd'])).normalize(), "f"))
     await call.message.edit_text(
