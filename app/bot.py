@@ -1589,18 +1589,25 @@ async def credits_method(call: CallbackQuery):
             "network_name": active_intent.get("network_name"),
         })
         if active_method_id != method_id:
+            original_intent_id = str(active_intent["id"])
             try:
                 active_intent = await payment_service.change_intent_method(
-                    call.from_user.id, str(active_intent["id"]), method_id
+                    call.from_user.id, original_intent_id, method_id
                 )
             except (ValueError, PaymentError) as exc:
                 await call.answer(str(exc) or "Could not change payment method.", show_alert=True)
                 return
-            status = (
-                f"Payment method changed to <b>{html.escape(selected_label)}</b>. "
-                "Your existing order ID and credit amount are unchanged. "
-                "Use the updated network and token amount below."
-            )
+            if str(active_intent["id"]) != original_intent_id:
+                status = (
+                    f"You already had an active checkout for <b>{html.escape(selected_label)}</b>. "
+                    "That existing order has been reopened below. Please use its displayed amount."
+                )
+            else:
+                status = (
+                    f"Payment method changed to <b>{html.escape(selected_label)}</b>. "
+                    "Your existing order ID and credit amount are unchanged. "
+                    "Use the updated network and token amount below."
+                )
         else:
             status = "Your existing payment order is ready. No new order was created."
         await _show_active_payment(call, active_intent, status=status)
