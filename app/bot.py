@@ -1592,8 +1592,8 @@ async def super_admin_subscription_prompt_send(message: Message):
     await message.answer("Sending the subscription prompt to eligible Free users and Admins...")
     result = await subscriptions.send_subscription_prompt_broadcast(message.bot)
     await message.answer(
-        "<b>Subscription prompt broadcast finished</b>\\n\\n"
-        f"Sent: <b>{result['sent']}</b>\\n"
+        "<b>Subscription prompt broadcast finished</b>\n\n"
+        f"Sent: <b>{result['sent']}</b>\n"
         f"Skipped: <b>{result['skipped']}</b>",
         parse_mode=ParseMode.HTML,
     )
