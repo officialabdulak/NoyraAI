@@ -7,6 +7,9 @@ from typing import Any
 from .db import pool
 
 SCHEMA = """
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'credits';
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS plan_id TEXT;
+
 CREATE TABLE IF NOT EXISTS subscription_plans (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
