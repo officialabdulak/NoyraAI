@@ -307,77 +307,105 @@ class PaymentService:
     async def change_intent_method(
         self, telegram_id: int, intent_id: str, method_id: int
     ) -> dict[str, Any]:
-        """Change the network on an unpaid pending order without changing its order ID."""
+        """Switch checkout methods, reusing an already-processing destination order."""
+        intent_uuid = uuid.UUID(str(intent_id))
         async with pool().acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow(
                     """SELECT * FROM payment_intents
                        WHERE id=$1 AND telegram_id=$2
                        FOR UPDATE""",
-                    uuid.UUID(str(intent_id)), int(telegram_id),
+                    intent_uuid, int(telegram_id),
                 )
                 if not row:
                     raise PaymentError("That payment order could not be found.")
-                if str(row["status"]) != "pending" or row["expires_at"] <= datetime.now(timezone.utc):
-                    raise PaymentError(
-                        "This order can no longer change networks. It may already be processing or expired."
-                    )
+
                 method = await conn.fetchrow(
                     "SELECT * FROM payment_methods WHERE id=$1 AND enabled=TRUE",
                     int(method_id),
                 )
                 if not method:
                     raise PaymentError("That payment method is unavailable.")
+
                 if int(row["payment_method_id"]) == int(method_id):
-                    updated = dict(row)
+                    selected = await conn.fetchrow(
+                        """SELECT pi.*, pm.network_name, pm.explorer_url,
+                                  pm.token_symbol, pm.id AS selected_method_id
+                           FROM payment_intents pi
+                           JOIN payment_methods pm ON pm.id=pi.payment_method_id
+                           WHERE pi.id=$1""",
+                        intent_uuid,
+                    )
+                    updated = dict(selected)
+                    method = dict(method)
                 else:
-                    # Switching methods means the current order must now
-                    # check the selected method. Expire any other pending
-                    # intent for that destination method so the unique index
-                    # allows this order to move across. Orders already
-                    # verifying/sweeping are never cancelled.
+                    # If this method already has a payment being verified or
+                    # swept, move the user's checkout view to that exact order.
+                    # Never cancel, rewrite, or duplicate an in-flight payment.
                     existing = await conn.fetchrow(
-                        """SELECT * FROM payment_intents
-                           WHERE telegram_id=$1 AND payment_method_id=$2
-                             AND status IN ('pending','verifying','sweeping')
-                           ORDER BY created_at DESC
+                        """SELECT pi.*, pm.network_name, pm.explorer_url,
+                                  pm.token_symbol
+                           FROM payment_intents pi
+                           JOIN payment_methods pm ON pm.id=pi.payment_method_id
+                           WHERE pi.telegram_id=$1 AND pi.payment_method_id=$2
+                             AND pi.status IN ('verifying','sweeping')
+                           ORDER BY pi.updated_at DESC, pi.created_at DESC
                            LIMIT 1
-                           FOR UPDATE""",
+                           FOR UPDATE OF pi""",
                         int(telegram_id), int(method_id),
                     )
-                    if existing and str(existing["status"]) in {"verifying", "sweeping"}:
-                        raise PaymentError(
-                            "A payment on the selected method is already processing. "
-                            "Please wait for it to finish before switching."
-                        )
                     if existing:
-                        # This is an explicit method switch: the destination
-                        # checkout is being replaced by the current order.
-                        # Its old pending intent is no longer the one to check.
-                        await conn.execute(
-                            """UPDATE payment_intents
-                               SET status='expired',updated_at=NOW()
-                               WHERE id=$1 AND status='pending'""",
-                            uuid.UUID(str(existing["id"])),
+                        updated = dict(existing)
+                        method = await conn.fetchrow(
+                            "SELECT * FROM payment_methods WHERE id=$1",
+                            int(method_id),
                         )
-                    amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
-                    quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
-                    amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
-                    if amount <= 0:
-                        raise PaymentError("The amount is below this token's precision.")
-                    updated_row = await conn.fetchrow(
-                        """UPDATE payment_intents
-                           SET payment_method_id=$3, token_symbol=$4,
-                               token_decimals=$5, expected_amount=$6,
-                               updated_at=NOW()
-                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
-                           RETURNING *""",
-                        uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
-                        method["token_symbol"], method["token_decimals"], amount,
-                    )
-                    if not updated_row:
-                        raise PaymentError("The order changed while switching networks. Please reopen it.")
-                    updated = dict(updated_row)
+                    else:
+                        # Only an unpaid pending order can be rewritten.
+                        # A verifying/sweeping current order must finish rather
+                        # than being silently detached from its payment.
+                        if str(row["status"]) != "pending" or row["expires_at"] <= datetime.now(timezone.utc):
+                            raise PaymentError(
+                                "Your current payment is already processing. "
+                                "It will remain active until confirmation finishes."
+                            )
+
+                        pending_destination = await conn.fetchrow(
+                            """SELECT * FROM payment_intents
+                               WHERE telegram_id=$1 AND payment_method_id=$2
+                                 AND status='pending'
+                               ORDER BY created_at DESC
+                               LIMIT 1
+                               FOR UPDATE""",
+                            int(telegram_id), int(method_id),
+                        )
+                        if pending_destination:
+                            await conn.execute(
+                                """UPDATE payment_intents
+                                   SET status='expired',updated_at=NOW()
+                                   WHERE id=$1 AND status='pending'""",
+                                uuid.UUID(str(pending_destination["id"])),
+                            )
+
+                        amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
+                        quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
+                        amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
+                        if amount <= 0:
+                            raise PaymentError("The amount is below this token's precision.")
+                        updated_row = await conn.fetchrow(
+                            """UPDATE payment_intents
+                               SET payment_method_id=$3, token_symbol=$4,
+                                   token_decimals=$5, expected_amount=$6,
+                                   updated_at=NOW()
+                               WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                               RETURNING *""",
+                            intent_uuid, int(telegram_id), int(method_id),
+                            method["token_symbol"], method["token_decimals"], amount,
+                        )
+                        if not updated_row:
+                            raise PaymentError("The order changed while switching networks. Please reopen it.")
+                        updated = dict(updated_row)
+
         return {
             **updated,
             "method": dict(method),
