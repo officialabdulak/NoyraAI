@@ -286,8 +286,16 @@ async def deliver_one_ad(bot, telegram_id: int) -> bool:
                      )
                      AND EXISTS (
                        SELECT 1 FROM user_accounts u
-                       WHERE u.telegram_id=$1 AND u.account_status='active'
+                       WHERE u.telegram_id=$1 AND u.account_status='active' AND u.role='user'
                          AND u.created_at <= NOW()-(c.min_account_age_days * INTERVAL '1 day')
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_subscriptions s
+                       WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM subscription_whitelist w
+                       WHERE w.telegram_id=$1 AND w.enabled=TRUE
                      )
                      AND NOT EXISTS (
                        SELECT 1 FROM active_generation_sessions gs WHERE gs.telegram_id=$1
