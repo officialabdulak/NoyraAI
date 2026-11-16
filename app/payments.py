@@ -705,19 +705,36 @@ class PaymentService:
         fee_fields = await self._fee_fields(w3)
         transfer = contract.functions.transfer(treasury, int(amount))
         base = {"from": deposit, "chainId": int(method["chain_id"]), **fee_fields}
+        max_fee = int(fee_fields.get("maxFeePerGas", fee_fields.get("gasPrice", 0)))
+        if max_fee <= 0:
+            raise PaymentError("Could not determine a valid network gas price for the token sweep.")
+
+        # Some RPC nodes reject eth_estimateGas when the token-holding wallet has
+        # zero native coin, even though the gas wallet is ready to fund it.
+        # Provision a conservative gas buffer first, then estimate accurately.
+        gas_tx_hash = None
+        native_balance = await asyncio.to_thread(w3.eth.get_balance, deposit)
+        estimate_buffer = 150000 * max_fee
+        if int(native_balance) < estimate_buffer:
+            gas_tx_hash = await self._send_native_gas(
+                w3, deposit,
+                int(estimate_buffer - native_balance + estimate_buffer // 5),
+                int(method["chain_id"]),
+            )
+            native_balance = await asyncio.to_thread(w3.eth.get_balance, deposit)
+
         try:
             estimate = await asyncio.to_thread(transfer.estimate_gas, base)
             gas_limit = max(50000, int(Decimal(estimate) * Decimal("1.30")))
         except Exception as exc:
-            raise PaymentError(f"Could not safely estimate token sweep gas: {exc}") from exc
-        max_fee = int(fee_fields.get("maxFeePerGas", fee_fields.get("gasPrice", 0)))
+            raise PaymentError(f"Could not safely estimate token sweep gas after gas funding: {exc}") from exc
+
         needed = gas_limit * max_fee
-        native_balance = await asyncio.to_thread(w3.eth.get_balance, deposit)
-        gas_tx_hash = None
         if int(native_balance) < needed:
-            gas_tx_hash = await self._send_native_gas(
+            extra_gas_hash = await self._send_native_gas(
                 w3, deposit, int(needed - native_balance + needed // 5), int(method["chain_id"])
             )
+            gas_tx_hash = extra_gas_hash or gas_tx_hash
         nonce = await asyncio.to_thread(w3.eth.get_transaction_count, deposit, "pending")
         tx = await asyncio.to_thread(
             transfer.build_transaction,
