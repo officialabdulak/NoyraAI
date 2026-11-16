@@ -453,10 +453,11 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
         InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
     ])
-    rows.append([
-        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
-    ])
+    if not is_super_admin:
+        rows.append([
+            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
+        ])
     if is_super_admin:
         rows.append([
             InlineKeyboardButton(text="Credits", callback_data="super_report:credits:0"),
@@ -6212,27 +6213,7 @@ async def _handle_pending_admin_action(
                 parse_mode=ParseMode.HTML,
                 reply_markup=_back_to_admin_keyboard("reply_admin:manage_admins"),
             )
-            try:
-                target_profile = await repository.get_telegram_profile(target_id)
-                target_name = str(
-                    (target_profile["display_name"] if target_profile else None) or "there"
-                ).strip()
-                safe_target_name = html.escape(target_name)
-                await message.bot.send_message(
-                    target_id,
-                    f"Hello, <b>{safe_target_name}</b>.\n\n"
-                    "Your Noyra admin access has been removed. "
-                    "Your account is now back to the standard user interface.\n\n"
-                    "Send an X post link whenever you want to generate replies.",
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_creator_home_keyboard(),
-                )
-            except Exception:
-                logger.info(
-                    "[ADMIN] Could not send role-change notice to Telegram ID %s",
-                    target_id,
-                    exc_info=True,
-                )
+
         else:
 
             await message.answer(
