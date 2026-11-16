@@ -1250,16 +1250,20 @@ async def subscribe_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("Subscriptions are available to user accounts.", show_alert=True)
         return
-    plans = await subscriptions.list_plans()
+    whitelisted = await subscriptions.is_whitelisted(call.from_user.id)
+    plans = await subscriptions.list_plans(whitelisted=whitelisted)
     rows = []
     for plan in plans:
         if bool(plan.get("is_custom")):
             continue
+        price = (f"{Decimal(str(plan['price_usd'])):,.2f}" if whitelisted
+                 else format(Decimal(str(plan['price_usd'])).normalize(), "f"))
         rows.append([InlineKeyboardButton(
-            text=f"{plan['name']} · ${Decimal(str(plan['price_usd'])):,.2f}",
+            text=f"{plan['name']} · ${price}",
             callback_data=f"subscribe:plan:{plan['id']}",
         )])
-    rows.append([InlineKeyboardButton(text="Custom plan · Contact Admin", callback_data="subscribe:custom")])
+    if whitelisted:
+        rows.append([InlineKeyboardButton(text="Custom plan · Contact Admin", callback_data="subscribe:custom")])
     rows.append([InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")])
     active = await subscriptions.get_subscription(call.from_user.id)
     note = ""
@@ -1273,7 +1277,7 @@ async def subscribe_open(call: CallbackQuery):
         "Admins receive unlimited generation while their subscription is active. "
         "Without an active subscription, Admins retain 200 daily credits."
         if role == "admin"
-        else "Choose a plan to receive 1,000 daily credits. "
+        else f"Choose a plan to receive {1000 if whitelisted else 500:,} daily credits. "
              "Unused daily allowance expires at 00:00 UTC; it does not roll over."
     )
     await call.message.edit_text(
@@ -1291,7 +1295,8 @@ async def subscribe_plan(call: CallbackQuery):
         await call.answer("Subscriptions are available to user accounts.", show_alert=True)
         return
     plan_id = call.data.rsplit(":", 1)[-1]
-    plan = next((p for p in await subscriptions.list_plans() if str(p["id"]) == plan_id), None)
+    whitelisted = await subscriptions.is_whitelisted(call.from_user.id)
+    plan = next((p for p in await subscriptions.list_plans(whitelisted=whitelisted) if str(p["id"]) == plan_id), None)
     if not plan:
         await call.answer("That plan is no longer available.", show_alert=True)
         return
@@ -1358,6 +1363,9 @@ async def subscribe_custom(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("Custom subscriptions are available to users and Admins.", show_alert=True)
         return
+    if not await subscriptions.is_whitelisted(call.from_user.id):
+        await call.answer("That option is not available.", show_alert=True)
+        return
     await call.answer(
         "Custom subscription durations and pricing are arranged directly with the Noyra Admin.",
         show_alert=True,
@@ -1389,7 +1397,8 @@ async def admin_subscription_action(call: CallbackQuery):
         await subscriptions.set_whitelist(target_id, not current, call.from_user.id)
         notice = "Unlimited whitelist access enabled." if not current else "Whitelist access removed."
     elif action in {"3m", "6m", "1y"}:
-        plan = next((x for x in await subscriptions.list_plans() if x["id"] == action), None)
+        target_whitelisted = await subscriptions.is_whitelisted(target_id)
+        plan = next((x for x in await subscriptions.list_plans(whitelisted=target_whitelisted) if x["id"] == action), None)
         if not plan:
             await call.answer("Plan not found.", show_alert=True)
             return
@@ -4349,7 +4358,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"\nSubscription expiry: <b>{current_sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>"
         if current_sub else "\nSubscription: <b>None active</b>"
     )
-    whitelist_line = "\nWhitelist: <b>Unlimited generation</b>" if subscription_info["whitelisted"] else "\nWhitelist: Off"
+    whitelist_line = "\nWhitelist: <b>Enabled</b>" if subscription_info["whitelisted"] else "\nWhitelist: Off"
     payment_history = subscription_info.get("payments") or []
     payment_line = ""
     if payment_history:
@@ -4390,7 +4399,8 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
             InlineKeyboardButton(text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
             InlineKeyboardButton(text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
         ])
-        rows.append([InlineKeyboardButton(text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
+        if subscription_info["whitelisted"]:
+            rows.append([InlineKeyboardButton(text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
         if current_sub and (
             viewer_role == "super_admin"
             or int(current_sub.get("activated_by") or 0) == int(target.from_user.id if isinstance(target, CallbackQuery) else 0)
