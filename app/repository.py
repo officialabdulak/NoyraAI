@@ -28971,7 +28971,12 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200
+                            ELSE COALESCE((SELECT us.daily_allowance FROM user_subscriptions us
+                                WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW()
+                                ORDER BY us.expires_at DESC LIMIT 1),10) END AS daily_limit,
+                       EXISTS(SELECT 1 FROM subscription_whitelist sw
+                              WHERE sw.telegram_id=u.telegram_id AND sw.enabled=TRUE) AS unlimited
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -28981,7 +28986,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    unlimited = bool(row["unlimited"]) if row else False
+    if unlimited:
+        daily = 0
+    return {"daily": daily, "daily_limit": 0 if unlimited else (int(row["daily_limit"]) if row else 10),
+            "purchased": purchased, "total": daily + purchased, "unlimited": unlimited}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
