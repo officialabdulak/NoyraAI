@@ -448,8 +448,10 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         rows = [
             [
                 InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
-                InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
+            ],
+            [
+                InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             ],
             [
                 InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
