@@ -58,12 +58,15 @@ CREATE TABLE IF NOT EXISTS subscription_whitelist_migrations (
     migration_key TEXT PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-DO $ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM subscription_whitelist_migrations WHERE migration_key='reset_all_whitelists_2026_11') THEN
-        UPDATE subscription_whitelist SET enabled=FALSE, updated_at=NOW();
-        INSERT INTO subscription_whitelist_migrations(migration_key) VALUES('reset_all_whitelists_2026_11');
-    END IF;
-END $;
+WITH first_run AS (
+    INSERT INTO subscription_whitelist_migrations(migration_key)
+    VALUES ('reset_all_whitelists_2026_11')
+    ON CONFLICT DO NOTHING
+    RETURNING migration_key
+)
+UPDATE subscription_whitelist
+SET enabled=FALSE, updated_at=NOW()
+WHERE EXISTS (SELECT 1 FROM first_run);
 
 CREATE TABLE IF NOT EXISTS subscription_payment_events (
     payment_id BIGINT PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
