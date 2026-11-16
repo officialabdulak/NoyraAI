@@ -469,20 +469,23 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
     maintenance_banner = (
-        "\n\n<b>UNDER MAINTENANCE</b>\n"
+        "\\n\\n<b>UNDER MAINTENANCE</b>\\n"
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
+    daily_text = (
+        "<b>Generation:</b> Unlimited (whitelist)\\n\\n"
+        if balances.get("unlimited")
+        else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\\n\\n"
+    )
     return (
-        f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
-        f"<b>Credits:</b> {balances['total']:,} available\n"
-        (f"<b>Generation:</b> Unlimited (whitelist)\n\n" if balances.get("unlimited") else
-         f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n")
-        f"<b>Today's activity:</b> {today} replies generated\n\n"
-        "Send an X post link or paste a list to get started. "
+        f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\\n\\n"
+        f"<b>Credits:</b> {balances['total']:,} available\\n"
+        + daily_text
+        + f"<b>Today's activity:</b> {today} replies generated\\n\\n"
+        + "Send an X post link or paste a list to get started. "
         "Noyra checks for repeated and previously used links automatically."
     )
-
 
 @router.callback_query(F.data == "user_persona:open")
 async def user_persona_open(call: CallbackQuery):
@@ -1213,11 +1216,11 @@ async def subscribe_open(call: CallbackQuery):
     note = ""
     if active:
         note = (
-            f"\\n\\n<b>Current plan:</b> {html.escape(str(active['plan_name']))}"
-            f"\\n<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
+            f"\n\n<b>Current plan:</b> {html.escape(str(active['plan_name']))}"
+            f"\n<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
         )
     await call.message.edit_text(
-        "<b>Noyra AI Subscriptions</b>\\n\\n"
+        "<b>Noyra AI Subscriptions</b>\n\n"
         "Choose a plan to receive 1,000 daily generation credits. "
         "Unused daily allowance expires at 00:00 UTC; it does not roll over."
         + note,
@@ -1243,10 +1246,10 @@ async def subscribe_plan(call: CallbackQuery):
     )] for m in methods]
     rows.append([InlineKeyboardButton(text="← Back", callback_data="subscribe:open")])
     await call.message.edit_text(
-        f"<b>{html.escape(str(plan['name']))}</b>\\n"
-        f"Price: <b>${Decimal(str(plan['price_usd'])):,.2f}</b>\\n"
-        f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\\n"
-        f"Duration: <b>{int(plan['duration_days'])} days</b>\\n\\n"
+        f"<b>{html.escape(str(plan['name']))}</b>\n"
+        f"Price: <b>${Decimal(str(plan['price_usd'])):,.2f}</b>\n"
+        f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
+        f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
         "Choose a payment network:",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
@@ -1272,10 +1275,10 @@ async def subscribe_method(call: CallbackQuery):
     symbol = html.escape(str(method["token_symbol"]))
     network = html.escape(str(method["network_name"]))
     checkout = (
-        f"<b>{html.escape(str(intent['plan_name']))} subscription checkout</b>\\n\\n"
-        f"Send exactly: <b>{amount} {symbol}</b>\\n"
-        f"Network: <b>{network}</b>\\n"
-        f"Deposit address:\\n<code>{address}</code>\\n\\n"
+        f"<b>{html.escape(str(intent['plan_name']))} subscription checkout</b>\n\n"
+        f"Send exactly: <b>{amount} {symbol}</b>\n"
+        f"Network: <b>{network}</b>\n"
+        f"Deposit address:\n<code>{address}</code>\n\n"
         "After sending, tap I Paid. This checkout expires in 30 minutes."
     )
     await call.message.edit_text(
@@ -1347,8 +1350,8 @@ async def grant_custom_subscription(message: Message):
         await message.answer(f"Could not activate subscription: {html.escape(str(exc))}")
         return
     await message.answer(
-        f"Custom subscription activated for <code>{target_id}</code>.\\n"
-        f"Plan: <b>{html.escape(str(sub['plan_name']))}</b>\\n"
+        f"Custom subscription activated for <code>{target_id}</code>.\n"
+        f"Plan: <b>{html.escape(str(sub['plan_name']))}</b>\n"
         f"Expires: <b>{sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>",
         parse_mode=ParseMode.HTML,
     )
@@ -1383,7 +1386,7 @@ async def admin_ad_create(message: Message):
         return
     campaign_id = await subscriptions.create_ad_campaign(parts[0], parts[1], message.from_user.id)
     await message.answer(
-        f"Ad campaign <code>#{campaign_id}</code> created inactive.\\n"
+        f"Ad campaign <code>#{campaign_id}</code> created inactive.\n"
         f"Activate it with /ad_toggle {campaign_id} on.",
         parse_mode=ParseMode.HTML,
     )
@@ -4049,11 +4052,11 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     subscription_info = await subscriptions.profile_details(telegram_id)
     current_sub = subscription_info.get("subscription")
     plan_line = (
-        f"\\nSubscription: <b>{html.escape(str(current_sub['plan_name']))}</b>"
-        f"\\nSubscription expiry: <b>{current_sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>"
-        if current_sub else "\\nSubscription: <b>None active</b>"
+        f"\nSubscription: <b>{html.escape(str(current_sub['plan_name']))}</b>"
+        f"\nSubscription expiry: <b>{current_sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>"
+        if current_sub else "\nSubscription: <b>None active</b>"
     )
-    whitelist_line = "\\nWhitelist: <b>Unlimited generation</b>" if subscription_info["whitelisted"] else "\\nWhitelist: Off"
+    whitelist_line = "\nWhitelist: <b>Unlimited generation</b>" if subscription_info["whitelisted"] else "\nWhitelist: Off"
     payment_history = subscription_info.get("payments") or []
     payment_line = ""
     if payment_history:
