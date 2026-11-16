@@ -304,6 +304,60 @@ class PaymentService:
         )
         return dict(row) if row else None
 
+    async def change_intent_method(
+        self, telegram_id: int, intent_id: str, method_id: int
+    ) -> dict[str, Any]:
+        """Change the network on an unpaid pending order without changing its order ID."""
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """SELECT * FROM payment_intents
+                       WHERE id=$1 AND telegram_id=$2
+                       FOR UPDATE""",
+                    uuid.UUID(str(intent_id)), int(telegram_id),
+                )
+                if not row:
+                    raise PaymentError("That payment order could not be found.")
+                if str(row["status"]) != "pending" or row["expires_at"] <= datetime.now(timezone.utc):
+                    raise PaymentError(
+                        "This order can no longer change networks. It may already be processing or expired."
+                    )
+                method = await conn.fetchrow(
+                    "SELECT * FROM payment_methods WHERE id=$1 AND enabled=TRUE",
+                    int(method_id),
+                )
+                if not method:
+                    raise PaymentError("That payment method is unavailable.")
+                if int(row["payment_method_id"]) == int(method_id):
+                    updated = dict(row)
+                else:
+                    amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
+                    quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
+                    amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
+                    if amount <= 0:
+                        raise PaymentError("The amount is below this token's precision.")
+                    updated_row = await conn.fetchrow(
+                        """UPDATE payment_intents
+                           SET payment_method_id=$3, token_symbol=$4,
+                               token_decimals=$5, expected_amount=$6,
+                               updated_at=NOW()
+                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                           RETURNING *""",
+                        uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
+                        method["token_symbol"], method["token_decimals"], amount,
+                    )
+                    if not updated_row:
+                        raise PaymentError("The order changed while switching networks. Please reopen it.")
+                    updated = dict(updated_row)
+        return {
+            **updated,
+            "method": dict(method),
+            "network_name": str(method["network_name"]),
+            "token_symbol": str(method["token_symbol"]),
+            "explorer_url": str(method["explorer_url"]),
+            "display_amount": format(Decimal(str(updated["expected_amount"])).normalize(), "f"),
+        }
+
     async def create_intent(self, telegram_id: int, credits: int, method_id: int) -> dict[str, Any]:
         credits = int(credits)
         if credits < 1 or credits > 100_000_000:
