@@ -192,7 +192,7 @@ async def set_whitelist(telegram_id: int, enabled: bool, admin_id: int) -> None:
 
 async def set_custom_plan(plan_id: str, name: str, duration_days: int, price_usd: Decimal | int | str,
                           *, daily_allowance: int = 1000, active: bool = True) -> None:
-    if not plan_id or len(plan_id) > 40 or duration_days < 1 or duration_days > 3650:
+    if not plan_id or len(plan_id) > 40 or not plan_id.replace("_", "").replace("-", "").isalnum() or duration_days < 1 or duration_days > 3650:
         raise ValueError("Invalid custom plan details.")
     if Decimal(str(price_usd)) < 0 or daily_allowance < 0:
         raise ValueError("Price and allowance cannot be negative.")
