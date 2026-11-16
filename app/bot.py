@@ -1351,6 +1351,24 @@ async def grant_custom_subscription(message: Message):
         parse_mode=ParseMode.HTML,
     )
 
+
+@router.message(Command("set_subscription_plan"))
+async def set_subscription_plan(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    parts = (message.text or "").partition(" ")[2].split("|")
+    if len(parts) != 4:
+        await message.answer("Use: /set_subscription_plan ID | Name | Days | Price_USD")
+        return
+    plan_id, name, days_text, price = [part.strip() for part in parts]
+    try:
+        await subscriptions.set_custom_plan(plan_id, name, int(days_text), price)
+    except Exception as exc:
+        await message.answer(f"Could not save plan: {html.escape(str(exc))}")
+        return
+    await message.answer(f"Custom plan <b>{html.escape(name)}</b> saved.", parse_mode=ParseMode.HTML)
+
 @router.message(Command("ad_create"))
 async def admin_ad_create(message: Message):
     if await role_for(message.from_user.id) != "super_admin":
