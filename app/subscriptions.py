@@ -97,6 +97,10 @@ async def list_plans(active_only: bool = True) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 async def get_subscription(telegram_id: int) -> dict[str, Any] | None:
+    await pool().execute(
+        "UPDATE user_subscriptions SET status='expired' WHERE telegram_id=$1 AND status='active' AND expires_at<=NOW()",
+        int(telegram_id),
+    )
     row = await pool().fetchrow(
         """SELECT s.*, p.name AS current_plan_name,
                   COALESCE(w.enabled,FALSE) AS whitelisted
