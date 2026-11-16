@@ -713,13 +713,19 @@ class PaymentService:
         return commission_notice
 
     async def check_payment(self, telegram_id: int, intent_id: str) -> dict[str, Any]:
-        """Find the user's matching stablecoin transfer from chain logs; no hash entry needed."""
+        """Confirm checkout from the live token balance; never scan block ranges.
+
+        Each user has a dedicated deposit wallet. The full on-chain token balance
+        is the payment evidence, including funds received before checkout opened.
+        The intent lock and unique internal reference prevent the same balance
+        from being credited twice while the deposit is swept to treasury.
+        """
         try:
             intent_uuid = uuid.UUID(str(intent_id))
         except (TypeError, ValueError) as exc:
             raise PaymentError("This payment request is invalid.") from exc
 
-        intent = await pool().fetchrow(
+        intent_row = await pool().fetchrow(
             """
             SELECT pi.*,pm.chain_id,pm.rpc_url,pm.explorer_url,pm.token_address,
                    pm.token_symbol AS method_symbol
@@ -729,8 +735,10 @@ class PaymentService:
             """,
             intent_uuid, int(telegram_id),
         )
-        if not intent:
+        if not intent_row:
             raise PaymentError("Payment request not found.")
+        intent = dict(intent_row)
+
         if intent["status"] in {"completed", "paid"}:
             paid = await pool().fetchrow(
                 "SELECT credited_credits,amount FROM payments WHERE intent_id=$1",
@@ -748,31 +756,31 @@ class PaymentService:
         if intent["status"] != "pending":
             raise PaymentError("This payment request is no longer active. Contact support if you already sent the funds.")
 
+        # Read the actual USDT0/USDC balance at the deposit address. There is
+        # deliberately no eth_blockNumber, get_logs, or historical block scan.
         method = dict(intent)
         w3 = await self._web3_for_method(method)
-        latest = int(await asyncio.to_thread(lambda: w3.eth.block_number))
         recipient = Web3.to_checksum_address(str(intent["deposit_address"]))
         token = Web3.to_checksum_address(str(intent["token_address"]))
-        token_contract = w3.eth.contract(address=token, abi=[
-            {
+        token_contract = w3.eth.contract(
+            address=token,
+            abi=[{
                 "inputs": [{"name": "account", "type": "address"}],
                 "name": "balanceOf",
                 "outputs": [{"name": "", "type": "uint256"}],
                 "stateMutability": "view",
                 "type": "function",
-            }
-        ])
-        # Read the actual token balance first. Funds may have arrived before
-        # the user opened checkout, so order creation time is not a valid
-        # lower bound for payment detection.
+            }],
+        )
         wallet_balance_raw = int(await asyncio.to_thread(
             token_contract.functions.balanceOf(recipient).call
         ))
+        decimals = int(intent["token_decimals"])
         expected_raw = int(
-            Decimal(str(intent["expected_amount"])) * (Decimal(10) ** int(intent["token_decimals"]))
+            Decimal(str(intent["expected_amount"])) * (Decimal(10) ** decimals)
         )
-        wallet_balance = Decimal(wallet_balance_raw) / (Decimal(10) ** int(intent["token_decimals"]))
         if wallet_balance_raw < expected_raw:
+            wallet_balance = Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)
             return {
                 "found": False,
                 "credits": int(intent["credits"]),
@@ -782,57 +790,107 @@ class PaymentService:
                 "insufficient_balance": True,
             }
 
-        # Search recent incoming transfer history irrespective of whether it
-        # predates the order. The live balance is the gate; transaction receipts
-        # remain mandatory evidence before any sweep or credit.
-        first_block = max(0, latest - 5000)
-        topic_to = "0x" + ("0" * 24) + recipient[2:].lower()
-        transfer_topic = Web3.to_hex(Web3.keccak(text="Transfer(address,address,uint256)"))
-        matching_hashes: list[str] = []
+        paid_amount = Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)
+        credited_credits = credits_for_deposit(
+            paid_amount, int(intent["credits_per_usd"])
+        )
+        if credited_credits < int(intent["credits"]):
+            raise PaymentError("The deposit wallet balance is below the requested credit value.")
 
-        for start in range(first_block, latest + 1, 1000):
-            end = min(latest, start + 999)
-            logs = await asyncio.to_thread(
-                w3.eth.get_logs,
-                {
-                    "fromBlock": start,
-                    "toBlock": end,
-                    "address": token,
-                    "topics": [transfer_topic, None, topic_to],
-                },
+        # Claim this intent before sweeping. The unique synthetic reference is
+        # internal evidence, not a fabricated blockchain transaction hash.
+        balance_reference = f"balance-check:{intent_uuid}"
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                locked = await conn.fetchrow(
+                    "SELECT status FROM payment_intents WHERE id=$1 FOR UPDATE",
+                    intent_uuid,
+                )
+                if not locked or locked["status"] != "pending":
+                    raise PaymentError("This payment is already being processed. Please check again shortly.")
+                duplicate = await conn.fetchrow(
+                    "SELECT id FROM payments WHERE tx_hash=$1",
+                    balance_reference,
+                )
+                if duplicate:
+                    raise PaymentError("This wallet balance has already been assigned to a payment.")
+                # Use the fresh balance read immediately before claiming this
+                # intent; do not perform network I/O while holding a DB lock.
+                paid_amount = Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)
+                credited_credits = credits_for_deposit(
+                    paid_amount, int(intent["credits_per_usd"])
+                )
+                payment_row = await conn.fetchrow(
+                    """
+                    INSERT INTO payments(
+                        intent_id,telegram_id,payment_method_id,tx_hash,
+                        sender_address,recipient_address,amount,block_number,
+                        confirmations,credited_credits,status
+                    )
+                    VALUES($1,$2,$3,$4,$5,$6,$7,0,0,$8,'sweeping')
+                    RETURNING id
+                    """,
+                    intent_uuid, int(telegram_id), int(intent["payment_method_id"]),
+                    balance_reference, "BALANCE_VERIFIED", recipient,
+                    paid_amount, credited_credits,
+                )
+                await conn.execute(
+                    "UPDATE payment_intents SET status='sweeping',updated_at=NOW() WHERE id=$1",
+                    intent_uuid,
+                )
+
+        try:
+            sweep_hash, gas_hash = await self._sweep_deposit(
+                intent, method, int(payment_row["id"])
             )
-            for log in logs:
-                try:
-                    amount_raw = int.from_bytes(bytes(log["data"]), "big")
-                except Exception:
-                    continue
-                if amount_raw >= expected_raw:
-                    tx_hash = Web3.to_hex(log["transactionHash"])
-                    if tx_hash not in matching_hashes:
-                        matching_hashes.append(tx_hash)
-
-        if not matching_hashes:
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(
+                        "UPDATE payments SET status='swept',sweep_tx_hash=$2,updated_at=NOW() WHERE intent_id=$1",
+                        intent_uuid, sweep_hash,
+                    )
+                    await conn.execute(
+                        "UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
+                        intent_uuid,
+                    )
+                    commission_notice = await self._credit_verified_payment(
+                        conn, intent, balance_reference, paid_amount,
+                        credited_credits, int(intent["chain_id"]),
+                        str(intent["method_symbol"]),
+                    )
             return {
-                "found": False,
-                "credits": int(intent["credits"]),
-                "wallet_balance": str(wallet_balance),
-                "required_amount": str(intent["expected_amount"]),
+                "found": True,
+                "already_paid": False,
+                "credits": credited_credits,
+                "requested_credits": int(intent["credits"]),
+                "amount": str(paid_amount),
+                "purpose": str(intent.get("purpose") or "credits"),
+                "plan_id": intent.get("plan_id"),
+                "referral_commission": commission_notice,
                 "symbol": str(intent["method_symbol"]),
-                "balance_detected_but_tx_missing": True,
+                "tx_hash": None,
+                "balance_verified": True,
+                "sweep_tx_hash": sweep_hash,
+                "gas_tx_hash": gas_hash,
+                "explorer_url": str(intent["explorer_url"]),
             }
-
-        # Oldest qualifying payment first; verify_and_credit performs receipt,
-        # confirmation, token, recipient, amount, replay, and sweep checks.
-        for tx_hash in matching_hashes:
-            try:
-                result = await self.verify_and_credit(telegram_id, str(intent_uuid), tx_hash)
-                return {"found": True, **result}
-            except PaymentError as exc:
-                message = str(exc)
-                if "confirmations" in message.lower() or "already being processed" in message.lower():
-                    return {"found": True, "pending_confirmations": True, "message": message}
+        except Exception as exc:
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    current = await conn.fetchrow(
+                        "SELECT status FROM payment_intents WHERE id=$1 FOR UPDATE",
+                        intent_uuid,
+                    )
+                    if current and current["status"] == "sweeping":
+                        await conn.execute(
+                            "UPDATE payments SET status='sweep_failed',updated_at=NOW() WHERE intent_id=$1",
+                            intent_uuid,
+                        )
+            if isinstance(exc, PaymentError):
                 raise
-        return {"found": False, "credits": int(intent["credits"])}
+            raise PaymentError(
+                f"Balance was verified, but the deposit sweep needs attention: {exc}"
+            ) from exc
 
     async def verify_and_credit(self, telegram_id: int, intent_id: str, tx_hash: str) -> dict[str, Any]:
         try:
