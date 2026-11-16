@@ -331,24 +331,65 @@ class PaymentService:
                 if int(row["payment_method_id"]) == int(method_id):
                     updated = dict(row)
                 else:
-                    amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
-                    quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
-                    amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
-                    if amount <= 0:
-                        raise PaymentError("The amount is below this token's precision.")
-                    updated_row = await conn.fetchrow(
-                        """UPDATE payment_intents
-                           SET payment_method_id=$3, token_symbol=$4,
-                               token_decimals=$5, expected_amount=$6,
-                               updated_at=NOW()
-                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
-                           RETURNING *""",
-                        uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
-                        method["token_symbol"], method["token_decimals"], amount,
+                    # A user may already have another pending order for the
+                    # destination method (for example, from an earlier
+                    # checkout). The partial unique index permits only one
+                    # active order per user/method. Reopen that existing
+                    # destination order rather than attempting a conflicting
+                    # UPDATE or discarding its payment state.
+                    existing = await conn.fetchrow(
+                        """SELECT * FROM payment_intents
+                           WHERE telegram_id=$1 AND payment_method_id=$2
+                             AND status IN ('pending','verifying','sweeping')
+                           ORDER BY created_at DESC
+                           LIMIT 1
+                           FOR UPDATE""",
+                        int(telegram_id), int(method_id),
                     )
-                    if not updated_row:
-                        raise PaymentError("The order changed while switching networks. Please reopen it.")
-                    updated = dict(updated_row)
+                    if existing and str(existing["status"]) != "pending":
+                        raise PaymentError(
+                            "A payment on this method is already being processed. "
+                            "Please wait and reopen that checkout."
+                        )
+                    if existing and existing["expires_at"] > datetime.now(timezone.utc):
+                        # Keep the destination order intact. Expire only the
+                        # order the user was switching away from, then show
+                        # the already-existing destination order.
+                        await conn.execute(
+                            """UPDATE payment_intents
+                               SET status='expired',updated_at=NOW()
+                               WHERE id=$1 AND status='pending'""",
+                            uuid.UUID(str(intent_id)),
+                        )
+                        updated = dict(existing)
+                    else:
+                        # Expired pending rows still participate in the
+                        # partial unique index until their status is changed.
+                        if existing:
+                            await conn.execute(
+                                """UPDATE payment_intents
+                                   SET status='expired',updated_at=NOW()
+                                   WHERE id=$1 AND status='pending'""",
+                                uuid.UUID(str(existing["id"])),
+                            )
+                        amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
+                        quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
+                        amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
+                        if amount <= 0:
+                            raise PaymentError("The amount is below this token's precision.")
+                        updated_row = await conn.fetchrow(
+                            """UPDATE payment_intents
+                               SET payment_method_id=$3, token_symbol=$4,
+                                   token_decimals=$5, expected_amount=$6,
+                                   updated_at=NOW()
+                               WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                               RETURNING *""",
+                            uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
+                            method["token_symbol"], method["token_decimals"], amount,
+                        )
+                        if not updated_row:
+                            raise PaymentError("The order changed while switching networks. Please reopen it.")
+                        updated = dict(updated_row)
         return {
             **updated,
             "method": dict(method),
