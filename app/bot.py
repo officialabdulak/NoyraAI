@@ -1394,7 +1394,7 @@ async def grant_custom_subscription(message: Message):
         return
     target_id, days = int(parts[1]), int(parts[2])
     target_user = await repository.find_user_account(str(target_id))
-    if not target_user or str(target_user.get("role") or "user").lower() not in {"user", "admin"}:
+    if not target_user or str(dict(target_user).get("role") or "user").lower() not in {"user", "admin"}:
         await message.answer("Subscriptions can only be granted to users and Admins.")
         return
     price = parts[3] if len(parts) == 4 else "0"
@@ -4182,7 +4182,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
             else f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
         )
         + f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
-        f"{plan_line}{whitelist_line}{payment_line}"
+        + f"{plan_line}{whitelist_line}{payment_line}"
     )
     rows = []
     target_role = str(user.get("role") or "user").lower()
