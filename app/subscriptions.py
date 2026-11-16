@@ -190,6 +190,26 @@ async def activate_subscription(
                 )
             return dict(row)
 
+async def cancel_granted_subscription(
+    telegram_id: int, *, admin_id: int, allow_any: bool = False
+) -> bool:
+    """Cancel an active Admin-granted subscription; Super Admin may cancel any."""
+    if allow_any:
+        result = await pool().execute(
+            """UPDATE user_subscriptions SET status='cancelled'
+               WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()""",
+            int(telegram_id),
+        )
+    else:
+        result = await pool().execute(
+            """UPDATE user_subscriptions SET status='cancelled'
+               WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
+                 AND activated_by=$2""",
+            int(telegram_id), int(admin_id),
+        )
+    return str(result).split()[-1] != "0"
+
+
 async def set_whitelist(telegram_id: int, enabled: bool, admin_id: int) -> None:
     await pool().execute(
         """INSERT INTO subscription_whitelist(telegram_id,enabled,updated_by)
