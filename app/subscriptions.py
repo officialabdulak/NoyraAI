@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS subscription_payment_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS whitelisted_generation_events (
+    reference TEXT PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS ad_campaigns (
     id BIGSERIAL PRIMARY KEY,
     title TEXT NOT NULL,
