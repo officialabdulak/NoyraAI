@@ -386,7 +386,8 @@ def subscription_prompt_keyboard():
 async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = False) -> bool:
     """Send the subscription prompt to an eligible free User/Admin, at most once per 72h."""
     telegram_id = int(telegram_id)
-    plans = await list_plans(whitelisted=False)
+    access = await get_access(telegram_id)
+    plans = await list_plans(whitelisted=bool(access["whitelisted"]))
     if not plans:
         return False
 
@@ -403,10 +404,6 @@ async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = Fa
                        SELECT 1 FROM user_subscriptions s
                        WHERE s.telegram_id=u.telegram_id
                          AND s.status='active' AND s.expires_at>NOW()
-                     )
-                     AND NOT EXISTS (
-                       SELECT 1 FROM subscription_whitelist w
-                       WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE
                      )
                      AND NOT EXISTS (
                        SELECT 1 FROM active_generation_sessions gs
@@ -463,10 +460,6 @@ async def send_subscription_prompt_broadcast(bot) -> dict[str, int]:
                SELECT 1 FROM user_subscriptions s
                WHERE s.telegram_id=u.telegram_id
                  AND s.status='active' AND s.expires_at>NOW()
-             )
-             AND NOT EXISTS (
-               SELECT 1 FROM subscription_whitelist w
-               WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE
              )
              AND NOT EXISTS (
                SELECT 1 FROM active_generation_sessions gs
