@@ -331,12 +331,11 @@ class PaymentService:
                 if int(row["payment_method_id"]) == int(method_id):
                     updated = dict(row)
                 else:
-                    # A user may already have another pending order for the
-                    # destination method (for example, from an earlier
-                    # checkout). The partial unique index permits only one
-                    # active order per user/method. Reopen that existing
-                    # destination order rather than attempting a conflicting
-                    # UPDATE or discarding its payment state.
+                    # Switching methods means the current order must now
+                    # check the selected method. Expire any other pending
+                    # intent for that destination method so the unique index
+                    # allows this order to move across. Orders already
+                    # verifying/sweeping are never cancelled.
                     existing = await conn.fetchrow(
                         """SELECT * FROM payment_intents
                            WHERE telegram_id=$1 AND payment_method_id=$2
@@ -346,52 +345,39 @@ class PaymentService:
                            FOR UPDATE""",
                         int(telegram_id), int(method_id),
                     )
-                    if existing and str(existing["status"]) != "pending":
+                    if existing and str(existing["status"]) in {"verifying", "sweeping"}:
                         raise PaymentError(
-                            "A payment on this method is already being processed. "
-                            "Please wait and reopen that checkout."
+                            "A payment on the selected method is already processing. "
+                            "Please wait for it to finish before switching."
                         )
-                    if existing and existing["expires_at"] > datetime.now(timezone.utc):
-                        # Reopen the destination order without expiring the
-                        # source order: the user may already have deposited on
-                        # that other network. Touch updated_at so it becomes
-                        # the active checkout shown by get_active_intent().
-                        existing_row = await conn.fetchrow(
+                    if existing:
+                        # This is an explicit method switch: the destination
+                        # checkout is being replaced by the current order.
+                        # Its old pending intent is no longer the one to check.
+                        await conn.execute(
                             """UPDATE payment_intents
-                               SET updated_at=NOW()
-                               WHERE id=$1 AND status='pending'
-                               RETURNING *""",
+                               SET status='expired',updated_at=NOW()
+                               WHERE id=$1 AND status='pending'""",
                             uuid.UUID(str(existing["id"])),
                         )
-                        updated = dict(existing_row or existing)
-                    else:
-                        # Expired pending rows still participate in the
-                        # partial unique index until their status is changed.
-                        if existing:
-                            await conn.execute(
-                                """UPDATE payment_intents
-                                   SET status='expired',updated_at=NOW()
-                                   WHERE id=$1 AND status='pending'""",
-                                uuid.UUID(str(existing["id"])),
-                            )
-                        amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
-                        quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
-                        amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
-                        if amount <= 0:
-                            raise PaymentError("The amount is below this token's precision.")
-                        updated_row = await conn.fetchrow(
-                            """UPDATE payment_intents
-                               SET payment_method_id=$3, token_symbol=$4,
-                                   token_decimals=$5, expected_amount=$6,
-                                   updated_at=NOW()
-                               WHERE id=$1 AND telegram_id=$2 AND status='pending'
-                               RETURNING *""",
-                            uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
-                            method["token_symbol"], method["token_decimals"], amount,
-                        )
-                        if not updated_row:
-                            raise PaymentError("The order changed while switching networks. Please reopen it.")
-                        updated = dict(updated_row)
+                    amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
+                    quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
+                    amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
+                    if amount <= 0:
+                        raise PaymentError("The amount is below this token's precision.")
+                    updated_row = await conn.fetchrow(
+                        """UPDATE payment_intents
+                           SET payment_method_id=$3, token_symbol=$4,
+                               token_decimals=$5, expected_amount=$6,
+                               updated_at=NOW()
+                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                           RETURNING *""",
+                        uuid.UUID(str(intent_id)), int(telegram_id), int(method_id),
+                        method["token_symbol"], method["token_decimals"], amount,
+                    )
+                    if not updated_row:
+                        raise PaymentError("The order changed while switching networks. Please reopen it.")
+                    updated = dict(updated_row)
         return {
             **updated,
             "method": dict(method),
