@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
 from .db import pool
+from .config import get_settings
 
 SCHEMA = """
 ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'credits';
@@ -107,6 +109,13 @@ CREATE TABLE IF NOT EXISTS ad_deliveries (
     PRIMARY KEY(campaign_id,telegram_id,sent_at)
 );
 CREATE INDEX IF NOT EXISTS ix_ad_deliveries_user_sent ON ad_deliveries(telegram_id,sent_at DESC);
+
+CREATE TABLE IF NOT EXISTS subscription_prompt_deliveries (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    last_sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_subscription_prompt_last_sent
+ON subscription_prompt_deliveries(last_sent_at);
 """
 
 async def ensure_schema() -> None:
@@ -338,3 +347,147 @@ async def profile_details(telegram_id: int) -> dict[str, Any]:
            ORDER BY p.created_at DESC LIMIT 5""", int(telegram_id)
     )
     return {"subscription": sub, "whitelisted": whitelist, "payments": [dict(x) for x in payments]}
+
+
+SUBSCRIPTION_PROMPT_COOLDOWN_HOURS = 72
+
+
+def subscription_prompt_message(plans: list[dict[str, Any]]) -> str:
+    lines = [
+        "<b>Explore Noyra AI Subscriptions</b>",
+        "",
+        "You're currently using Noyra AI without an active subscription.",
+        "Choose a plan that fits you and unlock more from your Noyra experience.",
+        "",
+        "<b>Available Plans</b>",
+    ]
+    for plan in plans:
+        price = format(Decimal(str(plan["price_usd"])).normalize(), "f")
+        lines.append(f"<b>{plan['name']}</b> • <code>${price}</code>")
+    lines.extend([
+        "",
+        "You can check your current plan or dashboard anytime using the buttons below.",
+    ])
+    return "\n".join(lines)
+
+
+def subscription_prompt_keyboard():
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Explore Subscription Plans", callback_data="subscribe:open")],
+        [
+            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
+            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+        ],
+    ])
+
+
+async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = False) -> bool:
+    """Send the subscription prompt to an eligible free User/Admin, at most once per 72h."""
+    telegram_id = int(telegram_id)
+    plans = await list_plans(whitelisted=False)
+    if not plans:
+        return False
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            eligible = await conn.fetchval(
+                """SELECT 1
+                   FROM user_accounts u
+                   WHERE u.telegram_id=$1
+                     AND u.telegram_id <> ALL($2::bigint[])
+                     AND u.account_status='active'
+                     AND u.role IN ('user','admin')
+                     AND NOT EXISTS (
+                       SELECT 1 FROM user_subscriptions s
+                       WHERE s.telegram_id=u.telegram_id
+                         AND s.status='active' AND s.expires_at>NOW()
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM subscription_whitelist w
+                       WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM active_generation_sessions gs
+                       WHERE gs.telegram_id=u.telegram_id
+                     )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM provider_usage_events e
+                       WHERE e.telegram_id=u.telegram_id
+                         AND e.created_at>NOW()-INTERVAL '15 minutes'
+                     )
+                   FOR UPDATE OF u""",
+                telegram_id, list(get_settings().super_admin_ids),
+            )
+            if not eligible:
+                return False
+            claimed = await conn.fetchval(
+                """INSERT INTO subscription_prompt_deliveries(telegram_id,last_sent_at)
+                   VALUES($1,NOW())
+                   ON CONFLICT(telegram_id) DO UPDATE SET last_sent_at=NOW()
+                   WHERE $2::boolean
+                      OR subscription_prompt_deliveries.last_sent_at
+                         <= NOW()-($3 * INTERVAL '1 hour')
+                   RETURNING telegram_id""",
+                telegram_id, bool(force), SUBSCRIPTION_PROMPT_COOLDOWN_HOURS,
+            )
+            if claimed is None:
+                return False
+
+    try:
+        await bot.send_message(
+            telegram_id,
+            subscription_prompt_message(plans),
+            parse_mode="HTML",
+            reply_markup=subscription_prompt_keyboard(),
+        )
+        return True
+    except Exception:
+        await pool().execute(
+            """DELETE FROM subscription_prompt_deliveries
+               WHERE telegram_id=$1 AND last_sent_at >= NOW()-INTERVAL '2 minutes'""",
+            telegram_id,
+        )
+        return False
+
+
+async def send_subscription_prompt_broadcast(bot) -> dict[str, int]:
+    """Manually send the same subscription prompt to every currently eligible free User/Admin."""
+    recipients = await pool().fetch(
+        """SELECT u.telegram_id
+           FROM user_accounts u
+           WHERE u.account_status='active' AND u.role IN ('user','admin')
+             AND u.telegram_id <> ALL($1::bigint[])
+             AND NOT EXISTS (
+               SELECT 1 FROM user_subscriptions s
+               WHERE s.telegram_id=u.telegram_id
+                 AND s.status='active' AND s.expires_at>NOW()
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM subscription_whitelist w
+               WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM active_generation_sessions gs
+               WHERE gs.telegram_id=u.telegram_id
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM provider_usage_events e
+               WHERE e.telegram_id=u.telegram_id
+                 AND e.created_at>NOW()-INTERVAL '15 minutes'
+             )
+           ORDER BY u.telegram_id""",
+        list(get_settings().super_admin_ids),
+    )
+    sent = failed = skipped = 0
+    for recipient in recipients:
+        delivered = await deliver_subscription_prompt(
+            bot, int(recipient["telegram_id"]), force=True
+        )
+        if delivered:
+            sent += 1
+        else:
+            skipped += 1
+        await asyncio.sleep(0.08)
+    return {"sent": sent, "failed": failed, "skipped": skipped}
