@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from .db import pool
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS subscription_plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    duration_days INTEGER NOT NULL CHECK (duration_days > 0),
+    price_usd NUMERIC(12,2) NOT NULL CHECK (price_usd >= 0),
+    daily_allowance BIGINT NOT NULL DEFAULT 1000 CHECK (daily_allowance >= 0),
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO subscription_plans(id,name,duration_days,price_usd,daily_allowance)
+VALUES ('3m','3 Months',90,5,1000),('6m','6 Months',180,10,1000),('1y','1 Year',365,15,1000)
+ON CONFLICT(id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS user_subscriptions (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    plan_id TEXT REFERENCES subscription_plans(id) ON DELETE SET NULL,
+    plan_name TEXT NOT NULL,
+    duration_days INTEGER NOT NULL,
+    price_usd NUMERIC(12,2) NOT NULL DEFAULT 0,
+    daily_allowance BIGINT NOT NULL DEFAULT 1000,
+    starts_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','expired','cancelled')),
+    activated_by BIGINT,
+    payment_id BIGINT REFERENCES payments(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_user_subscriptions_user_expiry
+ON user_subscriptions(telegram_id,expires_at DESC);
+
+CREATE TABLE IF NOT EXISTS subscription_whitelist (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_by BIGINT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS subscription_payment_events (
+    payment_id BIGINT PRIMARY KEY REFERENCES payments(id) ON DELETE CASCADE,
+    subscription_id BIGINT NOT NULL REFERENCES user_subscriptions(id) ON DELETE CASCADE,
+    tx_hash TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ad_campaigns (
+    id BIGSERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT FALSE,
+    cooldown_hours INTEGER NOT NULL DEFAULT 168 CHECK (cooldown_hours >= 1),
+    min_account_age_days INTEGER NOT NULL DEFAULT 0 CHECK (min_account_age_days >= 0),
+    created_by BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS ad_deliveries (
+    campaign_id BIGINT NOT NULL REFERENCES ad_campaigns(id) ON DELETE CASCADE,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(campaign_id,telegram_id,sent_at)
+);
+CREATE INDEX IF NOT EXISTS ix_ad_deliveries_user_sent ON ad_deliveries(telegram_id,sent_at DESC);
+"""
+
+async def ensure_schema() -> None:
+    await pool().execute(SCHEMA)
+
+async def list_plans(active_only: bool = True) -> list[dict[str, Any]]:
+    rows = await pool().fetch(
+        "SELECT * FROM subscription_plans " + ("WHERE active=TRUE " if active_only else "") +
+        "ORDER BY duration_days,id"
+    )
+    return [dict(r) for r in rows]
+
+async def get_subscription(telegram_id: int) -> dict[str, Any] | None:
+    row = await pool().fetchrow(
+        """SELECT s.*, p.name AS current_plan_name,
+                  COALESCE(w.enabled,FALSE) AS whitelisted
+           FROM user_subscriptions s
+           LEFT JOIN subscription_plans p ON p.id=s.plan_id
+           LEFT JOIN subscription_whitelist w ON w.telegram_id=s.telegram_id
+           WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()
+           ORDER BY s.expires_at DESC LIMIT 1""", int(telegram_id)
+    )
+    if row:
+        return dict(row)
+    return None
+
+async def get_access(telegram_id: int) -> dict[str, Any]:
+    sub = await get_subscription(telegram_id)
+    white = bool(await pool().fetchval(
+        "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1", int(telegram_id)
+    ))
+    return {"subscription": sub, "whitelisted": white}
+
+async def activate_subscription(
+    telegram_id: int, plan_id: str | None, *, admin_id: int | None = None,
+    duration_days: int | None = None, price_usd: Decimal | int | str = 0,
+    payment_id: int | None = None, tx_hash: str | None = None
+) -> dict[str, Any]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            if payment_id is not None:
+                existing = await conn.fetchrow(
+                    "SELECT subscription_id FROM subscription_payment_events WHERE payment_id=$1 FOR UPDATE",
+                    int(payment_id)
+                )
+                if existing:
+                    return dict(await conn.fetchrow(
+                        "SELECT * FROM user_subscriptions WHERE id=$1", int(existing["subscription_id"])
+                    ))
+            plan = None
+            if plan_id:
+                plan = await conn.fetchrow(
+                    "SELECT * FROM subscription_plans WHERE id=$1 AND active=TRUE FOR SHARE", str(plan_id)
+                )
+            days = int(duration_days or (plan["duration_days"] if plan else 0))
+            if days < 1 or days > 3650:
+                raise ValueError("Subscription duration must be between 1 and 3,650 days.")
+            name = str(plan["name"] if plan else f"Custom · {days} Days")
+            price = Decimal(str(plan["price_usd"] if plan else price_usd))
+            allowance = int(plan["daily_allowance"] if plan else 1000)
+            current = await conn.fetchrow(
+                """SELECT id,expires_at FROM user_subscriptions
+                   WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
+                   ORDER BY expires_at DESC LIMIT 1 FOR UPDATE""", int(telegram_id)
+            )
+            starts = current["expires_at"] if current else datetime.now(timezone.utc)
+            expires = starts + __import__("datetime").timedelta(days=days)
+            if current:
+                await conn.execute(
+                    "UPDATE user_subscriptions SET status='expired' WHERE id=$1", int(current["id"])
+                )
+            row = await conn.fetchrow(
+                """INSERT INTO user_subscriptions(
+                    telegram_id,plan_id,plan_name,duration_days,price_usd,daily_allowance,
+                    starts_at,expires_at,activated_by,payment_id
+                ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *""",
+                int(telegram_id), plan_id, name, days, price, allowance, starts, expires,
+                int(admin_id) if admin_id else None, payment_id
+            )
+            if payment_id is not None and tx_hash:
+                await conn.execute(
+                    """INSERT INTO subscription_payment_events(payment_id,subscription_id,tx_hash)
+                       VALUES($1,$2,$3) ON CONFLICT DO NOTHING""",
+                    int(payment_id), int(row["id"]), str(tx_hash)
+                )
+            return dict(row)
+
+async def set_whitelist(telegram_id: int, enabled: bool, admin_id: int) -> None:
+    await pool().execute(
+        """INSERT INTO subscription_whitelist(telegram_id,enabled,updated_by)
+           VALUES($1,$2,$3) ON CONFLICT(telegram_id) DO UPDATE
+           SET enabled=EXCLUDED.enabled,updated_by=EXCLUDED.updated_by,updated_at=NOW()""",
+        int(telegram_id), bool(enabled), int(admin_id)
+    )
+
+async def set_custom_plan(plan_id: str, name: str, duration_days: int, price_usd: Decimal | int | str,
+                          *, daily_allowance: int = 1000, active: bool = True) -> None:
+    if not plan_id or len(plan_id) > 40 or duration_days < 1 or duration_days > 3650:
+        raise ValueError("Invalid custom plan details.")
+    if Decimal(str(price_usd)) < 0 or daily_allowance < 0:
+        raise ValueError("Price and allowance cannot be negative.")
+    await pool().execute(
+        """INSERT INTO subscription_plans(id,name,duration_days,price_usd,daily_allowance,active,is_custom)
+           VALUES($1,$2,$3,$4,$5,$6,TRUE) ON CONFLICT(id) DO UPDATE SET
+           name=EXCLUDED.name,duration_days=EXCLUDED.duration_days,price_usd=EXCLUDED.price_usd,
+           daily_allowance=EXCLUDED.daily_allowance,active=EXCLUDED.active,is_custom=TRUE,updated_at=NOW()""",
+        plan_id.strip(), name.strip(), int(duration_days), Decimal(str(price_usd)), int(daily_allowance), bool(active)
+    )
+
+async def create_ad_campaign(title: str, message: str, admin_id: int, *, cooldown_hours: int = 168,
+                             min_account_age_days: int = 0) -> int:
+    if not title.strip() or not message.strip() or len(message) > 3500:
+        raise ValueError("Provide a title and an ad message under 3,500 characters.")
+    return int(await pool().fetchval(
+        """INSERT INTO ad_campaigns(title,message,created_by,cooldown_hours,min_account_age_days)
+           VALUES($1,$2,$3,$4,$5) RETURNING id""",
+        title.strip(), message.strip(), int(admin_id), int(cooldown_hours), int(min_account_age_days)
+    ))
+
+async def set_ad_campaign_active(campaign_id: int, active: bool) -> bool:
+    status = await pool().execute(
+        "UPDATE ad_campaigns SET active=$2,updated_at=NOW() WHERE id=$1",
+        int(campaign_id), bool(active)
+    )
+    return status.endswith("1")
+
+async def deliver_one_ad(bot, telegram_id: int) -> bool:
+    """Claim a due ad before sending; one campaign per user per cooldown window."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            campaign = await conn.fetchrow(
+                """SELECT c.* FROM ad_campaigns c
+                   WHERE c.active=TRUE
+                     AND NOT EXISTS (
+                       SELECT 1 FROM ad_deliveries d
+                       WHERE d.campaign_id=c.id AND d.telegram_id=$1
+                         AND d.sent_at > NOW()-(c.cooldown_hours * INTERVAL '1 hour')
+                     )
+                     AND EXISTS (
+                       SELECT 1 FROM user_accounts u
+                       WHERE u.telegram_id=$1 AND u.account_status='active'
+                         AND u.created_at <= NOW()-(c.min_account_age_days * INTERVAL '1 day')
+                     )
+                   ORDER BY random() LIMIT 1 FOR UPDATE SKIP LOCKED""", int(telegram_id)
+            )
+            if not campaign:
+                return False
+            delivery = await conn.fetchrow(
+                """INSERT INTO ad_deliveries(campaign_id,telegram_id)
+                   VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING campaign_id""",
+                int(campaign["id"]), int(telegram_id)
+            )
+            if not delivery:
+                return False
+    try:
+        await bot.send_message(int(telegram_id), str(campaign["message"]))
+        return True
+    except Exception:
+        await pool().execute(
+            "DELETE FROM ad_deliveries WHERE campaign_id=$1 AND telegram_id=$2 AND sent_at=(SELECT MAX(sent_at) FROM ad_deliveries WHERE campaign_id=$1 AND telegram_id=$2)",
+            int(campaign["id"]), int(telegram_id)
+        )
+        return False
