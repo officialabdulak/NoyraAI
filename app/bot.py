@@ -4174,7 +4174,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
         f"Successful generations total: {int(user.get('generations_total') or 0)}\n\n"
         f"Available credits: <b>{balances['total']:,}</b>\n"
-        (
+        + (
             "Generation: <b>Unlimited (active subscription)</b>\n"
             if balances.get("unlimited") and str(user.get("role") or "").lower() == "admin"
             else "Generation: <b>Unlimited (whitelist)</b>\n"
