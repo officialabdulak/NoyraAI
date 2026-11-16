@@ -686,6 +686,8 @@ class PaymentService:
                 "already_paid": True,
                 "credits": int((paid["credited_credits"] if paid else 0) or intent["credits"]),
                 "amount": str(paid["amount"]) if paid else str(intent["expected_amount"]),
+                "purpose": str(intent.get("purpose") or "credits"),
+                "plan_id": intent.get("plan_id"),
             }
         if intent["status"] == "sweeping":
             raise PaymentError("Your payment has already been detected and is being processed. Please check again shortly.")
@@ -853,6 +855,7 @@ class PaymentService:
                         int(intent["chain_id"]), str(intent["method_symbol"])
                     )
             return {"already_paid": False, "credits": credited_credits, "requested_credits": int(intent["credits"]), "amount": str(paid_amount),
+                    "purpose": str(intent.get("purpose") or "credits"), "plan_id": intent.get("plan_id"),
                     "referral_commission": commission_notice,
                     "symbol": str(intent["method_symbol"]), "tx_hash": tx_hash,
                     "sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash,
