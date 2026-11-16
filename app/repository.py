@@ -28911,7 +28911,13 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    subscription_allowance = await conn.fetchval(
+        """SELECT daily_allowance FROM user_subscriptions
+           WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
+           ORDER BY expires_at DESC LIMIT 1""",
+        int(telegram_id),
+    )
+    allowance = 200 if role == "admin" else (int(subscription_allowance) if subscription_allowance is not None else 10)
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -28922,6 +28928,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
             updated_at=NOW()
         WHERE daily_credit_allowances.allowance_date <> EXCLUDED.allowance_date
         """,
+        int(telegram_id), allowance,
+    )
+
+    # Reconcile quota changes (subscription activation/expiry) without erasing usage.
+    await conn.execute(
+        """UPDATE daily_credit_allowances AS d
+           SET remaining=GREATEST(0,$2-COALESCE((
+             SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+             FROM credit_ledger cl
+             WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+               AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+               AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+           ),0)),updated_at=NOW()
+           WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date""",
         int(telegram_id), allowance,
     )
 
@@ -28965,7 +28985,12 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200
+                            ELSE COALESCE((SELECT us.daily_allowance FROM user_subscriptions us
+                                WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW()
+                                ORDER BY us.expires_at DESC LIMIT 1),10) END AS daily_limit,
+                       EXISTS(SELECT 1 FROM subscription_whitelist sw
+                              WHERE sw.telegram_id=u.telegram_id AND sw.enabled=TRUE) AS unlimited
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -28975,7 +29000,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    unlimited = bool(row["unlimited"]) if row else False
+    if unlimited:
+        daily = 0
+    return {"daily": daily, "daily_limit": 0 if unlimited else (int(row["daily_limit"]) if row else 10),
+            "purchased": purchased, "total": daily + purchased, "unlimited": unlimited}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -29105,6 +29134,24 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
             )
             if prior:
                 return int(prior["telegram_id"]) == int(telegram_id)
+
+            whitelisted = await conn.fetchval(
+                "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1",
+                int(telegram_id),
+            )
+            if whitelisted:
+                inserted = await conn.fetchval(
+                    """INSERT INTO whitelisted_generation_events(reference,telegram_id)
+                       VALUES($1,$2) ON CONFLICT(reference) DO NOTHING RETURNING reference""",
+                    str(reference), int(telegram_id),
+                )
+                if inserted:
+                    return True
+                prior_event = await conn.fetchval(
+                    "SELECT telegram_id FROM whitelisted_generation_events WHERE reference=$1",
+                    str(reference),
+                )
+                return int(prior_event) == int(telegram_id)
 
             await _ensure_daily_allowance(conn, telegram_id)
             daily = await conn.fetchrow(
@@ -30107,3 +30154,10 @@ async def add_purchase_credits(
                 "username": str(target["username"] or ""),
                 "referral_commission": commission_info,
             }
+
+
+async def has_unlimited_generation_access(telegram_id: int) -> bool:
+    return bool(await pool().fetchval(
+        "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1",
+        int(telegram_id),
+    ))

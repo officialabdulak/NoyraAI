@@ -12,6 +12,7 @@ from . import repository
 from .db import pool
 from .blocked_users import BlockedUserCleanupBot
 from .referral_campaigns import send_daily_campaign_if_due
+from . import subscriptions
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = 60
@@ -424,6 +425,13 @@ async def notification_worker(bot) -> None:
             await _prepare_schedules(now)
             await _deliver_due(bot, now)
             await send_daily_campaign_if_due(bot, now)
+            if random.random() < 0.04:
+                recipients = await pool().fetch(
+                    "SELECT telegram_id FROM user_accounts WHERE account_status='active' ORDER BY random() LIMIT 20"
+                )
+                for recipient in recipients:
+                    await subscriptions.deliver_one_ad(bot, int(recipient["telegram_id"]))
+                    await asyncio.sleep(SEND_DELAY_SECONDS)
         except asyncio.CancelledError:
             raise
         except Exception:

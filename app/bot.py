@@ -10,6 +10,7 @@ import json
 
 import logging
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -56,6 +57,7 @@ from .style import creator_style
 from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
+from . import subscriptions
 from .blocked_users import (
     BlockedUserCleanupBot,
     is_blocked_user,
@@ -459,6 +461,7 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
+        [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ])
 
@@ -471,15 +474,19 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
+    daily_text = (
+        "<b>Generation:</b> Unlimited (whitelist)\n\n"
+        if balances.get("unlimited")
+        else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
+    )
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         f"<b>Credits:</b> {balances['total']:,} available\n"
-        f"<b>Daily free:</b> {balances['daily']}/10 (resets at 00:00 UTC)\n\n"
-        f"<b>Today's activity:</b> {today} replies generated\n\n"
-        "Send an X post link or paste a list to get started. "
+        + daily_text
+        + f"<b>Today's activity:</b> {today} replies generated\n\n"
+        + "Send an X post link or paste a list to get started. "
         "Noyra checks for repeated and previously used links automatically."
     )
-
 
 @router.callback_query(F.data == "user_persona:open")
 async def user_persona_open(call: CallbackQuery):
@@ -653,6 +660,8 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
             selected = list(items.items())
             if payment_mode:
                 balance = await repository.get_credit_balance(telegram_id)
+                if await repository.has_unlimited_generation_access(telegram_id):
+                    balance = 10**12
                 selected = selected[:balance // credit_cost]
                 failed.update(dict(list(items.items())[len(selected):]))
             else:
@@ -1190,6 +1199,254 @@ async def referral_open(call: CallbackQuery):
     await call.answer()
 
 
+@router.callback_query(F.data == "subscribe:open")
+async def subscribe_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    plans = await subscriptions.list_plans()
+    rows = []
+    for plan in plans:
+        if bool(plan.get("is_custom")):
+            continue
+        rows.append([InlineKeyboardButton(
+            text=f"{plan['name']} · ${Decimal(str(plan['price_usd'])):,.2f}",
+            callback_data=f"subscribe:plan:{plan['id']}",
+        )])
+    rows.append([InlineKeyboardButton(text="Custom plan · Contact Admin", callback_data="subscribe:custom")])
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")])
+    active = await subscriptions.get_subscription(call.from_user.id)
+    note = ""
+    if active:
+        note = (
+            f"\n\n<b>Current plan:</b> {html.escape(str(active['plan_name']))}"
+            f"\n<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
+        )
+    await call.message.edit_text(
+        "<b>Noyra AI Subscriptions</b>\n\n"
+        "Choose a plan to receive 1,000 daily credits. "
+        "Unused daily allowance expires at 00:00 UTC; it does not roll over."
+        + note,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+@router.callback_query(F.data.startswith("subscribe:plan:"))
+async def subscribe_plan(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    plan_id = call.data.rsplit(":", 1)[-1]
+    plan = next((p for p in await subscriptions.list_plans() if str(p["id"]) == plan_id), None)
+    if not plan:
+        await call.answer("That plan is no longer available.", show_alert=True)
+        return
+    methods = await payment_service.list_methods(enabled_only=True)
+    rows = [[InlineKeyboardButton(
+        text=f"{m['display_name']} · {m['token_symbol']}",
+        callback_data=f"subscribe:method:{plan_id}:{m['id']}",
+    )] for m in methods]
+    rows.append([InlineKeyboardButton(text="← Back", callback_data="subscribe:open")])
+    await call.message.edit_text(
+        f"<b>{html.escape(str(plan['name']))}</b>\n"
+        f"Price: <b>${Decimal(str(plan['price_usd'])):,.2f}</b>\n"
+        f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
+        f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
+        "Choose a payment network:",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+@router.callback_query(F.data.startswith("subscribe:method:"))
+async def subscribe_method(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    try:
+        _, _, plan_id, method_id = call.data.split(":")
+        intent = await payment_service.create_subscription_intent(
+            call.from_user.id, plan_id, int(method_id)
+        )
+    except (ValueError, PaymentError) as exc:
+        await call.answer(str(exc) or "Could not create checkout.", show_alert=True)
+        return
+    method = intent["method"]
+    address = html.escape(str(intent["deposit_address"]))
+    amount = html.escape(str(intent["display_amount"]))
+    symbol = html.escape(str(method["token_symbol"]))
+    network = html.escape(str(method["network_name"]))
+    checkout = (
+        f"<b>{html.escape(str(intent['plan_name']))} subscription checkout</b>\n\n"
+        f"Send exactly: <b>{amount} {symbol}</b>\n"
+        f"Network: <b>{network}</b>\n"
+        f"Deposit address:\n<code>{address}</code>\n\n"
+        "After sending, tap I Paid. This checkout expires in 30 minutes."
+    )
+    await call.message.edit_text(
+        checkout, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(text="Cancel / Back", callback_data="subscribe:open")],
+        ]),
+        disable_web_page_preview=True,
+    )
+    await call.answer()
+
+@router.callback_query(F.data == "subscribe:custom")
+async def subscribe_custom(call: CallbackQuery):
+    await call.answer(
+        "Custom subscription durations and pricing are arranged directly with the Noyra Admin.",
+        show_alert=True,
+    )
+
+@router.callback_query(F.data.startswith("reply_admin:subscription:"))
+async def admin_subscription_action(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    try:
+        _, _, action, target_text = call.data.split(":")
+        target_id = int(target_text)
+    except (ValueError, TypeError):
+        await call.answer("Invalid subscription action.", show_alert=True)
+        return
+    if action == "whitelist":
+        current = bool(await pool().fetchval(
+            "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1", target_id
+        ))
+        await subscriptions.set_whitelist(target_id, not current, call.from_user.id)
+        notice = "Unlimited whitelist access enabled." if not current else "Whitelist access removed."
+    elif action in {"3m", "6m", "1y"}:
+        plan = next((x for x in await subscriptions.list_plans() if x["id"] == action), None)
+        if not plan:
+            await call.answer("Plan not found.", show_alert=True)
+            return
+        await subscriptions.activate_subscription(target_id, action, admin_id=call.from_user.id)
+        notice = f"{plan['name']} subscription activated or extended."
+    else:
+        await call.answer("Unknown action.", show_alert=True)
+        return
+    user = await repository.find_user_account(str(target_id))
+    if user:
+        await _render_user_profile(call, dict(user), viewer_role="super_admin")
+    await call.answer(notice)
+
+@router.message(Command("grant_subscription"))
+async def grant_custom_subscription(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) not in {3, 4} or not parts[1].isdigit() or not parts[2].isdigit():
+        await message.answer("Use: /grant_subscription TELEGRAM_ID DAYS [PRICE_USD]")
+        return
+    target_id, days = int(parts[1]), int(parts[2])
+    price = parts[3] if len(parts) == 4 else "0"
+    try:
+        sub = await subscriptions.activate_subscription(
+            target_id, None, admin_id=message.from_user.id,
+            duration_days=days, price_usd=price,
+        )
+    except (ValueError, Exception) as exc:
+        await message.answer(f"Could not activate subscription: {html.escape(str(exc))}")
+        return
+    await message.answer(
+        f"Custom subscription activated for <code>{target_id}</code>.\n"
+        f"Plan: <b>{html.escape(str(sub['plan_name']))}</b>\n"
+        f"Expires: <b>{sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(Command("set_subscription_plan"))
+async def set_subscription_plan(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    parts = (message.text or "").partition(" ")[2].split("|")
+    if len(parts) != 4:
+        await message.answer("Use: /set_subscription_plan ID | Name | Days | Price_USD")
+        return
+    plan_id, name, days_text, price = [part.strip() for part in parts]
+    try:
+        await subscriptions.set_custom_plan(plan_id, name, int(days_text), price)
+    except Exception as exc:
+        await message.answer(f"Could not save plan: {html.escape(str(exc))}")
+        return
+    await message.answer(f"Custom plan <b>{html.escape(name)}</b> saved.", parse_mode=ParseMode.HTML)
+
+@router.message(Command("ad_create"))
+async def admin_ad_create(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    raw = (message.text or "").partition(" ")[2]
+    parts = raw.split("|", 1)
+    if len(parts) != 2 or not all(x.strip() for x in parts):
+        await message.answer("Use: /ad_create Campaign title | Advertisement message")
+        return
+    campaign_id = await subscriptions.create_ad_campaign(parts[0], parts[1], message.from_user.id)
+    await message.answer(
+        f"Ad campaign <code>#{campaign_id}</code> created inactive.\n"
+        f"Activate it with /ad_toggle {campaign_id} on.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(Command("ads"))
+async def admin_ads_list(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    rows = await pool().fetch(
+        "SELECT id,title,active,cooldown_hours FROM ad_campaigns ORDER BY id DESC LIMIT 30"
+    )
+    if not rows:
+        await message.answer("No ad campaigns have been created yet.")
+        return
+    lines = ["<b>Noyra Ad Campaigns</b>"]
+    for row in rows:
+        status = "Active" if row["active"] else "Inactive"
+        lines.append(
+            f"\n#{int(row['id'])} · <b>{html.escape(str(row['title']))}</b>"
+            f"\nStatus: {status} · Cooldown: {int(row['cooldown_hours'])}h"
+        )
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+@router.message(Command("ad_edit"))
+async def admin_ad_edit(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    raw = (message.text or "").partition(" ")[2]
+    parts = raw.split("|", 2)
+    if len(parts) != 3 or not parts[0].strip().isdigit():
+        await message.answer("Use: /ad_edit ID | New title | New advertisement message")
+        return
+    campaign_id, title, body = int(parts[0].strip()), parts[1].strip(), parts[2].strip()
+    if not title or not body or len(body) > 3500:
+        await message.answer("Add a title and a message under 3,500 characters.")
+        return
+    status = await pool().execute(
+        "UPDATE ad_campaigns SET title=$2,message=$3,updated_at=NOW() WHERE id=$1",
+        campaign_id, title, body
+    )
+    await message.answer("Campaign updated." if status.endswith("1") else "Campaign not found.")
+
+@router.message(Command("ad_toggle"))
+async def admin_ad_toggle(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit() or parts[2].lower() not in {"on", "off"}:
+        await message.answer("Use: /ad_toggle CAMPAIGN_ID on|off")
+        return
+    changed = await subscriptions.set_ad_campaign_active(int(parts[1]), parts[2].lower() == "on")
+    await message.answer("Campaign updated." if changed else "Campaign not found.")
+
 @router.callback_query(F.data == "credits:open")
 async def credits_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
@@ -1338,13 +1595,27 @@ async def credits_check_payment(call: CallbackQuery):
         return
 
     if result.get("already_paid") or (result.get("found") and result.get("sweep_tx_hash")):
-        credits = int(result.get("credits", 0))
         amount = html.escape(str(result.get("amount", "")))
         symbol = html.escape(str(result.get("symbol", "")))
         amount_line = f"\nReceived: <b>{amount} {symbol}</b>" if amount and symbol else ""
+        if str(result.get("purpose") or "credits") == "subscription":
+            active_sub = await subscriptions.get_subscription(call.from_user.id)
+            plan_name = html.escape(str(active_sub["plan_name"])) if active_sub else "Subscription"
+            expiry = active_sub["expires_at"].strftime("%d %b %Y, %H:%M UTC") if active_sub else "Please contact Support"
+            success_text = (
+                "<b>Subscription activated!</b>\n"
+                f"Plan: <b>{plan_name}</b>\n"
+                f"Daily allowance: <b>1,000 credits</b>\n"
+                f"Expires: <b>{expiry}</b>{amount_line}"
+            )
+        else:
+            credits = int(result.get("credits", 0))
+            success_text = (
+                "<b>Payment successful!</b>\n"
+                f"<b>{credits:,} credits</b> added to your account.{amount_line}"
+            )
         await call.message.edit_text(
-            "<b>Payment successful!</b>\n"
-            f"<b>{credits:,} credits</b> added to your account.{amount_line}",
+            success_text,
             parse_mode=ParseMode.HTML,
             reply_markup=_payment_success_keyboard(),
         )
@@ -2287,7 +2558,7 @@ async def link_review_action(call: CallbackQuery):
                 else:
                     payment_mode = role in {"user", "admin"}
                     credit_cost = await repository.get_reply_credit_cost(call.from_user.id, role) if payment_mode else 0
-                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < credit_cost:
+                    if payment_mode and not await repository.has_unlimited_generation_access(call.from_user.id) and await repository.get_credit_balance(call.from_user.id) < credit_cost:
                         await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
                         resolved_results = []
                     else:
@@ -3822,6 +4093,21 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     telegram_id = int(user["telegram_id"])
     username_line = f"\nUsername: @{html.escape(username)}" if username else ""
     balances = await repository.get_credit_balances(telegram_id)
+    subscription_info = await subscriptions.profile_details(telegram_id)
+    current_sub = subscription_info.get("subscription")
+    plan_line = (
+        f"\nSubscription: <b>{html.escape(str(current_sub['plan_name']))}</b>"
+        f"\nSubscription expiry: <b>{current_sub['expires_at'].strftime('%d %b %Y, %H:%M UTC')}</b>"
+        if current_sub else "\nSubscription: <b>None active</b>"
+    )
+    whitelist_line = "\nWhitelist: <b>Unlimited generation</b>" if subscription_info["whitelisted"] else "\nWhitelist: Off"
+    payment_history = subscription_info.get("payments") or []
+    payment_line = ""
+    if payment_history:
+        payment_line = "\nRecent subscription payments:\n" + "\n".join(
+            f"• {html.escape(str(p['amount']))} {html.escape(str(p['token_symbol']))} · {p['created_at'].strftime('%d %b %Y')}"
+            for p in payment_history[:3]
+        )
 
     body = (
         "<b>Noyra User Profile</b>\n\n"
@@ -3836,8 +4122,17 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"Available credits: <b>{balances['total']:,}</b>\n"
         f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
         f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
+        f"{plan_line}{whitelist_line}{payment_line}"
     )
     rows = []
+    if viewer_role == "super_admin":
+        white_label = "Remove Whitelist" if subscription_info["whitelisted"] else "Enable Unlimited Whitelist"
+        rows.append([InlineKeyboardButton(text=white_label, callback_data=f"reply_admin:subscription:whitelist:{telegram_id}")])
+        rows.append([
+            InlineKeyboardButton(text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
+            InlineKeyboardButton(text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
+        ])
+        rows.append([InlineKeyboardButton(text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         rows.append([
             InlineKeyboardButton(text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}"),
@@ -5795,43 +6090,33 @@ def _split_result_blocks(
 
 
 
-def _generation_lock(
-
-    telegram_id: int,
-
-) -> asyncio.Lock:
-
-    lock = _user_generation_locks.get(
-
-        int(
-
-            telegram_id
-
-        )
-
-    )
-
-
-
+@asynccontextmanager
+async def _generation_lock(telegram_id: int):
+    telegram_id = int(telegram_id)
+    lock = _user_generation_locks.get(telegram_id)
     if lock is None:
-
         lock = asyncio.Lock()
+        _user_generation_locks[telegram_id] = lock
 
-        _user_generation_locks[
-
-            int(
-
-                telegram_id
-
+    async with lock:
+        session_id = uuid.uuid4()
+        tracked = False
+        try:
+            await pool().execute(
+                "INSERT INTO active_generation_sessions(session_id,telegram_id) VALUES($1,$2)",
+                session_id, telegram_id,
             )
-
-        ] = lock
-
-
-
-    return lock
-
-
+            tracked = True
+        except Exception:
+            logger.warning("Could not register active generation session for %s", telegram_id, exc_info=True)
+        try:
+            yield
+        finally:
+            if tracked:
+                await pool().execute(
+                    "DELETE FROM active_generation_sessions WHERE session_id=$1",
+                    session_id,
+                )
 
 
 
@@ -6488,7 +6773,7 @@ async def _handle_single_non_link(
             return
         payment_mode = role in {"user", "admin"}
         credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
-        if payment_mode:
+        if payment_mode and not await repository.has_unlimited_generation_access(telegram_id):
             balance = await repository.get_credit_balance(telegram_id)
             if balance < credit_cost:
                 await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
@@ -7325,7 +7610,7 @@ async def _handle_link_batch(
         credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode else None
         process_links = list(links)
         credit_cost = await repository.get_reply_credit_cost(telegram_id, role)
-        if credit_balance is not None and credit_balance < len(process_links) * credit_cost:
+        if credit_balance is not None and not await repository.has_unlimited_generation_access(telegram_id) and credit_balance < len(process_links) * credit_cost:
             required = len(process_links) * credit_cost
             shortfall = required - credit_balance
             await message.bot.send_message(

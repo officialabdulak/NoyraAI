@@ -18,6 +18,7 @@ from .payments import payment_service
 from .notifications import notification_worker
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 from .blocked_users import cleanup_historical_blocked_users
+from . import subscriptions
 
 
 settings = get_settings()
@@ -47,6 +48,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    await subscriptions.ensure_schema()
     await ensure_referral_campaign_schema()
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
