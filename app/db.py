@@ -550,7 +550,11 @@ CREATE TABLE IF NOT EXISTS daily_credit_allowances (
 );
 
 ALTER TABLE daily_credit_allowances DROP CONSTRAINT IF EXISTS daily_credit_allowances_remaining_check;
-ALTER TABLE daily_credit_allowances ADD CONSTRAINT daily_credit_allowances_remaining_check CHECK (remaining BETWEEN 0 AND 200);
+-- Regular users use 10, Admins use 200, and active subscribers use 1,000 daily credits.
+-- Keep this startup migration aligned with subscriptions.ensure_schema(), which also
+-- enforces the 1,000-credit ceiling. A lower limit makes existing subscriber rows
+-- violate the constraint before subscriptions.ensure_schema() can run.
+ALTER TABLE daily_credit_allowances ADD CONSTRAINT daily_credit_allowances_remaining_check CHECK (remaining BETWEEN 0 AND 1000);
 UPDATE daily_credit_allowances d SET remaining=200
 WHERE d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
 AND EXISTS (SELECT 1 FROM user_accounts u WHERE u.telegram_id=d.telegram_id AND u.role='admin');
