@@ -1407,10 +1407,10 @@ async def admin_ads_list(message: Message):
     for row in rows:
         status = "Active" if row["active"] else "Inactive"
         lines.append(
-            f"\\n#{int(row['id'])} · <b>{html.escape(str(row['title']))}</b>"
-            f"\\nStatus: {status} · Cooldown: {int(row['cooldown_hours'])}h"
+            f"\n#{int(row['id'])} · <b>{html.escape(str(row['title']))}</b>"
+            f"\nStatus: {status} · Cooldown: {int(row['cooldown_hours'])}h"
         )
-    await message.answer("\\n".join(lines), parse_mode=ParseMode.HTML)
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 @router.message(Command("ad_edit"))
 async def admin_ad_edit(message: Message):
