@@ -542,9 +542,36 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+def _subscription_tier_label(active: dict | None) -> str | None:
+    if not active:
+        return None
+    plan_id = str(active.get("plan_id") or "").lower()
+    tier_by_plan = {
+        "standard_1m": "Plus Subscriber",
+        "standard_3m": "Premium Subscriber",
+        "standard_6m": "Super Subscriber",
+        "3m": "Premium Subscriber",
+        "6m": "Super Subscriber",
+        "1y": "Ultra Subscriber",
+    }
+    if plan_id in tier_by_plan:
+        return tier_by_plan[plan_id]
+    days = int(active.get("duration_days") or 0)
+    if days <= 45:
+        return "Plus Subscriber"
+    if days <= 135:
+        return "Premium Subscriber"
+    if days <= 270:
+        return "Super Subscriber"
+    return "Ultra Subscriber"
+
+
 async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
+    active_subscription = await subscriptions.get_subscription(telegram_id)
+    subscription_tier = _subscription_tier_label(active_subscription)
+    whitelisted = await subscriptions.is_whitelisted(telegram_id)
     maintenance_banner = (
         "\n\n<b>UNDER MAINTENANCE</b>\n"
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
@@ -559,9 +586,15 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         if balances.get("unlimited")
         else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
     )
+    if subscription_tier:
+        account_value = f"<b>Tier:</b> {html.escape(subscription_tier)}\n"
+    elif whitelisted:
+        account_value = "<b>Tier:</b> Unlimited Access\n"
+    else:
+        account_value = f"<b>Credits:</b> {balances['total']:,} available\n"
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
-        f"<b>Credits:</b> {balances['total']:,} available\n"
+        + account_value
         + daily_text
         + f"<b>Today's activity:</b> {today} replies generated\n\n"
         + "Send an X post link or paste a list to get started. "
