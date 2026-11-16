@@ -1594,7 +1594,7 @@ async def credits_check_payment(call: CallbackQuery):
         )
         return
 
-    if result.get("already_paid") or (result.get("found") and result.get("sweep_tx_hash")):
+    if result.get("already_paid") or result.get("sweep_tx_hash"):
         amount = html.escape(str(result.get("amount", "")))
         symbol = html.escape(str(result.get("symbol", "")))
         amount_line = f"\nReceived: <b>{amount} {symbol}</b>" if amount and symbol else ""
