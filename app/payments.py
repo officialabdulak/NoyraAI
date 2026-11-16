@@ -881,7 +881,7 @@ class PaymentService:
                 row = await conn.fetchrow(
                     """
                     SELECT p.*,pi.id AS intent_uuid,pi.credits,pi.expected_amount,pi.token_symbol,
-                           pi.token_decimals,pi.deposit_address,pi.telegram_id,
+                           pi.token_decimals,pi.deposit_address,pi.telegram_id,pi.purpose,pi.plan_id,
                            pm.chain_id,pm.rpc_url,pm.explorer_url,pm.token_address,
                            pm.token_symbol AS method_symbol
                     FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
@@ -950,11 +950,13 @@ class PaymentService:
                     )
                     await self._credit_verified_payment(
                         conn,
-                        {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": int(row["credited_credits"] or row["credits"])},
+                        {"id": row["intent_uuid"], "telegram_id": row["telegram_id"], "credits": int(row["credited_credits"] or row["credits"]),
+                         "purpose": str(row["purpose"] or "credits"), "plan_id": row["plan_id"]},
                         str(row["tx_hash"]), Decimal(str(row["amount"])), int(row["credited_credits"] or row["credits"]),
                         int(row["chain_id"]), str(row["method_symbol"]),
                     )
-            return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credited_credits"] or row["credits"])}
+            return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credited_credits"] or row["credits"]),
+                    "purpose": str(row["purpose"] or "credits"), "plan_id": row["plan_id"]}
         except Exception:
             await pool().execute(
                 "UPDATE payments SET status='sweep_failed',updated_at=NOW() WHERE id=$1 AND status='sweeping'",
