@@ -814,14 +814,9 @@ class PaymentService:
                 )
                 if duplicate:
                     raise PaymentError("This wallet balance has already been assigned to a payment.")
-                # Re-read balance while claiming the order to avoid relying on
-                # a stale value if the wallet changed during the RPC request.
-                current_raw = int(await asyncio.to_thread(
-                    token_contract.functions.balanceOf(recipient).call
-                ))
-                if current_raw < expected_raw:
-                    raise PaymentError("The wallet balance changed before confirmation. Please check again.")
-                paid_amount = Decimal(current_raw) / (Decimal(10) ** decimals)
+                # Use the fresh balance read immediately before claiming this
+                # intent; do not perform network I/O while holding a DB lock.
+                paid_amount = Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)
                 credited_credits = credits_for_deposit(
                     paid_amount, int(intent["credits_per_usd"])
                 )
