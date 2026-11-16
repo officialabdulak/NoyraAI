@@ -3127,8 +3127,13 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
                 THEN 'admin'
                 ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
             END AS role,
-            EXISTS(SELECT 1 FROM user_subscriptions s
-                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            COALESCE((
+                SELECT s.daily_allowance
+                FROM user_subscriptions s
+                WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()
+                ORDER BY s.expires_at DESC
+                LIMIT 1
+            ),0) AS subscription_allowance,
             EXISTS(SELECT 1 FROM subscription_whitelist w
                    WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
@@ -3137,8 +3142,10 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     role = str(access["role"] if access else "user")
     if role == "admin":
         allowance = 200
-    elif access and access["subscribed"]:
-        allowance = 1000 if access["whitelisted"] else 500
+    elif access and access["whitelisted"]:
+        allowance = 1000
+    elif access and int(access["subscription_allowance"] or 0) > 0:
+        allowance = int(access["subscription_allowance"])
     else:
         allowance = 10
     await conn.execute(
@@ -3199,9 +3206,16 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
-             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
-             ELSE 10 END
+             WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE)
+             THEN 1000
+             ELSE COALESCE((
+                 SELECT s.daily_allowance
+                 FROM user_subscriptions s
+                 WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW()
+                 ORDER BY s.expires_at DESC
+                 LIMIT 1
+             ),10)
+           END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
     ) or 10)
