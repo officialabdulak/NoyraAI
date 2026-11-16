@@ -787,7 +787,6 @@ class PaymentService:
         # remain mandatory evidence before any sweep or credit.
         first_block = max(0, latest - 5000)
         topic_to = "0x" + ("0" * 24) + recipient[2:].lower()
-        transfer_topic = Web3.to_hex(Web3.keccak(text="Transfer(address,uint256)"))
         transfer_topic = Web3.to_hex(Web3.keccak(text="Transfer(address,address,uint256)"))
         matching_hashes: list[str] = []
 
