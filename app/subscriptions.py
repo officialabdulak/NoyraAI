@@ -231,6 +231,10 @@ async def deliver_one_ad(bot, telegram_id: int) -> bool:
                        WHERE u.telegram_id=$1 AND u.account_status='active'
                          AND u.created_at <= NOW()-(c.min_account_age_days * INTERVAL '1 day')
                      )
+                     AND NOT EXISTS (
+                       SELECT 1 FROM provider_usage_events e
+                       WHERE e.telegram_id=$1 AND e.created_at > NOW()-INTERVAL '15 minutes'
+                     )
                    ORDER BY random() LIMIT 1 FOR UPDATE SKIP LOCKED""", int(telegram_id)
             )
             if not campaign:
