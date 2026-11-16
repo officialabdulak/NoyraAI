@@ -1028,15 +1028,23 @@ async def _show_active_payment(
     *,
     status: str | None = None,
 ) -> None:
+    processing = str(intent.get("status") or "") in {"verifying", "sweeping"}
+    if processing and not status:
+        status = "Your payment is already being processed. Noyra will continue handling this order."
+    keyboard_rows = []
+    if not processing:
+        keyboard_rows.append([
+            InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")
+        ])
+    keyboard_rows.extend([
+        [InlineKeyboardButton(text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
+        [InlineKeyboardButton(text="← Back", callback_data="credits:open")],
+    ])
     await call.message.edit_text(
         _payment_checkout_text(intent, status=status),
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-            [InlineKeyboardButton(text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
-            [InlineKeyboardButton(text="← Back", callback_data="credits:open")],
-        ]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
 
 
@@ -1599,10 +1607,16 @@ async def credits_method(call: CallbackQuery):
                 await call.answer(error_text, show_alert=True)
                 return
             if str(active_intent["id"]) != original_intent_id:
-                status = (
-                    f"You already had an active checkout for <b>{html.escape(selected_label)}</b>. "
-                    "That existing order has been reopened below. Please use its displayed amount."
-                )
+                if str(active_intent.get("status") or "") in {"verifying", "sweeping"}:
+                    status = (
+                        f"Switched to your existing <b>{html.escape(selected_label)}</b> order. "
+                        "Its payment is already processing; no new order was created."
+                    )
+                else:
+                    status = (
+                        f"You already had an active checkout for <b>{html.escape(selected_label)}</b>. "
+                        "That existing order has been reopened below. Please use its displayed amount."
+                    )
             else:
                 status = (
                     f"Payment method changed to <b>{html.escape(selected_label)}</b>. "
