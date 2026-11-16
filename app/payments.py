@@ -347,6 +347,26 @@ class PaymentService:
         )
         return {**dict(row), "method": dict(method), "display_amount": format(amount.normalize(), "f")}
 
+    async def create_subscription_intent(self, telegram_id: int, plan_id: str, method_id: int) -> dict[str, Any]:
+        plan = await pool().fetchrow(
+            "SELECT * FROM subscription_plans WHERE id=$1 AND active=TRUE",
+            str(plan_id),
+        )
+        if not plan or bool(plan["is_custom"]):
+            raise PaymentError("That subscription plan is not available for online checkout.")
+        amount_credits = int(Decimal(str(plan["price_usd"])) * Decimal(self.credits_per_usd))
+        intent = await self.create_intent(telegram_id, amount_credits, method_id)
+        await pool().execute(
+            "UPDATE payment_intents SET purpose='subscription',plan_id=$2 WHERE id=$1",
+            intent["id"], str(plan_id),
+        )
+        intent["purpose"] = "subscription"
+        intent["plan_id"] = str(plan_id)
+        intent["plan_name"] = str(plan["name"])
+        intent["price_usd"] = str(plan["price_usd"])
+        intent["duration_days"] = int(plan["duration_days"])
+        return intent
+
     async def _web3_for_method(self, method: dict[str, Any]) -> Web3:
         w3 = Web3(Web3.HTTPProvider(
             str(method["rpc_url"]),
@@ -479,6 +499,53 @@ class PaymentService:
                                         amount: Decimal, credits: int, chain_id: int, symbol: str) -> dict[str, Any] | None:
         existing = await conn.fetchrow("SELECT id FROM credit_ledger WHERE reference=$1", f"payment:{tx_hash}")
         if existing:
+            return
+        if str(intent.get("purpose") or "credits") == "subscription":
+            payment = await conn.fetchrow("SELECT id FROM payments WHERE intent_id=$1", intent["id"])
+            plan = await conn.fetchrow(
+                "SELECT * FROM subscription_plans WHERE id=$1 AND active=TRUE",
+                str(intent.get("plan_id") or ""),
+            )
+            if not payment or not plan:
+                raise PaymentError("Subscription payment is verified, but its plan could not be loaded. Contact support.")
+            claimed = await conn.fetchrow(
+                "SELECT subscription_id FROM subscription_payment_events WHERE payment_id=$1",
+                int(payment["id"]),
+            )
+            if claimed:
+                return
+            current = await conn.fetchrow(
+                """SELECT id,expires_at FROM user_subscriptions
+                   WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
+                   ORDER BY expires_at DESC LIMIT 1 FOR UPDATE""",
+                int(intent["telegram_id"]),
+            )
+            starts = current["expires_at"] if current else datetime.now(timezone.utc)
+            from datetime import timedelta
+            expires = starts + timedelta(days=int(plan["duration_days"]))
+            if current:
+                await conn.execute("UPDATE user_subscriptions SET status='expired' WHERE id=$1", int(current["id"]))
+            subscription = await conn.fetchrow(
+                """INSERT INTO user_subscriptions(
+                    telegram_id,plan_id,plan_name,duration_days,price_usd,daily_allowance,
+                    starts_at,expires_at,payment_id
+                ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id""",
+                int(intent["telegram_id"]), str(plan["id"]), str(plan["name"]),
+                int(plan["duration_days"]), Decimal(str(plan["price_usd"])),
+                int(plan["daily_allowance"]), starts, expires, int(payment["id"]),
+            )
+            await conn.execute(
+                """INSERT INTO subscription_payment_events(payment_id,subscription_id,tx_hash)
+                   VALUES($1,$2,$3) ON CONFLICT DO NOTHING""",
+                int(payment["id"]), int(subscription["id"]), str(tx_hash),
+            )
+            await conn.execute(
+                """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                   VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                     allowance_date=EXCLUDED.allowance_date,remaining=EXCLUDED.remaining,updated_at=NOW()""",
+                int(intent["telegram_id"]), int(plan["daily_allowance"]),
+            )
             return
         payment_credit = await conn.fetchrow(
             """
