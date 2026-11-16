@@ -441,10 +441,6 @@ async def notification_worker(bot) -> None:
                          AND s.status='active' AND s.expires_at>NOW()
                      )
                      AND NOT EXISTS (
-                       SELECT 1 FROM subscription_whitelist w
-                       WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE
-                     )
-                     AND NOT EXISTS (
                        SELECT 1 FROM active_generation_sessions gs
                        WHERE gs.telegram_id=u.telegram_id
                      )
