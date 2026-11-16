@@ -1040,6 +1040,12 @@ async def _show_active_payment(
         keyboard_rows.append([
             InlineKeyboardButton(text="Cancel Order", callback_data=f'credits:cancel:{intent["id"]}')
         ])
+    keyboard_rows.append([
+        InlineKeyboardButton(
+            text="Cancel All Orders",
+            callback_data=f'credits:cancel_all:{int(intent["credits"])}',
+        )
+    ])
     keyboard_rows.extend([
         [InlineKeyboardButton(text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
         [InlineKeyboardButton(text="← Back", callback_data="credits:open")],
@@ -1137,6 +1143,10 @@ async def _show_payment_methods(
         await call.answer("No payment methods are currently available.", show_alert=True)
         return
     rows = _payment_method_keyboard_rows(methods, credits)
+    rows.append([InlineKeyboardButton(
+        text="Cancel All Orders",
+        callback_data=f"credits:cancel_all:{credits}",
+    )])
     rows.append([InlineKeyboardButton(text="← Back", callback_data="credits:open")])
     await call.message.edit_text(
         f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits",
@@ -1636,7 +1646,26 @@ async def credits_method(call: CallbackQuery):
     try:
         intent = await payment_service.create_intent(call.from_user.id, credits, method_id)
     except (ValueError, PaymentError) as exc:
-        await call.answer(str(exc) or "Could not create checkout.", show_alert=True)
+        error_text = html.escape(str(exc) or "Could not create checkout.")
+        await call.message.edit_text(
+            f"<b>Couldn't create this checkout.</b>\n{error_text}\n\n"
+            "You can cancel all safe, unpaid orders below. Orders with detected funds "
+            "or payments already processing will be protected.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(
+                    text="Cancel All Orders",
+                    callback_data=f"credits:cancel_all:{credits}",
+                )],
+                [InlineKeyboardButton(
+                    text="Choose Payment Method",
+                    callback_data=f"credits:methods:{credits}",
+                )],
+                [InlineKeyboardButton(text="← Back to Credits", callback_data="credits:open")],
+            ]),
+            disable_web_page_preview=True,
+        )
+        await call.answer()
         return
 
     method = intent["method"]
@@ -1671,6 +1700,69 @@ def _payment_success_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
         ],
     ])
+
+
+@router.callback_query(F.data.startswith("credits:cancel_all:"))
+async def credits_cancel_all_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This option is for user accounts.")
+        return
+
+    try:
+        credits = int(call.data.rsplit(":", 1)[-1])
+        if not 1 <= credits <= 100_000_000:
+            raise ValueError
+    except ValueError:
+        await call.answer("Invalid credit package.")
+        return
+
+    await call.answer("Checking your pending orders…")
+    try:
+        counts = await payment_service.cancel_all_pending_intents(call.from_user.id)
+    except Exception:
+        logger.exception("Cancel-all payment orders failed for Telegram ID %s", call.from_user.id)
+        await call.message.edit_text(
+            "<b>Couldn't cancel your orders.</b>\nPlease try again. No order was intentionally cancelled.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="Back to Payment Methods",
+                    callback_data=f"credits:methods:{credits}",
+                )
+            ]]),
+        )
+        return
+
+    summary = (
+        "<b>Order cleanup complete.</b>\n"
+        f"Cancelled: <b>{counts['cancelled']}</b> pending order(s)."
+    )
+    protected = []
+    if counts["funds_detected"]:
+        protected.append(f"{counts['funds_detected']} order(s) with funds detected")
+    if counts["processing"]:
+        protected.append(f"{counts['processing']} order(s) already processing")
+    if counts["payment_records"]:
+        protected.append(f"{counts['payment_records']} order(s) with existing payment records")
+    if protected:
+        summary += "\n\n<b>Protected orders were left untouched:</b>\n• " + "\n• ".join(protected)
+    summary += (
+        "\n\nDo not send funds to any cancelled order's deposit address."
+        if counts["cancelled"] else
+        "\n\nNo pending order was safe to cancel."
+    )
+    await call.message.edit_text(
+        summary,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(
+                text="Choose Payment Method",
+                callback_data=f"credits:methods:{credits}",
+            )],
+            [InlineKeyboardButton(text="← Back to Credits", callback_data="credits:open")],
+        ]),
+        disable_web_page_preview=True,
+    )
 
 
 @router.callback_query(F.data.startswith("credits:cancel:"))

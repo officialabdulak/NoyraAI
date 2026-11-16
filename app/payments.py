@@ -378,6 +378,72 @@ class PaymentService:
                     "purpose": str(cancelled.get("purpose") or "credits"),
                 }
 
+    async def cancel_all_pending_intents(self, telegram_id: int) -> dict[str, int]:
+        """Expire every safe, unpaid pending checkout while preserving funded or processing orders."""
+        counts = {"cancelled": 0, "funds_detected": 0, "processing": 0, "payment_records": 0}
+
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                rows = await conn.fetch(
+                    """SELECT pi.*, pm.chain_id, pm.rpc_url, pm.token_address,
+                              pm.token_symbol AS method_symbol
+                       FROM payment_intents pi
+                       JOIN payment_methods pm ON pm.id=pi.payment_method_id
+                       WHERE pi.telegram_id=$1
+                         AND pi.status IN ('pending','verifying','sweeping')
+                       ORDER BY pi.created_at
+                       FOR UPDATE OF pi""",
+                    int(telegram_id),
+                )
+
+                for row in rows:
+                    status = str(row["status"])
+                    if status in {"verifying", "sweeping"}:
+                        counts["processing"] += 1
+                        continue
+
+                    intent_uuid = row["id"]
+                    existing_payment = await conn.fetchrow(
+                        "SELECT id FROM payments WHERE intent_id=$1",
+                        intent_uuid,
+                    )
+                    if existing_payment:
+                        counts["payment_records"] += 1
+                        continue
+
+                    method = dict(row)
+                    w3 = await self._web3_for_method(method)
+                    recipient = Web3.to_checksum_address(str(row["deposit_address"]))
+                    token_address = Web3.to_checksum_address(str(row["token_address"]))
+                    token = w3.eth.contract(
+                        address=token_address,
+                        abi=[{
+                            "inputs": [{"name": "account", "type": "address"}],
+                            "name": "balanceOf",
+                            "outputs": [{"name": "", "type": "uint256"}],
+                            "stateMutability": "view",
+                            "type": "function",
+                        }],
+                    )
+                    balance_raw = int(await asyncio.to_thread(
+                        token.functions.balanceOf(recipient).call
+                    ))
+                    if balance_raw > 0:
+                        counts["funds_detected"] += 1
+                        continue
+
+                    cancelled = await conn.fetchrow(
+                        """UPDATE payment_intents
+                           SET status='expired', updated_at=NOW()
+                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                           RETURNING id""",
+                        intent_uuid, int(telegram_id),
+                    )
+                    if cancelled:
+                        counts["cancelled"] += 1
+
+        return counts
+
     async def change_intent_method(
         self, telegram_id: int, intent_id: str, method_id: int
     ) -> dict[str, Any]:
