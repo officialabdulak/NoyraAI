@@ -1596,20 +1596,7 @@ async def credits_method(call: CallbackQuery):
                 )
             except (ValueError, PaymentError) as exc:
                 error_text = str(exc) or "Could not change payment method."
-                if "already processing" in error_text.lower():
-                    # Keep the current checkout visible and show a normal
-                    # in-message waiting notice instead of a Telegram alert.
-                    await _show_active_payment(
-                        call,
-                        active_intent,
-                        status=(
-                            "The selected payment method already has a payment being processed. "
-                            "Please wait for it to finish, then try changing methods again."
-                        ),
-                    )
-                    await call.answer()
-                else:
-                    await call.answer(error_text, show_alert=True)
+                await call.answer(error_text, show_alert=True)
                 return
             if str(active_intent["id"]) != original_intent_id:
                 status = (
