@@ -341,18 +341,17 @@ class PaymentService:
                         """SELECT * FROM payment_intents
                            WHERE telegram_id=$1 AND payment_method_id=$2
                              AND status IN ('pending','verifying','sweeping')
-                             AND expires_at > NOW()
                            ORDER BY created_at DESC
                            LIMIT 1
                            FOR UPDATE""",
                         int(telegram_id), int(method_id),
                     )
-                    if existing:
-                        if str(existing["status"]) != "pending":
-                            raise PaymentError(
-                                "A payment on this method is already being processed. "
-                                "Please wait and reopen that checkout."
-                            )
+                    if existing and str(existing["status"]) != "pending":
+                        raise PaymentError(
+                            "A payment on this method is already being processed. "
+                            "Please wait and reopen that checkout."
+                        )
+                    if existing and existing["expires_at"] > datetime.now(timezone.utc):
                         # Keep the destination order intact. Expire only the
                         # order the user was switching away from, then show
                         # the already-existing destination order.
@@ -364,6 +363,15 @@ class PaymentService:
                         )
                         updated = dict(existing)
                     else:
+                        # Expired pending rows still participate in the
+                        # partial unique index until their status is changed.
+                        if existing:
+                            await conn.execute(
+                                """UPDATE payment_intents
+                                   SET status='expired',updated_at=NOW()
+                                   WHERE id=$1 AND status='pending'""",
+                                uuid.UUID(str(existing["id"])),
+                            )
                         amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
                         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
                         amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
