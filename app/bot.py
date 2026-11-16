@@ -656,6 +656,8 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
             selected = list(items.items())
             if payment_mode:
                 balance = await repository.get_credit_balance(telegram_id)
+                if await repository.has_unlimited_generation_access(telegram_id):
+                    balance = 10**12
                 selected = selected[:balance // credit_cost]
                 failed.update(dict(list(items.items())[len(selected):]))
             else:
@@ -2509,7 +2511,7 @@ async def link_review_action(call: CallbackQuery):
                 else:
                     payment_mode = role in {"user", "admin"}
                     credit_cost = await repository.get_reply_credit_cost(call.from_user.id, role) if payment_mode else 0
-                    if payment_mode and await repository.get_credit_balance(call.from_user.id) < credit_cost:
+                    if payment_mode and not await repository.has_unlimited_generation_access(call.from_user.id) and await repository.get_credit_balance(call.from_user.id) < credit_cost:
                         await call.message.answer("You're out of credits. Use /purchase to top up. This review option remains available.")
                         resolved_results = []
                     else:
@@ -6734,7 +6736,7 @@ async def _handle_single_non_link(
             return
         payment_mode = role in {"user", "admin"}
         credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
-        if payment_mode:
+        if payment_mode and not await repository.has_unlimited_generation_access(telegram_id):
             balance = await repository.get_credit_balance(telegram_id)
             if balance < credit_cost:
                 await status.edit_text("You're out of credits. Use /purchase to top up your Noyra balance.")
@@ -7571,7 +7573,7 @@ async def _handle_link_batch(
         credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode else None
         process_links = list(links)
         credit_cost = await repository.get_reply_credit_cost(telegram_id, role)
-        if credit_balance is not None and credit_balance < len(process_links) * credit_cost:
+        if credit_balance is not None and not await repository.has_unlimited_generation_access(telegram_id) and credit_balance < len(process_links) * credit_cost:
             required = len(process_links) * credit_cost
             shortfall = required - credit_balance
             await message.bot.send_message(
