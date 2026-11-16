@@ -16,16 +16,34 @@ from .config import get_settings
 from .db import pool
 
 
-TRANSFER_ABI = [{
-    "anonymous": False,
-    "inputs": [
-        {"indexed": True, "name": "from", "type": "address"},
-        {"indexed": True, "name": "to", "type": "address"},
-        {"indexed": False, "name": "value", "type": "uint256"},
-    ],
-    "name": "Transfer",
-    "type": "event",
-}]
+# Shared ERC-20 ABI used by payment verification and sweep reconciliation.
+# Keep both callable functions and the Transfer event in the same ABI.
+TRANSFER_ABI = [
+    {
+        "inputs": [{"name": "owner", "type": "address"}],
+        "name": "balanceOf",
+        "outputs": [{"name": "", "type": "uint256"}],
+        "stateMutability": "view",
+        "type": "function",
+    },
+    {
+        "inputs": [{"name": "to", "type": "address"}, {"name": "value", "type": "uint256"}],
+        "name": "transfer",
+        "outputs": [{"name": "", "type": "bool"}],
+        "stateMutability": "nonpayable",
+        "type": "function",
+    },
+    {
+        "anonymous": False,
+        "inputs": [
+            {"indexed": True, "name": "from", "type": "address"},
+            {"indexed": True, "name": "to", "type": "address"},
+            {"indexed": False, "name": "value", "type": "uint256"},
+        ],
+        "name": "Transfer",
+        "type": "event",
+    },
+]
 
 # Official canonical stablecoin contracts. RPC endpoints are configurable in Railway.
 DEFAULT_METHODS = [
