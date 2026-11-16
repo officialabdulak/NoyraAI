@@ -476,7 +476,8 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         f"<b>Credits:</b> {balances['total']:,} available\n"
-        f"<b>Daily free:</b> {balances['daily']}/10 (resets at 00:00 UTC)\n\n"
+        (f"<b>Generation:</b> Unlimited (whitelist)\n\n" if balances.get("unlimited") else
+         f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n")
         f"<b>Today's activity:</b> {today} replies generated\n\n"
         "Send an X post link or paste a list to get started. "
         "Noyra checks for repeated and previously used links automatically."
@@ -1527,13 +1528,27 @@ async def credits_check_payment(call: CallbackQuery):
         return
 
     if result.get("already_paid") or (result.get("found") and result.get("sweep_tx_hash")):
-        credits = int(result.get("credits", 0))
         amount = html.escape(str(result.get("amount", "")))
         symbol = html.escape(str(result.get("symbol", "")))
         amount_line = f"\nReceived: <b>{amount} {symbol}</b>" if amount and symbol else ""
+        if str(result.get("purpose") or "credits") == "subscription":
+            active_sub = await subscriptions.get_subscription(call.from_user.id)
+            plan_name = html.escape(str(active_sub["plan_name"])) if active_sub else "Subscription"
+            expiry = active_sub["expires_at"].strftime("%d %b %Y, %H:%M UTC") if active_sub else "Please contact Support"
+            success_text = (
+                "<b>Subscription activated!</b>\n"
+                f"Plan: <b>{plan_name}</b>\n"
+                f"Daily allowance: <b>1,000 generations</b>\n"
+                f"Expires: <b>{expiry}</b>{amount_line}"
+            )
+        else:
+            credits = int(result.get("credits", 0))
+            success_text = (
+                "<b>Payment successful!</b>\n"
+                f"<b>{credits:,} credits</b> added to your account.{amount_line}"
+            )
         await call.message.edit_text(
-            "<b>Payment successful!</b>\n"
-            f"<b>{credits:,} credits</b> added to your account.{amount_line}",
+            success_text,
             parse_mode=ParseMode.HTML,
             reply_markup=_payment_success_keyboard(),
         )
