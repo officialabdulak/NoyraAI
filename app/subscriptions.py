@@ -426,11 +426,11 @@ async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = Fa
                 """INSERT INTO subscription_prompt_deliveries(telegram_id,last_sent_at)
                    VALUES($1,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE SET last_sent_at=NOW()
-                   WHERE $3::boolean
+                   WHERE $2::boolean
                       OR subscription_prompt_deliveries.last_sent_at
-                         <= NOW()-($4 * INTERVAL '1 hour')
+                         <= NOW()-($3 * INTERVAL '1 hour')
                    RETURNING telegram_id""",
-                telegram_id, list(get_settings().super_admin_ids), bool(force), SUBSCRIPTION_PROMPT_COOLDOWN_HOURS,
+                telegram_id, bool(force), SUBSCRIPTION_PROMPT_COOLDOWN_HOURS,
             )
             if claimed is None:
                 return False
