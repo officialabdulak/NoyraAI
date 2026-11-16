@@ -6756,6 +6756,15 @@ def _link_batch_result_keyboard() -> InlineKeyboardMarkup:
 
 
 
+async def _delete_message_after_delay(message: Message, delay_seconds: int = 60) -> None:
+    """Remove temporary batch status messages while keeping generated replies intact."""
+    await asyncio.sleep(delay_seconds)
+    try:
+        await message.delete()
+    except Exception:
+        logger.debug("[BATCH] Temporary message deletion failed", exc_info=True)
+
+
 async def _send_link_batch_summary(
     *,
     bot,
@@ -6813,13 +6822,14 @@ async def _send_link_batch_summary(
         closing = "No new replies were generated."
 
     lines.extend(["", closing])
-    await bot.send_message(
+    summary_message = await bot.send_message(
         chat_id=chat_id,
         text="\n".join(lines),
         parse_mode=ParseMode.HTML,
         reply_markup=_link_batch_result_keyboard() if role == "user" else None,
         disable_web_page_preview=True,
     )
+    asyncio.create_task(_delete_message_after_delay(summary_message, 60))
 
 
 def _link_batch_review_keyboard(*, affordable: bool) -> InlineKeyboardMarkup:
@@ -7263,6 +7273,8 @@ async def _progress_loop(
             parse_mode=None if paused else ParseMode.HTML,
             reply_markup=_maintenance_navigation_keyboard() if paused else None,
         )
+        if finished and not paused:
+            asyncio.create_task(_delete_message_after_delay(status, 60))
     except Exception:
         logger.debug("[BATCH] Final progress edit failed", exc_info=True)
 
