@@ -469,20 +469,20 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     today = await repository.get_creator_daily_delivered_count(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
     maintenance_banner = (
-        "\\n\\n<b>UNDER MAINTENANCE</b>\\n"
+        "\n\n<b>UNDER MAINTENANCE</b>\n"
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
     daily_text = (
-        "<b>Generation:</b> Unlimited (whitelist)\\n\\n"
+        "<b>Generation:</b> Unlimited (whitelist)\n\n"
         if balances.get("unlimited")
-        else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\\n\\n"
+        else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
     )
     return (
-        f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\\n\\n"
-        f"<b>Credits:</b> {balances['total']:,} available\\n"
+        f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
+        f"<b>Credits:</b> {balances['total']:,} available\n"
         + daily_text
-        + f"<b>Today's activity:</b> {today} replies generated\\n\\n"
+        + f"<b>Today's activity:</b> {today} replies generated\n\n"
         + "Send an X post link or paste a list to get started. "
         "Noyra checks for repeated and previously used links automatically."
     )
