@@ -434,42 +434,50 @@ async def _remember_user(
 
 
 def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
-            InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
-        ],
-    ]
     if is_super_admin:
-        rows.append([
-            InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
-        ])
+        rows = [
+            [
+                InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
+                InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
+            ],
+            [
+                InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
+            ],
+        ]
     else:
-        rows.append([
-            InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
-            InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
-        ])
-    rows.append([
-        InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
-        InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
-    ])
-    if not is_super_admin:
-        rows.append([
-            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
-        ])
+        rows = [
+            [
+                InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
+                InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
+            ],
+            [
+                InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
+                InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
+            ],
+            [
+                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
+            ],
+        ]
+
     if is_super_admin:
-        rows.append([
-            InlineKeyboardButton(text="Credits", callback_data="super_report:credits:0"),
-        ])
         rows.extend([
+            [
+                InlineKeyboardButton(text="Credits", callback_data="super_report:credits:0"),
+            ],
             [
                 InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift"),
                 InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast"),
             ],
         ])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    else:
+        # Keep My Plans as the final row beneath every other Admin button.
+        rows.append([
+            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
+        ])
 
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def _back_to_admin_keyboard(callback_data: str) -> InlineKeyboardMarkup:
 
