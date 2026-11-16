@@ -1034,7 +1034,8 @@ async def _show_active_payment(
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-            [InlineKeyboardButton(text="← Back", callback_data=f'credits:methods:{int(intent["credits"])}')],
+            [InlineKeyboardButton(text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
+            [InlineKeyboardButton(text="← Back", callback_data="credits:open")],
         ]),
     )
 
@@ -1587,20 +1588,23 @@ async def credits_method(call: CallbackQuery):
             "token_symbol": active_intent.get("token_symbol"),
             "network_name": active_intent.get("network_name"),
         })
-        if active_method_id == method_id and int(active_intent.get("credits") or 0) == credits:
-            status = "Resuming your existing payment order. No new order was created."
-        else:
+        if active_method_id != method_id:
+            try:
+                active_intent = await payment_service.change_intent_method(
+                    call.from_user.id, str(active_intent["id"]), method_id
+                )
+            except (ValueError, PaymentError) as exc:
+                await call.answer(str(exc) or "Could not change payment method.", show_alert=True)
+                return
             status = (
-                f"You selected <b>{html.escape(selected_label)}</b>, but your existing active "
-                f"order is on <b>{html.escape(active_label)}</b>.\n"
-                "To protect your payment, Noyra keeps the original order and its network. "
-                "No new order was created."
+                f"Payment method changed to <b>{html.escape(selected_label)}</b>. "
+                "Your existing order ID and credit amount are unchanged. "
+                "Use the updated network and token amount below."
             )
+        else:
+            status = "Your existing payment order is ready. No new order was created."
         await _show_active_payment(call, active_intent, status=status)
-        await call.answer(
-            "Your existing order is still active. Check its network before sending.",
-            show_alert=(active_method_id != method_id),
-        )
+        await call.answer("Payment method updated." if active_method_id != method_id else "Existing order reopened.")
         return
 
     try:
