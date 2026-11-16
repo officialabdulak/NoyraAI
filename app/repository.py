@@ -28982,15 +28982,29 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
                            THEN 200 ELSE 10 END) AS daily,
-                       CASE WHEN u.role='admin'
-                                  OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
-                                  OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200
-                            ELSE COALESCE((SELECT us.daily_allowance FROM user_subscriptions us
-                                WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW()
-                                ORDER BY us.expires_at DESC LIMIT 1),10) END AS daily_limit,
-                       EXISTS(SELECT 1 FROM subscription_whitelist sw
-                              WHERE sw.telegram_id=u.telegram_id AND sw.enabled=TRUE) AS unlimited
+                       CASE
+                         WHEN ((u.role='admin'
+                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin'))
+                           AND EXISTS(SELECT 1 FROM user_subscriptions us WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW()))
+                         THEN 0
+                         WHEN u.role='admin'
+                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+                         THEN 200
+                         ELSE COALESCE((SELECT us.daily_allowance FROM user_subscriptions us
+                           WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW()
+                           ORDER BY us.expires_at DESC LIMIT 1),10)
+                       END AS daily_limit,
+                       (
+                         EXISTS(SELECT 1 FROM subscription_whitelist sw WHERE sw.telegram_id=u.telegram_id AND sw.enabled=TRUE)
+                         OR (
+                           (u.role='admin'
+                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin'))
+                           AND EXISTS(SELECT 1 FROM user_subscriptions us WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW())
+                         )
+                       ) AS unlimited
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -29139,7 +29153,19 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1",
                 int(telegram_id),
             )
-            if whitelisted:
+            admin_subscription = await conn.fetchval(
+                """SELECT EXISTS(
+                     SELECT 1 FROM user_subscriptions us
+                     WHERE us.telegram_id=$1 AND us.status='active' AND us.expires_at>NOW()
+                       AND (
+                         EXISTS(SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=$1 AND ua.role='admin')
+                         OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=$1 AND ra.active=TRUE)
+                         OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=$1 AND au.active=TRUE AND au.role='admin')
+                       )
+                   )""",
+                int(telegram_id),
+            )
+            if whitelisted or admin_subscription:
                 inserted = await conn.fetchval(
                     """INSERT INTO whitelisted_generation_events(reference,telegram_id)
                        VALUES($1,$2) ON CONFLICT(reference) DO NOTHING RETURNING reference""",
@@ -30158,6 +30184,16 @@ async def add_purchase_credits(
 
 async def has_unlimited_generation_access(telegram_id: int) -> bool:
     return bool(await pool().fetchval(
-        "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1",
+        """SELECT EXISTS(SELECT 1 FROM subscription_whitelist sw
+                         WHERE sw.telegram_id=$1 AND sw.enabled=TRUE)
+             OR (
+               EXISTS(SELECT 1 FROM user_subscriptions us
+                      WHERE us.telegram_id=$1 AND us.status='active' AND us.expires_at>NOW())
+               AND (
+                 EXISTS(SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=$1 AND ua.role='admin')
+                 OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=$1 AND ra.active=TRUE)
+                 OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=$1 AND au.active=TRUE AND au.role='admin')
+               )
+             )""",
         int(telegram_id),
     ))

@@ -393,7 +393,10 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
         ])
     else:
-        rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
+        rows.append([
+            InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
+            InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
+        ])
     rows.append([
         InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
         InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
@@ -474,8 +477,12 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
+    unlimited_label = "Unlimited (whitelist)"
+    if balances.get("unlimited"):
+        if await role_for(telegram_id) == "admin" and await subscriptions.get_subscription(telegram_id):
+            unlimited_label = "Unlimited (active subscription)"
     daily_text = (
-        "<b>Generation:</b> Unlimited (whitelist)\n\n"
+        f"<b>Generation:</b> {unlimited_label}\n\n"
         if balances.get("unlimited")
         else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
     )
@@ -1026,7 +1033,9 @@ async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
     )
 
 
-def _payment_method_keyboard_rows(methods: list[dict], credits: int) -> list[list[InlineKeyboardButton]]:
+def _payment_method_keyboard_rows(
+    methods: list[dict], credits: int, *, subscription_plan_id: str | None = None
+) -> list[list[InlineKeyboardButton]]:
     """Keep USDC methods in the left column and USDT methods in the right."""
     network_order = {"ETH": 0, "BNB": 1, "ARB": 2, "POL": 3, "BASE": 3}
     token_order = {"USDC": 0, "USDT": 1}
@@ -1052,7 +1061,11 @@ def _payment_method_keyboard_rows(methods: list[dict], credits: int) -> list[lis
         rows.append([
             InlineKeyboardButton(
                 text=_payment_method_button_label(method),
-                callback_data=f"credits:method:{credits}:{method['id']}",
+                callback_data=(
+                    f"subscribe:method:{subscription_plan_id}:{method['id']}"
+                    if subscription_plan_id is not None
+                    else f"credits:method:{credits}:{method['id']}"
+                ),
             )
             for method in pair
         ])
@@ -1060,7 +1073,11 @@ def _payment_method_keyboard_rows(methods: list[dict], credits: int) -> list[lis
         rows.append([
             InlineKeyboardButton(
                 text=_payment_method_button_label(method),
-                callback_data=f"credits:method:{credits}:{method['id']}",
+                callback_data=(
+                    f"subscribe:method:{subscription_plan_id}:{method['id']}"
+                    if subscription_plan_id is not None
+                    else f"credits:method:{credits}:{method['id']}"
+                ),
             )
             for method in remaining[index:index + 2]
         ])
@@ -1222,10 +1239,17 @@ async def subscribe_open(call: CallbackQuery):
             f"\n\n<b>Current plan:</b> {html.escape(str(active['plan_name']))}"
             f"\n<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
         )
+    role = await role_for(call.from_user.id)
+    plan_description = (
+        "Admins receive unlimited generation while their subscription is active. "
+        "Without an active subscription, Admins retain 200 daily credits."
+        if role == "admin"
+        else "Choose a plan to receive 1,000 daily credits. "
+             "Unused daily allowance expires at 00:00 UTC; it does not roll over."
+    )
     await call.message.edit_text(
         "<b>Noyra AI Subscriptions</b>\n\n"
-        "Choose a plan to receive 1,000 daily credits. "
-        "Unused daily allowance expires at 00:00 UTC; it does not roll over."
+        + plan_description
         + note,
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
@@ -1243,17 +1267,23 @@ async def subscribe_plan(call: CallbackQuery):
         await call.answer("That plan is no longer available.", show_alert=True)
         return
     methods = await payment_service.list_methods(enabled_only=True)
-    rows = [[InlineKeyboardButton(
-        text=f"{m['display_name']} · {m['token_symbol']}",
-        callback_data=f"subscribe:method:{plan_id}:{m['id']}",
-    )] for m in methods]
+    if not methods:
+        await call.answer("No payment methods are currently available.", show_alert=True)
+        return
+    rows = _payment_method_keyboard_rows(methods, 0, subscription_plan_id=plan_id)
     rows.append([InlineKeyboardButton(text="← Back", callback_data="subscribe:open")])
+    is_admin = await role_for(call.from_user.id) == "admin"
+    allowance_line = (
+        "Generation: <b>Unlimited while active</b>\n"
+        if is_admin
+        else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
+    )
     await call.message.edit_text(
         f"<b>{html.escape(str(plan['name']))}</b>\n"
         f"Price: <b>${Decimal(str(plan['price_usd'])):,.2f}</b>\n"
-        f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
-        f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
-        "Choose a payment network:",
+        + allowance_line
+        + f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
+        + "Choose a payment network:",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
@@ -1296,6 +1326,9 @@ async def subscribe_method(call: CallbackQuery):
 
 @router.callback_query(F.data == "subscribe:custom")
 async def subscribe_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Custom subscriptions are available to users and Admins.", show_alert=True)
+        return
     await call.answer(
         "Custom subscription durations and pricing are arranged directly with the Noyra Admin.",
         show_alert=True,
@@ -1303,7 +1336,8 @@ async def subscribe_custom(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("reply_admin:subscription:"))
 async def admin_subscription_action(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
+    viewer_role = await role_for(call.from_user.id)
+    if viewer_role not in {"admin", "super_admin"}:
         await call.answer("Admin access is required.", show_alert=True)
         return
     try:
@@ -1312,7 +1346,14 @@ async def admin_subscription_action(call: CallbackQuery):
     except (ValueError, TypeError):
         await call.answer("Invalid subscription action.", show_alert=True)
         return
+    target_user = await repository.find_user_account(str(target_id))
+    if not target_user or str(dict(target_user).get("role") or "user").lower() not in {"user", "admin"}:
+        await call.answer("Subscriptions can only be managed for users and Admins.", show_alert=True)
+        return
     if action == "whitelist":
+        if viewer_role != "super_admin":
+            await call.answer("Whitelist controls are reserved for Super Admin.", show_alert=True)
+            return
         current = bool(await pool().fetchval(
             "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1", target_id
         ))
@@ -1325,17 +1366,26 @@ async def admin_subscription_action(call: CallbackQuery):
             return
         await subscriptions.activate_subscription(target_id, action, admin_id=call.from_user.id)
         notice = f"{plan['name']} subscription activated or extended."
+    elif action == "remove":
+        removed = await subscriptions.cancel_granted_subscription(
+            target_id, admin_id=call.from_user.id, allow_any=viewer_role == "super_admin"
+        )
+        if not removed:
+            await call.answer("No subscription granted by you is active for this account.", show_alert=True)
+            return
+        notice = "Granted subscription removed."
     else:
         await call.answer("Unknown action.", show_alert=True)
         return
     user = await repository.find_user_account(str(target_id))
     if user:
-        await _render_user_profile(call, dict(user), viewer_role="super_admin")
+        await _render_user_profile(call, dict(user), viewer_role=viewer_role)
     await call.answer(notice)
 
 @router.message(Command("grant_subscription"))
 async def grant_custom_subscription(message: Message):
-    if await role_for(message.from_user.id) != "super_admin":
+    viewer_role = await role_for(message.from_user.id)
+    if viewer_role not in {"admin", "super_admin"}:
         await message.answer("Admin access is required.")
         return
     parts = (message.text or "").split()
@@ -1343,6 +1393,10 @@ async def grant_custom_subscription(message: Message):
         await message.answer("Use: /grant_subscription TELEGRAM_ID DAYS [PRICE_USD]")
         return
     target_id, days = int(parts[1]), int(parts[2])
+    target_user = await repository.find_user_account(str(target_id))
+    if not target_user or str(dict(target_user).get("role") or "user").lower() not in {"user", "admin"}:
+        await message.answer("Subscriptions can only be granted to users and Admins.")
+        return
     price = parts[3] if len(parts) == 4 else "0"
     try:
         sub = await subscriptions.activate_subscription(
@@ -4120,19 +4174,33 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         f"Successful generations today: {int(user.get('generations_today') or 0)}\n"
         f"Successful generations total: {int(user.get('generations_total') or 0)}\n\n"
         f"Available credits: <b>{balances['total']:,}</b>\n"
-        f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
-        f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
-        f"{plan_line}{whitelist_line}{payment_line}"
+        (
+            "Generation: <b>Unlimited (active subscription)</b>\n"
+            if balances.get("unlimited") and str(user.get("role") or "").lower() == "admin"
+            else "Generation: <b>Unlimited (whitelist)</b>\n"
+            if balances.get("unlimited")
+            else f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
+        )
+        + f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
+        + f"{plan_line}{whitelist_line}{payment_line}"
     )
     rows = []
+    target_role = str(user.get("role") or "user").lower()
+    can_manage_subscription = viewer_role in {"admin", "super_admin"} and target_role in {"user", "admin"}
     if viewer_role == "super_admin":
         white_label = "Remove Whitelist" if subscription_info["whitelisted"] else "Enable Unlimited Whitelist"
         rows.append([InlineKeyboardButton(text=white_label, callback_data=f"reply_admin:subscription:whitelist:{telegram_id}")])
+    if can_manage_subscription:
         rows.append([
             InlineKeyboardButton(text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
             InlineKeyboardButton(text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
         ])
         rows.append([InlineKeyboardButton(text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
+        if current_sub and (
+            viewer_role == "super_admin"
+            or int(current_sub.get("activated_by") or 0) == int(target.from_user.id if isinstance(target, CallbackQuery) else 0)
+        ):
+            rows.append([InlineKeyboardButton(text="Remove Granted Subscription", callback_data=f"reply_admin:subscription:remove:{telegram_id}")])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         rows.append([
             InlineKeyboardButton(text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}"),
