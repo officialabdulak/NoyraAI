@@ -30154,3 +30154,10 @@ async def add_purchase_credits(
                 "username": str(target["username"] or ""),
                 "referral_commission": commission_info,
             }
+
+
+async def has_unlimited_generation_access(telegram_id: int) -> bool:
+    return bool(await pool().fetchval(
+        "SELECT enabled FROM subscription_whitelist WHERE telegram_id=$1",
+        int(telegram_id),
+    ))
