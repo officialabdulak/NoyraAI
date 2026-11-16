@@ -4772,6 +4772,12 @@ async def reply_admin_user_status(call: CallbackQuery):
 
 
 
+def _user_gift_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Cancel", callback_data="usergift:cancel")
+    ]])
+
+
 @router.callback_query(F.data == "usergift:start")
 async def user_gift_start(call: CallbackQuery):
     if await role_for(call.from_user.id) != "user":
@@ -4779,8 +4785,9 @@ async def user_gift_start(call: CallbackQuery):
         return
     _pending_user_gifts[call.from_user.id] = {"step": "recipient"}
     await call.message.answer(
-        "<b>Gift Credits</b>\n\nSend a friend's Noyra ID, Telegram username, or Telegram ID.\n/cancel to stop.",
+        "<b>Gift Credits</b>\n\nSend a friend's Noyra ID, Telegram username, or Telegram ID.",
         parse_mode=ParseMode.HTML,
+        reply_markup=_user_gift_cancel_keyboard(),
     )
     await call.answer()
 
@@ -4792,8 +4799,9 @@ async def user_gift_command(message: Message):
         return
     _pending_user_gifts[message.from_user.id] = {"step": "recipient"}
     await message.answer(
-        "<b>Gift Credits</b>\n\nSend a friend's Noyra ID, Telegram username, or Telegram ID.\n/cancel to stop.",
+        "<b>Gift Credits</b>\n\nSend a friend's Noyra ID, Telegram username, or Telegram ID.",
         parse_mode=ParseMode.HTML,
+        reply_markup=_user_gift_cancel_keyboard(),
     )
 
 
@@ -4814,11 +4822,11 @@ async def _handle_user_gift_input(message: Message) -> bool:
     if pending.get("step") == "recipient":
         user = await repository.find_user_account(raw)
         if not user or str(user.get("role", "user")).lower() != "user":
-            await message.answer("I couldn't find that active Noyra user. Try another ID or /cancel.")
+            await message.answer("I couldn't find that active Noyra user. Try another ID.", reply_markup=_user_gift_cancel_keyboard())
             return True
         recipient_id = int(user["telegram_id"])
         if recipient_id == sender_id:
-            await message.answer("You can't gift credits to yourself. Send another recipient or /cancel.")
+            await message.answer("You can't gift credits to yourself. Send another recipient.", reply_markup=_user_gift_cancel_keyboard())
             return True
         pending["recipient_id"] = recipient_id
         pending["user"] = dict(user)
@@ -4830,18 +4838,20 @@ async def _handle_user_gift_input(message: Message) -> bool:
             f"<b>Noyra ID:</b> <code>{html.escape(str(user.get('user_id') or ''))}</code>\n\n"
             f"How many credits? <b>{available:,}</b> transferable credits available.",
             parse_mode=ParseMode.HTML,
+            reply_markup=_user_gift_cancel_keyboard(),
         )
         return True
 
     if pending.get("step") == "amount":
         if not raw.isdigit() or int(raw) < 1:
-            await message.answer("Enter a positive whole credit amount, or /cancel.")
+            await message.answer("Enter a positive whole credit amount.", reply_markup=_user_gift_cancel_keyboard())
             return True
         amount = int(raw)
         available = await repository.get_giftable_balance(sender_id)
         if amount > available:
             await message.answer(
-                f"You can gift up to {available:,} credits. Launch/referral bonuses and daily free credits aren't transferable."
+                f"You can gift up to {available:,} credits. Launch/referral bonuses and daily free credits aren't transferable.",
+                reply_markup=_user_gift_cancel_keyboard(),
             )
             return True
         pending["amount"] = amount
