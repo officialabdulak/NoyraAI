@@ -1022,9 +1022,14 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     return "\n".join(lines)
 
 
-async def _show_active_payment(call: CallbackQuery, intent: dict) -> None:
+async def _show_active_payment(
+    call: CallbackQuery,
+    intent: dict,
+    *,
+    status: str | None = None,
+) -> None:
     await call.message.edit_text(
-        _payment_checkout_text(intent),
+        _payment_checkout_text(intent, status=status),
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -1560,18 +1565,51 @@ async def credits_method(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
-    active_intent = await payment_service.get_active_intent(call.from_user.id)
-    if active_intent:
-        await _show_active_payment(call, active_intent)
-        await call.answer("Resuming your active purchase.")
-        return
+
     try:
         _, credits_text, method_text = call.data.split(":")[1:]
         credits, method_id = int(credits_text), int(method_text)
+    except (ValueError, TypeError):
+        await call.answer("Invalid payment method selection.", show_alert=True)
+        return
+
+    methods = await payment_service.list_methods(enabled_only=True)
+    method = next((item for item in methods if int(item["id"]) == method_id), None)
+    if not method:
+        await call.answer("That payment method is unavailable.", show_alert=True)
+        return
+
+    active_intent = await payment_service.get_active_intent(call.from_user.id)
+    if active_intent:
+        active_method_id = int(active_intent.get("payment_method_id") or 0)
+        selected_label = _payment_method_button_label(method)
+        active_label = _payment_method_button_label({
+            "token_symbol": active_intent.get("token_symbol"),
+            "network_name": active_intent.get("network_name"),
+        })
+        if active_method_id == method_id and int(active_intent.get("credits") or 0) == credits:
+            status = "Resuming your existing payment order. No new order was created."
+        else:
+            status = (
+                f"You selected <b>{html.escape(selected_label)}</b>, but your existing active "
+                f"order is on <b>{html.escape(active_label)}</b>.\n"
+                "To protect your payment, Noyra keeps the original order and its network. "
+                "No new order was created."
+            )
+        await _show_active_payment(call, active_intent, status=status)
+        await call.answer(
+            "Your existing order is still active. Check its network before sending.",
+            show_alert=(active_method_id != method_id),
+        )
+        return
+
+    try:
         intent = await payment_service.create_intent(call.from_user.id, credits, method_id)
     except (ValueError, PaymentError) as exc:
         await call.answer(str(exc) or "Could not create checkout.", show_alert=True)
         return
+
+    method = intent["method"]
     checkout_intent = {
         **intent,
         "network_name": method["network_name"],
