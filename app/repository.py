@@ -3117,19 +3117,30 @@ async def mark_admin_broadcast_delivery_delete_error(
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval(
+    access = await conn.fetchrow(
         """
-        SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
-              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
-              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+        SELECT
+            CASE
+                WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                  OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                  OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
-            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
-        END
+                ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+            END AS role,
+            EXISTS(SELECT 1 FROM user_subscriptions s
+                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            EXISTS(SELECT 1 FROM subscription_whitelist w
+                   WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    role = str(access["role"] if access else "user")
+    if role == "admin":
+        allowance = 200
+    elif access and access["subscribed"]:
+        allowance = 1000 if access["whitelisted"] else 500
+    else:
+        allowance = 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -3142,31 +3153,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id), allowance,
     )
-
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
-    if role == "admin":
-        await conn.execute(
-            """
-            UPDATE daily_credit_allowances AS d
-            SET remaining=GREATEST(
-                    0,
-                    200 - COALESCE((
-                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
-                        FROM credit_ledger AS cl
-                        WHERE cl.telegram_id=$1
-                          AND cl.entry_type='debit'
-                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-                    ),0)
-                ),
-                updated_at=NOW()
-            WHERE d.telegram_id=$1
-              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
-            """,
-            int(telegram_id),
-        )
+    await conn.execute(
+        """
+        UPDATE daily_credit_allowances d
+        SET remaining=GREATEST(0, $2 - COALESCE((
+            SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+              AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+              AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        ),0)), updated_at=NOW()
+        WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+        """,
+        int(telegram_id), allowance,
+    )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -3193,7 +3193,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    daily_limit = int(await pool().fetchval(
+        """SELECT CASE
+             WHEN u.role='admin'
+               OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+               OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+             THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             ELSE 10 END
+           FROM user_accounts u WHERE u.telegram_id=$1""",
+        int(telegram_id),
+    ) or 10)
+    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -6885,19 +6897,30 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval(
+    access = await conn.fetchrow(
         """
-        SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
-              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
-              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+        SELECT
+            CASE
+                WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                  OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                  OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
-            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
-        END
+                ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+            END AS role,
+            EXISTS(SELECT 1 FROM user_subscriptions s
+                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            EXISTS(SELECT 1 FROM subscription_whitelist w
+                   WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    role = str(access["role"] if access else "user")
+    if role == "admin":
+        allowance = 200
+    elif access and access["subscribed"]:
+        allowance = 1000 if access["whitelisted"] else 500
+    else:
+        allowance = 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -6910,31 +6933,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id), allowance,
     )
-
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
-    if role == "admin":
-        await conn.execute(
-            """
-            UPDATE daily_credit_allowances AS d
-            SET remaining=GREATEST(
-                    0,
-                    200 - COALESCE((
-                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
-                        FROM credit_ledger AS cl
-                        WHERE cl.telegram_id=$1
-                          AND cl.entry_type='debit'
-                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-                    ),0)
-                ),
-                updated_at=NOW()
-            WHERE d.telegram_id=$1
-              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
-            """,
-            int(telegram_id),
-        )
+    await conn.execute(
+        """
+        UPDATE daily_credit_allowances d
+        SET remaining=GREATEST(0, $2 - COALESCE((
+            SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+              AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+              AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        ),0)), updated_at=NOW()
+        WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+        """,
+        int(telegram_id), allowance,
+    )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -6961,7 +6973,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    daily_limit = int(await pool().fetchval(
+        """SELECT CASE
+             WHEN u.role='admin'
+               OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+               OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+             THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             ELSE 10 END
+           FROM user_accounts u WHERE u.telegram_id=$1""",
+        int(telegram_id),
+    ) or 10)
+    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -10554,19 +10578,30 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval(
+    access = await conn.fetchrow(
         """
-        SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
-              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
-              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+        SELECT
+            CASE
+                WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                  OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                  OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
-            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
-        END
+                ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+            END AS role,
+            EXISTS(SELECT 1 FROM user_subscriptions s
+                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            EXISTS(SELECT 1 FROM subscription_whitelist w
+                   WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    role = str(access["role"] if access else "user")
+    if role == "admin":
+        allowance = 200
+    elif access and access["subscribed"]:
+        allowance = 1000 if access["whitelisted"] else 500
+    else:
+        allowance = 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -10579,31 +10614,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id), allowance,
     )
-
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
-    if role == "admin":
-        await conn.execute(
-            """
-            UPDATE daily_credit_allowances AS d
-            SET remaining=GREATEST(
-                    0,
-                    200 - COALESCE((
-                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
-                        FROM credit_ledger AS cl
-                        WHERE cl.telegram_id=$1
-                          AND cl.entry_type='debit'
-                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-                    ),0)
-                ),
-                updated_at=NOW()
-            WHERE d.telegram_id=$1
-              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
-            """,
-            int(telegram_id),
-        )
+    await conn.execute(
+        """
+        UPDATE daily_credit_allowances d
+        SET remaining=GREATEST(0, $2 - COALESCE((
+            SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+              AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+              AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        ),0)), updated_at=NOW()
+        WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+        """,
+        int(telegram_id), allowance,
+    )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -10630,7 +10654,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    daily_limit = int(await pool().fetchval(
+        """SELECT CASE
+             WHEN u.role='admin'
+               OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+               OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+             THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             ELSE 10 END
+           FROM user_accounts u WHERE u.telegram_id=$1""",
+        int(telegram_id),
+    ) or 10)
+    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -14223,19 +14259,30 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval(
+    access = await conn.fetchrow(
         """
-        SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
-              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
-              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+        SELECT
+            CASE
+                WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                  OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                  OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
-            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
-        END
+                ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+            END AS role,
+            EXISTS(SELECT 1 FROM user_subscriptions s
+                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            EXISTS(SELECT 1 FROM subscription_whitelist w
+                   WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    role = str(access["role"] if access else "user")
+    if role == "admin":
+        allowance = 200
+    elif access and access["subscribed"]:
+        allowance = 1000 if access["whitelisted"] else 500
+    else:
+        allowance = 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -14248,31 +14295,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id), allowance,
     )
-
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
-    if role == "admin":
-        await conn.execute(
-            """
-            UPDATE daily_credit_allowances AS d
-            SET remaining=GREATEST(
-                    0,
-                    200 - COALESCE((
-                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
-                        FROM credit_ledger AS cl
-                        WHERE cl.telegram_id=$1
-                          AND cl.entry_type='debit'
-                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-                    ),0)
-                ),
-                updated_at=NOW()
-            WHERE d.telegram_id=$1
-              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
-            """,
-            int(telegram_id),
-        )
+    await conn.execute(
+        """
+        UPDATE daily_credit_allowances d
+        SET remaining=GREATEST(0, $2 - COALESCE((
+            SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+              AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+              AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        ),0)), updated_at=NOW()
+        WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+        """,
+        int(telegram_id), allowance,
+    )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -14299,7 +14335,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    daily_limit = int(await pool().fetchval(
+        """SELECT CASE
+             WHEN u.role='admin'
+               OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+               OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+             THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             ELSE 10 END
+           FROM user_accounts u WHERE u.telegram_id=$1""",
+        int(telegram_id),
+    ) or 10)
+    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -17892,19 +17940,30 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval(
+    access = await conn.fetchrow(
         """
-        SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
-              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
-              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+        SELECT
+            CASE
+                WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                  OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                  OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
-            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
-        END
+                ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+            END AS role,
+            EXISTS(SELECT 1 FROM user_subscriptions s
+                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            EXISTS(SELECT 1 FROM subscription_whitelist w
+                   WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    role = str(access["role"] if access else "user")
+    if role == "admin":
+        allowance = 200
+    elif access and access["subscribed"]:
+        allowance = 1000 if access["whitelisted"] else 500
+    else:
+        allowance = 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -17917,31 +17976,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id), allowance,
     )
-
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
-    if role == "admin":
-        await conn.execute(
-            """
-            UPDATE daily_credit_allowances AS d
-            SET remaining=GREATEST(
-                    0,
-                    200 - COALESCE((
-                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
-                        FROM credit_ledger AS cl
-                        WHERE cl.telegram_id=$1
-                          AND cl.entry_type='debit'
-                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-                    ),0)
-                ),
-                updated_at=NOW()
-            WHERE d.telegram_id=$1
-              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
-            """,
-            int(telegram_id),
-        )
+    await conn.execute(
+        """
+        UPDATE daily_credit_allowances d
+        SET remaining=GREATEST(0, $2 - COALESCE((
+            SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+              AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+              AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        ),0)), updated_at=NOW()
+        WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+        """,
+        int(telegram_id), allowance,
+    )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -17968,7 +18016,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    daily_limit = int(await pool().fetchval(
+        """SELECT CASE
+             WHEN u.role='admin'
+               OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+               OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+             THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             ELSE 10 END
+           FROM user_accounts u WHERE u.telegram_id=$1""",
+        int(telegram_id),
+    ) or 10)
+    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -21561,19 +21621,30 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval(
+    access = await conn.fetchrow(
         """
-        SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
-              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
-              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+        SELECT
+            CASE
+                WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                  OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                  OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
-            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
-        END
+                ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+            END AS role,
+            EXISTS(SELECT 1 FROM user_subscriptions s
+                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            EXISTS(SELECT 1 FROM subscription_whitelist w
+                   WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    role = str(access["role"] if access else "user")
+    if role == "admin":
+        allowance = 200
+    elif access and access["subscribed"]:
+        allowance = 1000 if access["whitelisted"] else 500
+    else:
+        allowance = 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -21586,31 +21657,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id), allowance,
     )
-
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
-    if role == "admin":
-        await conn.execute(
-            """
-            UPDATE daily_credit_allowances AS d
-            SET remaining=GREATEST(
-                    0,
-                    200 - COALESCE((
-                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
-                        FROM credit_ledger AS cl
-                        WHERE cl.telegram_id=$1
-                          AND cl.entry_type='debit'
-                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-                    ),0)
-                ),
-                updated_at=NOW()
-            WHERE d.telegram_id=$1
-              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
-            """,
-            int(telegram_id),
-        )
+    await conn.execute(
+        """
+        UPDATE daily_credit_allowances d
+        SET remaining=GREATEST(0, $2 - COALESCE((
+            SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+              AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+              AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        ),0)), updated_at=NOW()
+        WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+        """,
+        int(telegram_id), allowance,
+    )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -21637,7 +21697,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    daily_limit = int(await pool().fetchval(
+        """SELECT CASE
+             WHEN u.role='admin'
+               OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+               OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+             THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             ELSE 10 END
+           FROM user_accounts u WHERE u.telegram_id=$1""",
+        int(telegram_id),
+    ) or 10)
+    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -25230,19 +25302,30 @@ async def count_broadcast_recipients() -> int:
 
 # Noyra credit wallet and immutable ledger.
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
-    role = await conn.fetchval(
+    access = await conn.fetchrow(
         """
-        SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
-              OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
-              OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+        SELECT
+            CASE
+                WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                  OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                  OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
                 THEN 'admin'
-            ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
-        END
+                ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+            END AS role,
+            EXISTS(SELECT 1 FROM user_subscriptions s
+                   WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()) AS subscribed,
+            EXISTS(SELECT 1 FROM subscription_whitelist w
+                   WHERE w.telegram_id=$1 AND w.enabled=TRUE) AS whitelisted
         """,
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else 10
+    role = str(access["role"] if access else "user")
+    if role == "admin":
+        allowance = 200
+    elif access and access["subscribed"]:
+        allowance = 1000 if access["whitelisted"] else 500
+    else:
+        allowance = 10
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -25255,31 +25338,20 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         """,
         int(telegram_id), allowance,
     )
-
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
-    if role == "admin":
-        await conn.execute(
-            """
-            UPDATE daily_credit_allowances AS d
-            SET remaining=GREATEST(
-                    0,
-                    200 - COALESCE((
-                        SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
-                        FROM credit_ledger AS cl
-                        WHERE cl.telegram_id=$1
-                          AND cl.entry_type='debit'
-                          AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                          AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-                    ),0)
-                ),
-                updated_at=NOW()
-            WHERE d.telegram_id=$1
-              AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
-            """,
-            int(telegram_id),
-        )
+    await conn.execute(
+        """
+        UPDATE daily_credit_allowances d
+        SET remaining=GREATEST(0, $2 - COALESCE((
+            SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+              AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+              AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+        ),0)), updated_at=NOW()
+        WHERE d.telegram_id=$1 AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+        """,
+        int(telegram_id), allowance,
+    )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -25306,7 +25378,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     purchased = int(row["purchased"]) if row else 0
     daily = int(row["daily"]) if row else 0
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10, "purchased": purchased, "total": daily + purchased}
+    daily_limit = int(await pool().fetchval(
+        """SELECT CASE
+             WHEN u.role='admin'
+               OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
+               OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
+             THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             ELSE 10 END
+           FROM user_accounts u WHERE u.telegram_id=$1""",
+        int(telegram_id),
+    ) or 10)
+    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
