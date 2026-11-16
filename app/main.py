@@ -39,11 +39,42 @@ dp = build_dispatcher()
 
 polling_task: asyncio.Task | None = None
 notification_task: asyncio.Task | None = None
+command_registration_task: asyncio.Task | None = None
+
+
+async def _register_bot_commands_until_success() -> None:
+    """Register Telegram commands without making bot startup depend on Telegram availability."""
+    commands = [
+        BotCommand(command="start", description="Open your Noyra dashboard"),
+        BotCommand(command="credits", description="View your credits and daily free allowance"),
+        BotCommand(command="purchase", description="Buy Noyra credits"),
+        BotCommand(command="referral", description="Get your referral link and rewards"),
+        BotCommand(command="gift", description="Gift transferable credits to a friend"),
+        BotCommand(command="support", description="Contact Noyra Support"),
+    ]
+    retry_delay = 15
+    while True:
+        try:
+            await bot.set_my_commands(commands, request_timeout=10)
+            logger.info("Telegram bot commands registered successfully")
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "Telegram command registration failed; bot startup will continue "
+                "and registration will retry in %s seconds: %s",
+                retry_delay,
+                exc,
+            )
+            await asyncio.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 300)
+
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global polling_task, notification_task
+    global polling_task, notification_task, command_registration_task
 
     logger.info("Starting Noyra AI...")
 
@@ -52,14 +83,10 @@ async def lifespan(app: FastAPI):
     await ensure_referral_campaign_schema()
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
-    await bot.set_my_commands([
-        BotCommand(command="start", description="Open your Noyra dashboard"),
-        BotCommand(command="credits", description="View your credits and daily free allowance"),
-        BotCommand(command="purchase", description="Buy Noyra credits"),
-        BotCommand(command="referral", description="Get your referral link and rewards"),
-        BotCommand(command="gift", description="Gift transferable credits to a friend"),
-        BotCommand(command="support", description="Contact Noyra Support"),
-    ])
+    command_registration_task = asyncio.create_task(
+        _register_bot_commands_until_success(),
+        name="noyra-telegram-command-registration",
+    )
 
     polling_task = asyncio.create_task(
         dp.start_polling(
@@ -94,6 +121,16 @@ async def lifespan(app: FastAPI):
                 )
 
         polling_task = None
+
+        if command_registration_task and not command_registration_task.done():
+            command_registration_task.cancel()
+            try:
+                await command_registration_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Telegram command registration task stopped with an error")
+        command_registration_task = None
 
         if notification_task and not notification_task.done():
             notification_task.cancel()
