@@ -233,6 +233,57 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
 
 
 
+async def _notify_plan_change(
+    bot, *, target_id: int, event: str, plan_name: str,
+    expires_at=None, actor_id: int | None = None, notify_user: bool = True,
+) -> None:
+    """Notify the affected account and configured Super Admins about plan changes."""
+    safe_plan = html.escape(str(plan_name or "Subscription"))
+    expiry = expires_at.strftime("%d %b %Y, %H:%M UTC") if expires_at and hasattr(expires_at, "strftime") else "Not available"
+    actor = f"<code>{int(actor_id)}</code>" if actor_id else "Self-service checkout"
+    if event == "subscribed":
+        user_text = f"<b>Subscription activated</b>\n\nPlan: <b>{safe_plan}</b>\nExpires: <b>{expiry}</b>"
+        admin_text = f"<b>New subscription</b>\n\nUser ID: <code>{int(target_id)}</code>\nPlan: <b>{safe_plan}</b>\nExpires: <b>{expiry}</b>\nSource: {actor}"
+    elif event == "granted":
+        user_text = f"<b>Your plan has been activated</b>\n\nPlan: <b>{safe_plan}</b>\nExpires: <b>{expiry}</b>"
+        admin_text = f"<b>Subscription granted or extended</b>\n\nUser ID: <code>{int(target_id)}</code>\nPlan: <b>{safe_plan}</b>\nExpires: <b>{expiry}</b>\nGranted by: {actor}"
+    else:
+        user_text = "<b>Your subscription has been removed</b>\n\nYour account is now using its standard access."
+        admin_text = f"<b>Subscription removed</b>\n\nUser ID: <code>{int(target_id)}</code>\nPrevious plan: <b>{safe_plan}</b>\nRemoved by: {actor}"
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
+    ]])
+    if notify_user:
+        try:
+            await bot.send_message(int(target_id), user_text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        except Exception:
+            logger.info("[SUBSCRIPTION] Could not notify user %s about plan change", target_id, exc_info=True)
+    for admin_id in get_settings().super_admin_ids:
+        try:
+            await bot.send_message(int(admin_id), admin_text, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.warning("[SUBSCRIPTION] Could not notify Super Admin %s", admin_id, exc_info=True)
+
+
+async def _notify_role_change(bot, *, target_id: int, event: str, actor_id: int) -> None:
+    promoted = event == "promoted"
+    user_text = (
+        "<b>Your Noyra role has been updated</b>\n\nYou have been granted Admin access."
+        if promoted else
+        "<b>Your Noyra role has been updated</b>\n\nYour Admin access has been removed. Your account is now a standard user account."
+    )
+    admin_text = ("<b>User promoted to Admin</b>" if promoted else "<b>Admin access removed</b>") + f"\n\nUser ID: <code>{int(target_id)}</code>\nChanged by: <code>{int(actor_id)}</code>"
+    try:
+        await bot.send_message(int(target_id), user_text, parse_mode=ParseMode.HTML, reply_markup=None if promoted else _creator_home_keyboard())
+    except Exception:
+        logger.info("[ADMIN] Could not notify user %s about role change", target_id, exc_info=True)
+    for admin_id in get_settings().super_admin_ids:
+        try:
+            await bot.send_message(int(admin_id), admin_text, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.warning("[ADMIN] Could not notify Super Admin %s", admin_id, exc_info=True)
+
 
 @dataclass
 
@@ -402,6 +453,11 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
         InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
     ])
+    if not is_super_admin:
+        rows.append([
+            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
+        ])
     if is_super_admin:
         rows.append([
             InlineKeyboardButton(text="Credits", callback_data="super_report:credits:0"),
@@ -460,6 +516,10 @@ REPLY_STYLE_META = {
 
 def _creator_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
+        ],
         [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         [
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
@@ -1245,6 +1305,32 @@ async def referral_open(call: CallbackQuery):
     await call.answer()
 
 
+
+@router.callback_query(F.data == "user_plans:open")
+async def user_plans_open(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin"}:
+        await call.answer("Plans are available to user accounts.", show_alert=True)
+        return
+    active = await subscriptions.get_subscription(call.from_user.id)
+    if active:
+        allowance = "Unlimited generation while active" if role == "admin" else f"{int(active.get('daily_allowance') or 0):,} daily credits"
+        body = (
+            "<b>My Plans</b>\n\n"
+            f"<b>Current plan:</b> {html.escape(str(active['plan_name']))}\n"
+            "<b>Status:</b> Active\n"
+            f"<b>Daily allowance:</b> {allowance}\n"
+            f"<b>Started:</b> {active['starts_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
+            f"<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
+        )
+        rows = [[InlineKeyboardButton(text="Extend / Change Plan", callback_data="subscribe:open")]]
+    else:
+        body = "<b>My Plans</b>\n\nYou don't have an active subscription right now.\nChoose a plan to unlock your subscription benefits."
+        rows = [[InlineKeyboardButton(text="Browse Plans", callback_data="subscribe:open")]]
+    rows.append([InlineKeyboardButton(text="← Back to Dashboard", callback_data="user_dashboard:open")])
+    await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await call.answer()
+
 @router.callback_query(F.data == "subscribe:open")
 async def subscribe_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
@@ -1404,15 +1490,26 @@ async def admin_subscription_action(call: CallbackQuery):
         if not plan:
             await call.answer("Plan not found.", show_alert=True)
             return
-        await subscriptions.activate_subscription(target_id, action, admin_id=call.from_user.id)
+        granted = await subscriptions.activate_subscription(target_id, action, admin_id=call.from_user.id)
+        await _notify_plan_change(
+            call.bot, target_id=target_id, event="granted",
+            plan_name=str(granted["plan_name"]), expires_at=granted["expires_at"],
+            actor_id=call.from_user.id,
+        )
         notice = f"{plan['name']} subscription activated or extended."
     elif action == "remove":
+        previous = await subscriptions.get_subscription(target_id)
         removed = await subscriptions.cancel_granted_subscription(
             target_id, admin_id=call.from_user.id, allow_any=viewer_role == "super_admin"
         )
         if not removed:
             await call.answer("No subscription granted by you is active for this account.", show_alert=True)
             return
+        await _notify_plan_change(
+            call.bot, target_id=target_id, event="removed",
+            plan_name=str(previous["plan_name"] if previous else "Subscription"),
+            actor_id=call.from_user.id,
+        )
         notice = "Granted subscription removed."
     else:
         await call.answer("Unknown action.", show_alert=True)
@@ -1446,6 +1543,11 @@ async def grant_custom_subscription(message: Message):
     except (ValueError, Exception) as exc:
         await message.answer(f"Could not activate subscription: {html.escape(str(exc))}")
         return
+    await _notify_plan_change(
+        message.bot, target_id=target_id, event="granted",
+        plan_name=str(sub["plan_name"]), expires_at=sub["expires_at"],
+        actor_id=message.from_user.id,
+    )
     await message.answer(
         f"Custom subscription activated for <code>{target_id}</code>.\n"
         f"Plan: <b>{html.escape(str(sub['plan_name']))}</b>\n"
@@ -1862,10 +1964,18 @@ async def credits_check_payment(call: CallbackQuery):
             active_sub = await subscriptions.get_subscription(call.from_user.id)
             plan_name = html.escape(str(active_sub["plan_name"])) if active_sub else "Subscription"
             expiry = active_sub["expires_at"].strftime("%d %b %Y, %H:%M UTC") if active_sub else "Please contact Support"
+            paid_role = await role_for(call.from_user.id)
+            allowance_label = (
+                "Unlimited generation while active"
+                if paid_role == "admin"
+                else f"{int(active_sub['daily_allowance']):,} daily credits"
+                if active_sub
+                else "Please contact Support"
+            )
             success_text = (
                 "<b>Subscription activated!</b>\n"
                 f"Plan: <b>{plan_name}</b>\n"
-                f"Daily allowance: <b>1,000 credits</b>\n"
+                f"Daily allowance: <b>{allowance_label}</b>\n"
                 f"Expires: <b>{expiry}</b>{amount_line}"
             )
         else:
@@ -1880,6 +1990,17 @@ async def credits_check_payment(call: CallbackQuery):
             reply_markup=_payment_success_keyboard(),
         )
         if not result.get("already_paid") and result.get("found") and result.get("sweep_tx_hash"):
+            if str(result.get("purpose") or "credits") == "subscription":
+                try:
+                    paid_sub = await subscriptions.get_subscription(call.from_user.id)
+                    await _notify_plan_change(
+                        call.bot, target_id=call.from_user.id, event="subscribed",
+                        plan_name=str(paid_sub["plan_name"] if paid_sub else "Subscription"),
+                        expires_at=paid_sub["expires_at"] if paid_sub else None,
+                        notify_user=False,
+                    )
+                except Exception:
+                    logger.exception("[SUBSCRIPTION] Purchase alert failed for Telegram ID %s", call.from_user.id)
             commission_info = result.get("referral_commission")
             if commission_info:
                 try:
@@ -5985,6 +6106,10 @@ async def _handle_pending_admin_action(
 
         )
 
+        await _notify_role_change(
+            message.bot, target_id=target_id, event="promoted",
+            actor_id=message.from_user.id,
+        )
 
 
         (
@@ -6086,33 +6211,17 @@ async def _handle_pending_admin_action(
 
 
         if removed:
+            await _notify_role_change(
+                message.bot, target_id=target_id, event="demoted",
+                actor_id=message.from_user.id,
+            )
             await message.answer(
                 "Admin Removed\n\n"
                 f"ID: <code>{target_id}</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_back_to_admin_keyboard("reply_admin:manage_admins"),
             )
-            try:
-                target_profile = await repository.get_telegram_profile(target_id)
-                target_name = str(
-                    (target_profile["display_name"] if target_profile else None) or "there"
-                ).strip()
-                safe_target_name = html.escape(target_name)
-                await message.bot.send_message(
-                    target_id,
-                    f"Hello, <b>{safe_target_name}</b>.\n\n"
-                    "Your Noyra admin access has been removed. "
-                    "Your account is now back to the standard user interface.\n\n"
-                    "Send an X post link whenever you want to generate replies.",
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_creator_home_keyboard(),
-                )
-            except Exception:
-                logger.info(
-                    "[ADMIN] Could not send role-change notice to Telegram ID %s",
-                    target_id,
-                    exc_info=True,
-                )
+
         else:
 
             await message.answer(

@@ -427,7 +427,17 @@ async def notification_worker(bot) -> None:
             await send_daily_campaign_if_due(bot, now)
             if random.random() < 0.04:
                 recipients = await pool().fetch(
-                    "SELECT telegram_id FROM user_accounts WHERE account_status='active' ORDER BY random() LIMIT 20"
+                    """SELECT u.telegram_id FROM user_accounts u
+                       WHERE u.account_status='active' AND u.role='user'
+                         AND NOT EXISTS (
+                           SELECT 1 FROM user_subscriptions s
+                           WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW()
+                         )
+                         AND NOT EXISTS (
+                           SELECT 1 FROM subscription_whitelist w
+                           WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE
+                         )
+                       ORDER BY random() LIMIT 20"""
                 )
                 for recipient in recipients:
                     await subscriptions.deliver_one_ad(bot, int(recipient["telegram_id"]))
