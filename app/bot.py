@@ -579,17 +579,20 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
-    generation_value = (
-        "<b>Generation:</b> Unlimited\n\n"
-        if unlimited_generation
-        else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
+    daily_allowance_value = (
+        f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
     )
     if subscription_tier:
+        generation_value = (
+            "<b>Generation:</b> Unlimited\n\n"
+            if unlimited_generation
+            else daily_allowance_value
+        )
         account_value = f"<b>Tier:</b> {html.escape(subscription_tier)}\n" + generation_value
     elif balances["purchased"] > 0:
-        account_value = f"<b>Credits:</b> {balances['purchased']:,} available\n" + generation_value
+        account_value = f"<b>Credits:</b> {balances['purchased']:,} available\n" + daily_allowance_value
     else:
-        account_value = generation_value
+        account_value = daily_allowance_value
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         + account_value
