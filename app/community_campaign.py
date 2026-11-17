@@ -35,9 +35,6 @@ async def ensure_schema() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
-        INSERT INTO community_campaigns(campaign_id,title,active)
-        VALUES($1,$2,FALSE) ON CONFLICT(campaign_id) DO NOTHING;
-
         CREATE TABLE IF NOT EXISTS community_campaign_participants (
             campaign_id TEXT NOT NULL REFERENCES community_campaigns(campaign_id),
             telegram_id BIGINT NOT NULL,
@@ -71,7 +68,6 @@ async def ensure_schema() -> None:
             ON community_campaign_submissions(campaign_id,status,submitted_at);
         CREATE INDEX IF NOT EXISTS ix_campaign_submissions_user
             ON community_campaign_submissions(campaign_id,telegram_id,submitted_at DESC);
-
         CREATE TABLE IF NOT EXISTS community_campaign_referrals (
             campaign_id TEXT NOT NULL REFERENCES community_campaigns(campaign_id),
             referrer_telegram_id BIGINT NOT NULL,
@@ -80,7 +76,12 @@ async def ensure_schema() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY(campaign_id,referred_telegram_id)
         );
-    """, CAMPAIGN_ID, CAMPAIGN_TITLE)
+    """)
+    await pool().execute(
+        """INSERT INTO community_campaigns(campaign_id,title,active)
+           VALUES($1,$2,FALSE) ON CONFLICT(campaign_id) DO NOTHING""",
+        CAMPAIGN_ID, CAMPAIGN_TITLE,
+    )
 
 
 async def campaign_active() -> bool:
@@ -207,13 +208,23 @@ async def campaign_deep_link_start(message: Message):
     if not await pool().fetchval(
         "SELECT 1 FROM user_onboarding WHERE telegram_id=$1", int(message.from_user.id)
     ):
+        account_already_existed = bool(await pool().fetchval(
+            "SELECT 1 FROM user_accounts WHERE telegram_id=$1", int(message.from_user.id)
+        ))
+        from .bot import role_for
+        preflight_role = await role_for(int(message.from_user.id))
+        if preflight_role is None:
+            from .bot import start as normal_start
+            await normal_start(message)
+            return
+        # role_for creates the account row first; onboarding has a foreign key to it.
         # Reserve onboarding without invoking the separate launch or Admin-referral reward paths.
         reserved = await pool().fetchval(
             """INSERT INTO user_onboarding(telegram_id,referred_by,signup_bonus)
                VALUES($1,NULL,0) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id""",
             int(message.from_user.id),
         )
-        new_onboarding = bool(reserved)
+        new_onboarding = bool(reserved) and not account_already_existed
 
     original_text = message.text
     message.text = "/start"
@@ -393,7 +404,7 @@ def _admin_keyboard(active: bool) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Pending Tweet Links", callback_data="campaign:pending:0")],
         [InlineKeyboardButton(text="Analytics", callback_data="campaign:analytics"),
          InlineKeyboardButton(text="Participants", callback_data="campaign:participants:0")],
-        [InlineKeyboardButton(text="← Admin Dashboard", callback_data="admin:home")],
+        [InlineKeyboardButton(text="← Admin Dashboard", callback_data="reply_admin:home")],
     ])
 
 
