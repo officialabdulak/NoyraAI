@@ -416,7 +416,7 @@ async def campaign_my_submissions(call: CallbackQuery):
             status = str(row["status"]).capitalize()
             lines.append(
                 f"<b>Submission {index} — {html.escape(status)}</b>\n"
-                f"<a href=\\"{html.escape(str(row['tweet_url']), quote=True)}\\">View tweet</a>"
+                f"<a href='{html.escape(str(row['tweet_url']), quote=True)}'>View tweet</a>"
             )
             if row["status"] == "pending":
                 lines.append("Awaiting verification at 00:00 UTC.")
