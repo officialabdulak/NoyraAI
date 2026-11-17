@@ -76,6 +76,14 @@ async def ensure_schema() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY(campaign_id,referred_telegram_id)
         );
+        CREATE TABLE IF NOT EXISTS community_campaign_template_messages (
+            campaign_id TEXT NOT NULL,
+            telegram_id BIGINT NOT NULL,
+            chat_id BIGINT NOT NULL,
+            message_id BIGINT NOT NULL,
+            sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY(campaign_id,chat_id,message_id)
+        );
     """)
     await pool().execute(
         """INSERT INTO community_campaigns(campaign_id,title,active)
@@ -450,6 +458,7 @@ def _admin_keyboard(active: bool) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Pause Campaign" if active else "Launch Campaign",
                               callback_data="campaign:toggle")],
         [InlineKeyboardButton(text="Send Post Templates", callback_data="campaign:templates_send")],
+        [InlineKeyboardButton(text="Delete Sent Templates", callback_data="campaign:templates_delete")],
         [InlineKeyboardButton(text="Pending Tweet Links", callback_data="campaign:pending:0")],
         [InlineKeyboardButton(text="Analytics", callback_data="campaign:analytics"),
          InlineKeyboardButton(text="Participants", callback_data="campaign:participants:0")],
@@ -458,38 +467,55 @@ def _admin_keyboard(active: bool) -> InlineKeyboardMarkup:
 
 
 async def _campaign_template_message(telegram_id: int, bot_username: str) -> str:
+    from .bot import role_for
+
     code = await _participant_code(telegram_id)
     link = f"https://t.me/{bot_username.lstrip('@')}?start=camp_{code}"
+    role = await role_for(telegram_id)
+    access = await subscriptions.get_access(telegram_id)
+
+    if role in {"admin", "super_admin"}:
+        reward_text = (
+            "<b>REWARDS</b>\n"
+            "100 likes + 50 replies = 14-day subscription."
+        )
+    elif access["whitelisted"]:
+        reward_text = (
+            "<b>REWARDS</b>\n"
+            "100 likes + 50 replies = 7-day subscription."
+        )
+    else:
+        reward_text = (
+            "<b>REWARDS</b>\n"
+            "• Below 100 likes or 50 replies: 500 credits.\n"
+            "• 100 likes + 50 replies: 1,000 credits.\n"
+            "• 150 likes + 80 replies: 1,250 credits.\n"
+            "• Above 150 likes + 80 replies: 1,500 credits."
+        )
+
     return (
-        "<b>NOYRA AI — CAMPAIGN POST TEMPLATES</b>\n"
-        "Choose a style, personalize it, and publish on X.\n\n"
-        "<b>1. Personal angle</b>\n"
-        "Creators need replies that sound like them. Noyra AI helps turn an X post into a thoughtful reply draft without losing your own voice.\n\n"
-        "<b>2. Problem → solution</b>\n"
-        "Writing meaningful replies takes time. Noyra AI helps make the process easier while keeping the conversation relevant.\n\n"
-        "<b>3. Product focus</b>\n"
-        "Noyra AI is built for creators who want context-aware X replies, personal writing styles, and a simpler reply workflow.\n\n"
+        "<b>NOYRA AI — CAMPAIGN POST TEMPLATES</b>\n\n"
+        "Choose any style, personalize it, and post on X.\n\n"
+        "<b>1. Personal</b>\n"
+        "I've been exploring Noyra AI, a tool helping creators write better X replies while keeping their own voice.\n\n"
+        "<b>2. Problem → Solution</b>\n"
+        "Meaningful replies take time. Noyra AI makes writing thoughtful X replies easier.\n\n"
+        "<b>3. Product</b>\n"
+        "Noyra AI helps creators generate context-aware replies and join conversations more naturally.\n\n"
         "<b>4. Opinion</b>\n"
-        "Good replies should add something to a conversation, not repeat the original post. That's the standard tools like Noyra AI should help creators aim for.\n\n"
-        "<b>5. Short post</b>\n"
-        "Better X conversations start with thoughtful replies. Noyra AI helps creators write with more context and their own voice.\n\n"
+        "AI replies shouldn't sound robotic. They should help people express better thoughts.\n\n"
+        "<b>5. Short</b>\n"
+        "Better conversations start with better replies. Check out Noyra AI.\n\n"
         "<b>YOUR UNIQUE CAMPAIGN LINK</b>\n"
         f"{html.escape(link)}\n\n"
-        "<b>HOW TO JOIN</b>\n"
+        "<b>HOW TO PARTICIPATE</b>\n"
         "• Publish a public X post about Noyra AI.\n"
-        "• Include your unique link in the post.\n"
-        "• Submit the X post link in Noyra AI.\n"
-        "• Maximum 3 posts, one per day. Posts must be original and meaningful.\n"
-        "• Verification is at 00:00 UTC. Views do not count toward rewards.\n\n"
-        "<b>REWARDS</b>\n"
-        "<b>Regular users:</b>\n"
-        "• Below 100 likes OR below 50 replies: 500 credits.\n"
-        "• 100+ likes AND 50+ replies: 1,000 credits.\n"
-        "• 150+ likes AND 80+ replies: 1,250 credits.\n"
-        "• Above 150 likes AND above 80 replies: 1,500 credits.\n"
-        "<b>Whitelisted:</b> 100 likes + 50 replies = 7-day subscription.\n"
-        "<b>Admin:</b> 100 likes + 50 replies = 14-day subscription.\n\n"
-        "Use these as starting points. Add your own genuine details; don't copy them word for word."
+        "• Include your unique referral link.\n"
+        "• Submit your post link through the bot.\n"
+        "• Maximum 3 posts, one per day.\n"
+        "• Verification: 00:00 UTC.\n\n"
+        f"{reward_text}\n\n"
+        "Views don't count toward rewards. Keep your posts original and meaningful."
     )
 
 
@@ -531,7 +557,7 @@ async def campaign_templates_broadcast(call: CallbackQuery):
         telegram_id = int(row["telegram_id"])
         try:
             body = await _campaign_template_message(telegram_id, str(me.username or ""))
-            await call.bot.send_message(
+            delivered = await call.bot.send_message(
                 telegram_id,
                 body,
                 parse_mode=ParseMode.HTML,
@@ -542,6 +568,15 @@ async def campaign_templates_broadcast(call: CallbackQuery):
                 ]]),
             )
             sent += 1
+            try:
+                await pool().execute(
+                    """INSERT INTO community_campaign_template_messages(
+                           campaign_id,telegram_id,chat_id,message_id
+                       ) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING""",
+                    CAMPAIGN_ID, telegram_id, int(delivered.chat.id), int(delivered.message_id),
+                )
+            except Exception:
+                logger.exception("[CAMPAIGN] Could not track template message %s for deletion", delivered.message_id)
         except Exception:
             failed += 1
             logger.info("[CAMPAIGN] Template broadcast failed for %s", telegram_id, exc_info=True)
@@ -550,6 +585,88 @@ async def campaign_templates_broadcast(call: CallbackQuery):
         "<b>CAMPAIGN TEMPLATES SENT</b>\n\n"
         f"Delivered: <b>{sent:,}</b>\n"
         f"Not delivered: <b>{failed:,}</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+        ]]),
+    )
+
+
+@router.callback_query(F.data == "campaign:templates_delete")
+async def campaign_templates_delete_prompt(call: CallbackQuery):
+    from .bot import role_for
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access required.", show_alert=True)
+        return
+    count = int(await pool().fetchval(
+        "SELECT COUNT(*) FROM community_campaign_template_messages WHERE campaign_id=$1",
+        CAMPAIGN_ID,
+    ) or 0)
+    if not count:
+        await call.message.edit_text(
+            "<b>NO TRACKED TEMPLATE MESSAGES</b>\n\nThere are no campaign template broadcasts available to delete.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+            ]]),
+        )
+        await call.answer()
+        return
+    await call.message.edit_text(
+        "<b>DELETE SENT CAMPAIGN TEMPLATES</b>\n\n"
+        f"This will attempt to delete <b>{count:,}</b> campaign template messages previously sent by the bot. "
+        "Campaign submissions, referrals, rewards, and other messages will not be touched.\n\n"
+        "Continue?",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Confirm Delete", callback_data="campaign:templates_delete_confirm")],
+            [InlineKeyboardButton(text="Cancel", callback_data="campaign:admin")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "campaign:templates_delete_confirm")
+async def campaign_templates_delete(call: CallbackQuery):
+    from .bot import role_for
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access required.", show_alert=True)
+        return
+    await call.answer("Deleting tracked template messages…")
+    rows = await pool().fetch(
+        """SELECT chat_id,message_id FROM community_campaign_template_messages
+           WHERE campaign_id=$1 ORDER BY sent_at""",
+        CAMPAIGN_ID,
+    )
+    deleted = failed = 0
+    for row in rows:
+        chat_id = int(row["chat_id"])
+        message_id = int(row["message_id"])
+        try:
+            await call.bot.delete_message(chat_id=chat_id, message_id=message_id)
+            await pool().execute(
+                """DELETE FROM community_campaign_template_messages
+                   WHERE campaign_id=$1 AND chat_id=$2 AND message_id=$3""",
+                CAMPAIGN_ID, chat_id, message_id,
+            )
+            deleted += 1
+        except Exception:
+            failed += 1
+            logger.info(
+                "[CAMPAIGN] Could not delete tracked template message chat=%s message=%s",
+                chat_id, message_id, exc_info=True,
+            )
+        await asyncio.sleep(0.05)
+    remaining = int(await pool().fetchval(
+        "SELECT COUNT(*) FROM community_campaign_template_messages WHERE campaign_id=$1",
+        CAMPAIGN_ID,
+    ) or 0)
+    await call.message.edit_text(
+        "<b>CAMPAIGN TEMPLATE CLEANUP</b>\n\n"
+        f"Deleted: <b>{deleted:,}</b>\n"
+        f"Could not delete: <b>{failed:,}</b>\n"
+        f"Still tracked: <b>{remaining:,}</b>\n\n"
+        "Messages that Telegram no longer allows the bot to delete may remain.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
