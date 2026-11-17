@@ -434,7 +434,7 @@ async def _remember_user(
 
 
 
-def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool = False) -> InlineKeyboardMarkup:
+def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool = False, campaign_is_active: bool = False) -> InlineKeyboardMarkup:
     if is_super_admin:
         rows = [
             [
@@ -456,7 +456,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(text="Campaign", callback_data="campaign:open"),
+                *([InlineKeyboardButton(text="Campaign", callback_data="campaign:open")] if campaign_is_active else []),
                 InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             ],
             [
@@ -532,6 +532,8 @@ REPLY_STYLE_META = {
 
 async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
     has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
+    from .community_campaign import campaign_active
+    campaign_is_active = await campaign_active()
     rows = [
         [
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
@@ -543,7 +545,7 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
         *([] if has_active_subscription else [[InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]]),
-        [InlineKeyboardButton(text="Campaign", callback_data="campaign:open")],
+        *([[InlineKeyboardButton(text="Campaign", callback_data="campaign:open")]] if campaign_is_active else []),
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -3355,9 +3357,12 @@ async def _render_admin_home(
         bool(await subscriptions.get_subscription(target.from_user.id))
         if role == "admin" else False
     )
+    from .community_campaign import campaign_active
+    campaign_is_active = await campaign_active()
     markup = _admin_panel_keyboard(
         is_super_admin=is_super,
         has_active_subscription=has_active_subscription,
+        campaign_is_active=campaign_is_active,
     )
 
 
