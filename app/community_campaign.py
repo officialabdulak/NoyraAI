@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 router = Router(name="community_campaign")
 CAMPAIGN_ID = "noyra-launch-001"
 CAMPAIGN_TITLE = "MAKE NOYRA KNOWN"
+_pending_campaign_submissions: set[int] = set()
 MAX_TWEETS = 3
 DAILY_SUBMISSION_LIMIT = 1
 
@@ -198,6 +199,10 @@ async def campaign_deep_link_start(message: Message):
         """SELECT telegram_id FROM community_campaign_participants
            WHERE campaign_id=$1 AND referral_code=$2""", CAMPAIGN_ID, code,
     )
+    if not referrer or not await campaign_active():
+        from .bot import start as normal_start
+        await normal_start(message)
+        return
     new_onboarding = False
     if not await pool().fetchval(
         "SELECT 1 FROM user_onboarding WHERE telegram_id=$1", int(message.from_user.id)
@@ -284,7 +289,7 @@ async def campaign_open(call: CallbackQuery):
 
 @router.callback_query(F.data == "campaign:submit")
 async def campaign_submit_prompt(call: CallbackQuery):
-    from .bot import role_for, _pending_campaign_submissions
+    from .bot import role_for
     role = await role_for(call.from_user.id)
     if role not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot submit campaign posts.", show_alert=True)
@@ -322,7 +327,7 @@ _pending_users = set()
 
 @router.message(F.text)
 async def campaign_capture_submission(message: Message):
-    from .bot import role_for, _pending_campaign_submissions
+    from .bot import role_for
     telegram_id = int(message.from_user.id)
     if telegram_id not in _pending_campaign_submissions:
         return
@@ -637,7 +642,7 @@ async def verify_due_submissions(bot) -> dict[str, int]:
             except Exception:
                 logger.exception("[CAMPAIGN] Subscription reward failed for submission %s",submission_id)
                 await pool().execute(
-                    "UPDATE community_campaign_submissions SET rewarded_at=NULL WHERE id=$1",submission_id
+                    "UPDATE community_campaign_submissions SET status='pending',rewarded_at=NULL WHERE id=$1",submission_id
                 )
                 counts["retry"] += 1
                 continue
