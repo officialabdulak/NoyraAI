@@ -76,6 +76,14 @@ async def ensure_schema() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY(campaign_id,referred_telegram_id)
         );
+        CREATE TABLE IF NOT EXISTS community_campaign_template_messages (
+            campaign_id TEXT NOT NULL,
+            telegram_id BIGINT NOT NULL,
+            chat_id BIGINT NOT NULL,
+            message_id BIGINT NOT NULL,
+            sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY(campaign_id,chat_id,message_id)
+        );
     """)
     await pool().execute(
         """INSERT INTO community_campaigns(campaign_id,title,active)
@@ -450,6 +458,7 @@ def _admin_keyboard(active: bool) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Pause Campaign" if active else "Launch Campaign",
                               callback_data="campaign:toggle")],
         [InlineKeyboardButton(text="Send Post Templates", callback_data="campaign:templates_send")],
+        [InlineKeyboardButton(text="Delete Sent Templates", callback_data="campaign:templates_delete")],
         [InlineKeyboardButton(text="Pending Tweet Links", callback_data="campaign:pending:0")],
         [InlineKeyboardButton(text="Analytics", callback_data="campaign:analytics"),
          InlineKeyboardButton(text="Participants", callback_data="campaign:participants:0")],
@@ -548,7 +557,7 @@ async def campaign_templates_broadcast(call: CallbackQuery):
         telegram_id = int(row["telegram_id"])
         try:
             body = await _campaign_template_message(telegram_id, str(me.username or ""))
-            await call.bot.send_message(
+            delivered = await call.bot.send_message(
                 telegram_id,
                 body,
                 parse_mode=ParseMode.HTML,
@@ -559,6 +568,15 @@ async def campaign_templates_broadcast(call: CallbackQuery):
                 ]]),
             )
             sent += 1
+            try:
+                await pool().execute(
+                    """INSERT INTO community_campaign_template_messages(
+                           campaign_id,telegram_id,chat_id,message_id
+                       ) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING""",
+                    CAMPAIGN_ID, telegram_id, int(delivered.chat.id), int(delivered.message_id),
+                )
+            except Exception:
+                logger.exception("[CAMPAIGN] Could not track template message %s for deletion", delivered.message_id)
         except Exception:
             failed += 1
             logger.info("[CAMPAIGN] Template broadcast failed for %s", telegram_id, exc_info=True)
@@ -567,6 +585,88 @@ async def campaign_templates_broadcast(call: CallbackQuery):
         "<b>CAMPAIGN TEMPLATES SENT</b>\n\n"
         f"Delivered: <b>{sent:,}</b>\n"
         f"Not delivered: <b>{failed:,}</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+        ]]),
+    )
+
+
+@router.callback_query(F.data == "campaign:templates_delete")
+async def campaign_templates_delete_prompt(call: CallbackQuery):
+    from .bot import role_for
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access required.", show_alert=True)
+        return
+    count = int(await pool().fetchval(
+        "SELECT COUNT(*) FROM community_campaign_template_messages WHERE campaign_id=$1",
+        CAMPAIGN_ID,
+    ) or 0)
+    if not count:
+        await call.message.edit_text(
+            "<b>NO TRACKED TEMPLATE MESSAGES</b>\\n\\nThere are no campaign template broadcasts available to delete.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+            ]]),
+        )
+        await call.answer()
+        return
+    await call.message.edit_text(
+        "<b>DELETE SENT CAMPAIGN TEMPLATES</b>\\n\\n"
+        f"This will attempt to delete <b>{count:,}</b> campaign template messages previously sent by the bot. "
+        "Campaign submissions, referrals, rewards, and other messages will not be touched.\\n\\n"
+        "Continue?",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Confirm Delete", callback_data="campaign:templates_delete_confirm")],
+            [InlineKeyboardButton(text="Cancel", callback_data="campaign:admin")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "campaign:templates_delete_confirm")
+async def campaign_templates_delete(call: CallbackQuery):
+    from .bot import role_for
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access required.", show_alert=True)
+        return
+    await call.answer("Deleting tracked template messages…")
+    rows = await pool().fetch(
+        """SELECT chat_id,message_id FROM community_campaign_template_messages
+           WHERE campaign_id=$1 ORDER BY sent_at""",
+        CAMPAIGN_ID,
+    )
+    deleted = failed = 0
+    for row in rows:
+        chat_id = int(row["chat_id"])
+        message_id = int(row["message_id"])
+        try:
+            await call.bot.delete_message(chat_id=chat_id, message_id=message_id)
+            await pool().execute(
+                """DELETE FROM community_campaign_template_messages
+                   WHERE campaign_id=$1 AND chat_id=$2 AND message_id=$3""",
+                CAMPAIGN_ID, chat_id, message_id,
+            )
+            deleted += 1
+        except Exception:
+            failed += 1
+            logger.info(
+                "[CAMPAIGN] Could not delete tracked template message chat=%s message=%s",
+                chat_id, message_id, exc_info=True,
+            )
+        await asyncio.sleep(0.05)
+    remaining = int(await pool().fetchval(
+        "SELECT COUNT(*) FROM community_campaign_template_messages WHERE campaign_id=$1",
+        CAMPAIGN_ID,
+    ) or 0)
+    await call.message.edit_text(
+        "<b>CAMPAIGN TEMPLATE CLEANUP</b>\\n\\n"
+        f"Deleted: <b>{deleted:,}</b>\\n"
+        f"Could not delete: <b>{failed:,}</b>\\n"
+        f"Still tracked: <b>{remaining:,}</b>\\n\\n"
+        "Messages that Telegram no longer allows the bot to delete may remain.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
