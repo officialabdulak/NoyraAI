@@ -208,15 +208,12 @@ async def campaign_deep_link_start(message: Message):
         "SELECT 1 FROM user_onboarding WHERE telegram_id=$1", int(message.from_user.id)
     ):
         # Reserve onboarding without invoking the separate launch or Admin-referral reward paths.
-        await pool().execute(
+        reserved = await pool().fetchval(
             """INSERT INTO user_onboarding(telegram_id,referred_by,signup_bonus)
-               VALUES($1,NULL,0) ON CONFLICT(telegram_id) DO NOTHING""",
+               VALUES($1,NULL,0) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id""",
             int(message.from_user.id),
         )
-        new_onboarding = bool(await pool().fetchval(
-            "SELECT 1 FROM user_onboarding WHERE telegram_id=$1 AND signup_bonus=0",
-            int(message.from_user.id),
-        ))
+        new_onboarding = bool(reserved)
 
     original_text = message.text
     message.text = "/start"
@@ -633,6 +630,10 @@ async def verify_due_submissions(bot) -> dict[str, int]:
                             ON CONFLICT(telegram_id) DO UPDATE
                             SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
                         """,int(row["telegram_id"]),credits)
+                    await conn.execute(
+                        "UPDATE community_campaign_submissions SET rewarded_at=NOW() WHERE id=$1",
+                        submission_id,
+                    )
                         await conn.execute("UPDATE community_campaign_submissions SET rewarded_at=NOW() WHERE id=$1",submission_id)
                 elif status == "approved" and days:
                     # Subscription grant is completed below through the existing subscription service.
