@@ -276,7 +276,7 @@ async def _notify_role_change(bot, *, target_id: int, event: str, actor_id: int)
     )
     admin_text = ("<b>User promoted to Admin</b>" if promoted else "<b>Admin access removed</b>") + f"\n\nUser ID: <code>{int(target_id)}</code>\nChanged by: <code>{int(actor_id)}</code>"
     try:
-        await bot.send_message(int(target_id), user_text, parse_mode=ParseMode.HTML, reply_markup=None if promoted else _creator_home_keyboard())
+        await bot.send_message(int(target_id), user_text, parse_mode=ParseMode.HTML, reply_markup=None if promoted else await _creator_home_keyboard(int(target_id)))
     except Exception:
         logger.info("[ADMIN] Could not notify user %s about role change", target_id, exc_info=True)
     for admin_id in get_settings().super_admin_ids:
@@ -434,7 +434,7 @@ async def _remember_user(
 
 
 
-def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
+def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool = False) -> InlineKeyboardMarkup:
     if is_super_admin:
         rows = [
             [
@@ -460,7 +460,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
-                InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
+                *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
             ],
             [
                 InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
@@ -526,8 +526,9 @@ REPLY_STYLE_META = {
 
 
 
-def _creator_home_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
+    has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
+    rows = [
         [
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
@@ -537,9 +538,10 @@ def _creator_home_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
-        [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")],
+        *([] if has_active_subscription else [[InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]]),
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
-    ])
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _subscription_tier_label(active: dict | None) -> str | None:
@@ -2648,7 +2650,7 @@ async def user_dashboard_open(call: CallbackQuery):
         await call.message.edit_text(
             await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
             parse_mode=ParseMode.HTML,
-            reply_markup=_creator_home_keyboard(),
+            reply_markup=await _creator_home_keyboard(call.from_user.id),
         )
         await call.answer()
     elif role in {"admin", "super_admin"}:
@@ -3346,10 +3348,13 @@ async def _render_admin_home(
         balances = await repository.get_credit_balances(target.from_user.id)
         text += f"\n\n<b>Credits:</b> {balances['total']:,} available\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} (resets at 00:00 UTC)"
 
+    has_active_subscription = (
+        bool(await subscriptions.get_subscription(target.from_user.id))
+        if role == "admin" else False
+    )
     markup = _admin_panel_keyboard(
-
-        is_super_admin=is_super
-
+        is_super_admin=is_super,
+        has_active_subscription=has_active_subscription,
     )
 
 
@@ -4050,7 +4055,7 @@ async def start(message: Message):
             _display_name_from_user(message.from_user),
         ),
         parse_mode=ParseMode.HTML,
-        reply_markup=_creator_home_keyboard(),
+        reply_markup=await _creator_home_keyboard(telegram_id),
     )
     # /start only handles onboarding and dashboard entry. It does not
     # participate in screen navigation.
