@@ -442,11 +442,11 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
-                InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
+                InlineKeyboardButton(text="Campaign", callback_data="campaign:admin"),
             ],
             [
-                InlineKeyboardButton(text="Campaign", callback_data="campaign:admin"),
+                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
             ],
         ]
     else:
