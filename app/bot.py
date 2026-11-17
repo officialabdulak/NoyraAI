@@ -443,6 +443,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             ],
             [
                 InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
+                InlineKeyboardButton(text="Campaign", callback_data="campaign:admin"),
             ],
             [
                 InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
@@ -533,6 +534,7 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
         ],
+        [InlineKeyboardButton(text="Campaign", callback_data="campaign:open")],
         [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         [
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
@@ -9163,11 +9165,10 @@ def build_dispatcher() -> Dispatcher:
 
 
 
-    dispatcher.include_router(
+    from .community_campaign import router as campaign_router
 
-        router
-
-    )
+    dispatcher.include_router(campaign_router)
+    dispatcher.include_router(router)
 
 
 
