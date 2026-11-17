@@ -35,9 +35,6 @@ async def ensure_schema() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
-        INSERT INTO community_campaigns(campaign_id,title,active)
-        VALUES($1,$2,FALSE) ON CONFLICT(campaign_id) DO NOTHING;
-
         CREATE TABLE IF NOT EXISTS community_campaign_participants (
             campaign_id TEXT NOT NULL REFERENCES community_campaigns(campaign_id),
             telegram_id BIGINT NOT NULL,
@@ -71,7 +68,6 @@ async def ensure_schema() -> None:
             ON community_campaign_submissions(campaign_id,status,submitted_at);
         CREATE INDEX IF NOT EXISTS ix_campaign_submissions_user
             ON community_campaign_submissions(campaign_id,telegram_id,submitted_at DESC);
-
         CREATE TABLE IF NOT EXISTS community_campaign_referrals (
             campaign_id TEXT NOT NULL REFERENCES community_campaigns(campaign_id),
             referrer_telegram_id BIGINT NOT NULL,
@@ -80,7 +76,12 @@ async def ensure_schema() -> None:
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY(campaign_id,referred_telegram_id)
         );
-    """, CAMPAIGN_ID, CAMPAIGN_TITLE)
+    """)
+    await pool().execute(
+        """INSERT INTO community_campaigns(campaign_id,title,active)
+           VALUES($1,$2,FALSE) ON CONFLICT(campaign_id) DO NOTHING""",
+        CAMPAIGN_ID, CAMPAIGN_TITLE,
+    )
 
 
 async def campaign_active() -> bool:
