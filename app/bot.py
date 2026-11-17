@@ -537,7 +537,6 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
         ],
-        [InlineKeyboardButton(text="Campaign", callback_data="campaign:open")],
         [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         [
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
