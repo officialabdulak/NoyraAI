@@ -596,7 +596,6 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         + account_value
-        + daily_text
         + f"<b>Today's activity:</b> {today} replies generated\n\n"
         + "Send an X post link or paste a list to get started. "
         "Noyra checks for repeated and previously used links automatically."
