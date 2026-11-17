@@ -208,15 +208,22 @@ async def campaign_deep_link_start(message: Message):
     if not await pool().fetchval(
         "SELECT 1 FROM user_onboarding WHERE telegram_id=$1", int(message.from_user.id)
     ):
+        account_already_existed = bool(await pool().fetchval(
+            "SELECT 1 FROM user_accounts WHERE telegram_id=$1", int(message.from_user.id)
+        ))
+        from .bot import role_for
+        preflight_role = await role_for(int(message.from_user.id))
+        if preflight_role is None:
+            from .bot import start as normal_start
+            await normal_start(message)
+            return
+        # role_for creates the account row first; onboarding has a foreign key to it.
         # Reserve onboarding without invoking the separate launch or Admin-referral reward paths.
         reserved = await pool().fetchval(
             """INSERT INTO user_onboarding(telegram_id,referred_by,signup_bonus)
                VALUES($1,NULL,0) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id""",
             int(message.from_user.id),
         )
-        account_already_existed = bool(await pool().fetchval(
-            "SELECT 1 FROM user_accounts WHERE telegram_id=$1", int(message.from_user.id)
-        ))
         new_onboarding = bool(reserved) and not account_already_existed
 
     original_text = message.text
