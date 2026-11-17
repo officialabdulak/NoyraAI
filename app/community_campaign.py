@@ -415,7 +415,7 @@ async def campaign_my_submissions(call: CallbackQuery):
         for index, row in enumerate(rows, start=1):
             status = str(row["status"]).capitalize()
             lines.append(
-                f"<b>Submission {index} — {html.escape(status)}</b>\\n"
+                f"<b>Submission {index} — {html.escape(status)}</b>\n"
                 f"<a href=\\"{html.escape(str(row['tweet_url']), quote=True)}\\">View tweet</a>"
             )
             if row["status"] == "pending":
@@ -434,7 +434,7 @@ async def campaign_my_submissions(call: CallbackQuery):
             lines.append("")
 
     await call.message.edit_text(
-        "\\n".join(lines),
+        "\n".join(lines),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="← Campaign", callback_data="campaign:open")],
