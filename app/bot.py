@@ -8812,6 +8812,7 @@ async def generate_from_text(
                 "<b>Noyra Support Inbox</b>\n\nOpen Ticket cancelled. Use /support to reopen the inbox.",
                 chat_id=int(pending.get("chat_id", message.chat.id)),
                 message_id=int(pending.get("message_id", 0)),
+                parse_mode=ParseMode.HTML,
             )
             await message.answer("Ticket lookup cancelled.")
             return
