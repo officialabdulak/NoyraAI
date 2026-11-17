@@ -213,7 +213,10 @@ async def campaign_deep_link_start(message: Message):
                VALUES($1,NULL,0) ON CONFLICT(telegram_id) DO NOTHING RETURNING telegram_id""",
             int(message.from_user.id),
         )
-        new_onboarding = bool(reserved)
+        account_already_existed = bool(await pool().fetchval(
+            "SELECT 1 FROM user_accounts WHERE telegram_id=$1", int(message.from_user.id)
+        ))
+        new_onboarding = bool(reserved) and not account_already_existed
 
     original_text = message.text
     message.text = "/start"
@@ -393,7 +396,7 @@ def _admin_keyboard(active: bool) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Pending Tweet Links", callback_data="campaign:pending:0")],
         [InlineKeyboardButton(text="Analytics", callback_data="campaign:analytics"),
          InlineKeyboardButton(text="Participants", callback_data="campaign:participants:0")],
-        [InlineKeyboardButton(text="← Admin Dashboard", callback_data="admin:home")],
+        [InlineKeyboardButton(text="← Admin Dashboard", callback_data="reply_admin:home")],
     ])
 
 
