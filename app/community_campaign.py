@@ -325,7 +325,11 @@ async def campaign_submit_prompt(call: CallbackQuery):
 _pending_users = set()
 
 
-@router.message(F.text)
+async def _is_pending_campaign_submission(message: Message) -> bool:
+    return bool(message.from_user and int(message.from_user.id) in _pending_campaign_submissions)
+
+
+@router.message(_is_pending_campaign_submission, F.text)
 async def campaign_capture_submission(message: Message):
     from .bot import role_for
     telegram_id = int(message.from_user.id)
@@ -443,7 +447,6 @@ async def campaign_toggle(call: CallbackQuery):
         return
     active = not await campaign_active()
     await set_campaign_active(active)
-    await call.answer("Campaign launched." if active else "Campaign paused.")
     await campaign_admin_open(call)
 
 
