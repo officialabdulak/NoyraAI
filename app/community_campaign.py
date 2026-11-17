@@ -801,21 +801,26 @@ async def campaign_participants(call: CallbackQuery):
         return
     rows = await pool().fetch("""
         SELECT p.telegram_id,p.joined_at,
+               tp.username,tp.display_name,
                COUNT(s.id) AS tweets,
                COUNT(s.id) FILTER(WHERE s.status='approved') AS approved,
                (SELECT COUNT(*) FROM community_campaign_referrals r
                 WHERE r.campaign_id=p.campaign_id AND r.referrer_telegram_id=p.telegram_id) AS referrals
         FROM community_campaign_participants p
+        LEFT JOIN telegram_profiles tp ON tp.telegram_id=p.telegram_id
         LEFT JOIN community_campaign_submissions s
           ON s.campaign_id=p.campaign_id AND s.telegram_id=p.telegram_id
         WHERE p.campaign_id=$1
-        GROUP BY p.campaign_id,p.telegram_id,p.joined_at
+        GROUP BY p.campaign_id,p.telegram_id,p.joined_at,tp.username,tp.display_name
         ORDER BY p.joined_at DESC LIMIT 15
     """, CAMPAIGN_ID)
     lines = ["<b>CAMPAIGN PARTICIPANTS</b>", ""]
     for row in rows:
+        username = str(row["username"] or "").strip().lstrip("@")
+        display_name = str(row["display_name"] or "").strip()
+        participant_label = f"@{username}" if username else display_name or "Username unavailable"
         lines.append(
-            f"User <code>{int(row['telegram_id'])}</code> · "
+            f"{html.escape(participant_label)} · "
             f"{int(row['approved'])}/{int(row['tweets'])} approved · "
             f"{int(row['referrals'])} referrals"
         )
