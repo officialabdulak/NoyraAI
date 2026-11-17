@@ -156,7 +156,7 @@ def _user_keyboard(next_number: int | None) -> InlineKeyboardMarkup:
         )])
     rows.extend([
         [InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-         InlineKeyboardButton(text="Refresh Campaign", callback_data="campaign:open")],
+         InlineKeyboardButton(text="View Submission", callback_data="campaign:my_submissions")],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -395,6 +395,54 @@ async def campaign_capture_submission(message: Message):
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
         ]]),
     )
+
+
+@router.callback_query(F.data == "campaign:my_submissions")
+async def campaign_my_submissions(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    rows = await pool().fetch("""
+        SELECT tweet_url, status, rejection_reason, likes, replies,
+               reward_credits, reward_subscription_days
+        FROM community_campaign_submissions
+        WHERE campaign_id=$1 AND telegram_id=$2
+        ORDER BY submitted_at DESC
+    """, CAMPAIGN_ID, telegram_id)
+
+    lines = ["<b>YOUR CAMPAIGN SUBMISSIONS</b>", ""]
+    if not rows:
+        lines.append("You haven't submitted any campaign tweets yet.")
+    else:
+        for index, row in enumerate(rows, start=1):
+            status = str(row["status"]).capitalize()
+            lines.append(
+                f"<b>Submission {index} — {html.escape(status)}</b>\n"
+                f"<a href='{html.escape(str(row['tweet_url']), quote=True)}'>View tweet</a>"
+            )
+            if row["status"] == "pending":
+                lines.append("Awaiting verification at 00:00 UTC.")
+            elif row["status"] == "approved":
+                lines.append(
+                    f"Likes: {int(row['likes'] or 0):,} · Replies: {int(row['replies'] or 0):,}"
+                )
+                if int(row["reward_credits"] or 0):
+                    lines.append(f"Reward: {int(row['reward_credits']):,} credits")
+                if int(row["reward_subscription_days"] or 0):
+                    lines.append(f"Reward: {int(row['reward_subscription_days'])} subscription days")
+            else:
+                reason = str(row["rejection_reason"] or "The submission did not meet the campaign requirements.")
+                lines.append(f"Reason: {html.escape(reason)}")
+            lines.append("")
+
+    await call.message.edit_text(
+        "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="← Campaign", callback_data="campaign:open")],
+            [InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open")],
+        ]),
+        disable_web_page_preview=True,
+    )
+    await call.answer()
 
 
 def _admin_keyboard(active: bool) -> InlineKeyboardMarkup:
