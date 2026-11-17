@@ -489,6 +489,9 @@ class TwitterApiIo:
                     clean_username,
                     item_id,
                 ),
+                "likes": int(item.get("likeCount") or item.get("favorite_count") or item.get("likes") or 0),
+                "replies": int(item.get("replyCount") or item.get("reply_count") or item.get("replies") or 0),
+                "views": int(item.get("viewCount") or item.get("view_count") or item.get("views") or 0),
             }
 
         return output
