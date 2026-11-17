@@ -579,21 +579,20 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
-    unlimited_label = "Unlimited"
-    if balances.get("unlimited"):
-        if await role_for(telegram_id) == "admin" and await subscriptions.get_subscription(telegram_id):
-            unlimited_label = "Unlimited (active subscription)"
-    daily_text = (
-        f"<b>Generation:</b> {unlimited_label}\n\n"
-        if balances.get("unlimited")
-        else f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
-    )
     if subscription_tier:
-        account_value = f"<b>Tier:</b> {html.escape(subscription_tier)}\n"
-    elif whitelisted:
-        account_value = "<b>Tier:</b> Unlimited Access\n"
+        account_value = (
+            f"<b>Tier:</b> {html.escape(subscription_tier)}\n"
+            f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
+        )
+    elif balances["purchased"] > 0:
+        account_value = (
+            f"<b>Credits:</b> {balances['purchased']:,} available\n"
+            f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
+        )
     else:
-        account_value = f"<b>Credits:</b> {balances['total']:,} available\n"
+        account_value = (
+            f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
+        )
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         + account_value
