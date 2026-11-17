@@ -442,12 +442,11 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
-                InlineKeyboardButton(text="Campaign", callback_data="campaign:admin"),
-            ],
-            [
                 InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
                 InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
+            ],
+            [
+                InlineKeyboardButton(text="Campaign", callback_data="campaign:admin"),
             ],
         ]
     else:
@@ -481,6 +480,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             [
                 InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift"),
                 InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast"),
+            ],
+            [
+                InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
             ],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -542,6 +544,7 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
         *([] if has_active_subscription else [[InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]]),
+        [InlineKeyboardButton(text="Campaign", callback_data="campaign:open")],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
