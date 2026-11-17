@@ -604,7 +604,7 @@ async def campaign_templates_delete_prompt(call: CallbackQuery):
     ) or 0)
     if not count:
         await call.message.edit_text(
-            "<b>NO TRACKED TEMPLATE MESSAGES</b>\\n\\nThere are no campaign template broadcasts available to delete.",
+            "<b>NO TRACKED TEMPLATE MESSAGES</b>\n\nThere are no campaign template broadcasts available to delete.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
@@ -613,9 +613,9 @@ async def campaign_templates_delete_prompt(call: CallbackQuery):
         await call.answer()
         return
     await call.message.edit_text(
-        "<b>DELETE SENT CAMPAIGN TEMPLATES</b>\\n\\n"
+        "<b>DELETE SENT CAMPAIGN TEMPLATES</b>\n\n"
         f"This will attempt to delete <b>{count:,}</b> campaign template messages previously sent by the bot. "
-        "Campaign submissions, referrals, rewards, and other messages will not be touched.\\n\\n"
+        "Campaign submissions, referrals, rewards, and other messages will not be touched.\n\n"
         "Continue?",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -662,10 +662,10 @@ async def campaign_templates_delete(call: CallbackQuery):
         CAMPAIGN_ID,
     ) or 0)
     await call.message.edit_text(
-        "<b>CAMPAIGN TEMPLATE CLEANUP</b>\\n\\n"
-        f"Deleted: <b>{deleted:,}</b>\\n"
-        f"Could not delete: <b>{failed:,}</b>\\n"
-        f"Still tracked: <b>{remaining:,}</b>\\n\\n"
+        "<b>CAMPAIGN TEMPLATE CLEANUP</b>\n\n"
+        f"Deleted: <b>{deleted:,}</b>\n"
+        f"Could not delete: <b>{failed:,}</b>\n"
+        f"Still tracked: <b>{remaining:,}</b>\n\n"
         "Messages that Telegram no longer allows the bot to delete may remain.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
