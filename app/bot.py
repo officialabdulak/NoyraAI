@@ -455,8 +455,8 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
-            *([[InlineKeyboardButton(text="Campaign", callback_data="campaign:open")]] if campaign_is_active else []),
             [
+                *([InlineKeyboardButton(text="Campaign", callback_data="campaign:open")] if campaign_is_active else []),
                 InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             ],
             [
