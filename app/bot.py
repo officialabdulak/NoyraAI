@@ -6971,8 +6971,8 @@ async def _queue_link_batch(
     key = (int(message.chat.id), int(telegram_id))
     overflow = 0
 
-    # Serialize collection and prompt creation together. Rapid one-link
-    # messages must edit one prompt, not race and create one prompt each.
+    # Serialize collection and prompt replacement together. Each new message
+    # or document updates one logical batch and replaces its previous prompt.
     async with _pending_link_batches_lock:
         entry = _pending_link_batches.get(key)
         if entry is None or entry.get("status") == "processing":
@@ -6988,8 +6988,8 @@ async def _queue_link_batch(
             }
             _pending_link_batches[key] = entry
 
-        # Keep every incoming link-message ID so the originals can be removed
-        # only after the confirmed batch has completed successfully.
+        # Keep every incoming message ID so the originals can be removed only
+        # after the confirmed batch has completed successfully.
         source_message_ids = entry.setdefault("source_message_ids", [])
         message_id = int(message.message_id)
         if message_id not in source_message_ids:
@@ -7011,10 +7011,30 @@ async def _queue_link_batch(
 
         count = len(entry["links"])
         body = (
-            f"<b>{count} link(s) collected.</b>\n"
-            "Send more links, then press <b>Confirm</b> to start replies."
+            f"<b>{count} link(s) collected.</b>\\n"
+            "Send more links or documents, then press <b>Confirm</b> to start replies."
         )
-        prompt = entry.get("prompt")
+        previous_prompt = entry.get("prompt")
+
+        # Replace the old collection message instead of leaving a stale
+        # count/keyboard in the chat. If Telegram refuses deletion, edit the
+        # old message as a safe fallback so only one active prompt remains.
+        prompt = None
+        if previous_prompt is not None:
+            try:
+                await previous_prompt.delete()
+            except Exception:
+                logger.info("[BATCH] Could not delete previous collection prompt; trying to edit it", exc_info=True)
+                try:
+                    prompt = await previous_prompt.edit_text(
+                        body,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_link_batch_collection_keyboard(),
+                        disable_web_page_preview=True,
+                    )
+                except Exception:
+                    logger.warning("[BATCH] Could not replace previous collection prompt", exc_info=True)
+
         if prompt is None:
             prompt = await message.bot.send_message(
                 chat_id=message.chat.id,
@@ -7023,57 +7043,7 @@ async def _queue_link_batch(
                 reply_markup=_link_batch_collection_keyboard(),
                 disable_web_page_preview=True,
             )
-            entry["prompt"] = prompt
-        else:
-            try:
-                updated = await prompt.edit_text(
-                    body,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_link_batch_collection_keyboard(),
-                    disable_web_page_preview=True,
-                )
-                entry["prompt"] = updated
-            except Exception as exc:
-                error_text = str(exc).lower()
-                retry_after = getattr(exc, "retry_after", None)
-
-                if "message is not modified" in error_text:
-                    # Duplicate links may leave the displayed count unchanged.
-                    # Telegram treats an identical edit as an error, not a failure.
-                    pass
-                elif retry_after is not None:
-                    # Respect Telegram edit rate limits without creating a
-                    # second collection message.
-                    await asyncio.sleep(float(retry_after) + 0.2)
-                    try:
-                        updated = await prompt.edit_text(
-                            body,
-                            parse_mode=ParseMode.HTML,
-                            reply_markup=_link_batch_collection_keyboard(),
-                            disable_web_page_preview=True,
-                        )
-                        entry["prompt"] = updated
-                    except Exception:
-                        logger.warning("[BATCH] Collection prompt edit retry failed", exc_info=True)
-                elif (
-                    "message to edit not found" in error_text
-                    or "message can't be edited" in error_text
-                    or "message_id_invalid" in error_text
-                ):
-                    # Only replace a prompt when Telegram confirms the old
-                    # message cannot be edited anymore.
-                    prompt = await message.bot.send_message(
-                        chat_id=message.chat.id,
-                        text=body,
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=_link_batch_collection_keyboard(),
-                        disable_web_page_preview=True,
-                    )
-                    entry["prompt"] = prompt
-                else:
-                    # Network/transient errors can happen after Telegram has
-                    # applied an edit. Never create a duplicate prompt here.
-                    logger.warning("[BATCH] Collection prompt edit failed", exc_info=True)
+        entry["prompt"] = prompt
 
     if overflow:
         await message.bot.send_message(
@@ -7083,7 +7053,6 @@ async def _queue_link_batch(
                 f"{overflow} extra link(s) were not added."
             ),
         )
-
 
 @router.callback_query(F.data.startswith("link_batch:"))
 async def link_batch_action(call: CallbackQuery):
