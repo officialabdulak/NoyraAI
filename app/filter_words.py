@@ -8,11 +8,11 @@ def parse_filter_words(raw: str | list[str] | tuple[str, ...] | None) -> list[st
     if isinstance(raw, (list, tuple)):
         values = raw
     else:
-        values = re.split(r"[,;\\n]+", str(raw or ""))
+        values = re.split(r"[,;\n]+", str(raw or ""))
     result: list[str] = []
     seen: set[str] = set()
     for value in values:
-        phrase = re.sub(r"\\s+", " ", str(value or "")).strip()
+        phrase = re.sub(r"\s+", " ", str(value or "")).strip()
         key = phrase.casefold()
         if not phrase or key in seen:
             continue
@@ -30,6 +30,6 @@ def find_filtered_phrase(text: str, filters: list[str] | tuple[str, ...] | None)
     candidate = str(text or "")
     for phrase in filters or []:
         term = str(phrase or "").strip()
-        if term and re.search(r"(?<!\\w)" + re.escape(term) + r"(?!\\w)", candidate, re.IGNORECASE):
+        if term and re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", candidate, re.IGNORECASE):
             return term
     return None
