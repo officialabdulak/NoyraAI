@@ -9160,7 +9160,13 @@ async def generate_from_text(
             )
             return
 
-        text = "\\n".join(part for part in (text, extracted_text) if part).strip()
+        if downloaded.getbuffer().nbytes > max_file_size:
+            await message.answer(
+                "This file is too large. Please upload a file under 20 MB."
+            )
+            return
+
+        text = "\n".join(part for part in (text, extracted_text) if part).strip()
 
     if not text:
 
