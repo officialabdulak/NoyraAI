@@ -671,12 +671,36 @@ async def user_persona_filters_start(call: CallbackQuery):
         "<b>My Persona · Filter Words</b>\n\n"
         "Send words or phrases Noyra must never include in your replies. "
         "Separate entries with commas or new lines.\n\n"
-        "Up to 40 entries, 80 characters each. Send /clear to remove all filters "
-        "or /cancel to leave them unchanged.\n\n"
+        "Up to 40 entries, 80 characters each. Use the buttons below to cancel "
+        "or clear all saved filters.\n\n"
         + ("Current filters:\n" + html.escape("\n".join(current)) if current else "No filters saved yet."),
         parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Cancel", callback_data="user_persona:filters_cancel"),
+            InlineKeyboardButton(text="Clear", callback_data="user_persona:filters_clear"),
+        ]]),
     )
     await call.answer()
+
+
+@router.callback_query(F.data == "user_persona:filters_cancel")
+async def user_persona_filters_cancel(call: CallbackQuery):
+    _pending_persona_filters.discard(call.from_user.id)
+    if call.message:
+        await call.message.edit_text("Filter words left unchanged.")
+    await call.answer("Cancelled.")
+
+
+@router.callback_query(F.data == "user_persona:filters_clear")
+async def user_persona_filters_clear(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await repository.set_creator_filter_words(call.from_user.id, [])
+    _pending_persona_filters.discard(call.from_user.id)
+    if call.message:
+        await call.message.edit_text("Your filter words have been cleared.")
+    await call.answer("Filters cleared.")
 
 
 @router.callback_query(F.data == "user_persona:prompt")
@@ -9030,15 +9054,6 @@ async def generate_from_text(
 
     if message.text and message.from_user.id in _pending_persona_filters:
         raw_filters = message.text.strip()
-        if raw_filters.lower() == "/cancel":
-            _pending_persona_filters.discard(message.from_user.id)
-            await message.answer("Filter words left unchanged.")
-            return
-        if raw_filters.lower() == "/clear":
-            await repository.set_creator_filter_words(message.from_user.id, [])
-            _pending_persona_filters.discard(message.from_user.id)
-            await message.answer("Your filter words have been cleared.")
-            return
         if await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
             _pending_persona_filters.discard(message.from_user.id)
             await message.answer("Your account cannot use this option.")
@@ -9046,10 +9061,10 @@ async def generate_from_text(
         try:
             parsed_filters = parse_filter_words(raw_filters)
             if not parsed_filters:
-                raise ValueError("Add at least one word or phrase, or send /clear.")
+                raise ValueError("Add at least one word or phrase.")
             await repository.set_creator_filter_words(message.from_user.id, parsed_filters)
         except ValueError as exc:
-            await message.answer(str(exc) + " Try again or send /cancel.")
+            await message.answer(str(exc) + " Try again, or use the buttons above to cancel or clear.")
             return
         _pending_persona_filters.discard(message.from_user.id)
         await message.answer(
