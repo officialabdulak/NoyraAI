@@ -667,7 +667,7 @@ async def user_persona_filters_start(call: CallbackQuery):
         return
     _pending_persona_filters.add(call.from_user.id)
     current = await repository.get_creator_filter_words(call.from_user.id)
-    await call.message.answer(
+    await call.message.edit_text(
         "<b>My Persona · Filter Words</b>\n\n"
         "Send words or phrases Noyra must never include in your replies. "
         "Separate entries with commas or new lines.\n\n"
