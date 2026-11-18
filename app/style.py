@@ -20,9 +20,6 @@ CASING = [
 
 QUESTIONS = [
     "rare",
-    "occasional",
-    "occasional",
-    "rare",
 ]
 
 RHYTHM = [
@@ -30,13 +27,13 @@ RHYTHM = [
     "compact conversational",
     "brief observation",
     "natural reaction",
-    "short question when appropriate",
+    "short statement",
 ]
 
 OPENING_STYLE = [
     "direct reaction",
     "specific observation",
-    "question-first when natural",
+    "opinion-first",
     "implication-first",
     "detail-first",
 ]
