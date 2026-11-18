@@ -14,6 +14,7 @@ from .providers.base import ProviderAPIError
 from .providers.factory import build_provider
 from .prompts.judge_reply import JUDGE_SYSTEM
 from .style import creator_style
+from .filter_words import find_filtered_phrase
 
 logger = logging.getLogger(__name__)
 BATCH_SIZE = 10
@@ -168,6 +169,7 @@ async def _process_chunk(
     own_recent = await repository.get_recent_creator_replies(telegram_id)
     reply_style = (await repository.get_creator_reply_style(telegram_id) or "balanced").strip().lower()
     custom_prompt = await repository.get_creator_custom_prompt(telegram_id)
+    filter_words = await repository.get_creator_filter_words(telegram_id)
     style = creator_style(telegram_id)
     if not isinstance(style, dict):
         style = {}
@@ -304,6 +306,9 @@ async def _process_chunk(
             state["reject_reason"] = None if deterministic.ok else (
                 deterministic.reason or "deterministic_quality_failed"
             )
+            blocked_phrase = find_filtered_phrase(candidate, filter_words)
+            if blocked_phrase:
+                state["reject_reason"] = f"filter_word:{blocked_phrase}"
             if deterministic.ok and judge is not None:
                 candidates.append(state)
 
@@ -383,7 +388,7 @@ async def _process_chunk(
                 state["failure_note"] = (
                     f"The previous reply was rejected for: {state['reject_reason']}. "
                     "Write a genuinely different, natural reply that follows the original "
-                    "instructions and factual constraints."
+                    "instructions and factual constraints. Never include any blocked word or phrase."
                 )
                 state["previous"].append(candidate)
                 state["used_angles"].append(state["angle"])
