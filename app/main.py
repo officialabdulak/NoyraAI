@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -24,14 +25,53 @@ from . import subscriptions
 
 settings = get_settings()
 
-logging.basicConfig(
-    level=getattr(
-        logging,
-        settings.LOG_LEVEL.upper(),
-        logging.INFO,
-    ),
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+
+class _BelowErrorFilter(logging.Filter):
+    """Keep routine and warning logs on stdout."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno < logging.ERROR
+
+
+class _ErrorAndAboveFilter(logging.Filter):
+    """Send genuine errors and critical failures to stderr."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.ERROR
+
+
+def _configure_logging() -> None:
+    level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
+    formatter = logging.Formatter(
+        "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+
+    normal_handler = logging.StreamHandler(sys.stdout)
+    normal_handler.setLevel(level)
+    normal_handler.setFormatter(formatter)
+    normal_handler.addFilter(_BelowErrorFilter())
+
+    error_handler = logging.StreamHandler(sys.stderr)
+    error_handler.setLevel(logging.ERROR)
+    error_handler.setFormatter(formatter)
+    error_handler.addFilter(_ErrorAndAboveFilter())
+
+    root_logger = logging.getLogger()
+    root_logger.handlers.clear()
+    root_logger.addHandler(normal_handler)
+    root_logger.addHandler(error_handler)
+    root_logger.setLevel(level)
+
+    # Uvicorn normally installs its own stderr handlers. Let its messages
+    # use the same severity-based stdout/stderr routing as the rest of Noyra.
+    for logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uvicorn_logger = logging.getLogger(logger_name)
+        uvicorn_logger.handlers.clear()
+        uvicorn_logger.propagate = True
+        uvicorn_logger.setLevel(level)
+
+
+_configure_logging()
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +246,9 @@ def run() -> None:
         host="0.0.0.0",
         port=port,
         log_level=settings.LOG_LEVEL.lower(),
+        # We configure all log handlers above so INFO/WARNING go to stdout
+        # and ERROR/CRITICAL go to stderr for correct Railway severity.
+        log_config=None,
     )
 
 
