@@ -193,22 +193,35 @@ async def _campaign_screen(telegram_id: int, bot_username: str) -> tuple[str, In
     return body, _user_keyboard(next_number)
 
 
-@router.message(F.text.startswith("/start camp_"))
+@router.message(CommandStart())
 async def campaign_deep_link_start(message: Message):
-    """Campaign deep links bypass launch/admin referral bonuses and use their own ledger."""
+    """Route every /start variant safely; campaign links use their own referral ledger."""
     parts = (message.text or "").split(maxsplit=1)
     payload = parts[1].strip() if len(parts) > 1 else ""
-    code = payload[5:] if payload.startswith("camp_") else ""
+    if not payload.startswith("camp_"):
+        from .bot import start as normal_start
+        await normal_start(message)
+        return
+
+    code = payload[5:].strip()
     if not re.fullmatch(r"[A-Za-z0-9]{6,16}", code):
         from .bot import start as normal_start
         await normal_start(message)
         return
 
-    referrer = await pool().fetchrow(
-        """SELECT telegram_id FROM community_campaign_participants
-           WHERE campaign_id=$1 AND referral_code=$2""", CAMPAIGN_ID, code,
-    )
-    if not referrer or not await campaign_active():
+    try:
+        referrer = await pool().fetchrow(
+            """SELECT telegram_id FROM community_campaign_participants
+               WHERE campaign_id=$1 AND referral_code=$2""", CAMPAIGN_ID, code,
+        )
+        is_active = await campaign_active()
+    except Exception:
+        logger.exception("[CAMPAIGN] Could not resolve campaign start payload")
+        from .bot import start as normal_start
+        await normal_start(message)
+        return
+
+    if not referrer or not is_active:
         from .bot import start as normal_start
         await normal_start(message)
         return
