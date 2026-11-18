@@ -55,6 +55,7 @@ from .generator import (
 
 from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
+from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
@@ -146,6 +147,7 @@ _pending_credit_gifts: dict[int, dict] = {}
 _pending_user_gifts: dict[int, dict] = {}
 _pending_broadcasts: dict[int, dict] = {}
 _pending_persona_prompts: set[int] = set()
+_pending_persona_filters: set[int] = set()
 _pending_support_tickets: set[int] = set()
 _pending_support_replies: dict[int, str] = {}
 _pending_support_open: dict[int, dict] = {}
@@ -617,6 +619,7 @@ async def user_persona_open(call: CallbackQuery):
     style = await repository.get_creator_reply_style(call.from_user.id)
     meta = REPLY_STYLE_META.get(style, REPLY_STYLE_META["balanced"])
     custom_prompt = await repository.get_creator_custom_prompt(call.from_user.id)
+    filter_words = await repository.get_creator_filter_words(call.from_user.id)
     role = await role_for(call.from_user.id)
     reply_mode = await repository.get_creator_reply_mode(call.from_user.id, role)
     mode_label = _REPLY_MODE_DETAILS[reply_mode][0]
@@ -635,6 +638,9 @@ async def user_persona_open(call: CallbackQuery):
         "",
         "<b>Custom reply prompt</b>",
         html.escape(custom_prompt) if custom_prompt else "<i>No custom prompt added yet.</i>",
+        "",
+        "<b>Filter Words</b>",
+        html.escape(", ".join(filter_words)) if filter_words else "<i>No blocked words or phrases saved.</i>",
     ]
     await call.message.edit_text(
         "\n".join(details),
@@ -646,9 +652,29 @@ async def user_persona_open(call: CallbackQuery):
             ],
             [
                 InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
-                InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(text="Filter Words", callback_data="user_persona:filters"),
             ],
+            [InlineKeyboardButton(text="← Back", callback_data="user_dashboard:open")],
         ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "user_persona:filters")
+async def user_persona_filters_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_persona_filters.add(call.from_user.id)
+    current = await repository.get_creator_filter_words(call.from_user.id)
+    await call.message.answer(
+        "<b>My Persona · Filter Words</b>\n\n"
+        "Send words or phrases Noyra must never include in your replies. "
+        "Separate entries with commas or new lines.\n\n"
+        "Up to 40 entries, 80 characters each. Send /clear to remove all filters "
+        "or /cancel to leave them unchanged.\n\n"
+        + ("Current filters:\n" + html.escape("\n".join(current)) if current else "No filters saved yet."),
+        parse_mode=ParseMode.HTML,
     )
     await call.answer()
 
@@ -9000,6 +9026,35 @@ async def generate_from_text(
         )
         _pending_credit_purchases.discard(message.from_user.id)
         _pending_credit_purchase_messages.pop(message.from_user.id, None)
+        return
+
+    if message.text and message.from_user.id in _pending_persona_filters:
+        raw_filters = message.text.strip()
+        if raw_filters.lower() == "/cancel":
+            _pending_persona_filters.discard(message.from_user.id)
+            await message.answer("Filter words left unchanged.")
+            return
+        if raw_filters.lower() == "/clear":
+            await repository.set_creator_filter_words(message.from_user.id, [])
+            _pending_persona_filters.discard(message.from_user.id)
+            await message.answer("Your filter words have been cleared.")
+            return
+        if await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
+            _pending_persona_filters.discard(message.from_user.id)
+            await message.answer("Your account cannot use this option.")
+            return
+        try:
+            parsed_filters = parse_filter_words(raw_filters)
+            if not parsed_filters:
+                raise ValueError("Add at least one word or phrase, or send /clear.")
+            await repository.set_creator_filter_words(message.from_user.id, parsed_filters)
+        except ValueError as exc:
+            await message.answer(str(exc) + " Try again or send /cancel.")
+            return
+        _pending_persona_filters.discard(message.from_user.id)
+        await message.answer(
+            f"Saved {len(parsed_filters)} filter word(s)/phrase(s). Noyra will reject and regenerate replies containing them."
+        )
         return
 
     if message.text and message.from_user.id in _pending_persona_prompts:
