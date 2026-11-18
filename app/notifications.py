@@ -183,11 +183,12 @@ async def _prepare_schedules(now: datetime) -> None:
     day_key = now.date().isoformat()
     for user in users:
         telegram_id = int(user["telegram_id"])
-        # Daily recap: one per UTC day, at a different random time per user.
-        await _schedule_one(
-            telegram_id, "daily_recap", day_key,
-            day_start + timedelta(seconds=random.randint(0, 86399)),
-        )
+        # Daily recap starts only after the account has been active for 24 hours.
+        if user["created_at"] and user["created_at"] <= now - timedelta(hours=24):
+            await _schedule_one(
+                telegram_id, "daily_recap", day_key,
+                day_start + timedelta(seconds=random.randint(0, 86399)),
+            )
         # Mode discovery: at most two randomized opportunities per day.
         first_slot = random.randint(0, 17 * 3600)
         second_slot = min(86399, first_slot + random.randint(3 * 3600, 6 * 3600))
@@ -335,7 +336,10 @@ async def send_daily_recap_broadcast(bot) -> dict[str, int]:
     today = datetime.now(timezone.utc).date()
     yesterday = today - timedelta(days=1)
     users = await pool().fetch(
-        "SELECT telegram_id FROM user_accounts WHERE account_status='active' ORDER BY telegram_id"
+        """SELECT telegram_id FROM user_accounts
+           WHERE account_status='active'
+             AND created_at <= NOW()-INTERVAL '24 hours'
+           ORDER BY telegram_id"""
     )
     sent = failed = skipped = 0
     campaign = "manual_daily_recap:" + today.isoformat()
@@ -370,6 +374,15 @@ async def _deliver_due(bot, now: datetime) -> None:
         """SELECT telegram_id,notification_type,period_key
            FROM notification_schedules
            WHERE sent_at IS NULL AND scheduled_at <= $1
+             AND (
+               notification_type <> 'daily_recap'
+               OR EXISTS (
+                   SELECT 1 FROM user_accounts u
+                   WHERE u.telegram_id=notification_schedules.telegram_id
+                     AND u.created_at <= $1-INTERVAL '24 hours'
+                     AND u.account_status='active'
+               )
+             )
            ORDER BY scheduled_at LIMIT 200""",
         now,
     )
@@ -433,6 +446,11 @@ async def notification_worker(bot) -> None:
                      ON d.telegram_id=u.telegram_id
                    WHERE u.account_status='active' AND u.role IN ('user','admin')
                      AND u.telegram_id <> ALL($1::bigint[])
+                     AND (
+                       u.created_at <= NOW()-INTERVAL '3 days'
+                       OR (SELECT COUNT(*) FROM delivered_replies dr
+                           WHERE dr.telegram_id=u.telegram_id) >= 300
+                     )
                      AND (d.last_sent_at IS NULL
                           OR d.last_sent_at <= NOW()-INTERVAL '72 hours')
                      AND NOT EXISTS (
