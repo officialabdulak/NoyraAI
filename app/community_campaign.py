@@ -326,11 +326,12 @@ async def _record_campaign_referral(referrer_id: int, referred_id: int, bot) -> 
         await bot.send_message(
             referred_id,
             "🎉 <b>Welcome to Noyra AI!</b>\n\n"
-            "<b>1,000 credits</b> have been added to your balance for joining through a campaign link.",
+            "1,000 credits have been added to your balance. Make your voice more natural, "
+            "express yourself better, and bring your ideas to life!",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(text="Campaign", callback_data="campaign:open"),
+                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
             ]]),
         )
     except Exception:
