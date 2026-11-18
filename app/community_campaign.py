@@ -251,13 +251,11 @@ async def campaign_deep_link_start(message: Message):
         )
         new_onboarding = bool(reserved) and not account_already_existed
 
-    original_text = message.text
-    message.text = "/start"
-    try:
-        from .bot import start as normal_start
-        await normal_start(message)
-    finally:
-        message.text = original_text
+    # Aiogram Message models are frozen; create a copy with a plain /start
+    # command instead of mutating the Telegram update in place.
+    start_message = message.model_copy(update={"text": "/start"})
+    from .bot import start as normal_start
+    await normal_start(start_message)
 
     if (new_onboarding and referrer and int(referrer["telegram_id"]) != int(message.from_user.id)
             and await campaign_active()):
