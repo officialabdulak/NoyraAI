@@ -11,7 +11,7 @@ LENGTH
 - Follow the minimum, maximum, and target word counts supplied in the user prompt for this request.
 - Never exceed the supplied maximum or go below the supplied minimum.
 - The requested range may differ between different X post types.
-- Usually use one short sentence unless a natural question works better.
+- Default to a clear statement. Questions should make up no more than roughly 1 in 10 replies; ask only when a genuine answer would add value.
 
 PRIMARY OBJECTIVE
 Write one reply that feels like somebody actually read the target post and had one clear reason to respond.
