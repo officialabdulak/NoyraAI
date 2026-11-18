@@ -204,7 +204,7 @@ async def _campaign_screen(telegram_id: int, bot_username: str) -> tuple[str, In
     return body, _user_keyboard(next_number)
 
 
-@router.message(CommandStart())
+@router.message(CommandStart(deep_link=True))
 async def campaign_deep_link_start(message: Message):
     """Route every /start variant safely; campaign links use their own referral ledger."""
     code = _campaign_code_from_start_text(message.text)
