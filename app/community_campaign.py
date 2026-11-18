@@ -83,7 +83,7 @@ async def ensure_schema() -> None:
             campaign_id TEXT NOT NULL REFERENCES community_campaigns(campaign_id),
             referrer_telegram_id BIGINT NOT NULL,
             referred_telegram_id BIGINT NOT NULL UNIQUE,
-            reward_credits BIGINT NOT NULL DEFAULT 1000,
+            reward_credits BIGINT NOT NULL DEFAULT 50,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY(campaign_id,referred_telegram_id)
         );
@@ -157,7 +157,7 @@ async def _user_stats(telegram_id: int) -> dict:
         "SELECT COUNT(*) FROM community_campaign_referrals WHERE campaign_id=$1 AND referrer_telegram_id=$2",
         CAMPAIGN_ID, int(telegram_id),
     ) or 0)
-    referral_credits = referrals * 1000
+    referral_credits = referrals * 50
     return {
         "submitted": int(row["submitted"] or 0), "approved": int(row["approved"] or 0),
         "pending": int(row["pending"] or 0), "rejected": int(row["rejected"] or 0),
@@ -265,37 +265,83 @@ async def campaign_deep_link_start(message: Message):
 
 
 async def _record_campaign_referral(referrer_id: int, referred_id: int, bot) -> None:
+    """Award 1,000 credits to the new user and 50 credits to the referrer once."""
+    referrer_id = int(referrer_id)
+    referred_id = int(referred_id)
+    if referrer_id == referred_id:
+        return
+
     async with pool().acquire() as conn:
         async with conn.transaction():
             inserted = await conn.fetchval(
                 """INSERT INTO community_campaign_referrals(
                        campaign_id,referrer_telegram_id,referred_telegram_id,reward_credits
-                   ) VALUES($1,$2,$3,1000)
-                   ON CONFLICT(campaign_id,referred_telegram_id) DO NOTHING RETURNING referred_telegram_id""",
-                CAMPAIGN_ID, int(referrer_id), int(referred_id),
+                   ) VALUES($1,$2,$3,50)
+                   ON CONFLICT(campaign_id,referred_telegram_id) DO NOTHING
+                   RETURNING referred_telegram_id""",
+                CAMPAIGN_ID, referrer_id, referred_id,
             )
             if not inserted:
                 return
-            credited = await conn.fetchval(
-                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
-                   VALUES($1,1000,'credit',$2,'Noyra campaign referral reward',$3::jsonb)
+
+            new_user_credit = await conn.fetchval(
+                """INSERT INTO credit_ledger(
+                       telegram_id,amount,entry_type,reference,description,metadata
+                   ) VALUES($1,1000,'credit',$2,'Noyra campaign signup reward',$3::jsonb)
                    ON CONFLICT(reference) DO NOTHING RETURNING id""",
-                int(referrer_id), f"campaign-referral:{CAMPAIGN_ID}:{int(referred_id)}",
-                '{"campaign_id":"noyra-launch-001","referred_user_id":' + str(int(referred_id)) + '}',
+                referred_id,
+                f"campaign-signup:{CAMPAIGN_ID}:{referred_id}",
+                '{"campaign_id":"noyra-launch-001","reward_type":"campaign_signup"}',
             )
-            if credited:
+            if new_user_credit:
                 await conn.execute(
                     """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,1000)
                        ON CONFLICT(telegram_id) DO UPDATE
                        SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
-                    int(referrer_id),
+                    referred_id,
                 )
+                await conn.execute(
+                    "UPDATE user_onboarding SET signup_bonus=1000 WHERE telegram_id=$1",
+                    referred_id,
+                )
+
+            referrer_credit = await conn.fetchval(
+                """INSERT INTO credit_ledger(
+                       telegram_id,amount,entry_type,reference,description,metadata
+                   ) VALUES($1,50,'credit',$2,'Noyra campaign referral reward',$3::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                referrer_id,
+                f"campaign-referral:{CAMPAIGN_ID}:{referred_id}",
+                '{"campaign_id":"noyra-launch-001","referred_user_id":' + str(referred_id) + '}',
+            )
+            if referrer_credit:
+                await conn.execute(
+                    """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
+                       ON CONFLICT(telegram_id) DO UPDATE
+                       SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                    referrer_id,
+                )
+
     try:
         await bot.send_message(
-            int(referrer_id),
+            referred_id,
+            "🎉 <b>Welcome to Noyra AI!</b>\n\n"
+            "<b>1,000 credits</b> have been added to your balance for joining through a campaign link.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(text="Campaign", callback_data="campaign:open"),
+            ]]),
+        )
+    except Exception:
+        logger.info("[CAMPAIGN] Signup reward notification failed for %s", referred_id, exc_info=True)
+
+    try:
+        await bot.send_message(
+            referrer_id,
             "🎉 <b>New campaign referral!</b>\n\n"
             "Someone joined Noyra AI using your campaign link.\n"
-            "<b>+1,000 credits</b> have been added to your balance.",
+            "<b>+50 credits</b> have been added to your balance.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="Campaign", callback_data="campaign:open"),
