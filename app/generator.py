@@ -490,6 +490,7 @@ async def generate_reply(
 
         if (
             deterministic.ok
+            and not blocked_phrase
             and judge is not None
         ):
             (
