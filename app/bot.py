@@ -7011,7 +7011,7 @@ async def _queue_link_batch(
 
         count = len(entry["links"])
         body = (
-            f"<b>{count} link(s) collected.</b>\\n"
+            f"<b>{count} link(s) collected.</b>\n\n"
             "Send more links or documents, then press <b>Confirm</b> to start replies."
         )
         previous_prompt = entry.get("prompt")
