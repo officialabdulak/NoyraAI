@@ -26,6 +26,17 @@ MAX_TWEETS = 3
 DAILY_SUBMISSION_LIMIT = 1
 
 
+def _campaign_code_from_start_text(message_text: str | None) -> str | None:
+    parts = (message_text or "").split(maxsplit=1)
+    if len(parts) != 2 or parts[0].split("@", 1)[0].lower() != "/start":
+        return None
+    payload = parts[1].strip()
+    if not payload.startswith("camp_"):
+        return None
+    code = payload[5:]
+    return code if re.fullmatch(r"[A-Za-z0-9]{6,16}", code) else None
+
+
 async def ensure_schema() -> None:
     await pool().execute("""
         CREATE TABLE IF NOT EXISTS community_campaigns (
@@ -193,22 +204,28 @@ async def _campaign_screen(telegram_id: int, bot_username: str) -> tuple[str, In
     return body, _user_keyboard(next_number)
 
 
-@router.message(F.text.startswith("/start camp_"))
+@router.message(CommandStart(deep_link=True))
 async def campaign_deep_link_start(message: Message):
-    """Campaign deep links bypass launch/admin referral bonuses and use their own ledger."""
-    parts = (message.text or "").split(maxsplit=1)
-    payload = parts[1].strip() if len(parts) > 1 else ""
-    code = payload[5:] if payload.startswith("camp_") else ""
-    if not re.fullmatch(r"[A-Za-z0-9]{6,16}", code):
+    """Route every /start variant safely; campaign links use their own referral ledger."""
+    code = _campaign_code_from_start_text(message.text)
+    if code is None:
         from .bot import start as normal_start
         await normal_start(message)
         return
 
-    referrer = await pool().fetchrow(
-        """SELECT telegram_id FROM community_campaign_participants
-           WHERE campaign_id=$1 AND referral_code=$2""", CAMPAIGN_ID, code,
-    )
-    if not referrer or not await campaign_active():
+    try:
+        referrer = await pool().fetchrow(
+            """SELECT telegram_id FROM community_campaign_participants
+               WHERE campaign_id=$1 AND referral_code=$2""", CAMPAIGN_ID, code,
+        )
+        is_active = await campaign_active()
+    except Exception:
+        logger.exception("[CAMPAIGN] Could not resolve campaign start payload")
+        from .bot import start as normal_start
+        await normal_start(message)
+        return
+
+    if not referrer or not is_active:
         from .bot import start as normal_start
         await normal_start(message)
         return
