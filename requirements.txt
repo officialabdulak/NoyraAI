@@ -8,3 +8,9 @@ pydantic-settings==2.10.1
 python-dotenv==1.1.1
 cryptography==45.0.6
 web3==7.13.0
+pypdf==5.9.0
+openpyxl==3.1.5
+python-docx==1.2.0
+xlrd==2.0.2
+python-pptx==1.0.2
+striprtf==0.0.29

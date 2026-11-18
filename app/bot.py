@@ -9118,7 +9118,55 @@ async def generate_from_text(
 
     ).strip()
 
+    if message.document:
+        from .document_extractor import (
+            DocumentExtractionError,
+            extract_document_text,
+        )
 
+        document = message.document
+        filename = str(document.file_name or "uploaded-file").strip()
+        file_size = int(document.file_size or 0)
+        max_file_size = 20 * 1024 * 1024
+
+        if file_size > max_file_size:
+            await message.answer(
+                "This file is too large. Please upload a file under 20 MB."
+            )
+            return
+
+        try:
+            telegram_file = await message.bot.get_file(document.file_id)
+            downloaded = io.BytesIO()
+            await message.bot.download_file(
+                telegram_file.file_path,
+                destination=downloaded,
+            )
+            extracted_text = extract_document_text(
+                filename,
+                downloaded.getvalue(),
+            )
+        except DocumentExtractionError as exc:
+            await message.answer(str(exc))
+            return
+        except Exception:
+            logger.exception(
+                "[DOCUMENT] Could not download or extract file %s from user %s",
+                filename,
+                telegram_id,
+            )
+            await message.answer(
+                "I couldn't read that file. Please try uploading it again."
+            )
+            return
+
+        if downloaded.getbuffer().nbytes > max_file_size:
+            await message.answer(
+                "This file is too large. Please upload a file under 20 MB."
+            )
+            return
+
+        text = "\n".join(part for part in (text, extracted_text) if part).strip()
 
     if not text:
 
