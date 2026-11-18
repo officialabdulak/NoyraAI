@@ -400,6 +400,11 @@ async def deliver_subscription_prompt(bot, telegram_id: int, *, force: bool = Fa
                      AND u.telegram_id <> ALL($2::bigint[])
                      AND u.account_status='active'
                      AND u.role IN ('user','admin')
+                     AND (
+                       u.created_at <= NOW()-INTERVAL '3 days'
+                       OR (SELECT COUNT(*) FROM delivered_replies dr
+                           WHERE dr.telegram_id=u.telegram_id) >= 300
+                     )
                      AND NOT EXISTS (
                        SELECT 1 FROM user_subscriptions s
                        WHERE s.telegram_id=u.telegram_id
