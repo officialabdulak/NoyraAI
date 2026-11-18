@@ -26,6 +26,17 @@ MAX_TWEETS = 3
 DAILY_SUBMISSION_LIMIT = 1
 
 
+def _campaign_code_from_start_text(message_text: str | None) -> str | None:
+    parts = (message_text or "").split(maxsplit=1)
+    if len(parts) != 2 or parts[0].split("@", 1)[0].lower() != "/start":
+        return None
+    payload = parts[1].strip()
+    if not payload.startswith("camp_"):
+        return None
+    code = payload[5:]
+    return code if re.fullmatch(r"[A-Za-z0-9]{6,16}", code) else None
+
+
 async def ensure_schema() -> None:
     await pool().execute("""
         CREATE TABLE IF NOT EXISTS community_campaigns (
@@ -196,15 +207,8 @@ async def _campaign_screen(telegram_id: int, bot_username: str) -> tuple[str, In
 @router.message(CommandStart())
 async def campaign_deep_link_start(message: Message):
     """Route every /start variant safely; campaign links use their own referral ledger."""
-    parts = (message.text or "").split(maxsplit=1)
-    payload = parts[1].strip() if len(parts) > 1 else ""
-    if not payload.startswith("camp_"):
-        from .bot import start as normal_start
-        await normal_start(message)
-        return
-
-    code = payload[5:].strip()
-    if not re.fullmatch(r"[A-Za-z0-9]{6,16}", code):
+    code = _campaign_code_from_start_text(message.text)
+    if code is None:
         from .bot import start as normal_start
         await normal_start(message)
         return
