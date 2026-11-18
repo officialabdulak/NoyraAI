@@ -53,6 +53,7 @@ from .angles import choose_angle
 from .style import creator_style
 
 from . import repository
+from .filter_words import find_filtered_phrase
 
 
 
@@ -269,6 +270,7 @@ async def generate_reply(
         policy,
         reply_style,
         custom_prompt,
+        filter_words,
     ) = await asyncio.gather(
         repository.get_previous_replies(
             tweet_id
@@ -286,6 +288,9 @@ async def generate_reply(
             telegram_id
         ),
         repository.get_creator_custom_prompt(
+            telegram_id
+        ),
+        repository.get_creator_filter_words(
             telegram_id
         ),
     )
@@ -479,9 +484,13 @@ async def generate_reply(
                 or "deterministic_quality_failed"
             )
         )
+        blocked_phrase = find_filtered_phrase(candidate, filter_words)
+        if blocked_phrase:
+            reject_reason = f"filter_word:{blocked_phrase}"
 
         if (
             deterministic.ok
+            and not blocked_phrase
             and judge is not None
         ):
             (
@@ -605,7 +614,13 @@ async def generate_reply(
                 angle=angle,
             )
 
-        if mode == "custom":
+        if reject_reason and reject_reason.startswith("filter_word:"):
+            failure_note = (
+                f"The previous reply contained a blocked word or phrase ({reject_reason.split(':', 1)[1]}). "
+                "Do not use that term or phrase anywhere in the next reply. Write a fresh alternative."
+            )
+
+        elif mode == "custom":
             failure_note = (
                 "The previous candidate failed an output-integrity check: "
                 f"{reject_reason or 'quality check'}. Follow the saved custom prompt "
