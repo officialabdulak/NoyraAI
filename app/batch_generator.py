@@ -309,7 +309,7 @@ async def _process_chunk(
             blocked_phrase = find_filtered_phrase(candidate, filter_words)
             if blocked_phrase:
                 state["reject_reason"] = f"filter_word:{blocked_phrase}"
-            if deterministic.ok and judge is not None:
+            if deterministic.ok and not blocked_phrase and judge is not None:
                 candidates.append(state)
 
         if candidates:
