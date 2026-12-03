@@ -116,7 +116,7 @@ def build_referral_message(
         "",
         reward_line,
         "",
-        "Your friends receive <b>1,000 bonus credits</b> when they join using your referral link.",
+        "Your friends receive <b>100 bonus credits</b> when they join using your referral link.",
     ]
     if milestone_count and milestone_reward:
         lines.extend([
