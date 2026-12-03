@@ -1354,11 +1354,11 @@ async def _send_referral_details(target, telegram_id: int) -> None:
     stats = await repository.get_referral_stats(telegram_id)
     if role == "admin":
         rewards = (
-            "• Your referral earns 1,000 bonus credits immediately after joining.\n"
+            "• Your referral earns 100 bonus credits immediately after joining.\n"
             "• You earn 25% of every successful credit purchase they make."
         )
     elif role == "super_admin":
-        rewards = "• Your referral earns 1,000 bonus credits immediately after joining.\n• No purchase commission applies to Super Admin referral links."
+        rewards = "• Your referral earns 100 bonus credits immediately after joining.\n• No purchase commission applies to Super Admin referral links."
     else:
         rewards = (
             "• 50 credits for every new user who joins through your link.\n"
