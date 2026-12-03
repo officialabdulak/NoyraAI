@@ -22,7 +22,7 @@ def _expiry_keyboard() -> InlineKeyboardMarkup:
 
 def _expiry_message(amount: int) -> str:
     return (
-        f"Your trial ({amount:,} Noyra AI credits) expired. "
+        f"Your trial ({amount:,}) Noyra AI credits expired. "
         "To continue using Noyra AI for your reply assist buy credits or subscribe for a plan."
     )
 
