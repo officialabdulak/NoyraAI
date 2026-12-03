@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from .config import get_settings
@@ -3564,7 +3564,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                        ON CONFLICT(reference) DO NOTHING RETURNING id""",
                     telegram_id, bonus, ref, f"Signup trial reward #{position}",
                     json.dumps({"source": "signup_trial", "launch_position": position,
-                                "expires_at": (datetime.now(timezone.utc) + __import__("datetime").timedelta(days=14)).isoformat()}),
+                                "expires_at": (datetime.now(timezone.utc) + timedelta(days=14)).isoformat()}),
                 )
                 if credited:
                     await conn.execute(
