@@ -443,10 +443,8 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
-            [
-                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
-                InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
-            ],
+            [InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0")],
+            [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         ]
     else:
         rows = [
@@ -459,15 +457,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             ],
             [
                 *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
-                InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
             ],
-            [
-                InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
-            ],
-            [
-                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
-                InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
-            ],
+            [InlineKeyboardButton(text="My Plans", callback_data="user_plans:open")],
+            [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
         ]
 
     if is_super_admin:
@@ -478,9 +470,6 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             [
                 InlineKeyboardButton(text="Send Credit", callback_data="reply_admin:gift"),
                 InlineKeyboardButton(text="Broadcast", callback_data="reply_admin:broadcast"),
-            ],
-            [
-                InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
             ],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -536,13 +525,9 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
         ],
         [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
-        [
-            InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
-            InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
-        ],
+        [InlineKeyboardButton(text="My Credits", callback_data="credits:open")],
         [
             *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
-            InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
         ],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ]
@@ -653,6 +638,7 @@ async def user_persona_open(call: CallbackQuery):
                 InlineKeyboardButton(text="Reply Mode", callback_data="reply_mode:open"),
                 InlineKeyboardButton(text="Edit Custom Prompt", callback_data="user_persona:prompt"),
             ],
+            [InlineKeyboardButton(text="My Referrals", callback_data="referral:open")],
             [
                 InlineKeyboardButton(text="Reply Style", callback_data="reply_style:open"),
                 InlineKeyboardButton(text="Filter Words", callback_data="user_persona:filters"),
@@ -1432,6 +1418,7 @@ async def user_plans_open(call: CallbackQuery):
     else:
         body = "<b>My Plans</b>\n\nYou don't have an active subscription right now.\nChoose a plan to unlock your subscription benefits."
         rows = [[InlineKeyboardButton(text="Browse Plans", callback_data="subscribe:open")]]
+    rows.append([InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open")])
     rows.append([InlineKeyboardButton(text="← Back to Dashboard", callback_data="user_dashboard:open")])
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
