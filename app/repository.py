@@ -3580,7 +3580,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
@@ -7351,7 +7351,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
@@ -11023,7 +11023,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
@@ -14695,7 +14695,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
@@ -18367,7 +18367,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
@@ -22039,7 +22039,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
@@ -25711,7 +25711,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
@@ -29444,7 +29444,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             referrer_reward = 0
             referral_signup_bonus = 0
             if referrer and referrer_role in {"admin", "super_admin"}:
-                referral_signup_bonus = 1000
+                referral_signup_bonus = 100
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
