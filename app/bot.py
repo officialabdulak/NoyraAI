@@ -587,20 +587,24 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     daily_allowance_value = (
         f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
     )
+    wallet_lines = (
+        f"<b>Purchased credits:</b> {balances['purchased']:,}\n"
+        if balances["purchased"] > 0 else "<b>Balance:</b> 0\n"
+    )
+    if balances.get("trial", 0) > 0:
+        wallet_lines += f"<b>Trial credits:</b> {balances['trial']:,}\n"
     if subscription_tier:
         generation_value = (
             "<b>Generation:</b> Unlimited\n\n"
             if unlimited_generation
             else daily_allowance_value
         )
-        account_value = f"<b>Tier:</b> {html.escape(subscription_tier)}\n" + generation_value
-    elif balances["purchased"] > 0:
-        trial_line = f"<b>Trial credits:</b> {balances['trial']:,}\n" if balances.get("trial", 0) else ""
-        account_value = f"<b>Purchased credits:</b> {balances['purchased']:,}\n" + trial_line + daily_allowance_value
-    elif balances.get("trial", 0) > 0:
-        account_value = f"<b>Trial credits:</b> {balances['trial']:,}\n" + daily_allowance_value
+        account_value = (
+            f"<b>Tier:</b> {html.escape(subscription_tier)}\n"
+            + wallet_lines + generation_value
+        )
     else:
-        account_value = "<b>Balance:</b> 0\n" + daily_allowance_value
+        account_value = wallet_lines + daily_allowance_value
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         + account_value
