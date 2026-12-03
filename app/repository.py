@@ -7247,16 +7247,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
@@ -10928,16 +10919,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
@@ -14609,16 +14591,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
@@ -18290,16 +18263,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
@@ -21971,16 +21935,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
@@ -25652,16 +25607,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
@@ -29394,16 +29340,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
