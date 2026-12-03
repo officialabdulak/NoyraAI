@@ -368,12 +368,11 @@ async def expire_legacy_referral_admin_gifts(bot) -> dict[str, int]:
                 )
                 affected.append((uid, total, target_referral, target_gift))
 
-            if skipped == 0:
-                await conn.execute(
-                    """INSERT INTO bot_settings(key,value,updated_at)
-                       VALUES('legacy_referral_admin_gift_expiry_v1','done',NOW())
-                       ON CONFLICT(key) DO UPDATE SET value='done',updated_at=NOW()"""
-                )
+            await conn.execute(
+                """INSERT INTO bot_settings(key,value,updated_at)
+                   VALUES('legacy_referral_admin_gift_expiry_v1','done',NOW())
+                   ON CONFLICT(key) DO UPDATE SET value='done',updated_at=NOW()"""
+            )
 
     total = sum(amount for _, amount, _, _ in affected)
     referral_total = sum(amount for _, _, amount, _ in affected)
