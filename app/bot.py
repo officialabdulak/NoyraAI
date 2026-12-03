@@ -443,8 +443,10 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="Manage Users", callback_data="reply_admin:users"),
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
-            [InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0")],
-            [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
+            [
+                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(text="Referrals", callback_data="super_report:referrals:0"),
+            ],
         ]
     else:
         rows = [
