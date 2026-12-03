@@ -78,16 +78,16 @@ def test_fractional_credit_remainders_are_rounded_down():
 @pytest.mark.parametrize(
     ("position", "expected"),
     [
-        (1, 500),
-        (50, 500),
-        (51, 250),
-        (100, 250),
+        (1, 100),
+        (50, 100),
+        (51, 100),
+        (100, 100),
         (101, 100),
         (200, 100),
-        (201, 0),
+        (201, 100),
     ],
 )
-def test_launch_signup_reward_tiers(position, expected):
+def test_signup_trial_reward_is_100_credits(position, expected):
     assert launch_reward_for_position(position) == expected
 
 
