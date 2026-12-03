@@ -567,20 +567,28 @@ ALTER TABLE credit_accounts
 ADD COLUMN IF NOT EXISTS giftable_balance BIGINT NOT NULL DEFAULT 0
 CHECK (giftable_balance >= 0);
 
--- Existing verified purchases and Super Admin gifts are transferable.
--- Launch rewards, referral rewards, and daily allowances are deliberately excluded.
+-- Only verified purchases and user-to-user gifts are transferable.
+-- Legacy admin gifts are now non-transferable; referral/campaign rewards are excluded.
+-- Debit usage is subtracted, not added, when backfilling a zero giftable balance.
 UPDATE credit_accounts ca
 SET giftable_balance = GREATEST(0, COALESCE((
     SELECT SUM(
         CASE
             WHEN cl.amount > 0 AND (
                 cl.reference LIKE 'payment:%'
-                OR cl.metadata->>'source' IN ('admin_gift','user_gift')
-                OR cl.reference LIKE 'admin-gift:%'
+                OR cl.metadata->>'source' IN ('admin_purchase','user_gift')
+                OR cl.reference LIKE 'gift-claim:%'
+                OR cl.reference LIKE 'gift-reverse:%'
             ) THEN cl.amount
+            WHEN cl.metadata->>'source' = 'admin_transferability_adjustment'
+                THEN cl.amount
             WHEN cl.amount < 0 THEN
-                COALESCE((cl.metadata->>'giftable_credits_used')::bigint,
-                         (cl.metadata->>'purchased_credits_used')::bigint, 0)
+                -COALESCE(
+                    (cl.metadata->>'giftable_credits_used')::bigint,
+                    (cl.metadata->>'giftable_credits_removed')::bigint,
+                    (cl.metadata->>'purchased_credits_used')::bigint,
+                    0
+                )
             ELSE 0
         END
     )
