@@ -18,7 +18,7 @@ from .db import close, connect
 from .payments import payment_service
 from .notifications import notification_worker
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
-from .community_campaign import ensure_schema as ensure_community_campaign_schema, verification_worker
+from .trial_credits import expire_legacy_signup_trials, trial_expiry_worker
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
 
@@ -80,7 +80,7 @@ dp = build_dispatcher()
 
 polling_task: asyncio.Task | None = None
 notification_task: asyncio.Task | None = None
-campaign_verification_task: asyncio.Task | None = None
+trial_expiry_task: asyncio.Task | None = None
 command_registration_task: asyncio.Task | None = None
 
 
@@ -116,14 +116,14 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global polling_task, notification_task, command_registration_task, campaign_verification_task
+    global polling_task, notification_task, command_registration_task, trial_expiry_task
 
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
     await subscriptions.ensure_schema()
     await ensure_referral_campaign_schema()
-    await ensure_community_campaign_schema()
+    await expire_legacy_signup_trials(bot)
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
     command_registration_task = asyncio.create_task(
@@ -144,9 +144,9 @@ async def lifespan(app: FastAPI):
         notification_worker(bot),
         name="noyra-random-notifications",
     )
-    campaign_verification_task = asyncio.create_task(
-        verification_worker(bot),
-        name="noyra-campaign-verification",
+    trial_expiry_task = asyncio.create_task(
+        trial_expiry_worker(bot),
+        name="noyra-trial-credit-expiry",
     )
 
     try:
@@ -189,15 +189,15 @@ async def lifespan(app: FastAPI):
                 logger.exception("Notification worker stopped with an error")
         notification_task = None
 
-        if campaign_verification_task and not campaign_verification_task.done():
-            campaign_verification_task.cancel()
+        if trial_expiry_task and not trial_expiry_task.done():
+            trial_expiry_task.cancel()
             try:
-                await campaign_verification_task
+                await trial_expiry_task
             except asyncio.CancelledError:
                 pass
             except Exception:
-                logger.exception("Campaign verification worker stopped with an error")
-        campaign_verification_task = None
+                logger.exception("Trial credit expiry worker stopped with an error")
+        trial_expiry_task = None
 
         try:
             await bot.session.close()
