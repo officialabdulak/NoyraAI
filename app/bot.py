@@ -540,10 +540,10 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
-        [[
+        [
             *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
             InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
-        ]],
+        ],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
