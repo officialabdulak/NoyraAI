@@ -457,10 +457,10 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             [
                 InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             ],
-            *([] if has_active_subscription else [[
-                InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
+            [
+                *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
                 InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
-            ]]),
+            ],
             [
                 InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
             ],
@@ -540,10 +540,10 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
-        *([] if has_active_subscription else [[
-            InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
+        [[
+            *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
             InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
-        ]]),
+        ]],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -4070,7 +4070,7 @@ async def start(message: Message):
             if signup_bonus or referral_bonus:
                 reward_lines = []
                 if signup_bonus:
-                    reward_lines.append(f"Launch reward: <b>{signup_bonus:,} credits</b>")
+                    reward_lines.append(f"Trial credits: <b>{signup_bonus:,}</b> (expire after 14 days)")
                 if referral_bonus:
                     reward_lines.append(f"Referral reward: <b>{referral_bonus:,} credits</b>")
                 await message.answer(
