@@ -18,7 +18,7 @@ from .db import close, connect
 from .payments import payment_service
 from .notifications import notification_worker
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
-from .trial_credits import expire_legacy_signup_trials, trial_expiry_worker
+from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_admin_gifts, trial_expiry_worker)
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
 
@@ -124,6 +124,7 @@ async def lifespan(app: FastAPI):
     await subscriptions.ensure_schema()
     await ensure_referral_campaign_schema()
     await expire_legacy_signup_trials(bot)
+    await expire_legacy_referral_admin_gifts(bot)
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
     command_registration_task = asyncio.create_task(
