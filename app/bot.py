@@ -456,10 +456,13 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             ],
             [
                 InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
             ],
             *([] if has_active_subscription else [[InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]]),
-            [InlineKeyboardButton(text="My Plans", callback_data="user_plans:open")],
-            [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
+            [
+                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
+            ],
         ]
 
     if is_super_admin:
@@ -524,9 +527,11 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
         ],
-        [InlineKeyboardButton(text="My Persona", callback_data="user_persona:open")],
-        [InlineKeyboardButton(text="My Credits", callback_data="credits:open")],
         *([] if has_active_subscription else [[InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]]),
+        [
+            InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+            InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
+        ],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
