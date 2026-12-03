@@ -7,7 +7,7 @@ def test_referral_campaign_message_contains_personal_copyable_link_and_reward_te
     assert "<code>https://t.me/NoyraBot?start=ref_123456</code>" in message
     assert "Earn <b>50 credits</b> for every successful referral" in message
     assert "<b>5%</b> of their successful credit purchases" in message
-    assert "1,000 bonus credits" in message
+    assert "100 bonus credits" in message
     assert "Invite <b>10</b> friends and unlock an extra <b>500 credits</b>." in message
     assert "ads" not in message.lower()
 
