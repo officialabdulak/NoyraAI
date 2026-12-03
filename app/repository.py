@@ -3226,6 +3226,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
+                       COALESCE(t.balance,0) AS trial,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
@@ -3236,12 +3237,14 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                             THEN 200 ELSE 10 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
+                LEFT JOIN trial_credit_accounts t ON t.telegram_id=u.telegram_id AND t.expires_at>NOW()
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
                 WHERE u.telegram_id=$1
                 """,
                 int(telegram_id),
             )
     purchased = int(row["purchased"]) if row else 0
+    trial = int(row["trial"]) if row else 0
     daily = int(row["daily"]) if row else 0
     daily_limit = int(await pool().fetchval(
         """SELECT CASE
@@ -3262,7 +3265,8 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
     ) or 10)
-    return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
+    return {"daily": daily, "daily_limit": daily_limit, "trial": trial,
+            "purchased": purchased, "total": daily + trial + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -3400,18 +3404,30 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
             )
             daily_available = int(daily["remaining"]) if daily else 0
             daily_used = min(daily_available, amount)
-            purchased_needed = amount - daily_used
+            remaining = amount - daily_used
+
+            trial_row = await conn.fetchrow(
+                """SELECT balance,expires_at FROM trial_credit_accounts
+                   WHERE telegram_id=$1 FOR UPDATE""",
+                int(telegram_id),
+            )
+            trial_available = (
+                int(trial_row["balance"])
+                if trial_row and trial_row["expires_at"] > datetime.now(timezone.utc)
+                else 0
+            )
+            trial_used = min(trial_available, remaining)
+            permanent_needed = remaining - trial_used
 
             account = None
-            if purchased_needed:
+            if permanent_needed:
                 account = await conn.fetchrow(
-                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                     int(telegram_id),
                 )
-                if not account or int(account["balance"]) < purchased_needed:
+                if not account or int(account["balance"]) < permanent_needed:
                     return False
 
-            # Recheck the idempotency key after acquiring both balance locks.
             prior = await conn.fetchrow(
                 "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
                 str(reference),
@@ -3424,23 +3440,21 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                     "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
                     int(telegram_id), daily_used,
                 )
+            if trial_used:
+                await conn.execute(
+                    "UPDATE trial_credit_accounts SET balance=balance-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), trial_used,
+                )
             giftable_used = 0
-            if purchased_needed:
-                account = await conn.fetchrow(
-                    "SELECT giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
-                    int(telegram_id),
-                )
-                giftable_used = min(
-                    int(account["giftable_balance"]) if account else 0,
-                    purchased_needed,
-                )
+            if permanent_needed:
+                giftable_used = min(int(account["giftable_balance"] or 0), permanent_needed)
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
-                           giftable_balance=giftable_balance-$3,
+                           giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
-                    int(telegram_id), purchased_needed, giftable_used,
+                    int(telegram_id), permanent_needed, giftable_used,
                 )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -3449,7 +3463,8 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 int(telegram_id), -amount, str(reference), description,
                 json.dumps({
                     "daily_credits_used": daily_used,
-                    "purchased_credits_used": purchased_needed,
+                    "trial_credits_used": trial_used,
+                    "purchased_credits_used": permanent_needed,
                     "giftable_credits_used": giftable_used,
                 }),
             )
@@ -3457,16 +3472,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
 
 def launch_reward_for_position(position: int) -> int:
-    position = int(position)
-    if position <= 0:
-        return 0
-    if position <= 50:
-        return 500
-    if position <= 100:
-        return 250
-    if position <= 200:
-        return 100
-    return 0
+    return 100 if int(position) > 0 else 0
 
 
 async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: int | None = None) -> dict:
@@ -3556,14 +3562,18 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,$4,$5::jsonb)
                        ON CONFLICT(reference) DO NOTHING RETURNING id""",
-                    telegram_id, bonus, ref, f"Launch signup reward #{position}",
-                    json.dumps({"launch_position": position}),
+                    telegram_id, bonus, ref, f"Signup trial reward #{position}",
+                    json.dumps({"source": "signup_trial", "launch_position": position,
+                                "expires_at": (datetime.now(timezone.utc) + __import__("datetime").timedelta(days=14)).isoformat()}),
                 )
                 if credited:
                     await conn.execute(
-                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                        """INSERT INTO trial_credit_accounts(telegram_id,balance,expires_at,updated_at)
+                           VALUES($1,$2,NOW()+INTERVAL '14 days',NOW())
                            ON CONFLICT(telegram_id) DO UPDATE
-                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                           SET balance=trial_credit_accounts.balance+EXCLUDED.balance,
+                               expires_at=GREATEST(trial_credit_accounts.expires_at,EXCLUDED.expires_at),
+                               updated_at=NOW()""",
                         telegram_id, bonus,
                     )
 
