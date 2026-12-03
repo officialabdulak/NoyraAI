@@ -436,7 +436,7 @@ async def _remember_user(
 
 
 
-def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool = False, campaign_is_active: bool = False) -> InlineKeyboardMarkup:
+def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool = False) -> InlineKeyboardMarkup:
     if is_super_admin:
         rows = [
             [
@@ -3414,7 +3414,6 @@ async def _render_admin_home(
     markup = _admin_panel_keyboard(
         is_super_admin=is_super,
         has_active_subscription=has_active_subscription,
-        campaign_is_active=campaign_is_active,
     )
 
 
