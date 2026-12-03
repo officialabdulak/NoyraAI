@@ -766,6 +766,17 @@ ALTER TABLE credit_gifts ADD CONSTRAINT credit_gifts_sender_telegram_id_fkey
 ALTER TABLE credit_gifts ADD CONSTRAINT credit_gifts_recipient_telegram_id_fkey
     FOREIGN KEY (recipient_telegram_id) REFERENCES user_accounts(telegram_id) ON DELETE SET NULL;
 
+-- Signup trial credits are isolated from permanent purchases, referrals and gifts.
+CREATE TABLE IF NOT EXISTS trial_credit_accounts (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    balance BIGINT NOT NULL DEFAULT 0 CHECK (balance >= 0),
+    expires_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_trial_credit_accounts_expiry
+ON trial_credit_accounts(expires_at) WHERE balance > 0;
+
+
 """
 
 
