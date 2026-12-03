@@ -444,9 +444,6 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(text="Campaign", callback_data="campaign:admin"),
-            ],
-            [
                 InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
                 InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
             ],
@@ -458,12 +455,11 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                *([InlineKeyboardButton(text="Campaign", callback_data="campaign:open")] if campaign_is_active else []),
                 InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
             ],
             [
-                InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
                 *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
+                InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
             ],
             [
                 InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
@@ -534,8 +530,6 @@ REPLY_STYLE_META = {
 
 async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
     has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
-    from .community_campaign import campaign_active
-    campaign_is_active = await campaign_active()
     rows = [
         [
             InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
@@ -546,8 +540,10 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(text="My Referral", callback_data="referral:open"),
         ],
-        *([] if has_active_subscription else [[InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]]),
-        *([[InlineKeyboardButton(text="Campaign", callback_data="campaign:open")]] if campaign_is_active else []),
+        [
+            *([] if has_active_subscription else [InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open")]),
+            InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
+        ],
         [InlineKeyboardButton(text="Help", callback_data="user_help:open")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -599,9 +595,12 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         )
         account_value = f"<b>Tier:</b> {html.escape(subscription_tier)}\n" + generation_value
     elif balances["purchased"] > 0:
-        account_value = f"<b>Credits:</b> {balances['purchased']:,} available\n" + daily_allowance_value
+        trial_line = f"<b>Trial credits:</b> {balances['trial']:,}\n" if balances.get("trial", 0) else ""
+        account_value = f"<b>Purchased credits:</b> {balances['purchased']:,}\n" + trial_line + daily_allowance_value
+    elif balances.get("trial", 0) > 0:
+        account_value = f"<b>Trial credits:</b> {balances['trial']:,}\n" + daily_allowance_value
     else:
-        account_value = daily_allowance_value
+        account_value = "<b>Balance:</b> 0\n" + daily_allowance_value
     return (
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         + account_value
@@ -947,7 +946,8 @@ async def _show_credits(target, telegram_id: int) -> None:
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
         f"{daily_label}: <b>{balances['daily']}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n"
-        f"Purchased / bonus: <b>{balances['purchased']:,}</b>\n"
+        f"Trial credits: <b>{balances.get('trial', 0):,}</b>\n"
+        f"Purchased credits: <b>{balances['purchased']:,}</b>\n"
         f"Giftable: <b>{giftable_balance:,}</b>\n"
         f"{cost} credit(s) per successful reply\n\n"
         + "Purchase credits or send transferable credits to another Noyra user.\n\n"
@@ -3407,8 +3407,6 @@ async def _render_admin_home(
         bool(await subscriptions.get_subscription(target.from_user.id))
         if role == "admin" else False
     )
-    from .community_campaign import campaign_active
-    campaign_is_active = await campaign_active()
     markup = _admin_panel_keyboard(
         is_super_admin=is_super,
         has_active_subscription=has_active_subscription,
@@ -4072,7 +4070,7 @@ async def start(message: Message):
             if signup_bonus or referral_bonus:
                 reward_lines = []
                 if signup_bonus:
-                    reward_lines.append(f"Launch reward: <b>{signup_bonus:,} credits</b>")
+                    reward_lines.append(f"Trial credits: <b>{signup_bonus:,}</b> (expire after 14 days)")
                 if referral_bonus:
                     reward_lines.append(f"Referral reward: <b>{referral_bonus:,} credits</b>")
                 await message.answer(
@@ -9260,9 +9258,6 @@ def build_dispatcher() -> Dispatcher:
 
 
 
-    from .community_campaign import router as campaign_router
-
-    dispatcher.include_router(campaign_router)
     dispatcher.include_router(router)
 
 
