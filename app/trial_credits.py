@@ -140,8 +140,8 @@ async def expire_due_signup_trials(bot) -> int:
             rows = await conn.fetch(
                 """SELECT telegram_id,balance FROM trial_credit_accounts
                    WHERE balance>0 AND expires_at<=NOW()
-                   ORDER BY expires_at
-                   FOR UPDATE SKIP LOCKED LIMIT 100"""
+                   ORDER BY expires_at LIMIT 100
+                   FOR UPDATE SKIP LOCKED"""
             )
             for row in rows:
                 uid = int(row["telegram_id"])
