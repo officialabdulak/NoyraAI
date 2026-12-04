@@ -4018,12 +4018,12 @@ async def start(message: Message):
     start_parts = (message.text or "").split(maxsplit=1)
     if len(start_parts) > 1 and start_parts[1].startswith("reader_"):
         invite_token = start_parts[1][7:].strip()
+        if not reader_credentials_ready():
+            await message.answer("Reader linking is temporarily unavailable. Contact the deployment administrator.")
+            return
         accepted = await repository.consume_raid_reader_invite(invite_token, int(telegram_id))
         if not accepted:
             await message.answer("This Raid Reader invitation is invalid, expired, or has already been used. Ask the Super Admin for a new invite.")
-            return
-        if not reader_credentials_ready():
-            await message.answer("Reader linking is temporarily unavailable. Contact the deployment administrator.")
             return
         _pending_reader_logins[int(telegram_id)] = {
             "stage": "choose_mode", "invited": True,
@@ -6034,15 +6034,8 @@ async def raid_reader_add_start(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    if call.message.chat.type != "private":
-        await call.answer("Add Telegram Account must be started in the private Noyra chat.", show_alert=True)
-        return
-    if not reader_credentials_ready():
-        await call.answer("Reader encryption is not configured on the server.", show_alert=True)
-        return
-    if len(await repository.list_raid_reader_accounts()) >= 10:
-        await call.answer("The maximum of 10 accounts has been reached.", show_alert=True)
-        return
+    await call.answer("Direct reader linking is disabled. Use /invite TelegramUserID so the owner can link their own account.", show_alert=True)
+    return
     await call.message.edit_text(
         "<b>Add Telegram Account</b>\n\nChoose how to authorize the Telegram account.",
         parse_mode=ParseMode.HTML,
@@ -6059,22 +6052,7 @@ async def _start_reader_add_flow(call: CallbackQuery, mode: str) -> None:
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    if call.message.chat.type != "private":
-        await call.answer("Add Telegram Account must be started in the private Noyra chat.", show_alert=True)
-        return
-    if not reader_credentials_ready():
-        await call.answer("Reader encryption is not configured on the server.", show_alert=True)
-        return
-    if len(await repository.list_raid_reader_accounts()) >= 10:
-        await call.answer("The maximum of 10 accounts has been reached.", show_alert=True)
-        return
-    _pending_reader_logins[call.from_user.id] = {"stage": "owner", "mode": mode}
-    await call.message.edit_text(
-        "<b>Assign Reader Owner</b>\n\nSend the Noyra User ID, Telegram ID, or username of the account that should receive generated replies and pay any credit cost.\n\nSend /cancel at any time to stop.",
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
-    )
-    await call.answer()
+    await call.answer("Direct reader linking is disabled. Invite the account owner with /invite TelegramUserID.", show_alert=True)
 
 
 @router.callback_query(F.data == "raid_reader:self_phone")
@@ -6130,7 +6108,16 @@ async def raid_reader_cancel(call: CallbackQuery):
             task.cancel()
         await cancel_reader_login(pending.get("login"))
         await cancel_reader_qr_login(pending.get("qr_login"))
-    if getattr(call.message, "photo", None):
+    if pending and pending.get("invited"):
+        if getattr(call.message, "photo", None):
+            try:
+                await call.message.delete()
+            except Exception:
+                pass
+            await call.message.answer("Reader authorization cancelled. Ask the Super Admin for a new invitation when you're ready.")
+        else:
+            await call.message.edit_text("Reader authorization cancelled. Ask the Super Admin for a new invitation when you're ready.")
+    elif getattr(call.message, "photo", None):
         try:
             await call.message.delete()
         except Exception:
