@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     DATABASE_URL: str
 
     SUPER_ADMIN_IDS: str = ""
+
+    # Personal Telegram account Raid Reader (set secrets in Railway only)
+    TELEGRAM_API_ID: int = 0
+    TELEGRAM_API_HASH: str = "0"
+    TELEGRAM_SESSION: str = "0"
     PUBLIC_BASE_URL: str = ""
 
     # AI routing
