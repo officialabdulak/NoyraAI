@@ -84,8 +84,12 @@ async def begin_reader_login(
     accounts = await repository.list_raid_reader_accounts()
     if len(accounts) >= 10:
         raise ValueError("The reader supports up to 10 Telegram accounts.")
-    if any(str(item.get("phone")) == clean_phone for item in accounts):
-        raise ValueError("This phone number is already registered.")
+    for item in await repository.list_raid_reader_accounts(include_secrets=True):
+        try:
+            if decrypt_secret(item.get("phone") or "") == clean_phone:
+                raise ValueError("This phone number is already registered.")
+        except RuntimeError:
+            continue
     client = TelegramClient(
         StringSession(), numeric_api_id, clean_hash,
         connection_retries=2, request_retries=2, auto_reconnect=False,
@@ -123,7 +127,7 @@ async def finish_reader_login(
     session_string = login.client.session.save()
     account_id = await repository.create_raid_reader_account(
         label=login.label,
-        phone=login.phone,
+        phone=encrypt_secret(login.phone),
         encrypted_api_id=encrypt_secret(str(login.api_id)),
         encrypted_api_hash=encrypt_secret(login.api_hash),
         encrypted_session=encrypt_secret(session_string),
