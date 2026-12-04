@@ -136,6 +136,7 @@ async def _process_chunk(
     telegram_id: int,
     chunk: list[tuple[int, dict]],
     role: str,
+    raid_reader_mode: bool = False,
 ) -> dict[int, object]:
     from .generator import (
         GeneratedReply,
@@ -226,6 +227,7 @@ async def _process_chunk(
             "max_words": max_words,
             "target_words": _random_target_words(min_words, max_words),
             "failure_note": None,
+            "raid_reader_mode": raid_reader_mode,
             "request_id": str(uuid.uuid4()),
             "last_reject_reason": None,
             "done": False,
@@ -252,6 +254,16 @@ async def _process_chunk(
                 )
         generation_request_id = str(uuid.uuid4())
         system_prompt, user_prompt = _generation_batch_prompt(pending)
+        if raid_reader_mode:
+            system_prompt += (
+                "\\n\\nRAID READER — CRYPTO TWITTER STYLE"
+                "\\nFor crypto/Web3 posts only, write in concise, natural Crypto Twitter (CT) language."
+                "\\nKeep replies punchy, usually 4–8 words, with one clear reaction or take."
+                "\\nUse degen slang only when it fits the post; never force slang or hype."
+                "\\nUnderstand whether the post is a meme, market take, launch, farming, or technical update."
+                "\\nDo not invent trades, holdings, profits, losses, or personal participation."
+                "\\nFor non-crypto posts, use normal natural language without crypto slang."
+            )
         try:
             generated = await generator.complete(
                 system_prompt,
@@ -415,6 +427,7 @@ async def generate_replies_batch(
     items: list[dict],
     role: str,
     concurrency: int = 24,
+    raid_reader_mode: bool = False,
     on_done: Callable[[int, object | None, Exception | None], Awaitable[None] | None] | None = None,
 ) -> list[object]:
     if not items:
@@ -430,6 +443,7 @@ async def generate_replies_batch(
                     telegram_id=telegram_id,
                     chunk=chunk,
                     role=role,
+                    raid_reader_mode=raid_reader_mode,
                 )
         except Exception as exc:
             logger.exception("[BATCH] Chunk failed start=%s size=%s", start, len(chunk))
