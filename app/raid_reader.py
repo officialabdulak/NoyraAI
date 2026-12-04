@@ -23,6 +23,83 @@ class ReaderPasswordRequired(Exception):
     """Telegram requires the account's two-step verification password."""
 
 
+
+@dataclass
+class ReaderQRLogin:
+    label: str
+    api_id: int
+    api_hash: str
+    client: TelegramClient
+    qr_login: Any
+
+
+async def begin_reader_qr_login(*, label: str, api_id: str, api_hash: str) -> ReaderQRLogin:
+    if not reader_credentials_ready():
+        raise RuntimeError("Reader encryption is not configured. Contact the deployment administrator.")
+    clean_hash = str(api_hash).strip()
+    clean_label = str(label).strip()[:48] or "Telegram account"
+    try:
+        numeric_api_id = int(str(api_id).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Telegram API ID must be a number.") from exc
+    if numeric_api_id <= 0 or not clean_hash or clean_hash == "0":
+        raise ValueError("Enter a valid Telegram API ID and API Hash.")
+    if len(await repository.list_raid_reader_accounts()) >= 10:
+        raise ValueError("The reader supports up to 10 Telegram accounts.")
+    client = TelegramClient(
+        StringSession(), numeric_api_id, clean_hash,
+        connection_retries=2, request_retries=2, auto_reconnect=False,
+    )
+    try:
+        await client.connect()
+        qr_login = await client.qr_login()
+        logger.info("Telegram reader QR login created; expires_at=%s", qr_login.expires)
+        return ReaderQRLogin(clean_label, numeric_api_id, clean_hash, client, qr_login)
+    except Exception as exc:
+        logger.warning("Telegram reader QR login setup failed; exception_type=%s", type(exc).__name__)
+        await client.disconnect()
+        raise
+
+
+async def _save_qr_reader_session(login: ReaderQRLogin) -> int:
+    if not login.client.is_connected() or not await login.client.is_user_authorized():
+        raise RuntimeError("Telegram QR authorization did not complete.")
+    me = await login.client.get_me()
+    phone = str(getattr(me, "phone", None) or f"telegram-user:{me.id}")
+    account_id = await repository.create_raid_reader_account(
+        label=login.label,
+        phone=encrypt_secret(phone),
+        encrypted_api_id=encrypt_secret(str(login.api_id)),
+        encrypted_api_hash=encrypt_secret(login.api_hash),
+        encrypted_session=encrypt_secret(login.client.session.save()),
+    )
+    await login.client.disconnect()
+    return account_id
+
+
+async def wait_reader_qr_login(login: ReaderQRLogin) -> int:
+    try:
+        await login.qr_login.wait()
+    except SessionPasswordNeededError as exc:
+        raise ReaderPasswordRequired from exc
+    return await _save_qr_reader_session(login)
+
+
+async def finish_reader_qr_login(login: ReaderQRLogin, *, password: str) -> int:
+    if not login.client.is_connected():
+        raise RuntimeError("Telegram QR authorization expired. Start again.")
+    await login.client.sign_in(password=str(password))
+    return await _save_qr_reader_session(login)
+
+
+async def cancel_reader_qr_login(login: ReaderQRLogin | None) -> None:
+    if login is not None:
+        try:
+            await login.client.disconnect()
+        except Exception:
+            logger.debug("Could not close cancelled Telegram QR login client", exc_info=True)
+
+
 @dataclass
 class ReaderLogin:
     label: str
