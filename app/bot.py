@@ -65,6 +65,7 @@ from .raid_reader import (
     cancel_reader_login, reader_credentials_ready,
     begin_reader_qr_login, wait_reader_qr_login, finish_reader_qr_login,
     cancel_reader_qr_login,
+    reserve_poi_image, mark_poi_image_used, release_poi_image,
 )
 from .blocked_users import (
     BlockedUserCleanupBot,
@@ -9226,23 +9227,53 @@ async def _handle_link_batch(
                 state["paused"] = True
                 return "paused"
 
-            for chunk in _split_result_blocks(
-
-                blocks
-
-            ):
-
-                await message.bot.send_message(
-
-                    chat_id=message.chat.id,
-
-                    text=chunk,
-
-                    parse_mode=ParseMode.HTML,
-
-                    disable_web_page_preview=True,
-
-                )
+            if raid_reader_mode:
+                # Reserve images globally so parallel reader accounts never reuse a photo.
+                for display_number, (_, resolved, generated_reply) in enumerate(completed, start=1):
+                    block = _result_block(resolved, generated_reply, number=display_number)
+                    image_row = None
+                    try:
+                        image_row = await reserve_poi_image()
+                    except Exception:
+                        logger.exception("Could not reserve a POI image; delivering reply without one")
+                    if image_row:
+                        try:
+                            photo = BufferedInputFile(
+                                bytes(image_row["image_bytes"]),
+                                filename=f"poi-{int(image_row['id'])}.jpg",
+                            )
+                            if len(block) <= 1024:
+                                await message.bot.send_photo(
+                                    chat_id=message.chat.id, photo=photo,
+                                    caption=block, parse_mode=ParseMode.HTML,
+                                )
+                            else:
+                                await message.bot.send_message(
+                                    chat_id=message.chat.id, text=block,
+                                    parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                                )
+                                await message.bot.send_photo(
+                                    chat_id=message.chat.id, photo=photo,
+                                    caption=f"POI image for reply #{display_number}",
+                                )
+                            await mark_poi_image_used(int(image_row["id"]))
+                            continue
+                        except Exception:
+                            logger.exception("POI image delivery failed; sending reply as text")
+                            try:
+                                await release_poi_image(int(image_row["id"]))
+                            except Exception:
+                                logger.exception("Could not release failed POI image reservation")
+                    await message.bot.send_message(
+                        chat_id=message.chat.id, text=block,
+                        parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                    )
+            else:
+                for chunk in _split_result_blocks(blocks):
+                    await message.bot.send_message(
+                        chat_id=message.chat.id, text=chunk,
+                        parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                    )
 
             # Only debit after Telegram confirms the reply chunks were sent.
             if payment_mode:
