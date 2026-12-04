@@ -5979,6 +5979,8 @@ async def reply_admin_status(
         f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
         f"<b>Reply Generation:</b> {'○ OFF' if generation_paused else '● ON'}\n"
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
+        f"<b>Raid Reader:</b> {'● Enabled' if raid_reader_enabled else '○ Disabled'}\n"
+        f"<b>Reader Credentials:</b> {'Ready' if raid_reader_credentials else 'Missing (replace 0 placeholders)'}\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
