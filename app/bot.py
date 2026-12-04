@@ -5997,7 +5997,7 @@ async def _start_reader_add_flow(call: CallbackQuery, mode: str) -> None:
         return
     _pending_reader_logins[call.from_user.id] = {"stage": "label", "mode": mode}
     await call.message.edit_text(
-        "<b>Add Telegram Account</b>\\n\\nSend a private label, for example <code>Main</code> or <code>Alt 1</code>.\\n\\nSend /cancel at any time to stop.",
+        "<b>Add Telegram Account</b>\n\nSend a private label, for example <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel at any time to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
     )
@@ -6198,7 +6198,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
                     BufferedInputFile(qr_buffer.getvalue(), filename="telegram-login-qr.png"),
                     caption=(
                         "Scan this QR using an already logged-in Telegram app: "
-                        "Settings → Devices → Link Desktop Device.\\n\\n"
+                        "Settings → Devices → Link Desktop Device.\n\n"
                         "Keep this QR private; it grants access to the account. "
                         "It expires quickly. If it expires, cancel and generate a new one."
                     ),
