@@ -793,6 +793,8 @@ CREATE TABLE IF NOT EXISTS raid_reader_accounts (
     encrypted_api_id TEXT NOT NULL,
     encrypted_api_hash TEXT NOT NULL,
     encrypted_session TEXT NOT NULL,
+    reader_telegram_id BIGINT,
+    owner_telegram_id BIGINT,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     status TEXT NOT NULL DEFAULT 'disconnected'
         CHECK (status IN ('disconnected','connecting','connected','error','unauthorized')),
@@ -803,6 +805,11 @@ CREATE TABLE IF NOT EXISTS raid_reader_accounts (
 );
 CREATE INDEX IF NOT EXISTS ix_raid_reader_accounts_enabled
 ON raid_reader_accounts(enabled, id);
+
+ALTER TABLE raid_reader_accounts
+    ADD COLUMN IF NOT EXISTS reader_telegram_id BIGINT;
+ALTER TABLE raid_reader_accounts
+    ADD COLUMN IF NOT EXISTS owner_telegram_id BIGINT;
 
 
 """
