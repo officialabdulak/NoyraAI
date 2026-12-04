@@ -785,6 +785,26 @@ CREATE INDEX IF NOT EXISTS ix_trial_credit_accounts_expiry
 ON trial_credit_accounts(expires_at) WHERE balance > 0;
 
 
+-- Encrypted multi-account Telegram Raid Reader credentials and sessions.
+CREATE TABLE IF NOT EXISTS raid_reader_accounts (
+    id BIGSERIAL PRIMARY KEY,
+    label TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    encrypted_api_id TEXT NOT NULL,
+    encrypted_api_hash TEXT NOT NULL,
+    encrypted_session TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    status TEXT NOT NULL DEFAULT 'disconnected'
+        CHECK (status IN ('disconnected','connecting','connected','error','unauthorized')),
+    last_error TEXT,
+    last_seen_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_raid_reader_accounts_enabled
+ON raid_reader_accounts(enabled, id);
+
+
 """
 
 
