@@ -812,6 +812,18 @@ ALTER TABLE raid_reader_accounts
     ADD COLUMN IF NOT EXISTS owner_telegram_id BIGINT;
 
 
+-- One-time, user-bound invitations for self-service Raid Reader linking.
+CREATE TABLE IF NOT EXISTS raid_reader_invites (
+    token TEXT PRIMARY KEY,
+    invited_telegram_id BIGINT NOT NULL,
+    invited_by BIGINT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_raid_reader_invites_target
+ON raid_reader_invites(invited_telegram_id, expires_at DESC);
+
 """
 
 
