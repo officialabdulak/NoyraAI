@@ -6188,7 +6188,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
         pending["owner_telegram_id"] = int(owner["telegram_id"])
         pending["owner_display"] = str(owner.get("display_name") or owner.get("username") or owner["telegram_id"])
         pending["stage"] = "label"
-        await message.answer("Reader owner set to <b>" + html.escape(pending["owner_display"]) + "</b> (Telegram ID <code>" + str(pending["owner_telegram_id"]) + "</code>).\\n\\nNow send a private reader label, for example <code>Main</code> or <code>Alt 1</code>.", parse_mode=ParseMode.HTML)
+        await message.answer("Reader owner set to <b>" + html.escape(pending["owner_display"]) + "</b> (Telegram ID <code>" + str(pending["owner_telegram_id"]) + "</code>).\n\nNow send a private reader label, for example <code>Main</code> or <code>Alt 1</code>.", parse_mode=ParseMode.HTML)
         return True
     if stage == "owner_assign":
         owner = await repository.find_user_account(raw)
