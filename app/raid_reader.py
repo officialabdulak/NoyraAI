@@ -31,6 +31,7 @@ class ReaderLogin:
     api_hash: str
     client: TelegramClient
     phone_code_hash: str
+    delivery_hint: str
 
 
 def _fernet() -> Fernet:
@@ -97,12 +98,37 @@ async def begin_reader_login(
     try:
         await client.connect()
         sent = await client.send_code_request(clean_phone)
+        sent_type = type(getattr(sent, "type", None)).__name__
+        next_type = type(getattr(sent, "next_type", None)).__name__ if getattr(sent, "next_type", None) else ""
+        delivery_labels = {
+            "SentCodeTypeApp": "Telegram app (check the verified Telegram service chat)",
+            "SentCodeTypeSms": "SMS",
+            "SentCodeTypeCall": "phone call",
+            "SentCodeTypeFlashCall": "flash call",
+            "SentCodeTypeMissedCall": "missed call",
+            "SentCodeTypeEmailCode": "email",
+        }
+        delivery_hint = delivery_labels.get(sent_type, "Telegram-selected delivery method (unrecognized by this version)")
+        if next_type:
+            next_labels = {
+                "CodeTypeSms": "SMS", "CodeTypeCall": "phone call",
+                "CodeTypeFlashCall": "flash call", "CodeTypeMissedCall": "missed call",
+                "CodeTypeEmail": "email", "CodeTypeFragmentSms": "SMS",
+            }
+            next_hint = next_labels.get(next_type)
+            if next_hint:
+                delivery_hint += f"; next available option may be {next_hint}"
+        logger.info(
+            "Telegram reader code request accepted; delivery_type=%s next_type=%s timeout=%s",
+            sent_type, next_type or "none", getattr(sent, "timeout", None),
+        )
         return ReaderLogin(
             label=clean_label, phone=clean_phone, api_id=numeric_api_id,
             api_hash=clean_hash, client=client,
-            phone_code_hash=str(sent.phone_code_hash),
+            phone_code_hash=str(sent.phone_code_hash), delivery_hint=delivery_hint,
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning("Telegram reader code request failed; exception_type=%s", type(exc).__name__)
         await client.disconnect()
         raise
 
