@@ -9267,9 +9267,8 @@ async def generate_from_text(
     if reader_owner_id is not None:
         owner_id = int(reader_owner_id)
         owner_role = await role_for(owner_id)
-        owner_message = message.model_copy(
-            update={"chat": message.chat.model_copy(update={"id": owner_id})}
-        )
+        # Use the reader's existing bot chat for progress and result delivery.
+        # Keep owner_id separate for persona, credits, role, and generation limits.
         reader_text = (message.text or message.caption or "").strip()
         reader_links = extract_tweet_links(reader_text, include_duplicates=True)
         if not reader_links:
@@ -9300,7 +9299,7 @@ async def generate_from_text(
             len(reader_links), owner_id, telegram_id,
         )
         await _handle_link_batch(
-            message=owner_message,
+            message=message,
             role=owner_role,
             telegram_id=owner_id,
             links=reader_links,
