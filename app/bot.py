@@ -5902,12 +5902,6 @@ async def reply_admin_view_admins(
 
 
 
-@router.callback_query(
-
-    F.data == "reply_admin:status"
-
-)
-
 @router.callback_query(F.data == "reply_admin:reader_toggle")
 async def reply_admin_reader_toggle(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
@@ -5934,6 +5928,7 @@ async def reply_admin_reader_toggle(call: CallbackQuery):
     )
 
 
+@router.callback_query(F.data == "reply_admin:status")
 async def reply_admin_status(
 
     call: CallbackQuery,
