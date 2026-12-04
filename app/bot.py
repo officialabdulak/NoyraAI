@@ -5922,7 +5922,7 @@ async def _reader_management_view():
         for item in accounts:
             state = "ON" if item.get("enabled") else "OFF"
             status = str(item.get("status") or "disconnected").replace("_", " ").title()
-            lines.append(f"<b>{html.escape(str(item.get('label') or 'Telegram account'))}</b> · {state} · {html.escape(status)}")
+            lines.append(f"<b>{html.escape(str(item.get('label') or 'Telegram account'))}</b> · {state} · {html.escape(status)} · Owner TG: <code>{html.escape(str(item.get('owner_telegram_id') or 'Unassigned'))}</code>")
             if item.get("last_error"):
                 lines.append(f"<i>{html.escape(str(item['last_error'])[:160])}</i>")
     else:
@@ -5934,6 +5934,7 @@ async def _reader_management_view():
         label = str(item.get("label") or "Account")[:20]
         rows.append([
             InlineKeyboardButton(text=f"{'Turn Off' if item.get('enabled') else 'Turn On'} · {label}", callback_data=f"raid_reader:toggle:{account_id}"),
+            InlineKeyboardButton(text="Assign Owner", callback_data=f"raid_reader:assign:{account_id}"),
             InlineKeyboardButton(text="Remove", callback_data=f"raid_reader:remove:{account_id}"),
         ])
     rows.append([InlineKeyboardButton(text="Add Telegram Account", callback_data="raid_reader:add")])
