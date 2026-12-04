@@ -5995,9 +5995,9 @@ async def _start_reader_add_flow(call: CallbackQuery, mode: str) -> None:
     if len(await repository.list_raid_reader_accounts()) >= 10:
         await call.answer("The maximum of 10 accounts has been reached.", show_alert=True)
         return
-    _pending_reader_logins[call.from_user.id] = {"stage": "label", "mode": mode}
+    _pending_reader_logins[call.from_user.id] = {"stage": "owner", "mode": mode}
     await call.message.edit_text(
-        "<b>Add Telegram Account</b>\n\nSend a private label, for example <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel at any time to stop.",
+        "<b>Assign Reader Owner</b>\n\nSend the Noyra User ID, Telegram ID, or username of the account that should receive generated replies and pay any credit cost.\n\nSend /cancel at any time to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
     )
