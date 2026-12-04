@@ -63,6 +63,8 @@ from . import subscriptions
 from .raid_reader import (
     ReaderPasswordRequired, begin_reader_login, finish_reader_login,
     cancel_reader_login, reader_credentials_ready,
+    begin_reader_qr_login, wait_reader_qr_login, finish_reader_qr_login,
+    cancel_reader_qr_login,
 )
 from .blocked_users import (
     BlockedUserCleanupBot,
@@ -5968,13 +5970,48 @@ async def raid_reader_add_start(call: CallbackQuery):
     if len(await repository.list_raid_reader_accounts()) >= 10:
         await call.answer("The maximum of 10 accounts has been reached.", show_alert=True)
         return
-    _pending_reader_logins[call.from_user.id] = {"stage": "label"}
     await call.message.edit_text(
-        "<b>Add Telegram Account</b>\n\nSend a private label, for example <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel at any time to stop.",
+        "<b>Add Telegram Account</b>\n\nChoose how to authorize the Telegram account.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Phone Number Login", callback_data="raid_reader:add_phone")],
+            [InlineKeyboardButton(text="QR Code Login", callback_data="raid_reader:add_qr")],
+            [InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")],
+        ]),
+    )
+    await call.answer()
+
+
+async def _start_reader_add_flow(call: CallbackQuery, mode: str) -> None:
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Add Telegram Account must be started in the private Noyra chat.", show_alert=True)
+        return
+    if not reader_credentials_ready():
+        await call.answer("Reader encryption is not configured on the server.", show_alert=True)
+        return
+    if len(await repository.list_raid_reader_accounts()) >= 10:
+        await call.answer("The maximum of 10 accounts has been reached.", show_alert=True)
+        return
+    _pending_reader_logins[call.from_user.id] = {"stage": "label", "mode": mode}
+    await call.message.edit_text(
+        "<b>Add Telegram Account</b>\\n\\nSend a private label, for example <code>Main</code> or <code>Alt 1</code>.\\n\\nSend /cancel at any time to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
     )
     await call.answer()
+
+
+@router.callback_query(F.data == "raid_reader:add_phone")
+async def raid_reader_add_phone(call: CallbackQuery):
+    await _start_reader_add_flow(call, "phone")
+
+
+@router.callback_query(F.data == "raid_reader:add_qr")
+async def raid_reader_add_qr(call: CallbackQuery):
+    await _start_reader_add_flow(call, "qr")
 
 
 @router.callback_query(F.data == "raid_reader:cancel")
@@ -5984,7 +6021,11 @@ async def raid_reader_cancel(call: CallbackQuery):
         return
     pending = _pending_reader_logins.pop(call.from_user.id, None)
     if pending:
+        task = pending.get("qr_task")
+        if task and not task.done():
+            task.cancel()
         await cancel_reader_login(pending.get("login"))
+        await cancel_reader_qr_login(pending.get("qr_login"))
     await _show_reader_management(call.message)
     await call.answer("Authorization cancelled.")
 
@@ -6059,7 +6100,11 @@ async def _handle_reader_management_message(message: Message) -> bool:
     raw = (message.text or "").strip()
     if raw.lower() == "/cancel":
         _pending_reader_logins.pop(admin_id, None)
+        task = pending.get("qr_task")
+        if task and not task.done():
+            task.cancel()
         await cancel_reader_login(pending.get("login"))
+        await cancel_reader_qr_login(pending.get("qr_login"))
         await message.answer("Telegram account authorization cancelled.")
         return True
 
@@ -6089,8 +6134,43 @@ async def _handle_reader_management_message(message: Message) -> bool:
             await message.answer("That API Hash doesn't look valid. Try again or /cancel.")
             return True
         pending["api_hash"] = raw
-        pending["stage"] = "phone"
         await delete_sensitive()
+        if pending.get("mode") == "qr":
+            try:
+                qr_login = await begin_reader_qr_login(
+                    label=pending.get("label") or "Telegram account",
+                    api_id=pending.get("api_id") or "",
+                    api_hash=pending.get("api_hash") or "",
+                )
+                pending["qr_login"] = qr_login
+                pending["stage"] = "qr_wait"
+                import qrcode
+                qr_image = qrcode.make(qr_login.qr_login.url)
+                qr_buffer = io.BytesIO()
+                qr_image.save(qr_buffer, format="PNG")
+                qr_buffer.seek(0)
+                pending["qr_task"] = asyncio.create_task(
+                    _wait_for_reader_qr_login(admin_id, message.bot, message.chat.id, qr_login)
+                )
+                await message.answer_photo(
+                    BufferedInputFile(qr_buffer.getvalue(), filename="telegram-login-qr.png"),
+                    caption=(
+                        "Scan this QR using an already logged-in Telegram app: "
+                        "Settings → Devices → Link Desktop Device.\\n\\n"
+                        "Keep this QR private; it grants access to the account. "
+                        "It expires quickly. If it expires, cancel and generate a new one."
+                    ),
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")
+                    ]]),
+                )
+            except Exception as exc:
+                _pending_reader_logins.pop(admin_id, None)
+                await cancel_reader_qr_login(pending.get("qr_login"))
+                logger.warning("Telegram reader QR setup failed: %s", type(exc).__name__)
+                await message.answer("Could not create the Telegram QR login. Check the API credentials and try again.")
+            return
+        pending["stage"] = "phone"
         await message.answer("Send the account phone number with country code, starting with +.")
         return True
     if stage == "phone":
@@ -6117,7 +6197,36 @@ async def _handle_reader_management_message(message: Message) -> bool:
             await cancel_reader_login(pending.get("login"))
             await message.answer("Could not start Telegram authorization. Check the API credentials and phone number, then try again. " + f"({type(exc).__name__})")
         return True
-    if stage == "code":
+    async def _wait_for_reader_qr_login(admin_id: int, bot, chat_id: int, login) -> None:
+    try:
+        account_id = await wait_reader_qr_login(login)
+    except ReaderPasswordRequired:
+        pending = _pending_reader_logins.get(admin_id)
+        if pending and pending.get("qr_login") is login:
+            pending["stage"] = "qr_password"
+            await bot.send_message(chat_id, "Telegram approved the QR scan and requires your two-step verification password. Send it here, or /cancel.")
+        return
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("Telegram reader QR authorization failed: %s", type(exc).__name__)
+        pending = _pending_reader_logins.get(admin_id)
+        if pending and pending.get("qr_login") is login:
+            _pending_reader_logins.pop(admin_id, None)
+            await cancel_reader_qr_login(login)
+            await bot.send_message(chat_id, "QR authorization expired or failed. Start QR Code Login again from Reader Management.")
+        return
+    pending = _pending_reader_logins.get(admin_id)
+    if pending and pending.get("qr_login") is login:
+        _pending_reader_logins.pop(admin_id, None)
+        await bot.send_message(
+            chat_id,
+            f"Telegram account connected successfully using QR login. Account ID: <code>{account_id}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+
+
+if stage == "code":
         await delete_sensitive()
         login = pending.get("login")
         if not login:
@@ -6137,6 +6246,23 @@ async def _handle_reader_management_message(message: Message) -> bool:
         _pending_reader_logins.pop(admin_id, None)
         await message.answer(f"Telegram account connected successfully. Account ID: <code>{account_id}</code>", parse_mode=ParseMode.HTML)
         return True
+    if stage == "qr_password":
+        await delete_sensitive()
+        try:
+            account_id = await finish_reader_qr_login(pending.get("qr_login"), password=raw)
+        except Exception as exc:
+            logger.warning("Telegram reader QR 2FA authorization failed: %s", type(exc).__name__)
+            await message.answer("Telegram could not verify that password. Try again or /cancel.")
+            return
+        _pending_reader_logins.pop(admin_id, None)
+        await message.answer(
+            f"Telegram account connected successfully using QR login. Account ID: <code>{account_id}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    if stage == "qr_wait":
+        await message.answer("Noyra is waiting for you to approve the QR scan. Send /cancel to stop.")
+        return
     if stage == "password":
         await delete_sensitive()
         try:
