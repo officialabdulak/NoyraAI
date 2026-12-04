@@ -60,6 +60,7 @@ from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
 from . import subscriptions
+from .raid_reader import reader_credentials_ready
 from .blocked_users import (
     BlockedUserCleanupBot,
     is_blocked_user,
@@ -5907,6 +5908,32 @@ async def reply_admin_view_admins(
 
 )
 
+@router.callback_query(F.data == "reply_admin:reader_toggle")
+async def reply_admin_reader_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    current = (await repository.get_bot_setting("raid_reader_enabled", "false")).lower() == "true"
+    updated = not current
+    await repository.set_bot_setting("raid_reader_enabled", "true" if updated else "false")
+    if updated and not reader_credentials_ready():
+        await call.answer("Reader enabled in settings, but credentials/session are still placeholders.", show_alert=True)
+    else:
+        await call.answer("Raid Reader " + ("enabled." if updated else "disabled."))
+    await call.message.edit_text(
+        "<b>Raid Reader Management</b>\n\n"
+        f"<b>Setting:</b> {'Enabled' if updated else 'Disabled'}\n"
+        f"<b>Credentials:</b> {'Ready' if reader_credentials_ready() else 'Missing (replace 0 placeholders)'}\n\n"
+        "When enabled and configured, your personal Telegram account listens in groups/channels, "
+        "forwards detected X links to Noyra, and Noyra sends the generated reply to your bot DM. "
+        "Nothing is posted to X automatically.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="← Back to System / Bot Status", callback_data="reply_admin:status")
+        ]]),
+    )
+
+
 async def reply_admin_status(
 
     call: CallbackQuery,
@@ -5945,6 +5972,8 @@ async def reply_admin_status(
     payment_mode = await repository.get_payment_mode()
     generation_paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
     maintenance_mode = await repository.is_maintenance_mode()
+    raid_reader_enabled = (await repository.get_bot_setting("raid_reader_enabled", "false")).lower() == "true"
+    raid_reader_credentials = reader_credentials_ready()
     text = (
         "<b>System / Bot Status</b>\n\n"
         f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
@@ -5964,6 +5993,7 @@ async def reply_admin_status(
         if generation_paused:
             rows.append([InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")])
         rows.extend([
+            [InlineKeyboardButton(text="Reader Management · " + ("Disable" if raid_reader_enabled else "Enable"), callback_data="reply_admin:reader_toggle")],
             [
                 InlineKeyboardButton(text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
                 InlineKeyboardButton(text="PM / SP", callback_data="reply_admin:payments"),
