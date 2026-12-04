@@ -30419,7 +30419,7 @@ async def rename_raid_reader_account(account_id: int, label: str) -> bool:
 async def create_raid_reader_invite(*, token: str, invited_telegram_id: int, invited_by: int, expires_in_hours: int = 24) -> None:
     await pool().execute(
         """INSERT INTO raid_reader_invites(token, invited_telegram_id, invited_by, expires_at)
-           VALUES($1,$2,$3,NOW() + ($4::text || ' hours')::interval)""",
+           VALUES($1,$2,$3,NOW() + ($4 * INTERVAL '1 hour'))""",
         str(token), int(invited_telegram_id), int(invited_by), int(expires_in_hours),
     )
 
