@@ -256,13 +256,13 @@ async def _process_chunk(
         system_prompt, user_prompt = _generation_batch_prompt(pending)
         if raid_reader_mode:
             system_prompt += (
-                "\\n\\nRAID READER — CRYPTO TWITTER STYLE"
-                "\\nFor crypto/Web3 posts only, write in concise, natural Crypto Twitter (CT) language."
-                "\\nKeep replies punchy, usually 4–8 words, with one clear reaction or take."
-                "\\nUse degen slang only when it fits the post; never force slang or hype."
-                "\\nUnderstand whether the post is a meme, market take, launch, farming, or technical update."
-                "\\nDo not invent trades, holdings, profits, losses, or personal participation."
-                "\\nFor non-crypto posts, use normal natural language without crypto slang."
+                "\n\nRAID READER — CRYPTO TWITTER STYLE"
+                "\nFor crypto/Web3 posts only, write in concise, natural Crypto Twitter (CT) language."
+                "\nKeep replies punchy, usually 4–8 words, with one clear reaction or take."
+                "\nUse degen slang only when it fits the post; never force slang or hype."
+                "\nUnderstand whether the post is a meme, market take, launch, farming, or technical update."
+                "\nDo not invent trades, holdings, profits, losses, or personal participation."
+                "\nFor non-crypto posts, use normal natural language without crypto slang."
             )
         try:
             generated = await generator.complete(
