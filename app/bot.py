@@ -8404,6 +8404,7 @@ async def _generate_batch_with_retries(
                 role=role,
 
                 concurrency=GENERATION_CONCURRENCY,
+                raid_reader_mode=raid_reader_mode,
 
                 on_done=on_attempt_done,
 
@@ -8613,6 +8614,7 @@ async def _handle_link_batch(
 
     links: list[str],
     batch_balances_before: dict | None = None,
+    raid_reader_mode: bool = False,
 
 ) -> None:
 
@@ -9389,6 +9391,7 @@ async def generate_from_text(
             telegram_id=owner_id,
             links=reader_links,
             batch_balances_before=balances_before,
+            raid_reader_mode=True,
         )
         return
 
