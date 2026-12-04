@@ -8198,6 +8198,8 @@ async def _generate_batch_with_retries(
 
     on_done=None,
 
+    raid_reader_mode: bool = False,
+
 ) -> tuple[
 
     dict[
