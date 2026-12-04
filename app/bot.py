@@ -6035,17 +6035,6 @@ async def raid_reader_add_start(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     await call.answer("Direct reader linking is disabled. Use /invite TelegramUserID so the owner can link their own account.", show_alert=True)
-    return
-    await call.message.edit_text(
-        "<b>Add Telegram Account</b>\n\nChoose how to authorize the Telegram account.",
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Phone Number Login", callback_data="raid_reader:add_phone")],
-            [InlineKeyboardButton(text="QR Code Login", callback_data="raid_reader:add_qr")],
-            [InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")],
-        ]),
-    )
-    await call.answer()
 
 
 async def _start_reader_add_flow(call: CallbackQuery, mode: str) -> None:
