@@ -21,6 +21,7 @@ from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_admin_gifts, trial_expiry_worker)
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
+from .raid_reader import raid_reader_worker
 
 
 settings = get_settings()
@@ -82,6 +83,7 @@ polling_task: asyncio.Task | None = None
 notification_task: asyncio.Task | None = None
 trial_expiry_task: asyncio.Task | None = None
 command_registration_task: asyncio.Task | None = None
+raid_reader_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -116,7 +118,7 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global polling_task, notification_task, command_registration_task, trial_expiry_task
+    global polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task
 
     logger.info("Starting Noyra AI...")
 
@@ -141,6 +143,7 @@ async def lifespan(app: FastAPI):
     )
 
     logger.info("Noyra AI polling started")
+    raid_reader_task = asyncio.create_task(raid_reader_worker(bot), name="noyra-raid-reader")
     notification_task = asyncio.create_task(
         notification_worker(bot),
         name="noyra-random-notifications",
@@ -169,6 +172,16 @@ async def lifespan(app: FastAPI):
                 )
 
         polling_task = None
+
+        if raid_reader_task and not raid_reader_task.done():
+            raid_reader_task.cancel()
+            try:
+                await raid_reader_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Raid Reader task stopped with an error")
+        raid_reader_task = None
 
         if command_registration_task and not command_registration_task.done():
             command_registration_task.cancel()
