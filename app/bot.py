@@ -6132,7 +6132,11 @@ async def _handle_reader_management_message(message: Message) -> bool:
         return False
     if await role_for(admin_id) != "super_admin" or message.chat.type != "private":
         _pending_reader_logins.pop(admin_id, None)
+        task = pending.get("qr_task")
+        if task and not task.done():
+            task.cancel()
         await cancel_reader_login(pending.get("login"))
+        await cancel_reader_qr_login(pending.get("qr_login"))
         await message.answer("Reader authorization is available only in the Super Admin private chat.")
         return True
     raw = (message.text or "").strip()
@@ -6268,7 +6272,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
             f"Telegram account connected successfully using QR login. Account ID: <code>{account_id}</code>",
             parse_mode=ParseMode.HTML,
         )
-        return
+        return True
     if stage == "qr_wait":
         await message.answer("Noyra is waiting for you to approve the QR scan. Send /cancel to stop.")
         return True
