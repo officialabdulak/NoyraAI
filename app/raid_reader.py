@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
+from typing import Any
 
+from cryptography.fernet import Fernet, InvalidToken
 from telethon import TelegramClient, events
+from telethon.errors import SessionPasswordNeededError
 from telethon.sessions import StringSession
 
 from .config import get_settings
@@ -12,103 +16,242 @@ from .twitter import extract_tweet_links
 
 logger = logging.getLogger(__name__)
 _seen_links: set[str] = set()
-_MAX_SEEN_LINKS = 2500
+_MAX_SEEN_LINKS = 5000
+
+
+class ReaderPasswordRequired(Exception):
+    """Telegram requires the account's two-step verification password."""
+
+
+@dataclass
+class ReaderLogin:
+    label: str
+    phone: str
+    api_id: int
+    api_hash: str
+    client: TelegramClient
+    phone_code_hash: str
+
+
+def _fernet() -> Fernet:
+    key = str(get_settings().RAID_READER_ENCRYPTION_KEY or "").strip()
+    if not key or key == "0":
+        raise RuntimeError("Raid Reader encryption key is not configured.")
+    try:
+        return Fernet(key.encode("ascii"))
+    except Exception as exc:
+        raise RuntimeError("Raid Reader encryption key is invalid. Use a Fernet key.") from exc
+
+
+def encrypt_secret(value: str) -> str:
+    return _fernet().encrypt(str(value).encode("utf-8")).decode("ascii")
+
+
+def decrypt_secret(value: str) -> str:
+    try:
+        return _fernet().decrypt(str(value).encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeError) as exc:
+        raise RuntimeError("Stored Raid Reader credentials could not be decrypted.") from exc
 
 
 def reader_credentials_ready() -> bool:
-    settings = get_settings()
-    return bool(
-        settings.TELEGRAM_API_ID > 0
-        and settings.TELEGRAM_API_HASH
-        and settings.TELEGRAM_API_HASH != "0"
-        and settings.TELEGRAM_SESSION
-        and settings.TELEGRAM_SESSION != "0"
-    )
-
-
-async def raid_reader_worker(bot) -> None:
-    """Super-admin-controlled personal-account listener; sends tweet links to the Noyra bot DM."""
-    settings = get_settings()
-    if not reader_credentials_ready():
-        logger.info("Raid Reader is waiting for Telegram API/session credentials")
-        return
-
+    """Compatibility name used by the existing System / Bot Status screen."""
     try:
-        bot_identity = await bot.get_me()
-        bot_username = str(bot_identity.username or "").strip()
-        if not bot_username:
-            logger.error("Raid Reader cannot start: Noyra bot username is unavailable")
-            return
-    except Exception:
-        logger.exception("Raid Reader could not resolve the Noyra bot username")
-        return
+        _fernet()
+        return True
+    except RuntimeError:
+        return False
 
-    while True:
-        enabled = (await repository.get_bot_setting("raid_reader_enabled", "false")).lower() == "true"
-        if not enabled:
-            await asyncio.sleep(8)
-            continue
 
-        client = TelegramClient(
-            StringSession(settings.TELEGRAM_SESSION),
-            settings.TELEGRAM_API_ID,
-            settings.TELEGRAM_API_HASH,
-            connection_retries=5,
-            auto_reconnect=True,
+async def begin_reader_login(
+    *, label: str, phone: str, api_id: str, api_hash: str,
+) -> ReaderLogin:
+    if not reader_credentials_ready():
+        raise RuntimeError("Reader encryption is not configured. Contact the deployment administrator.")
+    clean_hash = str(api_hash).strip()
+    clean_phone = str(phone).strip()
+    clean_label = str(label).strip()[:48]
+    try:
+        numeric_api_id = int(str(api_id).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Telegram API ID must be a number.") from exc
+    if numeric_api_id <= 0 or not clean_hash or clean_hash == "0":
+        raise ValueError("Enter a valid Telegram API ID and API Hash.")
+    if not clean_phone.startswith("+") or len(clean_phone) < 8:
+        raise ValueError("Enter the phone number with its country code, starting with +.")
+    if not clean_label:
+        clean_label = clean_phone
+    accounts = await repository.list_raid_reader_accounts()
+    if len(accounts) >= 10:
+        raise ValueError("The reader supports up to 10 Telegram accounts.")
+    if any(str(item.get("phone")) == clean_phone for item in accounts):
+        raise ValueError("This phone number is already registered.")
+    client = TelegramClient(
+        StringSession(), numeric_api_id, clean_hash,
+        connection_retries=2, request_retries=2, auto_reconnect=False,
+    )
+    try:
+        await client.connect()
+        sent = await client.send_code_request(clean_phone)
+        return ReaderLogin(
+            label=clean_label, phone=clean_phone, api_id=numeric_api_id,
+            api_hash=clean_hash, client=client,
+            phone_code_hash=str(sent.phone_code_hash),
         )
+    except Exception:
+        await client.disconnect()
+        raise
 
+
+async def finish_reader_login(
+    login: ReaderLogin, *, code: str | None = None, password: str | None = None,
+) -> int:
+    if not login.client.is_connected():
+        raise RuntimeError("Telegram login expired. Start Add Account again.")
+    if password is not None:
+        await login.client.sign_in(password=str(password))
+    else:
         try:
-            await client.connect()
-            if not await client.is_user_authorized():
-                logger.error("Raid Reader session is not authorized; create an authorized session string first")
-                await client.disconnect()
-                await repository.set_bot_setting("raid_reader_enabled", "false")
-                await asyncio.sleep(8)
-                continue
+            await login.client.sign_in(
+                phone=login.phone, code=str(code or "").strip(),
+                phone_code_hash=login.phone_code_hash,
+            )
+        except SessionPasswordNeededError as exc:
+            raise ReaderPasswordRequired from exc
+    if not await login.client.is_user_authorized():
+        raise RuntimeError("Telegram did not authorize this account.")
+    session_string = login.client.session.save()
+    account_id = await repository.create_raid_reader_account(
+        label=login.label,
+        phone=login.phone,
+        encrypted_api_id=encrypt_secret(str(login.api_id)),
+        encrypted_api_hash=encrypt_secret(login.api_hash),
+        encrypted_session=encrypt_secret(session_string),
+    )
+    await login.client.disconnect()
+    return account_id
 
-            logger.info("Raid Reader personal account connected")
 
-            @client.on(events.NewMessage)
-            async def handle_raid_message(event):
-                try:
-                    if not (event.is_group or event.is_channel):
-                        return
-                    message = event.message
-                    candidates = [message.message or ""]
-                    for row in (getattr(message, "buttons", None) or []):
-                        for button in row:
-                            url = getattr(button, "url", None)
-                            if url:
-                                candidates.append(str(url))
-                    raw = "\n".join(candidates)
-                    links = extract_tweet_links(raw, include_duplicates=False)
-                    if not links:
-                        return
-                    for link in links:
-                        if link in _seen_links:
-                            continue
-                        _seen_links.add(link)
-                        if len(_seen_links) > _MAX_SEEN_LINKS:
-                            _seen_links.clear()
-                            _seen_links.add(link)
-                        await client.send_message(bot_username, link)
-                        logger.info("Raid Reader forwarded an X link to Noyra from chat %s", event.chat_id)
-                except Exception:
-                    logger.exception("Raid Reader failed while handling a group message")
-
-            while client.is_connected():
-                enabled_now = (await repository.get_bot_setting("raid_reader_enabled", "false")).lower() == "true"
-                if not enabled_now:
-                    break
-                await asyncio.sleep(5)
-        except asyncio.CancelledError:
-            raise
+async def cancel_reader_login(login: ReaderLogin | None) -> None:
+    if login is not None:
+        try:
+            await login.client.disconnect()
         except Exception:
-            logger.exception("Raid Reader connection failed; it will retry")
-        finally:
+            logger.debug("Could not close cancelled Telegram login client", exc_info=True)
+
+
+async def _run_account(bot, account: dict) -> None:
+    account_id = int(account["id"])
+    client: TelegramClient | None = None
+    try:
+        await repository.set_raid_reader_account_status(account_id, "connecting")
+        api_id = int(decrypt_secret(account["encrypted_api_id"]))
+        api_hash = decrypt_secret(account["encrypted_api_hash"])
+        session = decrypt_secret(account["encrypted_session"])
+        identity = await bot.get_me()
+        bot_username = str(identity.username or "").strip()
+        if not bot_username:
+            raise RuntimeError("Noyra bot username is unavailable.")
+        client = TelegramClient(
+            StringSession(session), api_id, api_hash,
+            connection_retries=5, auto_reconnect=True,
+        )
+        await client.connect()
+        if not await client.is_user_authorized():
+            await repository.set_raid_reader_account_status(
+                account_id, "unauthorized", "Telegram authorization expired. Reconnect this account."
+            )
+            return
+        await repository.set_raid_reader_account_status(account_id, "connected")
+        logger.info("Raid Reader account %s connected", account_id)
+
+        @client.on(events.NewMessage)
+        async def handle_raid_message(event):
+            try:
+                if not (event.is_group or event.is_channel):
+                    return
+                message = event.message
+                candidates = [message.message or ""]
+                for row in (getattr(message, "buttons", None) or []):
+                    for button in row:
+                        url = getattr(button, "url", None)
+                        if url:
+                            candidates.append(str(url))
+                links = extract_tweet_links("\n".join(candidates), include_duplicates=False)
+                for link in links:
+                    if link in _seen_links:
+                        continue
+                    _seen_links.add(link)
+                    if len(_seen_links) > _MAX_SEEN_LINKS:
+                        _seen_links.clear()
+                        _seen_links.add(link)
+                    await client.send_message(bot_username, link)
+                    logger.info("Raid Reader account %s forwarded an X link", account_id)
+            except Exception:
+                logger.exception("Raid Reader account %s failed while handling a group message", account_id)
+
+        while client.is_connected():
+            current = await repository.get_raid_reader_account(account_id)
+            if not current or not current.get("enabled"):
+                break
+            await asyncio.sleep(5)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("Raid Reader account %s encountered an error", account_id)
+        try:
+            await repository.set_raid_reader_account_status(account_id, "error", str(exc))
+        except Exception:
+            logger.exception("Could not update Raid Reader account status")
+    finally:
+        if client is not None:
             try:
                 await client.disconnect()
             except Exception:
-                logger.warning("Raid Reader disconnect failed", exc_info=True)
+                logger.warning("Raid Reader account %s disconnect failed", account_id, exc_info=True)
+        try:
+            current = await repository.get_raid_reader_account(account_id)
+            if current and not current.get("enabled"):
+                await repository.set_raid_reader_account_status(account_id, "disconnected")
+        except Exception:
+            logger.debug("Could not update Raid Reader disconnect state", exc_info=True)
 
-        await asyncio.sleep(8)
+
+async def raid_reader_worker(bot) -> None:
+    """Supervise independent personal-account readers; never posts to X."""
+    tasks: dict[int, asyncio.Task] = {}
+    if not reader_credentials_ready():
+        logger.warning("Raid Reader is disabled until RAID_READER_ENCRYPTION_KEY is configured.")
+        return
+    try:
+        while True:
+            try:
+                accounts = await repository.list_raid_reader_accounts(include_secrets=True)
+                enabled_ids = {
+                    int(row["id"]) for row in accounts if bool(row.get("enabled"))
+                }
+                for account_id, task in list(tasks.items()):
+                    if account_id not in enabled_ids:
+                        if not task.done():
+                            task.cancel()
+                        tasks.pop(account_id, None)
+                for account in accounts:
+                    account_id = int(account["id"])
+                    if account.get("enabled") and (
+                        account_id not in tasks or tasks[account_id].done()
+                    ):
+                        tasks[account_id] = asyncio.create_task(
+                            _run_account(bot, account),
+                            name=f"noyra-raid-reader-{account_id}",
+                        )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Raid Reader supervisor failed to refresh accounts")
+            await asyncio.sleep(8)
+    finally:
+        for task in tasks.values():
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks.values(), return_exceptions=True)
