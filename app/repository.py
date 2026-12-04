@@ -30298,3 +30298,82 @@ async def has_unlimited_generation_access(telegram_id: int) -> bool:
              )""",
         int(telegram_id),
     ))
+
+
+# Multi-account Telegram Raid Reader. Ciphertext is supplied by raid_reader.py;
+# this repository layer never decrypts or logs account credentials.
+async def create_raid_reader_account(
+    *, label: str, phone: str, encrypted_api_id: str,
+    encrypted_api_hash: str, encrypted_session: str,
+) -> int:
+    return int(await pool().fetchval(
+        """INSERT INTO raid_reader_accounts(
+               label,phone,encrypted_api_id,encrypted_api_hash,encrypted_session,
+               enabled,status,last_error,updated_at
+           ) VALUES($1,$2,$3,$4,$5,TRUE,'disconnected',NULL,NOW())
+           RETURNING id""",
+        str(label)[:48], str(phone)[:40], str(encrypted_api_id),
+        str(encrypted_api_hash), str(encrypted_session),
+    ))
+
+
+async def list_raid_reader_accounts(*, include_secrets: bool = False) -> list[dict]:
+    columns = (
+        "id,label,phone,encrypted_api_id,encrypted_api_hash,encrypted_session,enabled,status,last_error,last_seen_at,created_at,updated_at"
+        if include_secrets else
+        "id,label,phone,enabled,status,last_error,last_seen_at,created_at,updated_at"
+    )
+    rows = await pool().fetch(f"SELECT {columns} FROM raid_reader_accounts ORDER BY id")
+    return [dict(row) for row in rows]
+
+
+async def get_raid_reader_account(account_id: int) -> dict | None:
+    row = await pool().fetchrow(
+        """SELECT id,label,phone,encrypted_api_id,encrypted_api_hash,encrypted_session,
+                  enabled,status,last_error,last_seen_at,created_at,updated_at
+           FROM raid_reader_accounts WHERE id=$1""",
+        int(account_id),
+    )
+    return dict(row) if row else None
+
+
+async def set_raid_reader_account_enabled(account_id: int, enabled: bool) -> bool:
+    result = await pool().execute(
+        """UPDATE raid_reader_accounts
+           SET enabled=$2,status=CASE WHEN $2 THEN 'disconnected' ELSE 'disconnected' END,
+               last_error=NULL,updated_at=NOW()
+           WHERE id=$1""",
+        int(account_id), bool(enabled),
+    )
+    return result.endswith("1")
+
+
+async def set_raid_reader_account_status(
+    account_id: int, status: str, error: str | None = None,
+) -> None:
+    allowed = {"disconnected", "connecting", "connected", "error", "unauthorized"}
+    safe_status = status if status in allowed else "error"
+    await pool().execute(
+        """UPDATE raid_reader_accounts
+           SET status=$2,last_error=$3,
+               last_seen_at=CASE WHEN $2='connected' THEN NOW() ELSE last_seen_at END,
+               updated_at=NOW()
+           WHERE id=$1""",
+        int(account_id), safe_status, (str(error)[:500] if error else None),
+    )
+
+
+async def delete_raid_reader_account(account_id: int) -> bool:
+    result = await pool().execute(
+        "DELETE FROM raid_reader_accounts WHERE id=$1",
+        int(account_id),
+    )
+    return result.endswith("1")
+
+
+async def rename_raid_reader_account(account_id: int, label: str) -> bool:
+    result = await pool().execute(
+        "UPDATE raid_reader_accounts SET label=$2,updated_at=NOW() WHERE id=$1",
+        int(account_id), str(label)[:48],
+    )
+    return result.endswith("1")
