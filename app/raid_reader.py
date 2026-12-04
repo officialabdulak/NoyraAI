@@ -15,7 +15,9 @@ from . import repository
 from .twitter import extract_tweet_links
 
 logger = logging.getLogger(__name__)
-_seen_links: set[str] = set()
+# Deduplicate independently per Telegram reader account. A shared cache would
+# let the first reader suppress the same post for every other owner/account.
+_seen_links_by_account: dict[int, set[str]] = {}
 _MAX_SEEN_LINKS = 5000
 
 # Only messages from these Telegram groups/channels are processed.
@@ -335,13 +337,16 @@ async def _run_account(bot, account: dict) -> None:
                         if url:
                             candidates.append(str(url))
                 links = extract_tweet_links("\n".join(candidates), include_duplicates=False)
+                account_seen_links = _seen_links_by_account.setdefault(account_id, set())
                 for link in links:
-                    if link in _seen_links:
+                    if link in account_seen_links:
                         continue
-                    _seen_links.add(link)
-                    if len(_seen_links) > _MAX_SEEN_LINKS:
-                        _seen_links.clear()
-                        _seen_links.add(link)
+                    # Mark before awaiting send_message so concurrent event handlers
+                    # for this account cannot forward the same URL twice.
+                    account_seen_links.add(link)
+                    if len(account_seen_links) > _MAX_SEEN_LINKS:
+                        account_seen_links.clear()
+                        account_seen_links.add(link)
                     await client.send_message(bot_username, link)
                     logger.info("Raid Reader account %s forwarded an X link", account_id)
             except Exception:
