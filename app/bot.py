@@ -9196,7 +9196,18 @@ async def generate_from_text(
     # Raid Reader DMs arrive from the connected personal Telegram account.
     # Resolve that sender to the Super Admin who owns the reader, then run
     # the normal generation engine directly without the user confirmation UI.
-    reader_owner_id = await repository.get_raid_reader_owner(telegram_id)
+    try:
+        reader_owner_id = await repository.get_raid_reader_owner(telegram_id)
+    except Exception:
+        # A Raid Reader lookup must never block ordinary bot messages or
+        # pending admin workflows when the reader table/database is unavailable.
+        logger.exception(
+            "[RAID READER] Owner lookup failed; continuing normal message handling "
+            "for telegram_id=%s",
+            telegram_id,
+        )
+        reader_owner_id = None
+
     if reader_owner_id is not None:
         owner_id = int(reader_owner_id)
         owner_role = await role_for(owner_id)
