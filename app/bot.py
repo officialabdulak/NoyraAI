@@ -9237,6 +9237,8 @@ async def _handle_link_batch(
                     except Exception:
                         logger.exception("Could not reserve a POI image; delivering reply without one")
                     if image_row:
+                        text_sent = False
+                        photo_sent = False
                         try:
                             photo = BufferedInputFile(
                                 bytes(image_row["image_bytes"]),
@@ -9247,23 +9249,32 @@ async def _handle_link_batch(
                                     chat_id=message.chat.id, photo=photo,
                                     caption=block, parse_mode=ParseMode.HTML,
                                 )
+                                photo_sent = True
                             else:
                                 await message.bot.send_message(
                                     chat_id=message.chat.id, text=block,
                                     parse_mode=ParseMode.HTML, disable_web_page_preview=True,
                                 )
+                                text_sent = True
                                 await message.bot.send_photo(
                                     chat_id=message.chat.id, photo=photo,
                                     caption=f"POI image for reply #{display_number}",
                                 )
-                            await mark_poi_image_used(int(image_row["id"]))
+                                photo_sent = True
+                            try:
+                                await mark_poi_image_used(int(image_row["id"]))
+                            except Exception:
+                                logger.exception("Photo was delivered but its POI usage marker could not be saved")
                             continue
                         except Exception:
-                            logger.exception("POI image delivery failed; sending reply as text")
-                            try:
-                                await release_poi_image(int(image_row["id"]))
-                            except Exception:
-                                logger.exception("Could not release failed POI image reservation")
+                            logger.exception("POI image delivery failed; preserving reply delivery")
+                            if not photo_sent:
+                                try:
+                                    await release_poi_image(int(image_row["id"]))
+                                except Exception:
+                                    logger.exception("Could not release failed POI image reservation")
+                            if text_sent:
+                                continue
                     await message.bot.send_message(
                         chat_id=message.chat.id, text=block,
                         parse_mode=ParseMode.HTML, disable_web_page_preview=True,
