@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 _seen_links: set[str] = set()
 _MAX_SEEN_LINKS = 5000
 
+# Only messages from these Telegram groups/channels are processed.
+# Add more marked Telegram chat IDs here when additional sources are approved.
+ALLOWED_READER_CHAT_IDS = frozenset({-1006079763991})
+
 
 class ReaderPasswordRequired(Exception):
     """Telegram requires the account's two-step verification password."""
@@ -276,6 +280,9 @@ async def _run_account(bot, account: dict) -> None:
         async def handle_raid_message(event):
             try:
                 if not (event.is_group or event.is_channel):
+                    return
+                source_chat_id = int(getattr(event, "chat_id", 0) or 0)
+                if source_chat_id not in ALLOWED_READER_CHAT_IDS:
                     return
                 message = event.message
                 candidates = [message.message or ""]
