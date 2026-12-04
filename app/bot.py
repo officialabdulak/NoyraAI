@@ -5948,8 +5948,8 @@ async def raid_reader_invite_command(message: Message):
         await message.answer("Usage: <code>/invite TelegramUserID</code>", parse_mode=ParseMode.HTML)
         return
     target_id = int(parts[1].strip())
-    if target_id <= 0 or target_id == int(message.from_user.id):
-        await message.answer("Send a valid team member Telegram ID. To link your own reader, use the self-invite from another Super Admin.")
+    if target_id <= 0:
+        await message.answer("Send a valid Telegram user ID.")
         return
     target = await repository.find_user_account(str(target_id))
     if not target or int(target.get("telegram_id") or 0) != target_id:
