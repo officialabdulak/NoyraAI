@@ -28,11 +28,11 @@ POI_IMAGE_CHAT_ID = -1003515344380
 _POI_BACKFILL_ADVISORY_LOCK = 3515344380
 
 
-async def _store_poi_photo(message) -> bool:
+async def _store_poi_photo(client: TelegramClient, message) -> bool:
     if not getattr(message, "photo", None):
         return False
     buffer = io.BytesIO()
-    downloaded = await message.client.download_media(message, file=buffer)
+    downloaded = await client.download_media(message, file=buffer)
     payload = buffer.getvalue() if downloaded is not None else b""
     if not payload:
         return False
@@ -432,7 +432,7 @@ async def _run_account(bot, account: dict) -> None:
                 if source_chat_id == POI_IMAGE_CHAT_ID:
                     if getattr(event.message, "photo", None):
                         try:
-                            inserted = await _store_poi_photo(event.message)
+                            inserted = await _store_poi_photo(client, event.message)
                             if inserted:
                                 logger.info("Stored live POI image message=%s", event.message.id)
                         except Exception:
