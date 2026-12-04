@@ -824,6 +824,28 @@ CREATE TABLE IF NOT EXISTS raid_reader_invites (
 CREATE INDEX IF NOT EXISTS ix_raid_reader_invites_target
 ON raid_reader_invites(invited_telegram_id, expires_at DESC);
 
+-- POI image pool populated from historical and live Telegram group photos.
+CREATE TABLE IF NOT EXISTS raid_reader_poi_images (
+    id BIGSERIAL PRIMARY KEY,
+    source_chat_id BIGINT NOT NULL,
+    source_message_id BIGINT NOT NULL,
+    image_bytes BYTEA NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    reserved_at TIMESTAMPTZ,
+    consumed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(source_chat_id, source_message_id)
+);
+CREATE INDEX IF NOT EXISTS ix_raid_reader_poi_images_available
+ON raid_reader_poi_images(id) WHERE consumed_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS raid_reader_poi_backfill (
+    chat_id BIGINT PRIMARY KEY,
+    backfill_complete BOOLEAN NOT NULL DEFAULT FALSE,
+    completed_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 """
 
 
