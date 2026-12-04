@@ -241,9 +241,13 @@ async def raid_reader_worker(bot) -> None:
                         tasks.pop(account_id, None)
                 for account in accounts:
                     account_id = int(account["id"])
-                    if account.get("enabled") and (
-                        account_id not in tasks or tasks[account_id].done()
-                    ):
+                    existing = tasks.get(account_id)
+                    can_start = (
+                        account.get("enabled")
+                        and (existing is None or existing.done())
+                        and str(account.get("status") or "disconnected") not in {"error", "unauthorized"}
+                    )
+                    if can_start:
                         tasks[account_id] = asyncio.create_task(
                             _run_account(bot, account),
                             name=f"noyra-raid-reader-{account_id}",
