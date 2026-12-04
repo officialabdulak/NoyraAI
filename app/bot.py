@@ -9244,6 +9244,11 @@ async def generate_from_text(
         if await _handle_pending_admin_action(message):
             return
 
+    # Owner assignment/login prompts must run before Raid Reader sender routing.
+    # Otherwise the admin's owner ID can be mistaken for an incoming reader DM.
+    if message.text and await _handle_reader_management_message(message):
+        return
+
     # Raid Reader DMs arrive from the connected personal Telegram account.
     # Resolve that sender to the Super Admin who owns the reader, then run
     # the normal generation engine directly without the user confirmation UI.
@@ -9613,9 +9618,6 @@ async def generate_from_text(
         await repository.set_creator_custom_prompt(message.from_user.id, raw_prompt)
         _pending_persona_prompts.discard(message.from_user.id)
         await message.answer("Your custom reply prompt has been saved. It will guide future replies.")
-        return
-
-    if message.text and await _handle_reader_management_message(message):
         return
 
     if (message.text or message.caption or message.photo or message.video or message.document) and await _handle_pending_admin_action(message):
