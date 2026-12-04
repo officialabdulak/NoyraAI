@@ -30413,3 +30413,22 @@ async def rename_raid_reader_account(account_id: int, label: str) -> bool:
         int(account_id), str(label)[:48],
     )
     return result.endswith("1")
+
+
+# One-time invite links for user-owned Raid Reader sessions.
+async def create_raid_reader_invite(*, token: str, invited_telegram_id: int, invited_by: int, expires_in_hours: int = 24) -> None:
+    await pool().execute(
+        """INSERT INTO raid_reader_invites(token, invited_telegram_id, invited_by, expires_at)
+           VALUES($1,$2,$3,NOW() + ($4::text || ' hours')::interval)""",
+        str(token), int(invited_telegram_id), int(invited_by), int(expires_in_hours),
+    )
+
+
+async def consume_raid_reader_invite(token: str, telegram_id: int) -> bool:
+    result = await pool().execute(
+        """UPDATE raid_reader_invites SET used_at=NOW()
+           WHERE token=$1 AND invited_telegram_id=$2 AND used_at IS NULL
+             AND expires_at > NOW()""",
+        str(token), int(telegram_id),
+    )
+    return result.endswith("1")
