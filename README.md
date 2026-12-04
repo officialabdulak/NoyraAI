@@ -45,14 +45,12 @@ Noyra never publishes replies to X automatically. Users receive suggestions and 
 
 ## Raid Reader (Super Admin)
 
-Raid Reader uses a separately authorized personal Telegram account to watch groups/channels the account belongs to. It detects X/Twitter links in message text and URL buttons, sends each link to the Noyra bot DM for the existing reply-generation flow, and leaves the generated reply in the user's Noyra DM. It never posts to X automatically.
+Raid Reader uses separately authorized personal Telegram accounts to watch groups/channels those accounts belong to. It detects X/Twitter links in message text and URL buttons, sends each link to the Noyra bot DM for the existing reply-generation flow, and leaves generated replies in the Noyra DM. It never posts to X automatically.
 
-Railway variables (initially safe placeholders):
+The Super Admin-only **System / Bot Status → Reader Management** screen supports up to 10 accounts. Accounts can run simultaneously and can be enabled, disabled, or removed independently.
 
-- `TELEGRAM_API_ID=0`
-- `TELEGRAM_API_HASH=0`
-- `TELEGRAM_SESSION=0`
+The server requires one Railway secret: `RAID_READER_ENCRYPTION_KEY`. It is a Fernet encryption key used to encrypt each account's API credentials, phone number, and Telethon session before database storage. Keep this key backed up securely; losing it makes saved sessions and credentials unreadable. Never put it in GitHub or send it in chat.
 
-To configure it, replace API ID and API hash with credentials from `my.telegram.org`. On a trusted local machine, set those two environment variables and run `python scripts/generate_raid_reader_session.py`. Complete Telegram's login prompts locally, then place the printed session string into Railway's `TELEGRAM_SESSION` variable. Treat the session string as a password: do not share it, send it in chat, or commit it.
+To add an account, open the private Noyra bot chat as Super Admin and choose **Add Telegram Account**. Enter an account label, Telegram API ID, API Hash, and phone number. Complete the Telegram login code and, if requested, the account's two-step verification password in the private bot chat. Sensitive incoming messages are deleted on a best-effort basis after processing. Telegram login codes, 2FA passwords, API hashes, and session strings must never be logged or shared.
 
-In Noyra, open **System / Bot Status** and use **Reader Management** to enable or disable the listener. The control is Super Admin-only. Keep it disabled until all three Railway variables are configured. Use this feature only for chats you are a member of and in compliance with Telegram's terms; avoid automated mass-reply or spam behavior.
+Use this feature only for chats you are a member of and in compliance with Telegram's terms. Avoid automated mass-reply or spam behavior.
