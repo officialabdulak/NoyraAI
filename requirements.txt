@@ -1,5 +1,6 @@
 aiogram==3.22.0
 telethon==1.42.0
+qrcode[pil]==8.2
 asyncpg==0.30.0
 fastapi==0.116.1
 uvicorn[standard]==0.35.0
