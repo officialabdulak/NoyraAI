@@ -6087,6 +6087,36 @@ async def raid_reader_remove_confirm(call: CallbackQuery):
     await call.answer("Account removed." if removed else "Account could not be removed.", show_alert=not removed)
 
 
+async def _wait_for_reader_qr_login(admin_id: int, bot, chat_id: int, login) -> None:
+    try:
+        account_id = await wait_reader_qr_login(login)
+    except ReaderPasswordRequired:
+        pending = _pending_reader_logins.get(admin_id)
+        if pending and pending.get("qr_login") is login:
+            pending["stage"] = "qr_password"
+            await bot.send_message(chat_id, "Telegram approved the QR scan and requires your two-step verification password. Send it here, or /cancel.")
+        return
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.warning("Telegram reader QR authorization failed: %s", type(exc).__name__)
+        pending = _pending_reader_logins.get(admin_id)
+        if pending and pending.get("qr_login") is login:
+            _pending_reader_logins.pop(admin_id, None)
+            await cancel_reader_qr_login(login)
+            await bot.send_message(chat_id, "QR authorization expired or failed. Start QR Code Login again from Reader Management.")
+        return
+    pending = _pending_reader_logins.get(admin_id)
+    if pending and pending.get("qr_login") is login:
+        _pending_reader_logins.pop(admin_id, None)
+        await bot.send_message(
+            chat_id,
+            f"Telegram account connected successfully using QR login. Account ID: <code>{account_id}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+
+
+
 async def _handle_reader_management_message(message: Message) -> bool:
     admin_id = int(message.from_user.id)
     pending = _pending_reader_logins.get(admin_id)
@@ -6197,34 +6227,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
             await cancel_reader_login(pending.get("login"))
             await message.answer("Could not start Telegram authorization. Check the API credentials and phone number, then try again. " + f"({type(exc).__name__})")
         return True
-    async def _wait_for_reader_qr_login(admin_id: int, bot, chat_id: int, login) -> None:
-    try:
-        account_id = await wait_reader_qr_login(login)
-    except ReaderPasswordRequired:
-        pending = _pending_reader_logins.get(admin_id)
-        if pending and pending.get("qr_login") is login:
-            pending["stage"] = "qr_password"
-            await bot.send_message(chat_id, "Telegram approved the QR scan and requires your two-step verification password. Send it here, or /cancel.")
-        return
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:
-        logger.warning("Telegram reader QR authorization failed: %s", type(exc).__name__)
-        pending = _pending_reader_logins.get(admin_id)
-        if pending and pending.get("qr_login") is login:
-            _pending_reader_logins.pop(admin_id, None)
-            await cancel_reader_qr_login(login)
-            await bot.send_message(chat_id, "QR authorization expired or failed. Start QR Code Login again from Reader Management.")
-        return
-    pending = _pending_reader_logins.get(admin_id)
-    if pending and pending.get("qr_login") is login:
-        _pending_reader_logins.pop(admin_id, None)
-        await bot.send_message(
-            chat_id,
-            f"Telegram account connected successfully using QR login. Account ID: <code>{account_id}</code>",
-            parse_mode=ParseMode.HTML,
-        )
-
+    return True
 
 if stage == "code":
         await delete_sensitive()
