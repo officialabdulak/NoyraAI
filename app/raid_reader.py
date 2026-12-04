@@ -282,7 +282,23 @@ async def _run_account(bot, account: dict) -> None:
                 if not (event.is_group or event.is_channel):
                     return
                 source_chat_id = int(getattr(event, "chat_id", 0) or 0)
-                if source_chat_id not in ALLOWED_READER_CHAT_IDS:
+                source_chat = await event.get_chat()
+                source_title = (
+                    getattr(source_chat, "title", None)
+                    or getattr(source_chat, "username", None)
+                    or "Unknown group"
+                )
+                is_allowed_source = source_chat_id in ALLOWED_READER_CHAT_IDS
+                logger.info(
+                    "Raid Reader source detected: account_id=%s title=%r chat_id=%s is_group=%s is_channel=%s allowed=%s",
+                    account_id,
+                    source_title,
+                    source_chat_id,
+                    bool(event.is_group),
+                    bool(event.is_channel),
+                    is_allowed_source,
+                )
+                if not is_allowed_source:
                     return
                 message = event.message
                 candidates = [message.message or ""]
