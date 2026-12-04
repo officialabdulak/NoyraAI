@@ -6026,7 +6026,15 @@ async def raid_reader_cancel(call: CallbackQuery):
             task.cancel()
         await cancel_reader_login(pending.get("login"))
         await cancel_reader_qr_login(pending.get("qr_login"))
-    await _show_reader_management(call.message)
+    if getattr(call.message, "photo", None):
+        try:
+            await call.message.delete()
+        except Exception:
+            pass
+        body, markup = await _reader_management_view()
+        await call.message.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+    else:
+        await _show_reader_management(call.message)
     await call.answer("Authorization cancelled.")
 
 
@@ -6265,7 +6273,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
         return
     if stage == "qr_wait":
         await message.answer("Noyra is waiting for you to approve the QR scan. Send /cancel to stop.")
-        return
+        return True
     if stage == "password":
         await delete_sensitive()
         try:
