@@ -6229,7 +6229,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
         return True
     return True
 
-if stage == "code":
+    if stage == "code":
         await delete_sensitive()
         login = pending.get("login")
         if not login:
