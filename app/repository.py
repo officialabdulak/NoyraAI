@@ -4053,6 +4053,19 @@ async def get_bot_setting(key: str, default: str = "") -> str:
     return str(row["value"]) if row else str(default)
 
 
+async def set_bot_setting(key: str, value: str) -> None:
+    await pool().execute(
+        """
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES($1,$2,NOW())
+        ON CONFLICT(key) DO UPDATE
+        SET value=EXCLUDED.value,updated_at=NOW()
+        """,
+        str(key),
+        str(value),
+    )
+
+
 async def is_maintenance_mode() -> bool:
     return (await get_bot_setting("maintenance_mode", "false")).lower() == "true"
 
