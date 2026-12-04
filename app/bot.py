@@ -4015,6 +4015,33 @@ async def start(message: Message):
         )
         return
 
+    start_parts = (message.text or "").split(maxsplit=1)
+    if len(start_parts) > 1 and start_parts[1].startswith("reader_"):
+        invite_token = start_parts[1][7:].strip()
+        accepted = await repository.consume_raid_reader_invite(invite_token, int(telegram_id))
+        if not accepted:
+            await message.answer("This Raid Reader invitation is invalid, expired, or has already been used. Ask the Super Admin for a new invite.")
+            return
+        if not reader_credentials_ready():
+            await message.answer("Reader linking is temporarily unavailable. Contact the deployment administrator.")
+            return
+        _pending_reader_logins[int(telegram_id)] = {
+            "stage": "choose_mode", "invited": True,
+            "owner_telegram_id": int(telegram_id),
+        }
+        await message.answer(
+            "<b>Raid Reader invitation accepted</b>\n\nYou will connect your own Telegram account. "
+            "That account will be assigned to your Noyra Telegram ID automatically. "
+            "Your reader will use your persona, role, limits, and credits.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="Phone Number Login", callback_data="raid_reader:self_phone")],
+                [InlineKeyboardButton(text="QR Code Login", callback_data="raid_reader:self_qr")],
+                [InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")],
+            ]),
+        )
+        return
+
 
 
     safe_name = html.escape(
@@ -5908,6 +5935,52 @@ async def reply_admin_view_admins(
 
 
 
+@router.message(Command("invite", ignore_case=True))
+async def raid_reader_invite_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].strip().isdigit():
+        await message.answer("Usage: <code>/invite TelegramUserID</code>", parse_mode=ParseMode.HTML)
+        return
+    target_id = int(parts[1].strip())
+    if target_id <= 0 or target_id == int(message.from_user.id):
+        await message.answer("Send a valid team member Telegram ID. To link your own reader, use the self-invite from another Super Admin.")
+        return
+    target = await repository.find_user_account(str(target_id))
+    if not target or int(target.get("telegram_id") or 0) != target_id:
+        await message.answer("That Telegram ID is not registered as a Noyra account yet. Ask them to open Noyra once, then send the invite.")
+        return
+    bot_identity = await message.bot.get_me()
+    if not bot_identity.username:
+        await message.answer("Noyra's invite link is temporarily unavailable.")
+        return
+    token = uuid.uuid4().hex
+    await repository.create_raid_reader_invite(
+        token=token, invited_telegram_id=target_id, invited_by=int(message.from_user.id),
+    )
+    link = f"https://t.me/{bot_identity.username}?start=reader_{token}"
+    try:
+        await message.bot.send_message(
+            target_id,
+            "You have been invited to connect your own Telegram Raid Reader to Noyra.\n\n"
+            "Open the secure invitation below and link your own Telegram account. "
+            "Your reader will belong to your Telegram account, and generated replies will use your persona, role, limits, and credits.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Connect my Reader", url=link)
+            ]]),
+        )
+        await message.answer(f"Reader invitation sent to <code>{target_id}</code>. It expires in 24 hours.", parse_mode=ParseMode.HTML)
+    except Exception:
+        await message.answer(
+            f"I couldn't message <code>{target_id}</code>. They must open Noyra first. "
+            f"Share this one-time link with them:\n<code>{html.escape(link)}</code>",
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+
+
 async def _reader_management_view():
     accounts = await repository.list_raid_reader_accounts()
     enabled_count = sum(1 for item in accounts if item.get("enabled"))
@@ -5927,7 +6000,7 @@ async def _reader_management_view():
                 lines.append(f"<i>{html.escape(str(item['last_error'])[:160])}</i>")
     else:
         lines.append("No Telegram accounts connected yet.")
-    lines.extend(["", "Enabled accounts monitor groups and channels and forward X links to Noyra. Nothing is posted to X automatically."])
+    lines.extend(["", "Enabled accounts monitor groups and channels and forward X links to Noyra. Nothing is posted to X automatically.", "", "Invite a team member to link their own reader with:", "<code>/invite TelegramUserID</code>"])
     rows = []
     for item in accounts:
         account_id = int(item["id"])
@@ -5937,7 +6010,6 @@ async def _reader_management_view():
             InlineKeyboardButton(text="Assign Owner", callback_data=f"raid_reader:assign:{account_id}"),
             InlineKeyboardButton(text="Remove", callback_data=f"raid_reader:remove:{account_id}"),
         ])
-    rows.append([InlineKeyboardButton(text="Add Telegram Account", callback_data="raid_reader:add")])
     rows.append([InlineKeyboardButton(text="← Back to System / Bot Status", callback_data="reply_admin:status")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -6005,6 +6077,36 @@ async def _start_reader_add_flow(call: CallbackQuery, mode: str) -> None:
     await call.answer()
 
 
+@router.callback_query(F.data == "raid_reader:self_phone")
+async def raid_reader_self_phone(call: CallbackQuery):
+    pending = _pending_reader_logins.get(int(call.from_user.id))
+    if not pending or not pending.get("invited") or pending.get("stage") != "choose_mode" or call.message.chat.type != "private":
+        await call.answer("This invitation is no longer active.", show_alert=True)
+        return
+    pending.update({"stage": "label", "mode": "phone"})
+    await call.message.edit_text(
+        "<b>Connect your Telegram Reader</b>\n\nSend a private label for this account, such as <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "raid_reader:self_qr")
+async def raid_reader_self_qr(call: CallbackQuery):
+    pending = _pending_reader_logins.get(int(call.from_user.id))
+    if not pending or not pending.get("invited") or pending.get("stage") != "choose_mode" or call.message.chat.type != "private":
+        await call.answer("This invitation is no longer active.", show_alert=True)
+        return
+    pending.update({"stage": "label", "mode": "qr"})
+    await call.message.edit_text(
+        "<b>Connect your Telegram Reader</b>\n\nSend a private label for this account, such as <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data == "raid_reader:add_phone")
 async def raid_reader_add_phone(call: CallbackQuery):
     await _start_reader_add_flow(call, "phone")
@@ -6017,7 +6119,8 @@ async def raid_reader_add_qr(call: CallbackQuery):
 
 @router.callback_query(F.data == "raid_reader:cancel")
 async def raid_reader_cancel(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
+    pending = _pending_reader_logins.get(int(call.from_user.id))
+    if await role_for(call.from_user.id) != "super_admin" and not (pending and pending.get("invited")):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     pending = _pending_reader_logins.pop(call.from_user.id, None)
@@ -6153,14 +6256,14 @@ async def _handle_reader_management_message(message: Message) -> bool:
     pending = _pending_reader_logins.get(admin_id)
     if not pending:
         return False
-    if await role_for(admin_id) != "super_admin" or message.chat.type != "private":
+    if (await role_for(admin_id) != "super_admin" and not pending.get("invited")) or message.chat.type != "private":
         _pending_reader_logins.pop(admin_id, None)
         task = pending.get("qr_task")
         if task and not task.done():
             task.cancel()
         await cancel_reader_login(pending.get("login"))
         await cancel_reader_qr_login(pending.get("qr_login"))
-        await message.answer("Reader authorization is available only in the Super Admin private chat.")
+        await message.answer("Reader authorization is available only in the invited user's private Noyra chat.")
         return True
     raw = (message.text or "").strip()
     if raw.lower() == "/cancel":
@@ -6180,6 +6283,9 @@ async def _handle_reader_management_message(message: Message) -> bool:
             pass
 
     stage = pending.get("stage")
+    if stage == "choose_mode":
+        await message.answer("Choose Phone Number Login or QR Code Login using the buttons above.")
+        return True
     if stage == "owner":
         owner = await repository.find_user_account(raw)
         if not owner or str(owner.get("role") or "user").lower() not in {"user", "admin", "super_admin"}:
