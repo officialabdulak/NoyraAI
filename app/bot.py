@@ -6157,6 +6157,16 @@ async def _handle_reader_management_message(message: Message) -> bool:
             pass
 
     stage = pending.get("stage")
+    if stage == "owner":
+        owner = await repository.find_user_account(raw)
+        if not owner or str(owner.get("role") or "user").lower() not in {"user", "admin", "super_admin"}:
+            await message.answer("No eligible Noyra account matched that identifier. Send a valid Noyra User ID, Telegram ID, or username, or /cancel.")
+            return True
+        pending["owner_telegram_id"] = int(owner["telegram_id"])
+        pending["owner_display"] = str(owner.get("display_name") or owner.get("username") or owner["telegram_id"])
+        pending["stage"] = "label"
+        await message.answer("Reader owner set to <b>" + html.escape(pending["owner_display"]) + "</b> (Telegram ID <code>" + str(pending["owner_telegram_id"]) + "</code>).\\n\\nNow send a private reader label, for example <code>Main</code> or <code>Alt 1</code>.", parse_mode=ParseMode.HTML)
+        return True
     if stage == "label":
         pending["label"] = raw[:48] or "Telegram account"
         pending["stage"] = "api_id"
