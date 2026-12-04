@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import io
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +24,117 @@ _MAX_SEEN_LINKS = 5000
 # Only messages from these Telegram groups/channels are processed.
 # Add more marked Telegram chat IDs here when additional sources are approved.
 ALLOWED_READER_CHAT_IDS = frozenset({-1006079763991})
+POI_IMAGE_CHAT_ID = -1003515344380
+_POI_BACKFILL_ADVISORY_LOCK = 3515344380
+
+
+async def _store_poi_photo(message) -> bool:
+    if not getattr(message, "photo", None):
+        return False
+    buffer = io.BytesIO()
+    downloaded = await message.client.download_media(message, file=buffer)
+    payload = buffer.getvalue() if downloaded is not None else b""
+    if not payload:
+        return False
+    result = await repository.pool().execute(
+        """INSERT INTO raid_reader_poi_images(
+               source_chat_id, source_message_id, image_bytes, mime_type
+           ) VALUES($1,$2,$3,'image/jpeg')
+           ON CONFLICT(source_chat_id, source_message_id) DO NOTHING""",
+        POI_IMAGE_CHAT_ID, int(message.id), payload,
+    )
+    return result.endswith("1")
+
+
+async def _backfill_poi_history(client: TelegramClient, account_id: int) -> None:
+    conn = await repository.pool().acquire()
+    locked = False
+    try:
+        locked = bool(await conn.fetchval(
+            "SELECT pg_try_advisory_lock($1)", _POI_BACKFILL_ADVISORY_LOCK
+        ))
+        if not locked:
+            logger.info("POI history backfill already running; reader account %s will use shared pool", account_id)
+            return
+        await conn.execute(
+            """INSERT INTO raid_reader_poi_backfill(chat_id, backfill_complete)
+               VALUES($1,FALSE) ON CONFLICT(chat_id) DO NOTHING""",
+            POI_IMAGE_CHAT_ID,
+        )
+        complete = await conn.fetchval(
+            "SELECT backfill_complete FROM raid_reader_poi_backfill WHERE chat_id=$1",
+            POI_IMAGE_CHAT_ID,
+        )
+        if complete:
+            return
+        scanned = saved = 0
+        async for old_message in client.iter_messages(POI_IMAGE_CHAT_ID, reverse=True):
+            scanned += 1
+            if not getattr(old_message, "photo", None):
+                continue
+            buffer = io.BytesIO()
+            downloaded = await client.download_media(old_message, file=buffer)
+            payload = buffer.getvalue() if downloaded is not None else b""
+            if not payload:
+                continue
+            result = await conn.execute(
+                """INSERT INTO raid_reader_poi_images(
+                       source_chat_id, source_message_id, image_bytes, mime_type
+                   ) VALUES($1,$2,$3,'image/jpeg')
+                   ON CONFLICT(source_chat_id, source_message_id) DO NOTHING""",
+                POI_IMAGE_CHAT_ID, int(old_message.id), payload,
+            )
+            if result.endswith("1"):
+                saved += 1
+        await conn.execute(
+            """UPDATE raid_reader_poi_backfill
+               SET backfill_complete=TRUE, completed_at=NOW(), updated_at=NOW()
+               WHERE chat_id=$1""",
+            POI_IMAGE_CHAT_ID,
+        )
+        logger.info("POI backfill complete: account_id=%s scanned=%s new_images=%s", account_id, scanned, saved)
+    except Exception:
+        logger.exception("POI history backfill failed for reader account %s; it will retry after reconnect", account_id)
+    finally:
+        if locked:
+            try:
+                await conn.execute("SELECT pg_advisory_unlock($1)", _POI_BACKFILL_ADVISORY_LOCK)
+            except Exception:
+                logger.warning("Could not release POI backfill lock", exc_info=True)
+        await repository.pool().release(conn)
+
+
+async def reserve_poi_image() -> dict | None:
+    row = await repository.pool().fetchrow(
+        """WITH candidate AS (
+               SELECT id FROM raid_reader_poi_images
+               WHERE consumed_at IS NULL
+                 AND (reserved_at IS NULL OR reserved_at < NOW() - INTERVAL '10 minutes')
+               ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+           )
+           UPDATE raid_reader_poi_images AS image
+           SET reserved_at=NOW()
+           FROM candidate
+           WHERE image.id=candidate.id
+           RETURNING image.id, image.image_bytes"""
+    )
+    return dict(row) if row else None
+
+
+async def mark_poi_image_used(image_id: int) -> None:
+    await repository.pool().execute(
+        """UPDATE raid_reader_poi_images SET consumed_at=NOW(), reserved_at=NULL
+           WHERE id=$1 AND consumed_at IS NULL""",
+        int(image_id),
+    )
+
+
+async def release_poi_image(image_id: int) -> None:
+    await repository.pool().execute(
+        """UPDATE raid_reader_poi_images SET reserved_at=NULL
+           WHERE id=$1 AND consumed_at IS NULL""",
+        int(image_id),
+    )
 
 
 class ReaderPasswordRequired(Exception):
@@ -317,6 +429,15 @@ async def _run_account(bot, account: dict) -> None:
                     or getattr(source_chat, "username", None)
                     or "Unknown group"
                 )
+                if source_chat_id == POI_IMAGE_CHAT_ID:
+                    if getattr(event.message, "photo", None):
+                        try:
+                            inserted = await _store_poi_photo(event.message)
+                            if inserted:
+                                logger.info("Stored live POI image message=%s", event.message.id)
+                        except Exception:
+                            logger.exception("Could not store live POI image message=%s", event.message.id)
+                    return
                 is_allowed_source = source_chat_id in ALLOWED_READER_CHAT_IDS
                 logger.info(
                     "Raid Reader source detected: account_id=%s title=%r chat_id=%s is_group=%s is_channel=%s allowed=%s",
@@ -351,6 +472,8 @@ async def _run_account(bot, account: dict) -> None:
                     logger.info("Raid Reader account %s forwarded an X link", account_id)
             except Exception:
                 logger.exception("Raid Reader account %s failed while handling a group message", account_id)
+
+        await _backfill_poi_history(client, account_id)
 
         while client.is_connected():
             current = await repository.get_raid_reader_account(account_id)
