@@ -6183,6 +6183,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
                     label=pending.get("label") or "Telegram account",
                     api_id=pending.get("api_id") or "",
                     api_hash=pending.get("api_hash") or "",
+                    owner_telegram_id=admin_id,
                 )
                 pending["qr_login"] = qr_login
                 pending["stage"] = "qr_wait"
@@ -6222,6 +6223,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
                 label=pending.get("label") or "Telegram account",
                 phone=raw, api_id=pending.get("api_id") or "",
                 api_hash=pending.get("api_hash") or "",
+                owner_telegram_id=admin_id,
             )
             pending["login"] = login
             pending["stage"] = "code"
@@ -9190,6 +9192,54 @@ async def generate_from_text(
 ):
 
     telegram_id = int(message.from_user.id)
+
+    # Raid Reader DMs arrive from the connected personal Telegram account.
+    # Resolve that sender to the Super Admin who owns the reader, then run
+    # the normal generation engine directly without the user confirmation UI.
+    reader_owner_id = await repository.get_raid_reader_owner(telegram_id)
+    if reader_owner_id is not None:
+        owner_id = int(reader_owner_id)
+        owner_role = await role_for(owner_id)
+        owner_message = message.model_copy(
+            update={"chat": message.chat.model_copy(update={"id": owner_id})}
+        )
+        reader_text = (message.text or message.caption or "").strip()
+        reader_links = extract_tweet_links(reader_text, include_duplicates=True)
+        if not reader_links:
+            logger.info(
+                "[RAID READER] Ignored non-link DM from reader=%s owner=%s",
+                telegram_id, owner_id,
+            )
+            return
+        if owner_role not in {"user", "admin", "super_admin"}:
+            await message.bot.send_message(
+                chat_id=owner_id,
+                text="Raid Reader could not generate replies because the owner account is unavailable.",
+            )
+            return
+        if await repository.is_maintenance_mode():
+            await message.bot.send_message(
+                chat_id=owner_id,
+                text=MAINTENANCE_USER_NOTICE,
+                reply_markup=_maintenance_navigation_keyboard(),
+            )
+            return
+        balances_before = (
+            await repository.get_credit_balances(owner_id)
+            if owner_role in {"user", "admin"} else None
+        )
+        logger.info(
+            "[RAID READER] Auto-generating %s link(s) for owner=%s from reader=%s",
+            len(reader_links), owner_id, telegram_id,
+        )
+        await _handle_link_batch(
+            message=owner_message,
+            role=owner_role,
+            telegram_id=owner_id,
+            links=reader_links,
+            batch_balances_before=balances_before,
+        )
+        return
 
     if telegram_id in _pending_referral_campaign_time:
         raw_time = (message.text or "").strip()
