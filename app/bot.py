@@ -5951,6 +5951,10 @@ async def raid_reader_invite_command(message: Message):
     if target_id <= 0 or target_id == int(message.from_user.id):
         await message.answer("Send a valid team member Telegram ID. To link your own reader, use the self-invite from another Super Admin.")
         return
+    target = await repository.find_user_account(str(target_id))
+    if not target or int(target.get("telegram_id") or 0) != target_id:
+        await message.answer("That Telegram ID is not registered as a Noyra account yet. Ask them to open Noyra once, then send the invite.")
+        return
     bot_identity = await message.bot.get_me()
     if not bot_identity.username:
         await message.answer("Noyra's invite link is temporarily unavailable.")
