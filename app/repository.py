@@ -30305,23 +30305,51 @@ async def has_unlimited_generation_access(telegram_id: int) -> bool:
 async def create_raid_reader_account(
     *, label: str, phone: str, encrypted_api_id: str,
     encrypted_api_hash: str, encrypted_session: str,
+    reader_telegram_id: int, owner_telegram_id: int,
 ) -> int:
     return int(await pool().fetchval(
         """INSERT INTO raid_reader_accounts(
                label,phone,encrypted_api_id,encrypted_api_hash,encrypted_session,
-               enabled,status,last_error,updated_at
-           ) VALUES($1,$2,$3,$4,$5,TRUE,'disconnected',NULL,NOW())
+               reader_telegram_id,owner_telegram_id,enabled,status,last_error,updated_at
+           ) VALUES($1,$2,$3,$4,$5,$6,$7,TRUE,'disconnected',NULL,NOW())
            RETURNING id""",
         str(label)[:48], str(phone)[:40], str(encrypted_api_id),
         str(encrypted_api_hash), str(encrypted_session),
+        int(reader_telegram_id), int(owner_telegram_id),
     ))
+
+
+async def set_raid_reader_account_identity(
+    account_id: int, reader_telegram_id: int, owner_telegram_id: int | None = None,
+) -> None:
+    await pool().execute(
+        """UPDATE raid_reader_accounts
+           SET reader_telegram_id=$2,
+               owner_telegram_id=COALESCE(owner_telegram_id,$3),
+               updated_at=NOW()
+           WHERE id=$1""",
+        int(account_id), int(reader_telegram_id),
+        int(owner_telegram_id) if owner_telegram_id is not None else None,
+    )
+
+
+async def get_raid_reader_owner(reader_telegram_id: int) -> int | None:
+    value = await pool().fetchval(
+        """SELECT owner_telegram_id
+           FROM raid_reader_accounts
+           WHERE reader_telegram_id=$1 AND enabled=TRUE
+             AND owner_telegram_id IS NOT NULL
+           ORDER BY id DESC LIMIT 1""",
+        int(reader_telegram_id),
+    )
+    return int(value) if value is not None else None
 
 
 async def list_raid_reader_accounts(*, include_secrets: bool = False) -> list[dict]:
     columns = (
-        "id,label,phone,encrypted_api_id,encrypted_api_hash,encrypted_session,enabled,status,last_error,last_seen_at,created_at,updated_at"
+        "id,label,phone,encrypted_api_id,encrypted_api_hash,encrypted_session,reader_telegram_id,owner_telegram_id,enabled,status,last_error,last_seen_at,created_at,updated_at"
         if include_secrets else
-        "id,label,phone,enabled,status,last_error,last_seen_at,created_at,updated_at"
+        "id,label,phone,reader_telegram_id,owner_telegram_id,enabled,status,last_error,last_seen_at,created_at,updated_at"
     )
     rows = await pool().fetch(f"SELECT {columns} FROM raid_reader_accounts ORDER BY id")
     return [dict(row) for row in rows]
@@ -30330,7 +30358,7 @@ async def list_raid_reader_accounts(*, include_secrets: bool = False) -> list[di
 async def get_raid_reader_account(account_id: int) -> dict | None:
     row = await pool().fetchrow(
         """SELECT id,label,phone,encrypted_api_id,encrypted_api_hash,encrypted_session,
-                  enabled,status,last_error,last_seen_at,created_at,updated_at
+                  reader_telegram_id,owner_telegram_id,enabled,status,last_error,last_seen_at,created_at,updated_at
            FROM raid_reader_accounts WHERE id=$1""",
         int(account_id),
     )
