@@ -60,7 +60,10 @@ from .payments import PaymentError, payment_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
 from . import subscriptions
-from .raid_reader import reader_credentials_ready
+from .raid_reader import (
+    ReaderPasswordRequired, begin_reader_login, finish_reader_login,
+    cancel_reader_login, reader_credentials_ready,
+)
 from .blocked_users import (
     BlockedUserCleanupBot,
     is_blocked_user,
@@ -159,6 +162,7 @@ _pending_payment_method_add: dict[int, dict[str, str]] = {}
 _pending_payment_method_action: dict[int, bool] = {}
 _pending_referral_campaign_time: set[int] = set()
 _pending_referral_campaign_milestone: set[int] = set()
+_pending_reader_logins: dict[int, dict] = {}
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -5902,30 +5906,241 @@ async def reply_admin_view_admins(
 
 
 
+async def _reader_management_view():
+    accounts = await repository.list_raid_reader_accounts()
+    enabled_count = sum(1 for item in accounts if item.get("enabled"))
+    lines = [
+        "<b>Reader Management</b>", "",
+        f"<b>Encryption:</b> {'Ready' if reader_credentials_ready() else 'Not configured'}",
+        f"<b>Accounts:</b> {len(accounts)} / 10",
+        f"<b>Enabled:</b> {enabled_count}",
+        "<b>Mode:</b> Multiple accounts can read simultaneously", "",
+    ]
+    if accounts:
+        for item in accounts:
+            state = "ON" if item.get("enabled") else "OFF"
+            status = str(item.get("status") or "disconnected").replace("_", " ").title()
+            lines.append(f"<b>{html.escape(str(item.get('label') or 'Telegram account'))}</b> · {state} · {html.escape(status)}")
+            if item.get("last_error"):
+                lines.append(f"<i>{html.escape(str(item['last_error'])[:160])}</i>")
+    else:
+        lines.append("No Telegram accounts connected yet.")
+    lines.extend(["", "Enabled accounts monitor groups and channels and forward X links to Noyra. Nothing is posted to X automatically."])
+    rows = []
+    for item in accounts:
+        account_id = int(item["id"])
+        label = str(item.get("label") or "Account")[:20]
+        rows.append([
+            InlineKeyboardButton(text=f"{'Turn Off' if item.get('enabled') else 'Turn On'} · {label}", callback_data=f"raid_reader:toggle:{account_id}"),
+            InlineKeyboardButton(text="Remove", callback_data=f"raid_reader:remove:{account_id}"),
+        ])
+    rows.append([InlineKeyboardButton(text="Add Telegram Account", callback_data="raid_reader:add")])
+    rows.append([InlineKeyboardButton(text="← Back to System / Bot Status", callback_data="reply_admin:status")])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _show_reader_management(target):
+    body, markup = await _reader_management_view()
+    await target.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
 @router.callback_query(F.data == "reply_admin:reader_toggle")
-async def reply_admin_reader_toggle(call: CallbackQuery):
+@router.callback_query(F.data == "reply_admin:reader_manage")
+async def reply_admin_reader_manage(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    current = (await repository.get_bot_setting("raid_reader_enabled", "false")).lower() == "true"
-    updated = not current
-    await repository.set_bot_setting("raid_reader_enabled", "true" if updated else "false")
-    if updated and not reader_credentials_ready():
-        await call.answer("Reader enabled in settings, but credentials/session are still placeholders.", show_alert=True)
-    else:
-        await call.answer("Raid Reader " + ("enabled." if updated else "disabled."))
+    await _show_reader_management(call.message)
+    await call.answer()
+
+
+@router.callback_query(F.data == "raid_reader:add")
+async def raid_reader_add_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if not reader_credentials_ready():
+        await call.answer("Reader encryption is not configured on the server.", show_alert=True)
+        return
+    if len(await repository.list_raid_reader_accounts()) >= 10:
+        await call.answer("The maximum of 10 accounts has been reached.", show_alert=True)
+        return
+    _pending_reader_logins[call.from_user.id] = {"stage": "label"}
     await call.message.edit_text(
-        "<b>Raid Reader Management</b>\n\n"
-        f"<b>Setting:</b> {'Enabled' if updated else 'Disabled'}\n"
-        f"<b>Credentials:</b> {'Ready' if reader_credentials_ready() else 'Missing (replace 0 placeholders)'}\n\n"
-        "When enabled and configured, your personal Telegram account listens in groups/channels, "
-        "forwards detected X links to Noyra, and Noyra sends the generated reply to your bot DM. "
-        "Nothing is posted to X automatically.",
+        "<b>Add Telegram Account</b>\n\nSend a private label, for example <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel at any time to stop.",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Back to System / Bot Status", callback_data="reply_admin:status")
-        ]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
     )
+    await call.answer()
+
+
+@router.callback_query(F.data == "raid_reader:cancel")
+async def raid_reader_cancel(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    pending = _pending_reader_logins.pop(call.from_user.id, None)
+    if pending:
+        await cancel_reader_login(pending.get("login"))
+    await _show_reader_management(call.message)
+    await call.answer("Authorization cancelled.")
+
+
+@router.callback_query(F.data.startswith("raid_reader:toggle:"))
+async def raid_reader_toggle_account(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        account_id = int(call.data.rsplit(":", 1)[-1])
+        account = await repository.get_raid_reader_account(account_id)
+        if not account:
+            raise ValueError
+        await repository.set_raid_reader_account_enabled(account_id, not bool(account["enabled"]))
+    except Exception:
+        await call.answer("Could not update that account.", show_alert=True)
+        return
+    await _show_reader_management(call.message)
+    await call.answer("Reader setting updated.")
+
+
+@router.callback_query(F.data.startswith("raid_reader:remove:"))
+async def raid_reader_remove_prompt(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        account_id = int(call.data.rsplit(":", 1)[-1])
+        account = await repository.get_raid_reader_account(account_id)
+        if not account:
+            raise ValueError
+    except Exception:
+        await call.answer("Account not found.", show_alert=True)
+        return
+    await call.message.edit_text(
+        f"Remove <b>{html.escape(str(account.get('label') or 'this account'))}</b>? Its saved session will be deleted from Noyra.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Confirm Remove", callback_data=f"raid_reader:remove_confirm:{account_id}")],
+            [InlineKeyboardButton(text="Cancel", callback_data="reply_admin:reader_manage")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("raid_reader:remove_confirm:"))
+async def raid_reader_remove_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        account_id = int(call.data.rsplit(":", 1)[-1])
+        await repository.set_raid_reader_account_enabled(account_id, False)
+        removed = await repository.delete_raid_reader_account(account_id)
+    except Exception:
+        removed = False
+    await _show_reader_management(call.message)
+    await call.answer("Account removed." if removed else "Account could not be removed.", show_alert=not removed)
+
+
+async def _handle_reader_management_message(message: Message) -> bool:
+    admin_id = int(message.from_user.id)
+    pending = _pending_reader_logins.get(admin_id)
+    if not pending:
+        return False
+    if await role_for(admin_id) != "super_admin" or message.chat.type != "private":
+        _pending_reader_logins.pop(admin_id, None)
+        await cancel_reader_login(pending.get("login"))
+        await message.answer("Reader authorization is available only in the Super Admin private chat.")
+        return True
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        _pending_reader_logins.pop(admin_id, None)
+        await cancel_reader_login(pending.get("login"))
+        await message.answer("Telegram account authorization cancelled.")
+        return True
+
+    async def delete_sensitive():
+        try:
+            await message.delete()
+        except Exception:
+            pass
+
+    stage = pending.get("stage")
+    if stage == "label":
+        pending["label"] = raw[:48] or "Telegram account"
+        pending["stage"] = "api_id"
+        await message.answer("Send the numeric Telegram API ID from my.telegram.org.")
+        return True
+    if stage == "api_id":
+        if not raw.isdigit() or int(raw) <= 0:
+            await message.answer("Invalid API ID. Send the numeric API ID or /cancel.")
+            return True
+        pending["api_id"] = raw
+        pending["stage"] = "api_hash"
+        await message.answer("Send the Telegram API Hash. Noyra will encrypt it before saving.")
+        return True
+    if stage == "api_hash":
+        if len(raw) < 16 or raw == "0":
+            await delete_sensitive()
+            await message.answer("That API Hash doesn't look valid. Try again or /cancel.")
+            return True
+        pending["api_hash"] = raw
+        pending["stage"] = "phone"
+        await delete_sensitive()
+        await message.answer("Send the account phone number with country code, starting with +.")
+        return True
+    if stage == "phone":
+        await delete_sensitive()
+        try:
+            login = await begin_reader_login(
+                label=pending.get("label") or "Telegram account",
+                phone=raw, api_id=pending.get("api_id") or "",
+                api_hash=pending.get("api_hash") or "",
+            )
+            pending["login"] = login
+            pending["stage"] = "code"
+            await message.answer("Telegram has been asked to send a login code. Enter the latest code here. Noyra will delete your code message after receiving it.")
+        except Exception as exc:
+            _pending_reader_logins.pop(admin_id, None)
+            await cancel_reader_login(pending.get("login"))
+            await message.answer("Could not start Telegram authorization. Check the API credentials and phone number, then try again. " + f"({type(exc).__name__})")
+        return True
+    if stage == "code":
+        await delete_sensitive()
+        login = pending.get("login")
+        if not login:
+            _pending_reader_logins.pop(admin_id, None)
+            await message.answer("Authorization expired. Start Add Telegram Account again.")
+            return True
+        try:
+            account_id = await finish_reader_login(login, code=raw)
+        except ReaderPasswordRequired:
+            pending["stage"] = "password"
+            await message.answer("This account has two-step verification enabled. Enter its Telegram 2FA password.")
+            return True
+        except Exception as exc:
+            logger.warning("Telegram reader code authorization failed: %s", type(exc).__name__)
+            await message.answer("Telegram did not accept that code or the login expired. Send the latest code again, or /cancel.")
+            return True
+        _pending_reader_logins.pop(admin_id, None)
+        await message.answer(f"Telegram account connected successfully. Account ID: <code>{account_id}</code>", parse_mode=ParseMode.HTML)
+        return True
+    if stage == "password":
+        await delete_sensitive()
+        try:
+            account_id = await finish_reader_login(pending.get("login"), password=raw)
+        except Exception as exc:
+            logger.warning("Telegram reader 2FA authorization failed: %s", type(exc).__name__)
+            await message.answer("Telegram could not verify that password. Try again or /cancel.")
+            return True
+        _pending_reader_logins.pop(admin_id, None)
+        await message.answer(f"Telegram account connected successfully. Account ID: <code>{account_id}</code>", parse_mode=ParseMode.HTML)
+        return True
+    _pending_reader_logins.pop(admin_id, None)
+    await cancel_reader_login(pending.get("login"))
+    await message.answer("Authorization expired. Start Add Telegram Account again.")
+    return True
 
 
 @router.callback_query(F.data == "reply_admin:status")
@@ -5967,15 +6182,16 @@ async def reply_admin_status(
     payment_mode = await repository.get_payment_mode()
     generation_paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
     maintenance_mode = await repository.is_maintenance_mode()
-    raid_reader_enabled = (await repository.get_bot_setting("raid_reader_enabled", "false")).lower() == "true"
+    raid_reader_accounts = await repository.list_raid_reader_accounts()
     raid_reader_credentials = reader_credentials_ready()
+    raid_reader_enabled = any(bool(item.get("enabled")) for item in raid_reader_accounts)
     text = (
         "<b>System / Bot Status</b>\n\n"
         f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
         f"<b>Reply Generation:</b> {'○ OFF' if generation_paused else '● ON'}\n"
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
-        f"<b>Raid Reader:</b> {'● Enabled' if raid_reader_enabled else '○ Disabled'}\n"
-        f"<b>Reader Credentials:</b> {'Ready' if raid_reader_credentials else 'Missing (replace 0 placeholders)'}\n"
+        f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
+        f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
@@ -5990,7 +6206,7 @@ async def reply_admin_status(
         if generation_paused:
             rows.append([InlineKeyboardButton(text="Resume Reply Generation", callback_data="reply_admin:resume_generation")])
         rows.extend([
-            [InlineKeyboardButton(text="Reader Management · " + ("Disable" if raid_reader_enabled else "Enable"), callback_data="reply_admin:reader_toggle")],
+            [InlineKeyboardButton(text="Reader Management", callback_data="reply_admin:reader_manage")],
             [
                 InlineKeyboardButton(text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
                 InlineKeyboardButton(text="PM / SP", callback_data="reply_admin:payments"),
@@ -9135,6 +9351,9 @@ async def generate_from_text(
         await repository.set_creator_custom_prompt(message.from_user.id, raw_prompt)
         _pending_persona_prompts.discard(message.from_user.id)
         await message.answer("Your custom reply prompt has been saved. It will guide future replies.")
+        return
+
+    if message.text and await _handle_reader_management_message(message):
         return
 
     if (message.text or message.caption or message.photo or message.video or message.document) and await _handle_pending_admin_action(message):
