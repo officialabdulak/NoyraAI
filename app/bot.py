@@ -6039,6 +6039,28 @@ async def raid_reader_cancel(call: CallbackQuery):
     await call.answer("Authorization cancelled.")
 
 
+@router.callback_query(F.data.startswith("raid_reader:assign:"))
+async def raid_reader_assign_owner(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        account_id = int(call.data.rsplit(":", 1)[-1])
+        account = await repository.get_raid_reader_account(account_id)
+        if not account:
+            raise ValueError
+    except Exception:
+        await call.answer("Reader account not found.", show_alert=True)
+        return
+    _pending_reader_logins[int(call.from_user.id)] = {"stage": "owner_assign", "account_id": account_id}
+    await call.message.edit_text(
+        "<b>Assign Reader Owner</b>\n\nReader: <b>" + html.escape(str(account.get("label") or "Telegram account")) + "</b>\nCurrent owner Telegram ID: <code>" + html.escape(str(account.get("owner_telegram_id") or "Unassigned")) + "</code>\n\nSend the Noyra User ID, Telegram ID, or username of the account that should receive future generated replies and pay any credit cost.\n\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="raid_reader:cancel")]]),
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data.startswith("raid_reader:toggle:"))
 async def raid_reader_toggle_account(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
@@ -6167,6 +6189,15 @@ async def _handle_reader_management_message(message: Message) -> bool:
         pending["owner_display"] = str(owner.get("display_name") or owner.get("username") or owner["telegram_id"])
         pending["stage"] = "label"
         await message.answer("Reader owner set to <b>" + html.escape(pending["owner_display"]) + "</b> (Telegram ID <code>" + str(pending["owner_telegram_id"]) + "</code>).\\n\\nNow send a private reader label, for example <code>Main</code> or <code>Alt 1</code>.", parse_mode=ParseMode.HTML)
+        return True
+    if stage == "owner_assign":
+        owner = await repository.find_user_account(raw)
+        if not owner or str(owner.get("role") or "user").lower() not in {"user", "admin", "super_admin"}:
+            await message.answer("No eligible Noyra account matched that identifier. Try a Noyra User ID, Telegram ID, or username, or /cancel.")
+            return True
+        await repository.set_raid_reader_account_owner(int(pending["account_id"]), int(owner["telegram_id"]))
+        _pending_reader_logins.pop(admin_id, None)
+        await message.answer("Reader owner assigned to <b>" + html.escape(str(owner.get("display_name") or owner.get("username") or owner["telegram_id"])) + "</b>. Future reader links use that account’s persona, role, limits, and credits.", parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:reader_manage"))
         return True
     if stage == "label":
         pending["label"] = raw[:48] or "Telegram account"
