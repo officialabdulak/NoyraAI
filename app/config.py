@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     # Personal Telegram account Raid Reader (set secrets in Railway only)
     TELEGRAM_API_ID: int = 0
     TELEGRAM_API_HASH: str = "0"
-    TELEGRAM_SESSION: str = "0"
+    TELEGRAM_SESSION: str = "0"  # Legacy single-account setting; retained for safe migration.
+    RAID_READER_ENCRYPTION_KEY: str = ""
     PUBLIC_BASE_URL: str = ""
 
     # AI routing
