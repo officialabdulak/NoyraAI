@@ -5940,6 +5940,9 @@ async def raid_reader_invite_command(message: Message):
     if await role_for(message.from_user.id) != "super_admin":
         await message.answer("Super Admin access is required.")
         return
+    if message.chat.type != "private":
+        await message.answer("Use /invite in your private Noyra chat so invitation links stay private.")
+        return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2 or not parts[1].strip().isdigit():
         await message.answer("Usage: <code>/invite TelegramUserID</code>", parse_mode=ParseMode.HTML)
@@ -5947,10 +5950,6 @@ async def raid_reader_invite_command(message: Message):
     target_id = int(parts[1].strip())
     if target_id <= 0 or target_id == int(message.from_user.id):
         await message.answer("Send a valid team member Telegram ID. To link your own reader, use the self-invite from another Super Admin.")
-        return
-    target = await repository.find_user_account(str(target_id))
-    if not target or int(target.get("telegram_id") or 0) != target_id:
-        await message.answer("That Telegram ID is not registered as a Noyra account yet. Ask them to open Noyra once, then send the invite.")
         return
     bot_identity = await message.bot.get_me()
     if not bot_identity.username:
