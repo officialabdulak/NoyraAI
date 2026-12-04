@@ -5959,6 +5959,9 @@ async def raid_reader_add_start(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
+    if call.message.chat.type != "private":
+        await call.answer("Add Telegram Account must be started in the private Noyra chat.", show_alert=True)
+        return
     if not reader_credentials_ready():
         await call.answer("Reader encryption is not configured on the server.", show_alert=True)
         return
