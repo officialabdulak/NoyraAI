@@ -6225,7 +6225,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
                     label=pending.get("label") or "Telegram account",
                     api_id=pending.get("api_id") or "",
                     api_hash=pending.get("api_hash") or "",
-                    owner_telegram_id=admin_id,
+                    owner_telegram_id=int(pending.get('owner_telegram_id') or admin_id),
                 )
                 pending["qr_login"] = qr_login
                 pending["stage"] = "qr_wait"
@@ -6265,7 +6265,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
                 label=pending.get("label") or "Telegram account",
                 phone=raw, api_id=pending.get("api_id") or "",
                 api_hash=pending.get("api_hash") or "",
-                owner_telegram_id=admin_id,
+                owner_telegram_id=int(pending.get('owner_telegram_id') or admin_id),
             )
             pending["login"] = login
             pending["stage"] = "code"
