@@ -33,11 +33,14 @@ class ReaderQRLogin:
     label: str
     api_id: int
     api_hash: str
+    owner_telegram_id: int
     client: TelegramClient
     qr_login: Any
 
 
-async def begin_reader_qr_login(*, label: str, api_id: str, api_hash: str) -> ReaderQRLogin:
+async def begin_reader_qr_login(
+    *, label: str, api_id: str, api_hash: str, owner_telegram_id: int,
+) -> ReaderQRLogin:
     if not reader_credentials_ready():
         raise RuntimeError("Reader encryption is not configured. Contact the deployment administrator.")
     clean_hash = str(api_hash).strip()
@@ -58,7 +61,7 @@ async def begin_reader_qr_login(*, label: str, api_id: str, api_hash: str) -> Re
         await client.connect()
         qr_login = await client.qr_login()
         logger.info("Telegram reader QR login created; expires_at=%s", qr_login.expires)
-        return ReaderQRLogin(clean_label, numeric_api_id, clean_hash, client, qr_login)
+        return ReaderQRLogin(clean_label, numeric_api_id, clean_hash, int(owner_telegram_id), client, qr_login)
     except Exception as exc:
         logger.warning("Telegram reader QR login setup failed; exception_type=%s", type(exc).__name__)
         await client.disconnect()
@@ -76,6 +79,8 @@ async def _save_qr_reader_session(login: ReaderQRLogin) -> int:
         encrypted_api_id=encrypt_secret(str(login.api_id)),
         encrypted_api_hash=encrypt_secret(login.api_hash),
         encrypted_session=encrypt_secret(login.client.session.save()),
+        reader_telegram_id=int(me.id),
+        owner_telegram_id=login.owner_telegram_id,
     )
     await login.client.disconnect()
     return account_id
@@ -110,6 +115,7 @@ class ReaderLogin:
     phone: str
     api_id: int
     api_hash: str
+    owner_telegram_id: int
     client: TelegramClient
     phone_code_hash: str
     delivery_hint: str
@@ -147,6 +153,7 @@ def reader_credentials_ready() -> bool:
 
 async def begin_reader_login(
     *, label: str, phone: str, api_id: str, api_hash: str,
+    owner_telegram_id: int,
 ) -> ReaderLogin:
     if not reader_credentials_ready():
         raise RuntimeError("Reader encryption is not configured. Contact the deployment administrator.")
@@ -205,7 +212,7 @@ async def begin_reader_login(
         )
         return ReaderLogin(
             label=clean_label, phone=clean_phone, api_id=numeric_api_id,
-            api_hash=clean_hash, client=client,
+            api_hash=clean_hash, owner_telegram_id=int(owner_telegram_id), client=client,
             phone_code_hash=str(sent.phone_code_hash), delivery_hint=delivery_hint,
         )
     except Exception as exc:
@@ -232,12 +239,15 @@ async def finish_reader_login(
     if not await login.client.is_user_authorized():
         raise RuntimeError("Telegram did not authorize this account.")
     session_string = login.client.session.save()
+    me = await login.client.get_me()
     account_id = await repository.create_raid_reader_account(
         label=login.label,
         phone=encrypt_secret(login.phone),
         encrypted_api_id=encrypt_secret(str(login.api_id)),
         encrypted_api_hash=encrypt_secret(login.api_hash),
         encrypted_session=encrypt_secret(session_string),
+        reader_telegram_id=int(me.id),
+        owner_telegram_id=login.owner_telegram_id,
     )
     await login.client.disconnect()
     return account_id
@@ -273,6 +283,23 @@ async def _run_account(bot, account: dict) -> None:
                 account_id, "unauthorized", "Telegram authorization expired. Reconnect this account."
             )
             return
+        reader_identity = await client.get_me()
+        owner_telegram_id = account.get("owner_telegram_id")
+        if owner_telegram_id is None:
+            configured_super_admins = tuple(
+                int(value) for value in get_settings().super_admin_ids
+            )
+            if len(configured_super_admins) == 1:
+                owner_telegram_id = configured_super_admins[0]
+        await repository.set_raid_reader_account_identity(
+            account_id, int(reader_identity.id),
+            int(owner_telegram_id) if owner_telegram_id is not None else None,
+        )
+        if owner_telegram_id is None:
+            logger.warning(
+                "Raid Reader account %s connected without an owner mapping; automatic generation is disabled until assigned",
+                account_id,
+            )
         await repository.set_raid_reader_account_status(account_id, "connected")
         logger.info("Raid Reader account %s connected", account_id)
 
