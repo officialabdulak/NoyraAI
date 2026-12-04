@@ -30333,6 +30333,14 @@ async def set_raid_reader_account_identity(
     )
 
 
+async def set_raid_reader_account_owner(account_id: int, owner_telegram_id: int) -> bool:
+    result = await pool().execute(
+        """UPDATE raid_reader_accounts SET owner_telegram_id=$2,updated_at=NOW() WHERE id=$1""",
+        int(account_id), int(owner_telegram_id),
+    )
+    return result.endswith("1")
+
+
 async def get_raid_reader_owner(reader_telegram_id: int) -> int | None:
     value = await pool().fetchval(
         """SELECT owner_telegram_id
