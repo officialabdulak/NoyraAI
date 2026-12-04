@@ -9193,6 +9193,15 @@ async def generate_from_text(
 
     telegram_id = int(message.from_user.id)
 
+    # Handle an active admin text prompt before checking Raid Reader ownership.
+    # A connected reader account may also be used by an admin; reader routing
+    # must never swallow Search Users, credit gifts, or /cancel input.
+    if telegram_id in _pending_admin_actions and (
+        message.text or message.caption or message.photo or message.video or message.document
+    ):
+        if await _handle_pending_admin_action(message):
+            return
+
     # Raid Reader DMs arrive from the connected personal Telegram account.
     # Resolve that sender to the Super Admin who owns the reader, then run
     # the normal generation engine directly without the user confirmation UI.
