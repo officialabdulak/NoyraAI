@@ -6207,7 +6207,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
                 await cancel_reader_qr_login(pending.get("qr_login"))
                 logger.warning("Telegram reader QR setup failed: %s", type(exc).__name__)
                 await message.answer("Could not create the Telegram QR login. Check the API credentials and try again.")
-            return
+            return True
         pending["stage"] = "phone"
         await message.answer("Send the account phone number with country code, starting with +.")
         return True
@@ -6235,8 +6235,6 @@ async def _handle_reader_management_message(message: Message) -> bool:
             await cancel_reader_login(pending.get("login"))
             await message.answer("Could not start Telegram authorization. Check the API credentials and phone number, then try again. " + f"({type(exc).__name__})")
         return True
-    return True
-
     if stage == "code":
         await delete_sensitive()
         login = pending.get("login")
@@ -6264,7 +6262,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
         except Exception as exc:
             logger.warning("Telegram reader QR 2FA authorization failed: %s", type(exc).__name__)
             await message.answer("Telegram could not verify that password. Try again or /cancel.")
-            return
+            return True
         _pending_reader_logins.pop(admin_id, None)
         await message.answer(
             f"Telegram account connected successfully using QR login. Account ID: <code>{account_id}</code>",
