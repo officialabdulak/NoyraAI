@@ -405,6 +405,44 @@ async def _process_chunk(
                 state["previous"].append(candidate)
                 state["used_angles"].append(state["angle"])
 
+    # Manual user batches get a per-post recovery path if the structured batch
+    # response could not produce an accepted item. Some provider responses can
+    # omit IDs or return malformed JSON even when single-reply completion works.
+    # Keep Raid Reader behavior unchanged; its compact CT batch path is separate.
+    if not raid_reader_mode:
+        from .generator import generate_reply
+
+        original_tweets = {
+            int(original_index): tweet
+            for original_index, tweet in chunk
+        }
+        for state in states:
+            if state["done"]:
+                continue
+            original_index = int(state["original_index"])
+            tweet = original_tweets.get(original_index)
+            if not tweet:
+                continue
+            try:
+                recovered = await generate_reply(
+                    telegram_id=telegram_id,
+                    tweet=tweet,
+                    role=role,
+                )
+                state["result"] = recovered
+                state["done"] = True
+                logger.info(
+                    "[BATCH] Recovered manual generation with single-post fallback user=%s tweet=%s",
+                    telegram_id,
+                    state["tweet_id"],
+                )
+            except Exception:
+                logger.exception(
+                    "[BATCH] Single-post fallback failed user=%s tweet=%s",
+                    telegram_id,
+                    state["tweet_id"],
+                )
+
     output: dict[int, object] = {}
     for state in states:
         if state["done"]:
