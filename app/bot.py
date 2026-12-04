@@ -6103,7 +6103,15 @@ async def _handle_reader_management_message(message: Message) -> bool:
             )
             pending["login"] = login
             pending["stage"] = "code"
-            await message.answer("Telegram has been asked to send a login code. Enter the latest code here. Noyra will delete your code message after receiving it.")
+            delivery_hint = html.escape(str(getattr(login, "delivery_hint", "Telegram-selected delivery method")))
+            await message.answer(
+                "Telegram accepted the login-code request.\n\n"
+                f"<b>Delivery method:</b> {delivery_hint}\n\n"
+                "Check the indicated destination before requesting another code. "
+                "If no code arrives, wait before retrying to avoid Telegram login limits. "
+                "Enter the code here only when it arrives; Noyra will delete your message best-effort.",
+                parse_mode=ParseMode.HTML,
+            )
         except Exception as exc:
             _pending_reader_logins.pop(admin_id, None)
             await cancel_reader_login(pending.get("login"))
