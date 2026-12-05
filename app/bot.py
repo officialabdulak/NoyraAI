@@ -4174,13 +4174,32 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
         return
     _pending_credit_gifts.pop(call.from_user.id, None)
     _pending_admin_actions.pop(call.from_user.id, None)
+    is_purchase = credit_mode == "purchase"
+    campaign_start = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    campaign_end = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+    campaign_bonus = (amount * 25) // 100 if is_purchase and campaign_start <= now_utc < campaign_end else 0
+    bonus_added = False
+    if campaign_bonus:
+        try:
+            bonus_added = await repository.add_credits(
+                target_id, campaign_bonus,
+                reference=f"credit-bonus-7d:admin-pc:{reference}",
+                description="7-day 25% campaign bonus on Super Admin P•C grant",
+                metadata={"source": "credit_bonus_7d_admin_purchase", "percent": 25,
+                         "purchased_credits": amount, "bonus_credits": campaign_bonus,
+                         "admin_telegram_id": call.from_user.id},
+            )
+        except Exception:
+            logger.exception("[CREDIT BONUS] Admin P•C bonus failed: admin=%s target=%s", call.from_user.id, target_id)
+    credited_total = amount + (campaign_bonus if bonus_added else 0)
     new_balance = await repository.get_credit_balance(target_id)
     notified = True
-    is_purchase = credit_mode == "purchase"
     try:
         notice = (
             "💳 <b>Noyra credits purchased!</b>\n"
-            f"<b>{amount:,} credits</b> have been added to your balance."
+            f"Purchased: <b>{amount:,} credits</b>\n"
+            + (f"🎉 Campaign bonus: <b>+{campaign_bonus:,} credits</b>\nTotal added: <b>{credited_total:,} credits</b>" if bonus_added else f"<b>{amount:,} credits</b> have been added to your balance.")
             if is_purchase else
             "🎁 <b>Noyra credit gift!</b>\n"
             f"You received <b>{amount:,} credits</b> from the Noyra team."
