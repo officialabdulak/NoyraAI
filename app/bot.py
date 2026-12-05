@@ -3387,6 +3387,57 @@ def _reply_style_keyboard(
     )
 
 
+@router.callback_query(F.data == "reply_style:open")
+async def reply_style_open(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await call.answer(
+            "Your Noyra account is currently unavailable. Please contact support.",
+            show_alert=True,
+        )
+        return
+    await _remember_user(call.from_user)
+    current = await repository.get_creator_reply_style(call.from_user.id)
+    await call.message.edit_text(
+        _reply_style_text(current),
+        reply_markup=_reply_style_keyboard(current),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_style:set:"))
+async def reply_style_set(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await call.answer(
+            "Your Noyra account is currently unavailable. Please contact support.",
+            show_alert=True,
+        )
+        return
+    mode = call.data.rsplit(":", 1)[-1].strip().lower()
+    if mode not in REPLY_STYLE_META:
+        await call.answer("Invalid reply style.", show_alert=True)
+        return
+    await repository.set_creator_reply_style(call.from_user.id, mode)
+    await call.message.edit_text(
+        _reply_style_text(mode),
+        reply_markup=_reply_style_keyboard(mode),
+    )
+    await call.answer("Reply style updated.")
+
+
+@router.callback_query(F.data == "reply_style:back")
+async def reply_style_back(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await call.answer(
+            "Your Noyra account is currently unavailable. Please contact support.",
+            show_alert=True,
+        )
+        return
+    await user_persona_open(call)
+
+
 def _manage_admins_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
