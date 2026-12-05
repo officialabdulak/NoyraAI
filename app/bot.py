@@ -7429,12 +7429,14 @@ def _link_batch_review_keyboard(*, affordable: bool) -> InlineKeyboardMarkup:
             callback_data="link_batch:confirm",
         )])
     else:
-        rows.extend([
-            [InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom")],
-            [InlineKeyboardButton(text="Recheck Balance", callback_data="link_batch:review")],
+        rows.append([
+            InlineKeyboardButton(text="Purchase Credits", callback_data="credits:custom"),
+            InlineKeyboardButton(text="Recheck Balance", callback_data="link_batch:review"),
         ])
-    rows.append([InlineKeyboardButton(text="Add More Links", callback_data="link_batch:add")])
-    rows.append([InlineKeyboardButton(text="Cancel Batch", callback_data="link_batch:cancel")])
+    rows.append([
+        InlineKeyboardButton(text="Add More Links", callback_data="link_batch:add"),
+        InlineKeyboardButton(text="Cancel Batch", callback_data="link_batch:cancel"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
