@@ -438,10 +438,9 @@ CREDIT_BONUS_CAMPAIGN_END = CREDIT_BONUS_CAMPAIGN_START + timedelta(days=7)
 def _credit_bonus_campaign_message(now: datetime) -> str:
     remaining_seconds = max(0, int((CREDIT_BONUS_CAMPAIGN_END - now).total_seconds()))
     days_left = max(1, min(7, (remaining_seconds + 86399) // 86400))
-    day_number = 8 - days_left
     return (
         "🎉 <b>7-Day Credit Bonus</b>\n\n"
-        f"<b>Day {day_number} · {days_left} day{'s' if days_left != 1 else ''} left</b>\n\n"
+        f"Days: {days_left} days left.\n\n"
         "Purchase credits this week and receive an extra <b>25% bonus</b>!\n"
         "Bonus applies to purchased credits only."
     )
@@ -506,6 +505,18 @@ async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
     )
     if launch_claim:
         await send_credit_bonus_campaign_broadcast(bot, period_key="credit_bonus_7d:launch")
+
+    # Send the corrected message once after this code update is deployed.
+    # A global claim prevents duplicate broadcasts across multiple workers.
+    format_update_claim = await pool().fetchval(
+        """INSERT INTO bot_settings(key,value,updated_at)
+           VALUES('credit_bonus_7d_format_update_broadcast_done','true',NOW())
+           ON CONFLICT(key) DO NOTHING RETURNING value"""
+    )
+    if format_update_claim:
+        await send_credit_bonus_campaign_broadcast(
+            bot, period_key="credit_bonus_7d:format_update"
+        )
 
     elapsed_hours = int((now - CREDIT_BONUS_CAMPAIGN_START).total_seconds() // 3600)
     if elapsed_hours >= 12:
