@@ -552,6 +552,62 @@ UPDATE referral_commission_state
 SET commission_percent=15,updated_at=NOW()
 WHERE commission_percent=25;
 
+-- Correct Emkay's previously credited 25% commission to the new 15% rate.
+-- The unique adjustment reference makes this safe to run on every startup.
+DO $
+DECLARE
+    current_balance BIGINT;
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM referral_commission_state
+        WHERE referrer_telegram_id=6720634884
+          AND referred_telegram_id=7005253210
+          AND purchased_credits=5000
+          AND credited_commission=1250
+          AND commission_percent=15
+    ) AND EXISTS (
+        SELECT 1
+        FROM credit_ledger
+        WHERE telegram_id=6720634884
+          AND amount=1250
+          AND entry_type='credit'
+          AND reference='referral-purchase:admin-purchase:8740738306:7005253210:663b9922d8e548e99ec09d37579f8de6'
+    ) AND NOT EXISTS (
+        SELECT 1
+        FROM credit_ledger
+        WHERE reference='referral-commission-rate-correction:6720634884:7005253210:2026-12-06'
+    ) THEN
+        SELECT balance INTO current_balance
+        FROM credit_accounts
+        WHERE telegram_id=6720634884
+        FOR UPDATE;
+
+        IF current_balance >= 500 THEN
+            INSERT INTO credit_ledger(
+                telegram_id,amount,entry_type,reference,description,metadata
+            ) VALUES (
+                6720634884,-500,'adjustment',
+                'referral-commission-rate-correction:6720634884:7005253210:2026-12-06',
+                'Correct referral commission from 25% to 15%',
+                '{"referred_telegram_id":7005253210,"purchase_credits":5000,"old_commission":1250,"correct_commission":750,"reversed_credits":500}'::jsonb
+            );
+
+            UPDATE credit_accounts
+            SET balance=balance-500,updated_at=NOW()
+            WHERE telegram_id=6720634884;
+
+            UPDATE referral_commission_state
+            SET credited_commission=750,commission_percent=15,updated_at=NOW()
+            WHERE referrer_telegram_id=6720634884
+              AND referred_telegram_id=7005253210;
+        ELSE
+            RAISE NOTICE 'Emkay commission correction deferred: wallet balance is below 500 credits.';
+        END IF;
+    END IF;
+END
+$;
+
 -- Daily free credits are separate from the permanent purchased / gifted wallet.
 CREATE TABLE IF NOT EXISTS daily_credit_allowances (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
