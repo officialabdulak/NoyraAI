@@ -3156,10 +3156,10 @@ def _effective_daily_allowance(
     clean_role = str(role or "user").strip().lower()
     if clean_role in {"admin", "super_admin"}:
         return 200
+    if subscription_allowance is not None and int(subscription_allowance) > 0:
+        return min(500, int(subscription_allowance))
     if whitelisted:
         return 1000
-    if subscription_allowance is not None and int(subscription_allowance) > 0:
-        return min(1000, int(subscription_allowance))
     return 10
 
 
@@ -3252,6 +3252,8 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
+             WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
+             THEN 500
              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE)
              THEN 1000
              ELSE LEAST(1000,COALESCE((
@@ -30284,23 +30286,8 @@ async def add_purchase_credits(
 
 
 async def has_unlimited_generation_access(telegram_id: int) -> bool:
-    """Unlimited generation is a subscription benefit, never a whitelist-only bypass.
-
-    Insider/whitelist status only affects subscription plan eligibility/pricing.
-    An account must have a current, active subscription record to receive
-    unlimited access; admins retain unlimited access only while subscribed too.
-    """
-    return bool(await pool().fetchval(
-        """SELECT EXISTS(
-                   SELECT 1 FROM user_subscriptions us
-                   WHERE us.telegram_id=$1
-                     AND us.status='active'
-                     AND us.starts_at<=NOW()
-                     AND us.expires_at>NOW()
-               )""",
-        int(telegram_id),
-    ))
-
+    """Subscriptions grant a 500-credit daily allowance, not unlimited generation."""
+    return False
 
 # Multi-account Telegram Raid Reader. Ciphertext is supplied by raid_reader.py;
 # this repository layer never decrypts or logs account credentials.
