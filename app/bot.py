@@ -8756,7 +8756,8 @@ async def generate_from_text(
         rows = _payment_method_keyboard_rows(methods, credits)
         rows.append([InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")])
         await message.bot.edit_message_text(
-            f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits"\n        + _credit_purchase_promo_text(credits),
+            f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits"
+        + _credit_purchase_promo_text(credits),
             chat_id=chat_id, message_id=message_id,
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
