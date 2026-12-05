@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import json
 import random
 from datetime import datetime, timedelta, timezone
 
@@ -440,9 +441,9 @@ def _credit_bonus_campaign_message(now: datetime) -> str:
     day_number = 8 - days_left
     return (
         "🎉 <b>7-Day Credit Bonus</b>\n\n"
-        f"<b>Day {day_number} of 7 · {days_left} day{'s' if days_left != 1 else ''} left</b>\n\n"
+        f"<b>Day {day_number} · {days_left} day{'s' if days_left != 1 else ''} left</b>\n\n"
         "Purchase credits this week and receive an extra <b>25% bonus</b>!\n"
-        "Bonus applies to purchased credits only, not Gift Credits."
+        "Bonus applies to purchased credits only."
     )
 
 
@@ -494,13 +495,20 @@ async def send_credit_bonus_campaign_broadcast(bot, *, period_key: str) -> dict[
 async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
     if not (CREDIT_BONUS_CAMPAIGN_START <= now < CREDIT_BONUS_CAMPAIGN_END):
         return
-    # Initial announcement is immediately attempted after deployment, with per-user
-    # delivery tracking allowing failed chats to retry on the next worker cycle.
-    await send_credit_bonus_campaign_broadcast(bot, period_key="credit_bonus_7d:launch")
+
+    # Claim the launch globally, so multiple worker instances/restarts cannot
+    # rebroadcast the announcement to everyone. Follow-up ads use one unique
+    # 12-hour slot per user and are separately deduplicated in notification_deliveries.
+    launch_claim = await pool().fetchval(
+        """INSERT INTO bot_settings(key,value,updated_at)
+           VALUES('credit_bonus_7d_launch_broadcast_done','true',NOW())
+           ON CONFLICT(key) DO NOTHING RETURNING value"""
+    )
+    if launch_claim:
+        await send_credit_bonus_campaign_broadcast(bot, period_key="credit_bonus_7d:launch")
+
     elapsed_hours = int((now - CREDIT_BONUS_CAMPAIGN_START).total_seconds() // 3600)
     if elapsed_hours >= 12:
-        # First scheduled follow-up is 12 hours after launch; subsequent ads
-        # use a unique half-day campaign slot and never repeat within that slot.
         slot = elapsed_hours // 12
         period_key = f"credit_bonus_7d:followup:{slot}"
         await send_credit_bonus_campaign_broadcast(bot, period_key=period_key)
