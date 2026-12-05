@@ -879,6 +879,36 @@ class PaymentService:
                 """,
                 int(intent["telegram_id"]), int(credits),
             )
+            # Seven-day campaign bonus: Purchased Credits only, never Gift Credits.
+            campaign_start = datetime(2026, 12, 5, tzinfo=timezone.utc)
+            campaign_end = campaign_start + timedelta(days=7)
+            campaign_now = datetime.now(timezone.utc)
+            if campaign_start <= campaign_now < campaign_end:
+                bonus = int(credits) * 25 // 100
+                if bonus > 0:
+                    bonus_entry = await conn.fetchrow(
+                        """
+                        INSERT INTO credit_ledger(
+                            telegram_id,amount,entry_type,reference,description,metadata
+                        ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                        ON CONFLICT(reference) DO NOTHING RETURNING id
+                        """,
+                        int(intent["telegram_id"]), bonus,
+                        f"credit-bonus-7d:payment:{tx_hash}",
+                        f"7-day campaign 25% purchased-credit bonus ({credits} purchased)",
+                        json.dumps({"campaign":"credit_bonus_7d","percent":25,
+                                    "purchase_credits":int(credits),"payment_tx_hash":tx_hash}),
+                    )
+                    if bonus_entry:
+                        await conn.execute(
+                            """
+                            INSERT INTO credit_accounts(telegram_id,balance)
+                            VALUES($1,$2)
+                            ON CONFLICT(telegram_id) DO UPDATE
+                            SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
+                            """,
+                            int(intent["telegram_id"]), bonus,
+                        )
             referral = await conn.fetchrow(
                 "SELECT referred_by FROM user_onboarding WHERE telegram_id=$1",
                 int(intent["telegram_id"]),
