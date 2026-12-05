@@ -135,8 +135,8 @@ def build_referral_message(
 
 def referral_campaign_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(text="My Referrals", callback_data="referral:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open"),
     ]])
 
 
