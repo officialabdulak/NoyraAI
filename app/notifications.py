@@ -430,12 +430,141 @@ async def _deliver_due(bot, now: datetime) -> None:
         await asyncio.sleep(SEND_DELAY_SECONDS)
 
 
+CREDIT_BONUS_CAMPAIGN_START = datetime(2026, 12, 5, tzinfo=timezone.utc)
+CREDIT_BONUS_CAMPAIGN_END = CREDIT_BONUS_CAMPAIGN_START + timedelta(days=7)
+
+
+def _credit_bonus_campaign_message(now: datetime) -> str:
+    remaining_seconds = max(0, int((CREDIT_BONUS_CAMPAIGN_END - now).total_seconds()))
+    days_left = max(1, min(7, (remaining_seconds + 86399) // 86400))
+    day_number = 8 - days_left
+    return (
+        "🎉 <b>7-Day Credit Bonus</b>\n\n"
+        f"<b>Day {day_number} of 7 · {days_left} day{'s' if days_left != 1 else ''} left</b>\n\n"
+        "Purchase credits this week and receive an extra <b>25% bonus</b>!\n"
+        "Bonus applies to purchased credits only, not Gift Credits."
+    )
+
+
+def _credit_bonus_campaign_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Purchase Credit", callback_data="credits:buy"),
+        InlineKeyboardButton(style="success", text="Subscribe", callback_data="subscribe:open"),
+    ]])
+
+
+async def send_credit_bonus_campaign_broadcast(bot, *, period_key: str) -> dict[str, int]:
+    bot = BlockedUserCleanupBot(bot)
+    users = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE account_status='active' ORDER BY telegram_id"
+    )
+    sent = failed = skipped = 0
+    message = _credit_bonus_campaign_message(datetime.now(timezone.utc))
+    keyboard = _credit_bonus_campaign_keyboard()
+    for row in users:
+        uid = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'credit_bonus_7d',$2) ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            uid, period_key,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        try:
+            await bot.send_message(uid, message, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='credit_bonus_7d' AND period_key=$2""",
+                uid, period_key,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[NOTIFICATIONS] Credit bonus campaign message failed for %s", uid, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='credit_bonus_7d' AND period_key=$2""",
+                uid, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    return {"sent":sent,"failed":failed,"skipped":skipped}
+
+
+async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
+    if not (CREDIT_BONUS_CAMPAIGN_START <= now < CREDIT_BONUS_CAMPAIGN_END):
+        return
+    # Initial announcement is immediately attempted after deployment, with per-user
+    # delivery tracking allowing failed chats to retry on the next worker cycle.
+    await send_credit_bonus_campaign_broadcast(bot, period_key="credit_bonus_7d:launch")
+    half_day_slot = 1 if now.hour < 12 else 2
+    period_key = f"credit_bonus_7d:{now.date().isoformat()}:{half_day_slot}"
+    await send_credit_bonus_campaign_broadcast(bot, period_key=period_key)
+
+
+async def _retroactive_credit_bonus_today() -> None:
+    campaign_start = CREDIT_BONUS_CAMPAIGN_START
+    today_end = campaign_start + timedelta(days=1)
+    rows = await pool().fetch(
+        """SELECT p.tx_hash,p.telegram_id,
+                  COALESCE(NULLIF(p.credited_credits,0),pi.credits) AS purchased
+           FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+           WHERE p.status='swept' AND COALESCE(pi.purpose,'credits')='credits'
+             AND p.created_at >= $1 AND p.created_at < $2
+           ORDER BY p.id""",
+        campaign_start, today_end,
+    )
+    applied = 0
+    for row in rows:
+        purchased = max(0, int(row["purchased"] or 0))
+        bonus = purchased * 25 // 100
+        if bonus <= 0:
+            continue
+        uid = int(row["telegram_id"])
+        ref = f"credit-bonus-7d:retro:{row['tx_hash']}"
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                entry = await conn.fetchrow(
+                    """INSERT INTO credit_ledger(
+                         telegram_id,amount,entry_type,reference,description,metadata
+                       ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                       ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                    uid, bonus, ref, f"Retroactive 7-day 25% purchase bonus ({purchased} purchased)",
+                    json.dumps({"campaign":"credit_bonus_7d","percent":25,
+                               "purchase_credits":purchased,"payment_tx_hash":str(row["tx_hash"]),
+                               "retroactive":True}),
+                )
+                if entry:
+                    await conn.execute(
+                        """INSERT INTO credit_accounts(telegram_id,balance)
+                           VALUES($1,$2) ON CONFLICT(telegram_id) DO UPDATE
+                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                        uid, bonus,
+                    )
+                    applied += bonus
+    logger.info("[NOTIFICATIONS] Retroactive credit bonus applied: %s credits", applied)
+
+
 async def notification_worker(bot) -> None:
     bot = BlockedUserCleanupBot(bot)
     logger.info("[NOTIFICATIONS] Randomized notification worker started")
+    try:
+        claim = await pool().fetchval(
+            """INSERT INTO bot_settings(key,value,updated_at)
+               VALUES('credit_bonus_7d_retro_done','true',NOW())
+               ON CONFLICT(key) DO NOTHING RETURNING value"""
+        )
+        if claim:
+            await _retroactive_credit_bonus_today()
+    except Exception:
+        logger.exception("[NOTIFICATIONS] Retroactive campaign bonus failed")
+        await pool().execute(
+            "DELETE FROM bot_settings WHERE key='credit_bonus_7d_retro_done'"
+        )
     while True:
         try:
             now = datetime.now(timezone.utc)
+            await _run_credit_bonus_campaign(bot, now)
             await _prepare_schedules(now)
             await _deliver_due(bot, now)
             await send_daily_campaign_if_due(bot, now)
