@@ -4197,9 +4197,9 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     notified = True
     try:
         notice = (
-            "💳 <b>Noyra credits purchased!</b>\n"
-            f"Purchased: <b>{amount:,} credits</b>\n"
-            + (f"🎉 Campaign bonus: <b>+{campaign_bonus:,} credits</b>\nTotal added: <b>{credited_total:,} credits</b>" if bonus_added else f"<b>{amount:,} credits</b> have been added to your balance.")
+            "💳 Noyra credits purchased!\n"
+            f"Purchased: {amount:,} credits.\n\n"
+            + (f"🎉 Campaign bonus: +{campaign_bonus:,} credits\nTotal added: {credited_total:,} credits." if bonus_added else f"{amount:,} credits have been added to your balance.")
             if is_purchase else
             "🎁 <b>Noyra credit gift!</b>\n"
             f"You received <b>{amount:,} credits</b> from the Noyra team."
