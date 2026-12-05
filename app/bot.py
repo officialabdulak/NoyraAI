@@ -4204,7 +4204,13 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
             "🎁 <b>Noyra credit gift!</b>\n"
             f"You received <b>{amount:,} credits</b> from the Noyra team."
         )
-        await call.bot.send_message(target_id, notice, parse_mode=ParseMode.HTML)
+        notice_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success", text="My persona", callback_data="user_persona:open"),
+        ]])
+        await call.bot.send_message(
+            target_id, notice, parse_mode=ParseMode.HTML, reply_markup=notice_keyboard
+        )
     except Exception:
         notified = False
         logger.info("Credit notification could not be delivered: target=%s", target_id, exc_info=True)
