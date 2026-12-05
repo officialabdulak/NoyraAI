@@ -16,6 +16,10 @@ from . import repository
 from .twitter import extract_tweet_links
 
 logger = logging.getLogger(__name__)
+
+# Prefix marks messages emitted by the Telethon listener. It separates
+# automatic Raid Reader events from manual links sent by the same Telegram user.
+RAID_READER_MESSAGE_PREFIX = "[NOYRA-RAID-READER-EVENT]"
 # Deduplicate independently per Telegram reader account. A shared cache would
 # let the first reader suppress the same post for every other owner/account.
 _seen_links_by_account: dict[int, set[str]] = {}
@@ -468,7 +472,10 @@ async def _run_account(bot, account: dict) -> None:
                     if len(account_seen_links) > _MAX_SEEN_LINKS:
                         account_seen_links.clear()
                         account_seen_links.add(link)
-                    await client.send_message(bot_username, link)
+                    await client.send_message(
+                        bot_username,
+                        f"{RAID_READER_MESSAGE_PREFIX}\\n{link}",
+                    )
                     logger.info("Raid Reader account %s forwarded an X link", account_id)
             except Exception:
                 logger.exception("Raid Reader account %s failed while handling a group message", account_id)
