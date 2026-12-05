@@ -3342,15 +3342,15 @@ def _manage_admins_keyboard() -> InlineKeyboardMarkup:
                 ),
                 InlineKeyboardButton(
                     style="success",
-                    text="View Admins",
-                    callback_data="reply_admin:view_admins",
+                    text="Remove Admin",
+                    callback_data="reply_admin:remove_admin",
                 ),
             ],
             [
                 InlineKeyboardButton(
                     style="success",
-                    text="Remove Admin",
-                    callback_data="reply_admin:remove_admin",
+                    text="View Admins",
+                    callback_data="reply_admin:view_admins",
                 )
             ],
             [
