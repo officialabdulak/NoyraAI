@@ -2686,7 +2686,7 @@ async def admin_sweep_retry_button(call: CallbackQuery):
             )
             completion_text = (
                 "Sweep reconciled and subscription activated. "
-                f"<b>{html.escape(str(active.get('plan_name') or active.get('name') or result.get('plan_id') or 'Plan'))}</b>."
+                f"<b>{html.escape(str(active.get('current_plan_name') or active.get('plan_name') or active.get('name') or result.get('plan_id') or 'Plan'))}</b>."
             )
         else:
             completion_text = "Sweep reconciled, but the active subscription could not be loaded. Please inspect this payment."
