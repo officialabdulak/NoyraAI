@@ -40,8 +40,8 @@ async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
         "Thank you for your patience."
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
     ]])
     for row in users:
         telegram_id = int(row["telegram_id"])
@@ -106,8 +106,8 @@ async def send_maintenance_broadcast(bot, *, enabled: bool) -> dict[str, int]:
             "Thank you for your patience."
         )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
     ]])
     sent = failed = skipped = 0
     for row in users:
@@ -143,8 +143,8 @@ async def send_maintenance_broadcast(bot, *, enabled: bool) -> dict[str, int]:
 
 def _keyboard(*, second_label: str, second_callback: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(text=second_label, callback_data=second_callback),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text=second_label, callback_data=second_callback),
     ]])
 
 
