@@ -382,10 +382,10 @@ def subscription_prompt_keyboard():
     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Explore Subscription Plans", callback_data="subscribe:open")],
+        [InlineKeyboardButton(style="success", text="Explore Subscription Plans", callback_data="subscribe:open")],
         [
-            InlineKeyboardButton(text="My Plans", callback_data="user_plans:open"),
-            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
         ],
     ])
 
