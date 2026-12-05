@@ -1406,7 +1406,7 @@ async def start_command(message: Message, command: CommandObject):
     else:
         active_subscription = bool(await subscriptions.get_subscription(user.id))
         body = (
-            f"Welcome to <b>Noyra AI</b>, <b>{html.escape(display_name)}</b>!\\n\\n"
+            f"Welcome to <b>Noyra AI</b>, <b>{html.escape(display_name)}</b>!\n\n"
             + ("Super Admin panel is ready." if role == "super_admin" else "Your Admin panel is ready.")
         )
         keyboard = _admin_panel_keyboard(
