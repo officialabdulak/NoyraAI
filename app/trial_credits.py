@@ -15,8 +15,8 @@ logger = logging.getLogger(__name__)
 
 def _expiry_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Subscribe", callback_data="subscribe:open"),
-        InlineKeyboardButton(text="Purchase Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success", text="Subscribe", callback_data="subscribe:open"),
+        InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
     ]])
 
 
