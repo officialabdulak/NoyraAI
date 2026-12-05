@@ -6515,26 +6515,50 @@ async def reply_admin_status(
     )
     rows = []
     if role == "super_admin":
-        rows.append([InlineKeyboardButton(style="success", 
+        maintenance_button = InlineKeyboardButton(
+            style="success",
             text="Turn Off Maintenance Mode" if maintenance_mode else "Turn On Maintenance Mode",
             callback_data="reply_admin:maintenance_toggle",
-        )])
+        )
+        reader_button = InlineKeyboardButton(
+            style="success", text="Reader Management", callback_data="reply_admin:reader_manage"
+        )
         if generation_paused:
-            rows.append([InlineKeyboardButton(style="success", text="Resume Reply Generation", callback_data="reply_admin:resume_generation")])
-        rows.extend([
-            [InlineKeyboardButton(style="success", text="Reader Management", callback_data="reply_admin:reader_manage")],
-            [
-                InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
-                InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
-            ],
-            [
-                InlineKeyboardButton(style="success", text="Accounts Usage Analytics", callback_data="reply_admin:user_usage:0")],
-            [
-                InlineKeyboardButton(style="success", text="Analytics", callback_data="reply_admin:analytics"),
-                InlineKeyboardButton(style="success", text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
-            ],
-            [InlineKeyboardButton(style="success", text="Manage Admins", callback_data="reply_admin:manage_admins")],
-        ])
+            rows.extend([
+                [
+                    maintenance_button,
+                    InlineKeyboardButton(
+                        style="success",
+                        text="Resume Reply Generation",
+                        callback_data="reply_admin:resume_generation",
+                    ),
+                ],
+                [reader_button],
+                [
+                    InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
+                    InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
+                ],
+                [InlineKeyboardButton(style="success", text="Accounts Usage Analytics", callback_data="reply_admin:user_usage:0")],
+                [
+                    InlineKeyboardButton(style="success", text="Analytics", callback_data="reply_admin:analytics"),
+                    InlineKeyboardButton(style="success", text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
+                ],
+                [InlineKeyboardButton(style="success", text="Manage Admins", callback_data="reply_admin:manage_admins")],
+            ])
+        else:
+            rows.extend([
+                [maintenance_button, reader_button],
+                [InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
+                [
+                    InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
+                    InlineKeyboardButton(style="success", text="Accounts Usage Analytics", callback_data="reply_admin:user_usage:0"),
+                ],
+                [InlineKeyboardButton(style="success", text="Analytics", callback_data="reply_admin:analytics")],
+                [
+                    InlineKeyboardButton(style="success", text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
+                    InlineKeyboardButton(style="success", text="Manage Admins", callback_data="reply_admin:manage_admins"),
+                ],
+            ])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
