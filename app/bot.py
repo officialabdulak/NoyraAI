@@ -3470,6 +3470,31 @@ def _manage_admins_keyboard() -> InlineKeyboardMarkup:
         ]
     )
 
+async def _show_user_management(call: CallbackQuery) -> None:
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    rows = [[
+        InlineKeyboardButton(style="success", text="View All Users", callback_data="reply_admin:users_all"),
+        InlineKeyboardButton(style="success", text="Search Users", callback_data="reply_admin:user_search"),
+    ]]
+    if role == "super_admin":
+        rows.append([
+            InlineKeyboardButton(style="success", text="Suspend User", callback_data="reply_admin:suspend_search")
+        ])
+    rows.append([
+        InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")
+    ])
+    await call.message.edit_text(
+        "<b>User Management</b>\n\n"
+        "Browse accounts or search by Noyra User ID, Telegram ID, or username."
+        + ("\nOnly Super Admin can change account status." if role != "super_admin" else ""),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
 def _format_registered_at(value) -> str:
     if not value:
         return "Unknown"
