@@ -6551,7 +6551,7 @@ async def reply_admin_status(
                 [InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
                 [
                     InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
-                    InlineKeyboardButton(style="success", text="Accounts Usage Analytics", callback_data="reply_admin:user_usage:0"),
+                    InlineKeyboardButton(style="success", text="ASA", callback_data="reply_admin:user_usage:0"),
                 ],
                 [InlineKeyboardButton(style="success", text="Analytics", callback_data="reply_admin:analytics")],
                 [
