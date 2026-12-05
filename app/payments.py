@@ -1310,11 +1310,13 @@ class PaymentService:
                     deposit_after = await asyncio.to_thread(
                         contract.functions.balanceOf(deposit).call
                     )
-                    expected_raw = int(
-                        Decimal(str(row["expected_amount"])) * (Decimal(10) ** int(row["token_decimals"]))
+                    # Reconcile against the actual verified deposit, not the checkout minimum.
+                    # Users may send a little extra (e.g. 5.12 USDC for a 5.00 plan).
+                    deposited_raw = int(
+                        Decimal(str(row["amount"])) * (Decimal(10) ** int(row["token_decimals"]))
                     )
-                    if int(deposit_after) != 0 or swept_raw < expected_raw:
-                        raise PaymentError("Stored sweep transaction cannot be reconciled to the full deposit; manual review required.")
+                    if int(deposit_after) != 0 or swept_raw < deposited_raw:
+                        raise PaymentError("Stored sweep transaction cannot be reconciled to the full recorded deposit; manual review required.")
                 else:
                     await pool().execute(
                         "UPDATE payments SET sweep_tx_hash=NULL WHERE id=$1",
