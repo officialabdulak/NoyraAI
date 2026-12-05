@@ -66,6 +66,7 @@ from .raid_reader import (
     begin_reader_qr_login, wait_reader_qr_login, finish_reader_qr_login,
     cancel_reader_qr_login,
     reserve_poi_image, mark_poi_image_used, release_poi_image,
+    RAID_READER_MESSAGE_PREFIX,
 )
 from .blocked_users import (
     BlockedUserCleanupBot,
@@ -9418,31 +9419,37 @@ async def generate_from_text(
     if message.text and await _handle_reader_management_message(message):
         return
 
-    # Raid Reader DMs arrive from the connected personal Telegram account.
-    # Resolve that sender to the Super Admin who owns the reader, then run
-    # the normal generation engine directly without the user confirmation UI.
-    try:
-        reader_owner_id = await repository.get_raid_reader_owner(telegram_id)
-    except Exception:
-        # A Raid Reader lookup must never block ordinary bot messages or
-        # pending admin workflows when the reader table/database is unavailable.
-        logger.exception(
-            "[RAID READER] Owner lookup failed; continuing normal message handling "
-            "for telegram_id=%s",
-            telegram_id,
-        )
-        reader_owner_id = None
+    # Only explicitly tagged messages emitted by the Telethon listener may
+    # enter the automatic Raid Reader pipeline. Sender identity alone is not
+    # sufficient: the same Telegram account can also submit manual links and
+    # must receive the normal Confirm / Cancel review flow.
+    reader_text = (message.text or message.caption or "").strip()
+    is_reader_event = reader_text.startswith(RAID_READER_MESSAGE_PREFIX)
 
-    if reader_owner_id is not None:
+    if is_reader_event:
+        reader_payload = reader_text[len(RAID_READER_MESSAGE_PREFIX):].strip()
+        try:
+            reader_owner_id = await repository.get_raid_reader_owner(telegram_id)
+        except Exception:
+            logger.exception(
+                "[RAID READER] Owner lookup failed for tagged event from reader=%s",
+                telegram_id,
+            )
+            reader_owner_id = None
+
+        if reader_owner_id is None:
+            logger.warning(
+                "[RAID READER] Ignored tagged event from unassigned reader=%s",
+                telegram_id,
+            )
+            return
+
         owner_id = int(reader_owner_id)
         owner_role = await role_for(owner_id)
-        # Use the reader's existing bot chat for progress and result delivery.
-        # Keep owner_id separate for persona, credits, role, and generation limits.
-        reader_text = (message.text or message.caption or "").strip()
-        reader_links = extract_tweet_links(reader_text, include_duplicates=True)
+        reader_links = extract_tweet_links(reader_payload, include_duplicates=True)
         if not reader_links:
             logger.info(
-                "[RAID READER] Ignored non-link DM from reader=%s owner=%s",
+                "[RAID READER] Tagged event contained no X links; reader=%s owner=%s",
                 telegram_id, owner_id,
             )
             return
