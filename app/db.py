@@ -539,7 +539,18 @@ CREATE TABLE IF NOT EXISTS referral_commission_state (
 );
 ALTER TABLE referral_commission_state
 ADD COLUMN IF NOT EXISTS commission_percent INTEGER NOT NULL DEFAULT 5
-CHECK (commission_percent IN (0,5,25));
+CHECK (commission_percent IN (0,5,15));
+
+-- Move every existing elevated-role referral from 25% to 15%.
+-- Regular referrals remain at 5%; super-admin referrals remain at 0%.
+ALTER TABLE referral_commission_state
+DROP CONSTRAINT IF EXISTS referral_commission_state_commission_percent_check;
+ALTER TABLE referral_commission_state
+ADD CONSTRAINT referral_commission_state_commission_percent_check
+CHECK (commission_percent IN (0,5,15));
+UPDATE referral_commission_state
+SET commission_percent=15,updated_at=NOW()
+WHERE commission_percent=25;
 
 -- Daily free credits are separate from the permanent purchased / gifted wallet.
 CREATE TABLE IF NOT EXISTS daily_credit_allowances (
