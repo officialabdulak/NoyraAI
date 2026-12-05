@@ -449,7 +449,7 @@ def _credit_bonus_campaign_message(now: datetime) -> str:
 
 def _credit_bonus_campaign_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Purchase Credit", callback_data="credits:open"),
+        InlineKeyboardButton(style="success", text="Purchase Credit", callback_data="credits:amounts"),
         InlineKeyboardButton(style="success", text="Subscribe", callback_data="subscribe:open"),
     ]])
 
