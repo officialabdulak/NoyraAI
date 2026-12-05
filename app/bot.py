@@ -1262,6 +1262,21 @@ async def _show_active_payment(
     )
 
 
+CREDIT_BONUS_PROMO_START = datetime(2026, 12, 5, tzinfo=timezone.utc)
+CREDIT_BONUS_PROMO_END = datetime(2026, 12, 12, tzinfo=timezone.utc)
+
+
+def _credit_purchase_promo_text(credits: int) -> str:
+    now = datetime.now(timezone.utc)
+    if CREDIT_BONUS_PROMO_START <= now < CREDIT_BONUS_PROMO_END:
+        bonus = int(credits) * 25 // 100
+        return (
+            f"\n\n<b>7-Day Credit Bonus: +{bonus:,} credits (25%)</b>"
+            f"\n<b>Total after purchase:</b> {int(credits) + bonus:,} credits"
+        )
+    return ""
+
+
 def _payment_method_keyboard_rows(
     methods: list[dict], credits: int, *, subscription_plan_id: str | None = None
 ) -> list[list[InlineKeyboardButton]]:
@@ -8740,7 +8755,7 @@ async def generate_from_text(
         rows = _payment_method_keyboard_rows(methods, credits)
         rows.append([InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")])
         await message.bot.edit_message_text(
-            f"<b>Choose a payment network</b>\n\nPurchase: {credits:,} credits",
+            f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits"\n        + _credit_purchase_promo_text(credits),
             chat_id=chat_id, message_id=message_id,
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
