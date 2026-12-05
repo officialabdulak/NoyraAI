@@ -482,11 +482,8 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(style="success", text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(style="success", text="My Referral", callback_data="referral:open"),
-            ],
-            [
                 InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
-                InlineKeyboardButton(style="success", text="Referral Report", callback_data="super_report:referrals:0"),
+                InlineKeyboardButton(style="success", text="Referrals", callback_data="super_report:referrals:0"),
             ],
         ]
     else:
