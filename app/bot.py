@@ -6517,11 +6517,11 @@ async def reply_admin_status(
     if role == "super_admin":
         maintenance_button = InlineKeyboardButton(
             style="success",
-            text="Turn Off Maintenance Mode" if maintenance_mode else "Turn On Maintenance Mode",
+            text="TOMM",
             callback_data="reply_admin:maintenance_toggle",
         )
         reader_button = InlineKeyboardButton(
-            style="success", text="Reader Management", callback_data="reply_admin:reader_manage"
+            style="success", text="RM", callback_data="reply_admin:reader_manage"
         )
         if generation_paused:
             rows.extend([
@@ -6538,7 +6538,7 @@ async def reply_admin_status(
                     InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
                     InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
                 ],
-                [InlineKeyboardButton(style="success", text="Accounts Usage Analytics", callback_data="reply_admin:user_usage:0")],
+                [InlineKeyboardButton(style="success", text="ASA", callback_data="reply_admin:user_usage:0")],
                 [
                     InlineKeyboardButton(style="success", text="Analytics", callback_data="reply_admin:analytics"),
                     InlineKeyboardButton(style="success", text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
