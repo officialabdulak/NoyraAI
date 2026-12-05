@@ -1404,15 +1404,8 @@ async def start_command(message: Message, command: CommandObject):
         body = await _user_dashboard_text(user.id, display_name)
         keyboard = await _creator_home_keyboard(user.id)
     else:
-        active_subscription = bool(await subscriptions.get_subscription(user.id))
-        body = (
-            f"Welcome to <b>Noyra AI</b>, <b>{html.escape(display_name)}</b>!\n\n"
-            + ("Super Admin panel is ready." if role == "super_admin" else "Your Admin panel is ready.")
-        )
-        keyboard = _admin_panel_keyboard(
-            is_super_admin=(role == "super_admin"),
-            has_active_subscription=active_subscription,
-        )
+        await _render_admin_home(message, role=role, welcome_name=display_name)
+        return
 
     await message.answer(
         body,
@@ -4624,6 +4617,89 @@ async def reply_admin_remove_admin_prompt(
 
 
 
+
+
+async def _render_admin_home(
+    target,
+    *,
+    role: str,
+    welcome_name: str | None = None,
+) -> None:
+    """Render the original shared admin dashboard for /start and Back navigation."""
+    is_super = role == "super_admin"
+    panel_text = (
+        "<b>Noyra Admin Dashboard</b>\n\n"
+        + (
+            "Super Admin workspace. Manage operations, accounts and system health from here."
+            if is_super
+            else "Admin workspace. Manage users, your reply setup and account credits from here."
+        )
+    )
+    body = (
+        f"Welcome back, <b>{html.escape(str(welcome_name))}</b>.\n\n{panel_text}"
+        if welcome_name
+        else panel_text
+    )
+
+    if await repository.is_maintenance_mode():
+        body += "\n\n<b>UNDER MAINTENANCE</b>\nReply generation is temporarily unavailable."
+
+    if role == "admin":
+        balances = await repository.get_credit_balances(target.from_user.id)
+        body += (
+            f"\n\n<b>Credits:</b> {balances['total']:,} available"
+            f"\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} (resets at 00:00 UTC)"
+        )
+
+    has_active_subscription = (
+        bool(await subscriptions.get_subscription(target.from_user.id))
+        if role == "admin" else False
+    )
+    markup = _admin_panel_keyboard(
+        is_super_admin=is_super,
+        has_active_subscription=has_active_subscription,
+    )
+
+    if isinstance(target, CallbackQuery):
+        try:
+            await target.message.edit_text(
+                body,
+                reply_markup=markup,
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as exc:
+            if "message is not modified" not in str(exc).lower():
+                raise
+    else:
+        await target.answer(
+            body,
+            reply_markup=markup,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+
+
+@router.message(Command("admin"))
+async def admin_cmd(message: Message):
+    await _remember_user(message.from_user)
+    role = await role_for(message.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await message.answer("Admin access is required.")
+        return
+    _pending_admin_actions.pop(message.from_user.id, None)
+    await _render_admin_home(message, role=role)
+
+
+@router.callback_query(F.data == "reply_admin:home")
+async def reply_admin_home(call: CallbackQuery):
+    role = await role_for(call.from_user.id)
+    if role not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    _pending_admin_actions.pop(call.from_user.id, None)
+    await _remember_user(call.from_user)
+    await _render_admin_home(call, role=role)
+    await call.answer()
 
 
 async def _resolve_admin_identity(bot, telegram_id: int) -> tuple[str, str | None]:
