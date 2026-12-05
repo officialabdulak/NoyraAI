@@ -1467,11 +1467,16 @@ async def user_plans_open(call: CallbackQuery):
             f"<b>Started:</b> {active['starts_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
             f"<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
         )
-        rows = [[\n            InlineKeyboardButton(style="success", text="Extend / Change Plan", callback_data="subscribe:open"),\n            InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),\n        ]]
+        rows = [[
+            InlineKeyboardButton(style="success", text="Extend / Change Plan", callback_data="subscribe:open"),
+            InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
+        ]]
     else:
-        body = "<b>My Plans</b>\n\nYou don't have an active subscription right now.\nChoose a plan to unlock your subscription benefits."
-        rows = [[\n            InlineKeyboardButton(style="success", text="Browse Plans", callback_data="subscribe:open"),\n            InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),\n        ]]
-    rows.append([InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open")])
+        body = "<b>My Plans</b>\\n\\nYou don't have an active subscription right now.\\nChoose a plan to unlock your subscription benefits."
+        rows = [[
+            InlineKeyboardButton(style="success", text="Browse Plans", callback_data="subscribe:open"),
+            InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
+        ]]
     rows.append([InlineKeyboardButton(style="success", text="← Back to Dashboard", callback_data="user_dashboard:open")])
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
