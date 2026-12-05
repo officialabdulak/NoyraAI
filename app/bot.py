@@ -592,8 +592,10 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
+    daily_limit = 500 if active_subscription else int(balances.get("daily_limit") or 10)
+    daily_remaining = min(daily_limit, max(0, int(balances.get("daily") or 0)))
     daily_allowance_value = (
-        f"<b>Daily allowance:</b> {balances['daily']:,}/{balances['daily_limit']:,} (resets at 00:00 UTC)\n\n"
+        f"<b>Daily allowance:</b> {daily_remaining:,}/{daily_limit:,} (resets at 00:00 UTC)\n\n"
     )
     wallet_lines = (
         f"<b>Purchased credits:</b> {balances['purchased']:,}\n"
