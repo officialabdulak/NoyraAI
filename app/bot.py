@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 
 
-from aiogram import Dispatcher, F, Router
+from aiogram import BaseMiddleware, Dispatcher, F, Router
 
 from aiogram.enums import ParseMode
 
@@ -100,6 +100,35 @@ def _maintenance_navigation_keyboard() -> InlineKeyboardMarkup:
 logger = logging.getLogger(__name__)
 
 router = Router()
+
+
+class CallbackButtonSelectionMiddleware(BaseMiddleware):
+    """Turn the pressed inline button blue while keeping other buttons green."""
+
+    async def __call__(self, handler, event: CallbackQuery, data: dict):
+        message = event.message
+        markup = getattr(message, "reply_markup", None) if message else None
+        if markup and event.data and hasattr(message, "edit_reply_markup"):
+            try:
+                rows = []
+                selected = False
+                for row in markup.inline_keyboard:
+                    updated_row = []
+                    for button in row:
+                        if button.callback_data == event.data:
+                            updated_row.append(button.model_copy(update={"style": "primary"}))
+                            selected = True
+                        elif button.callback_data:
+                            updated_row.append(button.model_copy(update={"style": button.style or "success"}))
+                        else:
+                            updated_row.append(button)
+                    rows.append(updated_row)
+                if selected:
+                    updated_markup = markup.model_copy(update={"inline_keyboard": rows})
+                    await message.edit_reply_markup(reply_markup=updated_markup)
+            except Exception:
+                logger.debug("Could not update selected inline button style", exc_info=True)
+        return await handler(event, data)
 
 
 
@@ -9945,11 +9974,7 @@ async def generate_from_text(
 def build_dispatcher() -> Dispatcher:
 
     dispatcher = Dispatcher()
-
-
-
+    dispatcher.callback_query.outer_middleware(CallbackButtonSelectionMiddleware())
     dispatcher.include_router(router)
-
-
 
     return dispatcher
