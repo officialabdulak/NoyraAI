@@ -1312,9 +1312,6 @@ class PaymentService:
                         and Web3.to_checksum_address(event["args"]["from"]) == deposit
                         and Web3.to_checksum_address(event["args"]["to"]) == treasury
                     )
-                    deposit_after = await asyncio.to_thread(
-                        contract.functions.balanceOf(deposit).call
-                    )
                     # Reconcile against the actual verified deposit, not the checkout minimum.
                     # Users may send a little extra (e.g. 5.12 USDC for a 5.00 plan).
                     deposited_raw = int(
