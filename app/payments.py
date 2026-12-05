@@ -926,7 +926,7 @@ class PaymentService:
                                 WHEN ua.role='admin' OR EXISTS(
                                     SELECT 1 FROM reply_admins ra
                                     WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
-                                ) THEN 25
+                                ) THEN 15
                                 ELSE 5 END
                     FROM user_accounts ua WHERE ua.telegram_id=$1
                     ON CONFLICT(referred_telegram_id) DO NOTHING
