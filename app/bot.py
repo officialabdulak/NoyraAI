@@ -4604,7 +4604,7 @@ async def _admin_list_text(bot) -> str:
         by_id[admin_id] = row
 
     if not by_id:
-        return "Admin List\\n\\nNo admins found."
+        return "Admin List\n\nNo admins found."
 
     super_rows = []
     admin_rows = []
@@ -4616,8 +4616,8 @@ async def _admin_list_text(bot) -> str:
             username = username or fetched_username or ""
 
         safe_name = html.escape(display_name or str(telegram_id))
-        username_line = f"\\nUsername: @{html.escape(username)}" if username else ""
-        entry = f"{safe_name}\\nID: <code>{telegram_id}</code>{username_line}"
+        username_line = f"\nUsername: @{html.escape(username)}" if username else ""
+        entry = f"{safe_name}\nID: <code>{telegram_id}</code>{username_line}"
 
         if row.get("role") == "super_admin":
             super_rows.append(entry)
@@ -4626,10 +4626,10 @@ async def _admin_list_text(bot) -> str:
 
     sections = ["Admin List"]
     if super_rows:
-        sections.append("Super Admins\\n\\n" + "\\n\\n".join(super_rows))
+        sections.append("Super Admins\n\n" + "\n\n".join(super_rows))
     if admin_rows:
-        sections.append("Admins\\n\\n" + "\\n\\n".join(admin_rows))
-    return "\\n\\n".join(sections)
+        sections.append("Admins\n\n" + "\n\n".join(admin_rows))
+    return "\n\n".join(sections)
 
 
 @router.callback_query(
