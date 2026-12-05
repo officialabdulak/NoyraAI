@@ -4638,80 +4638,51 @@ async def _admin_list_text(bot) -> str:
 
 )
 
-async def reply_admin_view_admins(
-
-    call: CallbackQuery,
-
-):
-
-    role = await role_for(
-
-        call.from_user.id
-
-    )
-
-
-
-    if role != "super_admin":
-
-        await call.answer(
-
-            "Super Admin access is required.",
-
-            show_alert=True,
-
-        )
-
-        return
-
-
-
-    text = await _admin_list_text(
-
-        call.bot
-
-    )
-
-
-
-    await call.message.edit_text(
-
-        text,
-
-        parse_mode=ParseMode.HTML,
-
-        reply_markup=(
-
-            InlineKeyboardMarkup(
-
-                inline_keyboard=[
-
-                    [
-
-                        InlineKeyboardButton(style="success", 
-
-                            text="← Back",
-
-                            callback_data="reply_admin:manage_admins",
-
-                        )
-
-                    ]
-
-                ]
-
-            )
-
-        ),
-
-    )
-
-
-
+async def reply_admin_view_admins(call: CallbackQuery):
+    # Acknowledge the click immediately so Telegram does not leave the button spinning.
     await call.answer()
 
+    try:
+        settings = get_settings()
+        if int(call.from_user.id) not in settings.super_admin_ids:
+            await call.answer(
+                "Super Admin access is required.",
+                show_alert=True,
+            )
+            return
 
+        text = await _admin_list_text(call.bot)
+        if not text.strip():
+            text = "Admin List\\n\\nNo admins found."
 
+        if call.message:
+            await call.message.answer(
+                text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[
+                        InlineKeyboardButton(
+                            style="success",
+                            text="← Back",
+                            callback_data="reply_admin:manage_admins",
+                        )
+                    ]]
+                ),
+            )
+        else:
+            await call.answer(
+                "Unable to display the admin list here.",
+                show_alert=True,
+            )
+    except Exception:
+        logger.exception(
+            "[ADMIN_LIST] Failed to load admin list for Telegram ID %s",
+            call.from_user.id,
+        )
+        await call.answer(
+            "Couldn't load admins. The error has been logged.",
+            show_alert=True,
+        )
 
 
 @router.message(Command("invite", ignore_case=True))
