@@ -448,7 +448,7 @@ def _credit_bonus_campaign_message(now: datetime) -> str:
 
 def _credit_bonus_campaign_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Purchase Credit", callback_data="credits:buy"),
+        InlineKeyboardButton(style="success", text="Purchase Credit", callback_data="credits:open"),
         InlineKeyboardButton(style="success", text="Subscribe", callback_data="subscribe:open"),
     ]])
 
@@ -497,9 +497,13 @@ async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
     # Initial announcement is immediately attempted after deployment, with per-user
     # delivery tracking allowing failed chats to retry on the next worker cycle.
     await send_credit_bonus_campaign_broadcast(bot, period_key="credit_bonus_7d:launch")
-    half_day_slot = 1 if now.hour < 12 else 2
-    period_key = f"credit_bonus_7d:{now.date().isoformat()}:{half_day_slot}"
-    await send_credit_bonus_campaign_broadcast(bot, period_key=period_key)
+    elapsed_hours = int((now - CREDIT_BONUS_CAMPAIGN_START).total_seconds() // 3600)
+    if elapsed_hours >= 12:
+        # First scheduled follow-up is 12 hours after launch; subsequent ads
+        # use a unique half-day campaign slot and never repeat within that slot.
+        slot = elapsed_hours // 12
+        period_key = f"credit_bonus_7d:followup:{slot}"
+        await send_credit_bonus_campaign_broadcast(bot, period_key=period_key)
 
 
 async def _retroactive_credit_bonus_today() -> None:
