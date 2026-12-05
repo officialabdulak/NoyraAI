@@ -52,6 +52,9 @@ ON user_subscriptions(telegram_id,expires_at DESC);
 -- Subscribers now receive a fixed 500-credit daily allowance, not unlimited generation.
 UPDATE subscription_plans SET daily_allowance=500 WHERE id IN ('3m','6m','1y','standard_1m','standard_3m','standard_6m');
 UPDATE user_subscriptions SET daily_allowance=500 WHERE status='active' AND expires_at>NOW();
+UPDATE daily_credit_allowances d SET remaining=LEAST(d.remaining,500)
+WHERE d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+AND EXISTS (SELECT 1 FROM user_subscriptions us WHERE us.telegram_id=d.telegram_id AND us.status='active' AND us.expires_at>NOW());
 
 CREATE TABLE IF NOT EXISTS subscription_whitelist (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
