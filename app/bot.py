@@ -689,7 +689,7 @@ async def user_persona_open(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
                 InlineKeyboardButton(style="success", text="Reply Mode", callback_data="reply_mode:open"),
-                InlineKeyboardButton(style="success", text="Edit Custom Prompt", callback_data="user_persona:prompt"),
+                InlineKeyboardButton(style="success", text="Edit Prompt", callback_data="user_persona:prompt"),
             ],
             [InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open")],
             [
