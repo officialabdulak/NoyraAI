@@ -4563,6 +4563,75 @@ async def reply_admin_remove_admin_prompt(
 
 
 
+async def _resolve_admin_identity(bot, telegram_id: int) -> tuple[str, str | None]:
+    profile = await repository.get_telegram_profile(telegram_id)
+    if profile:
+        display_name = str(profile.get("display_name") or "").strip()
+        username = str(profile.get("username") or "").strip() or None
+        if display_name:
+            return display_name, username
+
+    try:
+        chat = await bot.get_chat(telegram_id)
+        display_name = (
+            getattr(chat, "full_name", None)
+            or getattr(chat, "first_name", None)
+            or str(telegram_id)
+        )
+        username = getattr(chat, "username", None)
+        return str(display_name), username
+    except Exception:
+        logger.debug("Could not resolve admin identity for %s", telegram_id, exc_info=True)
+        return str(telegram_id), None
+
+
+async def _admin_list_text(bot) -> str:
+    settings = get_settings()
+    records = await repository.list_reply_admin_records()
+    by_id = {
+        int(row["telegram_id"]): dict(row)
+        for row in records
+    }
+
+    for telegram_id in settings.super_admin_ids:
+        admin_id = int(telegram_id)
+        row = by_id.get(admin_id, {})
+        row.update({
+            "telegram_id": admin_id,
+            "role": "super_admin",
+            "source": "config",
+        })
+        by_id[admin_id] = row
+
+    if not by_id:
+        return "Admin List\\n\\nNo admins found."
+
+    super_rows = []
+    admin_rows = []
+    for telegram_id, row in sorted(by_id.items()):
+        display_name = str(row.get("display_name") or "").strip()
+        username = str(row.get("username") or "").strip()
+        if not display_name:
+            display_name, fetched_username = await _resolve_admin_identity(bot, telegram_id)
+            username = username or fetched_username or ""
+
+        safe_name = html.escape(display_name or str(telegram_id))
+        username_line = f"\\nUsername: @{html.escape(username)}" if username else ""
+        entry = f"{safe_name}\\nID: <code>{telegram_id}</code>{username_line}"
+
+        if row.get("role") == "super_admin":
+            super_rows.append(entry)
+        else:
+            admin_rows.append(entry)
+
+    sections = ["Admin List"]
+    if super_rows:
+        sections.append("Super Admins\\n\\n" + "\\n\\n".join(super_rows))
+    if admin_rows:
+        sections.append("Admins\\n\\n" + "\\n\\n".join(admin_rows))
+    return "\\n\\n".join(sections)
+
+
 @router.callback_query(
 
     F.data == "reply_admin:view_admins"
