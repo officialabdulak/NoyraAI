@@ -1368,7 +1368,7 @@ async def _show_payment_methods(
     )])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="credits:open")])
     await call.message.edit_text(
-        f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits",
+        f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits"\n        + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
