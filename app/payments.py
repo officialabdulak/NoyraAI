@@ -799,9 +799,6 @@ class PaymentService:
 
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
                                         amount: Decimal, credits: int, chain_id: int, symbol: str) -> dict[str, Any] | None:
-        existing = await conn.fetchrow("SELECT id FROM credit_ledger WHERE reference=$1", f"payment:{tx_hash}")
-        if existing:
-            return
         if str(intent.get("purpose") or "credits") == "subscription":
             payment = await conn.fetchrow("SELECT id FROM payments WHERE intent_id=$1", intent["id"])
             plan = await conn.fetchrow(
@@ -848,6 +845,14 @@ class PaymentService:
                      allowance_date=EXCLUDED.allowance_date,remaining=EXCLUDED.remaining,updated_at=NOW()""",
                 int(intent["telegram_id"]), int(plan["daily_allowance"]),
             )
+            return
+        # Credit-ledger idempotency applies to credit purchases only. A prior
+        # credit entry must never prevent a separately purchased subscription
+        # from being activated.
+        existing = await conn.fetchrow(
+            "SELECT id FROM credit_ledger WHERE reference=$1", f"payment:{tx_hash}"
+        )
+        if existing:
             return
         payment_credit = await conn.fetchrow(
             """
@@ -1315,8 +1320,13 @@ class PaymentService:
                     deposited_raw = int(
                         Decimal(str(row["amount"])) * (Decimal(10) ** int(row["token_decimals"]))
                     )
-                    if int(deposit_after) != 0 or swept_raw < deposited_raw:
-                        raise PaymentError("Stored sweep transaction cannot be reconciled to the full recorded deposit; manual review required.")
+                    # The receipt itself is the authoritative proof that this payment
+                    # reached Treasury. Do not require the deposit wallet to be empty:
+                    # a later/dust balance must not invalidate an already completed sweep.
+                    if swept_raw < deposited_raw:
+                        raise PaymentError(
+                            "Stored sweep transaction does not transfer the full recorded deposit to Treasury; manual review required."
+                        )
                 else:
                     await pool().execute(
                         "UPDATE payments SET sweep_tx_hash=NULL WHERE id=$1",
@@ -1343,7 +1353,8 @@ class PaymentService:
                         int(row["chain_id"]), str(row["method_symbol"]),
                     )
             return {"sweep_tx_hash": sweep_hash, "gas_tx_hash": gas_hash, "credits": int(row["credited_credits"] or row["credits"]),
-                    "purpose": str(row["purpose"] or "credits"), "plan_id": row["plan_id"]}
+                    "purpose": str(row["purpose"] or "credits"), "plan_id": row["plan_id"],
+                    "telegram_id": int(row["telegram_id"])}
         except Exception:
             await pool().execute(
                 "UPDATE payments SET status='sweep_failed',updated_at=NOW() WHERE id=$1 AND status='sweeping'",
