@@ -169,13 +169,13 @@ async def _user_stats(telegram_id: int) -> dict:
 def _user_keyboard(next_number: int | None) -> InlineKeyboardMarkup:
     rows = []
     if next_number:
-        rows.append([InlineKeyboardButton(
+        rows.append([InlineKeyboardButton(style="success", 
             text="Submit Tweet" if next_number == 1 else f"Submit {next_number}{'nd' if next_number == 2 else 'rd'} Tweet",
             callback_data="campaign:submit",
         )])
     rows.extend([
-        [InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-         InlineKeyboardButton(text="View Submission", callback_data="campaign:my_submissions")],
+        [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+         InlineKeyboardButton(style="success", text="View Submission", callback_data="campaign:my_submissions")],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -330,8 +330,8 @@ async def _record_campaign_referral(referrer_id: int, referred_id: int, bot) -> 
             "express yourself better, and bring your ideas to life!",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
             ]]),
         )
     except Exception:
@@ -345,8 +345,8 @@ async def _record_campaign_referral(referrer_id: int, referred_id: int, bot) -> 
             "<b>+50 credits</b> have been added to your balance.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="Campaign", callback_data="campaign:open"),
-                InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="Campaign", callback_data="campaign:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
             ]]),
         )
     except Exception:
@@ -394,7 +394,7 @@ async def campaign_submit_prompt(call: CallbackQuery):
         "You can submit one tweet per day, up to three tweets total. Verification runs at 00:00 UTC.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Cancel", callback_data="campaign:open")
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="campaign:open")
         ]]),
     )
     await call.answer()
@@ -461,8 +461,8 @@ async def campaign_capture_submission(message: Message):
         "We'll check its content and engagement before deciding its reward.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Campaign", callback_data="campaign:open"),
-            InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="Campaign", callback_data="campaign:open"),
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
         ]]),
     )
 
@@ -507,8 +507,8 @@ async def campaign_my_submissions(call: CallbackQuery):
         "\n".join(lines),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="← Campaign", callback_data="campaign:open")],
-            [InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success", text="← Campaign", callback_data="campaign:open")],
+            [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
         ]),
         disable_web_page_preview=True,
     )
@@ -517,14 +517,14 @@ async def campaign_my_submissions(call: CallbackQuery):
 
 def _admin_keyboard(active: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Pause Campaign" if active else "Launch Campaign",
+        [InlineKeyboardButton(style="success", text="Pause Campaign" if active else "Launch Campaign",
                               callback_data="campaign:toggle")],
-        [InlineKeyboardButton(text="Send Post Templates", callback_data="campaign:templates_send")],
-        [InlineKeyboardButton(text="Delete Sent Templates", callback_data="campaign:templates_delete")],
-        [InlineKeyboardButton(text="Pending Tweet Links", callback_data="campaign:pending:0")],
-        [InlineKeyboardButton(text="Analytics", callback_data="campaign:analytics"),
-         InlineKeyboardButton(text="Participants", callback_data="campaign:participants:0")],
-        [InlineKeyboardButton(text="← Admin Dashboard", callback_data="reply_admin:home")],
+        [InlineKeyboardButton(style="success", text="Send Post Templates", callback_data="campaign:templates_send")],
+        [InlineKeyboardButton(style="success", text="Delete Sent Templates", callback_data="campaign:templates_delete")],
+        [InlineKeyboardButton(style="success", text="Pending Tweet Links", callback_data="campaign:pending:0")],
+        [InlineKeyboardButton(style="success", text="Analytics", callback_data="campaign:analytics"),
+         InlineKeyboardButton(style="success", text="Participants", callback_data="campaign:participants:0")],
+        [InlineKeyboardButton(style="success", text="← Admin Dashboard", callback_data="reply_admin:home")],
     ])
 
 
@@ -596,8 +596,8 @@ async def campaign_templates_send_prompt(call: CallbackQuery):
         "Each account receives its own referral link. Continue?",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Confirm & Send", callback_data="campaign:templates_confirm")],
-            [InlineKeyboardButton(text="Cancel", callback_data="campaign:admin")],
+            [InlineKeyboardButton(style="success", text="Confirm & Send", callback_data="campaign:templates_confirm")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="campaign:admin")],
         ]),
     )
     await call.answer()
@@ -625,8 +625,8 @@ async def campaign_templates_broadcast(call: CallbackQuery):
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(text="Campaign", callback_data="campaign:open"),
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="Campaign", callback_data="campaign:open"),
                 ]]),
             )
             sent += 1
@@ -649,7 +649,7 @@ async def campaign_templates_broadcast(call: CallbackQuery):
         f"Not delivered: <b>{failed:,}</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+            InlineKeyboardButton(style="success", text="← Campaign Controls", callback_data="campaign:admin")
         ]]),
     )
 
@@ -669,7 +669,7 @@ async def campaign_templates_delete_prompt(call: CallbackQuery):
             "<b>NO TRACKED TEMPLATE MESSAGES</b>\n\nThere are no campaign template broadcasts available to delete.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+                InlineKeyboardButton(style="success", text="← Campaign Controls", callback_data="campaign:admin")
             ]]),
         )
         await call.answer()
@@ -681,8 +681,8 @@ async def campaign_templates_delete_prompt(call: CallbackQuery):
         "Continue?",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Confirm Delete", callback_data="campaign:templates_delete_confirm")],
-            [InlineKeyboardButton(text="Cancel", callback_data="campaign:admin")],
+            [InlineKeyboardButton(style="success", text="Confirm Delete", callback_data="campaign:templates_delete_confirm")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="campaign:admin")],
         ]),
     )
     await call.answer()
@@ -731,7 +731,7 @@ async def campaign_templates_delete(call: CallbackQuery):
         "Messages that Telegram no longer allows the bot to delete may remain.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+            InlineKeyboardButton(style="success", text="← Campaign Controls", callback_data="campaign:admin")
         ]]),
     )
 
@@ -812,7 +812,7 @@ async def campaign_analytics(call: CallbackQuery):
     lines.extend(["", f"Participants: {stats['participants']}", f"Referrals: {stats['referrals']}"])
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+            InlineKeyboardButton(style="success", text="← Campaign Controls", callback_data="campaign:admin")
         ]]))
     await call.answer()
 
@@ -845,11 +845,11 @@ async def campaign_pending(call: CallbackQuery):
         lines.append("No pending submissions.")
     buttons = []
     if offset:
-        buttons.append(InlineKeyboardButton(text="← Previous", callback_data=f"campaign:pending:{max(0,offset-8)}"))
+        buttons.append(InlineKeyboardButton(style="success", text="← Previous", callback_data=f"campaign:pending:{max(0,offset-8)}"))
     if len(rows) == 8:
-        buttons.append(InlineKeyboardButton(text="Next →", callback_data=f"campaign:pending:{offset+8}"))
+        buttons.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"campaign:pending:{offset+8}"))
     keyboard = [buttons] if buttons else []
-    keyboard.append([InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")])
+    keyboard.append([InlineKeyboardButton(style="success", text="← Campaign Controls", callback_data="campaign:admin")])
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard), disable_web_page_preview=True)
     await call.answer()
@@ -890,7 +890,7 @@ async def campaign_participants(call: CallbackQuery):
         lines.append("No participants yet.")
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="← Campaign Controls", callback_data="campaign:admin")
+            InlineKeyboardButton(style="success", text="← Campaign Controls", callback_data="campaign:admin")
         ]]))
     await call.answer()
 
@@ -1013,8 +1013,8 @@ async def _notify_decision(bot,row,status,likes,replies,views,credits,days,reaso
         f"<b>Status:</b> {status_label}\n<b>Reward:</b> {reward}{reason_line}"
     )
     user_markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="My Dashboard",callback_data="user_dashboard:open"),
-        InlineKeyboardButton(text="Campaign",callback_data="campaign:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard",callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="Campaign",callback_data="campaign:open"),
     ]])
     try:
         await bot.send_message(int(row["telegram_id"]),summary,parse_mode=ParseMode.HTML,reply_markup=user_markup)
