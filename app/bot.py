@@ -602,11 +602,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     if balances.get("trial", 0) > 0:
         wallet_lines += f"<b>Trial credits:</b> {balances['trial']:,}\n"
     if subscription_tier:
-        generation_value = (
-            "<b>Generation:</b> Unlimited\n\n"
-            if unlimited_generation
-            else daily_allowance_value
-        )
+        generation_value = daily_allowance_value
         account_value = (
             f"<b>Tier:</b> {html.escape(subscription_tier)}\n"
             + wallet_lines + generation_value
@@ -840,7 +836,7 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
             payment_mode = role in {"user", "admin"}
             credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
             selected = list(items.items())
-            unlimited = await repository.has_unlimited_generation_access(telegram_id)
+            unlimited = False
             if payment_mode and not unlimited:
                 balance = await repository.get_credit_balance(telegram_id)
                 selected = selected[:balance // credit_cost]
