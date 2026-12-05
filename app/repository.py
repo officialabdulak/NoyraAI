@@ -30284,18 +30284,20 @@ async def add_purchase_credits(
 
 
 async def has_unlimited_generation_access(telegram_id: int) -> bool:
+    """Unlimited generation is a subscription benefit, never a whitelist-only bypass.
+
+    Insider/whitelist status only affects subscription plan eligibility/pricing.
+    An account must have a current, active subscription record to receive
+    unlimited access; admins retain unlimited access only while subscribed too.
+    """
     return bool(await pool().fetchval(
-        """SELECT EXISTS(SELECT 1 FROM subscription_whitelist sw
-                         WHERE sw.telegram_id=$1 AND sw.enabled=TRUE)
-             OR (
-               EXISTS(SELECT 1 FROM user_subscriptions us
-                      WHERE us.telegram_id=$1 AND us.status='active' AND us.expires_at>NOW())
-               AND (
-                 EXISTS(SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=$1 AND ua.role='admin')
-                 OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=$1 AND ra.active=TRUE)
-                 OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=$1 AND au.active=TRUE AND au.role='admin')
-               )
-             )""",
+        """SELECT EXISTS(
+                   SELECT 1 FROM user_subscriptions us
+                   WHERE us.telegram_id=$1
+                     AND us.status='active'
+                     AND us.starts_at<=NOW()
+                     AND us.expires_at>NOW()
+               )""",
         int(telegram_id),
     ))
 
