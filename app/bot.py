@@ -1472,7 +1472,7 @@ async def user_plans_open(call: CallbackQuery):
             InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
         ]]
     else:
-        body = "<b>My Plans</b>\\n\\nYou don't have an active subscription right now.\\nChoose a plan to unlock your subscription benefits."
+        body = "<b>My Plans</b>\n\nYou don't have an active subscription right now.\nChoose a plan to unlock your subscription benefits."
         rows = [[
             InlineKeyboardButton(style="success", text="Browse Plans", callback_data="subscribe:open"),
             InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
