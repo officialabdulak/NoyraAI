@@ -2674,7 +2674,28 @@ async def admin_sweep_retry_button(call: CallbackQuery):
     except Exception as exc:
         await call.message.answer(f"Sweep retry failed: {html.escape(str(exc))}")
         return
-    await call.message.answer(f"Sweep completed. <b>{int(result['credits']):,} credits</b> credited.\nTransaction: <code>{html.escape(str(result['sweep_tx_hash']))}</code>", parse_mode=ParseMode.HTML)
+    if str(result.get("purpose") or "credits") == "subscription":
+        active = await subscriptions.get_subscription(int(result["telegram_id"]))
+        if active:
+            await _notify_plan_change(
+                call.bot,
+                target_id=int(result["telegram_id"]),
+                event="subscribed",
+                plan_name=str(active.get("plan_name") or active.get("name") or result.get("plan_id") or "Subscription"),
+                expires_at=active.get("expires_at"),
+            )
+            completion_text = (
+                "Sweep reconciled and subscription activated. "
+                f"<b>{html.escape(str(active.get('plan_name') or active.get('name') or result.get('plan_id') or 'Plan'))}</b>."
+            )
+        else:
+            completion_text = "Sweep reconciled, but the active subscription could not be loaded. Please inspect this payment."
+    else:
+        completion_text = f"Sweep completed. <b>{int(result['credits']):,} credits</b> credited."
+    await call.message.answer(
+        completion_text + f"\nTransaction: <code>{html.escape(str(result['sweep_tx_hash']))}</code>",
+        parse_mode=ParseMode.HTML,
+    )
     await admin_payments_home(call)
 
 
