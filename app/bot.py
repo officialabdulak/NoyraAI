@@ -22,7 +22,7 @@ from aiogram import BaseMiddleware, Dispatcher, F, Router
 
 from aiogram.enums import ParseMode
 
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -1356,6 +1356,69 @@ async def _show_payment_methods(
         f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.message(CommandStart())
+async def start_command(message: Message, command: CommandObject):
+    """Open the correct Noyra home screen and process first-time referral links."""
+    user = message.from_user
+    if not user:
+        return
+
+    await _remember_user(user)
+    role = await role_for(user.id)
+    if role not in {"user", "admin", "super_admin"}:
+        await message.answer("Your Noyra account is unavailable. Please contact support if you think this is a mistake.")
+        return
+
+    # Referral payloads use /start ref_<telegram_id>. Invalid or self-referrals
+    # are ignored; onboarding remains idempotent for existing accounts.
+    referrer_id = None
+    payload = str(command.args or "").strip()
+    if payload.startswith("ref_"):
+        try:
+            candidate = int(payload[4:])
+            if candidate > 0 and candidate != int(user.id):
+                referrer_id = candidate
+        except (TypeError, ValueError):
+            logger.info("[START] Ignoring invalid referral payload from Telegram ID %s", user.id)
+
+    try:
+        onboarding = await repository.register_user_onboarding(
+            int(user.id), referrer_telegram_id=referrer_id
+        )
+        if onboarding.get("is_new"):
+            logger.info(
+                "[START] Registered Telegram ID %s; referral=%s; signup bonus=%s",
+                user.id, onboarding.get("referrer_telegram_id"),
+                onboarding.get("signup_bonus", 0),
+            )
+    except Exception:
+        # A referral/onboarding write must never prevent a user from opening
+        # their dashboard.
+        logger.exception("[START] Onboarding registration failed for Telegram ID %s", user.id)
+
+    display_name = _display_name_from_user(user)
+    if role == "user":
+        body = await _user_dashboard_text(user.id, display_name)
+        keyboard = await _creator_home_keyboard(user.id)
+    else:
+        active_subscription = bool(await subscriptions.get_subscription(user.id))
+        body = (
+            f"Welcome to <b>Noyra AI</b>, <b>{html.escape(display_name)}</b>!\\n\\n"
+            + ("Super Admin panel is ready." if role == "super_admin" else "Your Admin panel is ready.")
+        )
+        keyboard = _admin_panel_keyboard(
+            is_super_admin=(role == "super_admin"),
+            has_active_subscription=active_subscription,
+        )
+
+    await message.answer(
+        body,
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
+        disable_web_page_preview=True,
     )
 
 
