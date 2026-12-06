@@ -3907,15 +3907,15 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
         if subscription_info["whitelisted"]:
             rows.append([
                 InlineKeyboardButton(style="success", text="3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
-                InlineKeyboardButton(style="success", text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
+                InlineKeyboardButton(style="success", text="6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
             ])
-            rows.append([InlineKeyboardButton(style="success", text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
+            rows.append([InlineKeyboardButton(style="success", text="1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
         else:
             rows.append([
-                InlineKeyboardButton(style="success", text="Grant 1 Month · $3", callback_data=f"reply_admin:subscription:standard_1m:{telegram_id}"),
-                InlineKeyboardButton(style="success", text="Grant 3 Months · $7", callback_data=f"reply_admin:subscription:standard_3m:{telegram_id}"),
+                InlineKeyboardButton(style="success", text="1 Month · $3", callback_data=f"reply_admin:subscription:standard_1m:{telegram_id}"),
+                InlineKeyboardButton(style="success", text="3 Months · $7", callback_data=f"reply_admin:subscription:standard_3m:{telegram_id}"),
             ])
-            rows.append([InlineKeyboardButton(style="success", text="Grant 6 Months · $12", callback_data=f"reply_admin:subscription:standard_6m:{telegram_id}")])
+            rows.append([InlineKeyboardButton(style="success", text="6 Months · $12", callback_data=f"reply_admin:subscription:standard_6m:{telegram_id}")])
         if current_sub and (
             viewer_role == "super_admin"
             or int(current_sub.get("activated_by") or 0) == int(target.from_user.id if isinstance(target, CallbackQuery) else 0)
