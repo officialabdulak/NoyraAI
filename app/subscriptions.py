@@ -167,6 +167,15 @@ async def list_plans(active_only: bool = True, *, whitelisted: bool = False) -> 
     )
     return [dict(r) for r in rows]
 
+async def get_plan(plan_id: str, *, active_only: bool = True) -> dict[str, Any] | None:
+    """Look up one plan by its exact ID, including admin-only legacy plans."""
+    query = "SELECT * FROM subscription_plans WHERE id=$1"
+    if active_only:
+        query += " AND active=TRUE"
+    row = await pool().fetchrow(query, str(plan_id))
+    return dict(row) if row else None
+
+
 async def get_subscription(telegram_id: int) -> dict[str, Any] | None:
     await pool().execute(
         "UPDATE user_subscriptions SET status='expired' WHERE telegram_id=$1 AND status='active' AND expires_at<=NOW()",
