@@ -909,6 +909,43 @@ CREATE TABLE IF NOT EXISTS raid_reader_poi_backfill (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+
+-- Volboo permanent Naira accounts and idempotent verified collections.
+CREATE TABLE IF NOT EXISTS volboo_config (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    encrypted_config TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS volboo_virtual_accounts (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    client_reference TEXT NOT NULL UNIQUE,
+    vol_reference TEXT NOT NULL UNIQUE,
+    account_name TEXT NOT NULL,
+    account_number TEXT NOT NULL UNIQUE,
+    bank_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS volboo_payment_events (
+    transaction_reference TEXT PRIMARY KEY,
+    account_reference TEXT NOT NULL,
+    payload JSONB NOT NULL,
+    verified_payload JSONB,
+    telegram_id BIGINT REFERENCES user_accounts(telegram_id) ON DELETE SET NULL,
+    amount_ngn NUMERIC(20,2),
+    credited_credits BIGINT NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending','processing','processed','failed')),
+    error_message TEXT,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    processed_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_volboo_events_status_received
+ON volboo_payment_events(status,received_at);
+
 """
 
 
