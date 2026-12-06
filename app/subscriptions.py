@@ -369,22 +369,71 @@ async def activate_naira_subscription_payment(
 async def cancel_granted_subscription(
     telegram_id: int, *, admin_id: int, allow_any: bool = False
 ) -> bool:
-    """Cancel an active Admin-granted subscription; Super Admin may cancel any."""
-    if allow_any:
-        result = await pool().execute(
-            """UPDATE user_subscriptions SET status='cancelled'
-               WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()""",
-            int(telegram_id),
-        )
-    else:
-        result = await pool().execute(
-            """UPDATE user_subscriptions SET status='cancelled'
-               WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
-                 AND activated_by=$2""",
-            int(telegram_id), int(admin_id),
-        )
-    return str(result).split()[-1] != "0"
+    """Cancel an Admin-granted subscription and immediately reconcile daily quota."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            if allow_any:
+                result = await conn.execute(
+                    """UPDATE user_subscriptions SET status='cancelled'
+                       WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()""",
+                    int(telegram_id),
+                )
+            else:
+                result = await conn.execute(
+                    """UPDATE user_subscriptions SET status='cancelled'
+                       WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
+                         AND activated_by=$2""",
+                    int(telegram_id), int(admin_id),
+                )
+            removed = str(result).split()[-1] != "0"
+            if not removed:
+                return False
 
+            role = await conn.fetchval(
+                """SELECT CASE
+                     WHEN EXISTS(SELECT 1 FROM reply_admins WHERE telegram_id=$1 AND active=TRUE)
+                       OR EXISTS(SELECT 1 FROM access_users WHERE telegram_id=$1 AND active=TRUE AND role='admin')
+                       OR EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='admin')
+                     THEN 'admin'
+                     ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
+                   END""",
+                int(telegram_id),
+            )
+            has_subscription = await conn.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM user_subscriptions
+                   WHERE telegram_id=$1 AND status='active' AND expires_at>NOW())""",
+                int(telegram_id),
+            )
+            whitelisted = await conn.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM subscription_whitelist
+                   WHERE telegram_id=$1 AND enabled=TRUE)""",
+                int(telegram_id),
+            )
+            allowance = 200 if role == "admin" else (500 if has_subscription or whitelisted else 5)
+
+            await conn.execute(
+                """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                   VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                     allowance_date=EXCLUDED.allowance_date,
+                     remaining=EXCLUDED.remaining,
+                     updated_at=NOW()""",
+                int(telegram_id), allowance,
+            )
+            await conn.execute(
+                """UPDATE daily_credit_allowances d
+                   SET remaining=GREATEST(0,$2-COALESCE((
+                     SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
+                     FROM credit_ledger cl
+                     WHERE cl.telegram_id=$1 AND cl.entry_type='debit'
+                       AND cl.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                       AND cl.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+                   ),0)),updated_at=NOW()
+                   WHERE d.telegram_id=$1
+                     AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date""",
+                int(telegram_id), allowance,
+            )
+    return True
 
 async def set_whitelist(telegram_id: int, enabled: bool, admin_id: int) -> None:
     await pool().execute(
