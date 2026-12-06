@@ -1697,20 +1697,16 @@ async def subscribe_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("Subscriptions are available to user accounts.", show_alert=True)
         return
-    whitelisted = await subscriptions.is_whitelisted(call.from_user.id)
-    plans = await subscriptions.list_plans(whitelisted=whitelisted)
+    plans = await subscriptions.list_plans()
     rows = []
     for plan in plans:
         if bool(plan.get("is_custom")):
             continue
-        price = (f"{Decimal(str(plan['price_usd'])):,.2f}" if whitelisted
-                 else format(Decimal(str(plan['price_usd'])).normalize(), "f"))
-        rows.append([InlineKeyboardButton(style="success", 
+        price = format(Decimal(str(plan["price_usd"])).normalize(), "f")
+        rows.append([InlineKeyboardButton(style="success",
             text=f"{plan['name']} · ${price}",
             callback_data=f"subscribe:plan:{plan['id']}",
         )])
-    if whitelisted:
-        rows.append([InlineKeyboardButton(style="success", text="Custom plan · Contact Admin", callback_data="subscribe:custom")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     active = await subscriptions.get_subscription(call.from_user.id)
     note = ""
@@ -1724,7 +1720,7 @@ async def subscribe_open(call: CallbackQuery):
         "Admins receive unlimited generation while their subscription is active. "
         "Without an active subscription, Admins retain 200 daily credits."
         if role == "admin"
-        else f"Choose a plan to receive {1000 if whitelisted else 500:,} daily credits. "
+        else "Choose a plan to receive 500 daily credits. "
              "Unused daily allowance expires at 00:00 UTC; it does not roll over."
     )
     await call.message.edit_text(
@@ -1742,8 +1738,7 @@ async def subscribe_plan(call: CallbackQuery):
         await call.answer("Subscriptions are available to user accounts.", show_alert=True)
         return
     plan_id = call.data.rsplit(":", 1)[-1]
-    whitelisted = await subscriptions.is_whitelisted(call.from_user.id)
-    plan = next((p for p in await subscriptions.list_plans(whitelisted=whitelisted) if str(p["id"]) == plan_id), None)
+    plan = next((p for p in await subscriptions.list_plans() if str(p["id"]) == plan_id), None)
     if not plan:
         await call.answer("That plan is no longer available.", show_alert=True)
         return
@@ -1806,19 +1801,6 @@ async def subscribe_method(call: CallbackQuery):
         disable_web_page_preview=True,
     )
     await call.answer()
-
-@router.callback_query(F.data == "subscribe:custom")
-async def subscribe_custom(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
-        await call.answer("Custom subscriptions are available to users and Admins.", show_alert=True)
-        return
-    if not await subscriptions.is_whitelisted(call.from_user.id):
-        await call.answer("That option is not available.", show_alert=True)
-        return
-    await call.answer(
-        "Custom subscription durations and pricing are arranged directly with the Noyra Admin.",
-        show_alert=True,
-    )
 
 @router.callback_query(F.data.startswith("reply_admin:subscription:"))
 async def admin_subscription_action(call: CallbackQuery):
