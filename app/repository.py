@@ -2643,10 +2643,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -3160,7 +3160,7 @@ def _effective_daily_allowance(
         return min(500, int(subscription_allowance))
     if whitelisted:
         return 1000
-    return 10
+    return 5
 
 
 async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
@@ -3230,11 +3230,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200 ELSE 5 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN trial_credit_accounts t ON t.telegram_id=u.telegram_id AND t.expires_at>NOW()
@@ -3262,11 +3262,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                  WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW()
                  ORDER BY s.expires_at DESC
                  LIMIT 1
-             ),10))
+             ),5))
            END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
-    ) or 10)
+    ) or 5)
     return {"daily": daily, "daily_limit": daily_limit, "trial": trial,
             "purchased": purchased, "total": daily + trial + purchased}
 
@@ -3684,18 +3684,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -3707,11 +3707,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -3725,11 +3725,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -3745,7 +3745,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
@@ -6566,10 +6566,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -7041,11 +7041,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200 ELSE 5 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -7063,10 +7063,10 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
-             ELSE 10 END
+             ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
-    ) or 10)
+    ) or 5)
     return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
@@ -7468,18 +7468,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -7491,11 +7491,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -7509,11 +7509,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -7529,7 +7529,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
@@ -10238,10 +10238,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -10713,11 +10713,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200 ELSE 5 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -10735,10 +10735,10 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
-             ELSE 10 END
+             ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
-    ) or 10)
+    ) or 5)
     return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
@@ -11140,18 +11140,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -11163,11 +11163,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -11181,11 +11181,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -11201,7 +11201,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
@@ -13910,10 +13910,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -14385,11 +14385,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200 ELSE 5 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -14407,10 +14407,10 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
-             ELSE 10 END
+             ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
-    ) or 10)
+    ) or 5)
     return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
@@ -14812,18 +14812,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -14835,11 +14835,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -14853,11 +14853,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -14873,7 +14873,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
@@ -17582,10 +17582,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -18057,11 +18057,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200 ELSE 5 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -18079,10 +18079,10 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
-             ELSE 10 END
+             ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
-    ) or 10)
+    ) or 5)
     return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
@@ -18484,18 +18484,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -18507,11 +18507,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -18525,11 +18525,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -18545,7 +18545,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
@@ -21254,10 +21254,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -21729,11 +21729,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200 ELSE 5 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -21751,10 +21751,10 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
-             ELSE 10 END
+             ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
-    ) or 10)
+    ) or 5)
     return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
@@ -22156,18 +22156,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -22179,11 +22179,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -22197,11 +22197,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -22217,7 +22217,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
@@ -24926,10 +24926,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -25401,11 +25401,11 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                            THEN 200 ELSE 10 END AS daily_limit
+                            THEN 200 ELSE 5 END AS daily_limit
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
@@ -25423,10 +25423,10 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
-             ELSE 10 END
+             ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
-    ) or 10)
+    ) or 5)
     return {"daily": daily, "daily_limit": daily_limit, "purchased": purchased, "total": daily + purchased}
 
 
@@ -25828,18 +25828,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -25851,11 +25851,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -25869,11 +25869,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -25889,7 +25889,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
@@ -28598,10 +28598,10 @@ async def remove_reply_admin(
             await conn.execute(
                 """
                 INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,10)
+                VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,5)
                 ON CONFLICT(telegram_id) DO UPDATE SET
                     allowance_date=EXCLUDED.allowance_date,
-                    remaining=LEAST(daily_credit_allowances.remaining,10),
+                    remaining=LEAST(daily_credit_allowances.remaining,5),
                     updated_at=NOW()
                 """,
                 int(telegram_id),
@@ -29093,7 +29093,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END) AS daily,
+                           THEN 200 ELSE 5 END) AS daily,
                        CASE
                          WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
@@ -29516,18 +29516,18 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                            THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END)
+                                 THEN 200 ELSE 5 END)
                            ELSE CASE WHEN ua.role='admin'
                                       OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                       OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 10 END
+                                 THEN 200 ELSE 5 END
                       END AS daily,
                       CASE WHEN ua.role='admin'
                                  OR EXISTS(SELECT 1 FROM reply_admins ra
                                            WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                  OR EXISTS(SELECT 1 FROM access_users au
                                            WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 10 END AS daily_limit
+                           THEN 200 ELSE 5 END AS daily_limit
                FROM user_accounts ua
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -29539,11 +29539,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                               THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                               ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END END) DESC,
+                                     THEN 200 ELSE 5 END END) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
@@ -29557,11 +29557,11 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END)
+                                     THEN 200 ELSE 5 END)
                           ELSE CASE WHEN ua.role='admin'
                                           OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
                                           OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 10 END
+                                     THEN 200 ELSE 5 END
                       END),0) AS total_daily
                FROM user_accounts ua
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
@@ -29577,7 +29577,7 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
         "total_available": purchased + daily,
         "items": [
             {**dict(row), "purchased": int(row["purchased"] or 0),
-             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 10),
+             "daily": int(row["daily"] or 0), "daily_limit": int(row["daily_limit"] or 5),
              "available": int(row["purchased"] or 0) + int(row["daily"] or 0)}
             for row in rows
         ],
