@@ -209,6 +209,10 @@ async def _process_chunk(
         )
         if mode == "custom":
             min_words, max_words = 1, 60
+        if raid_reader_mode:
+            # Raid Reader uses a fixed compact style, independent of the
+            # account's saved reply mode or custom prompt length settings.
+            min_words, max_words = 4, 8
         states.append({
             "original_index": original_index,
             "batch_id": str(local_index),
@@ -258,7 +262,7 @@ async def _process_chunk(
             system_prompt += (
                 "\n\nRAID READER — CRYPTO TWITTER STYLE"
                 "\nFor crypto/Web3 posts only, write in concise, natural Crypto Twitter (CT) language."
-                "\nKeep replies punchy, usually 4–8 words, with one clear reaction or take."
+                "\nEvery reply must be 4–8 words maximum, ideally one short punchy line with one clear reaction or take."
                 "\nUse degen slang only when it fits the post; never force slang or hype."
                 "\nUnderstand whether the post is a meme, market take, launch, farming, or technical update."
                 "\nDo not invent trades, holdings, profits, losses, or personal participation."
