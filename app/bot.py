@@ -4642,7 +4642,7 @@ async def admin_delete_last_broadcast_command(message: Message):
     await message.answer(
         "<b>Delete Latest Broadcast?</b>\n\n"
         f"Broadcast ID: <code>{int(run['id'])}</code>\n"
-        f"Recipient messages remaining: <b>{len(pending):,}</b>\\n\\n"
+        f"Recipient messages remaining: <b>{len(pending):,}</b>\n\n"
         "This will attempt to delete the copied announcement from every tracked recipient chat.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
