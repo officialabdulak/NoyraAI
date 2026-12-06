@@ -212,7 +212,7 @@ class VolbooService:
         expected = hmac.new(
             str(config["webhook_secret"]).encode(), raw_body, hashlib.sha256
         ).hexdigest()
-        supplied = (signature or "").strip()
+        supplied = (signature or "").strip().lower()
         if not supplied or not hmac.compare_digest(expected, supplied):
             raise VolbooError("Invalid webhook signature.")
         try:
@@ -238,7 +238,7 @@ class VolbooService:
             "SELECT status FROM volboo_payment_events WHERE transaction_reference=$1",
             transaction_ref,
         )
-        return {"accepted": True, "duplicate": True, "status": str(row["status"]) if row else "unknown"}
+        return {"accepted": True, "duplicate": True, "transaction_reference": transaction_ref, "status": str(row["status"]) if row else "unknown"}
 
     async def process_event(self, transaction_ref: str) -> dict[str, Any]:
         config = await self.get_config()
@@ -252,7 +252,7 @@ class VolbooService:
             raise VolbooError("Payment event was not found.")
         if str(event_row["status"]) == "processed":
             return {"processed": True, "duplicate": True}
-        payload = dict(event_row["payload"])
+        raw_payload = event_row["payload"]\n        payload = json.loads(raw_payload) if isinstance(raw_payload, str) else dict(raw_payload)
         account_ref = str(event_row["account_reference"])
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.get(
