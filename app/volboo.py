@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from .config import get_settings
 from .db import pool
 from .payments import payment_service
+from . import subscriptions
 
 logger = logging.getLogger(__name__)
 _config_lock = asyncio.Lock()
@@ -300,6 +301,36 @@ class VolbooService:
         amount = (Decimal(int(credits)) / Decimal(credits_per_usd) * rate)
         return int(amount.to_integral_value(rounding=ROUND_CEILING))
 
+    async def create_subscription_intent(self, telegram_id: int, plan_id: str) -> dict[str, Any]:
+        config = await self.get_config()
+        if not config or not await self.is_enabled():
+            raise VolbooError("Naira Pay is not available right now.")
+        plan = await pool().fetchrow(
+            "SELECT * FROM subscription_plans WHERE id=$1 AND active=TRUE AND is_custom=FALSE",
+            str(plan_id),
+        )
+        if not plan or str(plan_id) not in {"standard_1m", "standard_3m", "standard_6m"}:
+            raise VolbooError("That subscription plan is not available for Naira Pay.")
+        account = await self.get_or_create_account(int(telegram_id))
+        base_amount = (
+            Decimal(str(plan["price_usd"])) * Decimal(str(config["ngn_per_usd"]))
+        ).to_integral_value(rounding=ROUND_CEILING)
+        # A small unique naira suffix distinguishes subscription orders from
+        # ordinary credit top-ups sent to the same permanent virtual account.
+        unique_suffix = 10 + (uuid.uuid4().int % 90)
+        amount_ngn = int(base_amount) + unique_suffix
+        intent = await subscriptions.create_naira_subscription_intent(
+            int(telegram_id), str(plan_id), amount_ngn
+        )
+        return {
+            "account": account,
+            "intent": intent,
+            "amount_ngn": amount_ngn,
+            "plan_name": str(plan["name"]),
+            "price_usd": str(plan["price_usd"]),
+            "duration_days": int(plan["duration_days"]),
+        }
+
     async def receive_webhook(self, raw_body: bytes, signature: str) -> dict[str, Any]:
         config = await self.get_config()
         if not config:
@@ -396,35 +427,71 @@ class VolbooService:
                 )
                 if not locked or str(locked["status"]) == "processed":
                     return {"processed": True, "duplicate": True}
-                await payment_service._credit_verified_payment(
-                    conn,
-                    {"id": uuid.uuid4(), "telegram_id": user_id, "purpose": "credits"},
-                    transaction_ref,
-                    amount,
-                    credits,
-                    0,
-                    "NGN",
+                activated_subscription = await subscriptions.activate_naira_subscription_payment(
+                    conn, telegram_id=user_id, amount_ngn=amount,
+                    transaction_reference=transaction_ref,
                 )
+                if not activated_subscription:
+                    await payment_service._credit_verified_payment(
+                        conn,
+                        {"id": uuid.uuid4(), "telegram_id": user_id, "purpose": "credits"},
+                        transaction_ref,
+                        amount,
+                        credits,
+                        0,
+                        "NGN",
+                    )
                 await conn.execute(
                     """UPDATE volboo_payment_events SET status='processed',telegram_id=$2,
                          amount_ngn=$3,credited_credits=$4,verified_payload=$5::jsonb,
                          processed_at=NOW(),updated_at=NOW()
                        WHERE transaction_reference=$1""",
-                    transaction_ref, user_id, amount, credits, json.dumps(transaction),
+                    transaction_ref, user_id, amount,
+                    0 if activated_subscription else credits, json.dumps(transaction),
                 )
         try:
             from .main import bot
-            await bot.send_message(
-                user_id,
-                f"<b>Naira payment received</b>\n\n"
-                f"Amount: <b>₦{amount:,.2f}</b>\n"
-                f"Credits added: <b>{credits:,}</b>\n"
-                f"Reference: <code>{transaction_ref}</code>",
-                parse_mode="HTML",
-            )
+            if activated_subscription:
+                expiry = activated_subscription["expires_at"].strftime("%d %b %Y, %H:%M UTC")
+                await bot.send_message(
+                    user_id,
+                    f"<b>Naira payment received — subscription activated</b>\n\n"
+                    f"Plan: <b>{activated_subscription['plan_name']}</b>\n"
+                    f"Amount: <b>₦{amount:,.2f}</b>\n"
+                    f"Expires: <b>{expiry}</b>\n"
+                    f"Reference: <code>{transaction_ref}</code>",
+                    parse_mode="HTML",
+                )
+                for admin_id in get_settings().super_admin_ids:
+                    try:
+                        await bot.send_message(
+                            int(admin_id),
+                            f"<b>Naira subscription payment confirmed</b>\n\n"
+                            f"Telegram ID: <code>{user_id}</code>\n"
+                            f"Plan: <b>{activated_subscription['plan_name']}</b>\n"
+                            f"Amount: <b>₦{amount:,.2f}</b>\n"
+                            f"Reference: <code>{transaction_ref}</code>",
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        logger.warning("[VOLBOO] Could not notify admin %s", admin_id, exc_info=True)
+            else:
+                await bot.send_message(
+                    user_id,
+                    f"<b>Naira payment received</b>\n\n"
+                    f"Amount: <b>₦{amount:,.2f}</b>\n"
+                    f"Credits added: <b>{credits:,}</b>\n"
+                    f"Reference: <code>{transaction_ref}</code>",
+                    parse_mode="HTML",
+                )
         except Exception:
             logger.warning("Volboo payment notification failed for Noyra user %s", user_id, exc_info=True)
-        return {"processed": True, "telegram_id": user_id, "credits": credits, "amount_ngn": str(amount)}
+        return {
+            "processed": True, "telegram_id": user_id,
+            "credits": 0 if activated_subscription else credits,
+            "subscription": activated_subscription,
+            "amount_ngn": str(amount),
+        }
 
 
 volboo_service = VolbooService()
