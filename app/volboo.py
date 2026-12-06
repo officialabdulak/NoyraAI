@@ -272,11 +272,22 @@ class VolbooService:
         if not account:
             reason = next((str(item.get("message")) for item in results if item.get("message")), "")
             raise VolbooError(reason or str(payload.get("message") or "Volboo did not return a usable test account.")[:300])
+        request_ref = str(payload.get("request_ref") or payload.get("ref") or client_ref)
+        logger.info(
+            "[VOLBOO] Test account response request_ref=%s client_ref=%s "
+            "submitted_fname=%s submitted_lname=%s returned_account_name=%s bank=%s",
+            request_ref, client_ref, body["fname"], body["lname"],
+            str(account.get("account_name") or ""), str(account.get("bank_name") or "9PSB"),
+        )
         return {
             "account_name": str(account.get("account_name") or ""),
             "account_number": str(account["account_number"]),
             "bank_name": str(account.get("bank_name") or "9PSB"),
             "client_reference": client_ref,
+            "request_ref": request_ref,
+            "submitted_fname": body["fname"],
+            "submitted_lname": body["lname"],
+            "response_status": str(payload.get("status") or ""),
             "email": email,
         }
 
