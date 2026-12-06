@@ -3267,6 +3267,9 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
     ) or 5)
+    # Older daily-credit rows can retain a higher balance after an allowance reduction.
+    # Never expose or count more daily credits than the user's current tier permits.
+    daily = min(max(0, daily), max(0, daily_limit))
     return {"daily": daily, "daily_limit": daily_limit, "trial": trial,
             "purchased": purchased, "total": daily + trial + purchased}
 
