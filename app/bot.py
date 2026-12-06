@@ -5392,16 +5392,20 @@ async def smm_services(call: CallbackQuery):
     await call.answer("Loading Owlet catalogue…")
     try:
         services = await owlet_client.services()
-        lines = ["<b>Owlet Service Catalogue</b>", "", "<i>ID · Service · Rate · Min–Max</i>"]
-        for service in services[:40]:
-            sid = html.escape(str(service.get("service", "—")))
-            name = html.escape(str(service.get("name", "Unnamed service"))[:90])
-            rate = html.escape(format_rate(service.get("rate")))
-            minimum = html.escape(str(service.get("min", "—")))
-            maximum = html.escape(str(service.get("max", "—")))
-            lines.append(f"<code>{sid}</code> · {name}\nRate: <code>{rate}</code> · <code>{minimum}–{maximum}</code>")
-        lines.extend(["", f"Showing {min(len(services), 40)} of {len(services)} services.", "Use <code>/smmservices</code> for text catalogue."])
-        await call.message.edit_text("\n\n".join(lines)[:4000], parse_mode=ParseMode.HTML, reply_markup=_smm_keyboard())
+        lines = ["Owlet Service Catalogue", "", "ID | Service | Rate | Min–Max"]
+        for service in services:
+            sid = str(service.get("service", "—"))
+            name = str(service.get("name", "Unnamed service"))[:90]
+            rate = format_rate(service.get("rate"))
+            minimum = str(service.get("min", "—"))
+            maximum = str(service.get("max", "—"))
+            entry = f"{sid} | {name} | {rate} | {minimum}–{maximum}"
+            if sum(len(line) + 1 for line in lines) + len(entry) + 2 > 3500:
+                lines.append("")
+                lines.append(f"Catalogue shortened safely: showing {len(lines) - 3} entries out of {len(services)}. Use /smmservices for the full text list.")
+                break
+            lines.append(entry)
+        await call.message.edit_text("\n".join(lines), reply_markup=_smm_keyboard())
     except OwletError as exc:
         await call.message.edit_text(f"<b>Owlet API</b>\n\n{html.escape(str(exc))}", parse_mode=ParseMode.HTML, reply_markup=_smm_keyboard())
 
