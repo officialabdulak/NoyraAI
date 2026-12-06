@@ -55,7 +55,7 @@ class VolbooService:
 
     async def save_config(self, data: dict[str, Any]) -> None:
         required = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
-                    "business_email", "first_name", "last_name", "ngn_per_usd", "base_url")
+                    "business_email", "ngn_per_usd", "base_url")
         if any(not str(data.get(key, "")).strip() for key in required):
             raise VolbooError("All Volboo configuration fields are required.")
         if not re.fullmatch(r"\d{11}", str(data["bvn"]).strip()):
@@ -159,8 +159,8 @@ class VolbooService:
                 "type": "static",
                 "email": email,
                 "ref": client_ref,
-                "fname": config["first_name"],
-                "lname": config["last_name"],
+                "fname": "Noyra",
+                "lname": "AI",
                 "phone": int(config["phone"]),
                 "bvn": int(config["bvn"]),
                 "banks": ["9PSB"],
