@@ -2655,14 +2655,14 @@ async def admin_volboo_setup(call: CallbackQuery):
         return
     _pending_admin_actions[call.from_user.id] = "volboo_setup"
     await call.message.answer(
-        "<b>Configure Volboo Naira Pay</b>\\n\\n"
-        "Send these 8 required values in ONE private message, separated by | in this exact order:\\n"
-        "<code>API_KEY | SECRET_KEY | WEBHOOK_SECRET | BVN | PHONE | BUSINESS_EMAIL | NGN_PER_USD | BASE_URL</code>\\n\\n"
+        "<b>Configure Volboo Naira Pay</b>\n\n"
+        "Send these 8 required values in ONE private message, separated by | in this exact order:\n"
+        "<code>API_KEY | SECRET_KEY | WEBHOOK_SECRET | BVN | PHONE | BUSINESS_EMAIL | NGN_PER_USD | BASE_URL</code>\n\n"
         "Beneficiary name defaults: <code>Noyra</code> <code>AI</code> (VOLBOO/Noyra AI). "
-        "To override it, optionally add FIRST_NAME | LAST_NAME after BUSINESS_EMAIL and before NGN_PER_USD.\\n\\n"
-        "Use <code>https://api.volboo.com</code> for Live or <code>https://sandbox.volboo.com</code> for Sandbox.\\n"
-        "Enter the Nigerian phone without its leading 0, or use the 234 country code.\\n"
-        "Your approved business BVN and registered phone are reused for each unique permanent Noyra account.\\n\\n"
+        "To override it, optionally add FIRST_NAME | LAST_NAME after BUSINESS_EMAIL and before NGN_PER_USD.\n\n"
+        "Use <code>https://api.volboo.com</code> for Live or <code>https://sandbox.volboo.com</code> for Sandbox.\n"
+        "Enter the Nigerian phone without its leading 0, or use the 234 country code.\n"
+        "Your approved business BVN and registered phone are reused for each unique permanent Noyra account.\n\n"
         "Credentials and BVN are encrypted before database storage. Send /cancel to stop.",
         parse_mode=ParseMode.HTML)
     await call.answer()
