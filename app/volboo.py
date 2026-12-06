@@ -236,6 +236,50 @@ class VolbooService:
             )
             return dict(saved)
 
+    async def create_test_account(self, telegram_id: int) -> dict[str, Any]:
+        """Create an unlinked Volboo account for Super Admin verification only."""
+        config = await self.get_config()
+        if not config or not await self.is_enabled():
+            raise VolbooError("Configure and enable Naira Pay before generating a test account.")
+        token = uuid.uuid4().hex[:12]
+        test_id = f"test-{int(telegram_id)}-{token}"
+        email = self._user_email(str(config["business_email"]), test_id)
+        client_ref = f"noyra-test-{int(telegram_id)}-{token}"
+        body = {
+            "type": "static",
+            "email": email,
+            "ref": client_ref,
+            "fname": str(config["first_name"]).strip(),
+            "lname": str(config["last_name"]).strip(),
+            "phone": int(config["phone"]),
+            "bvn": int(config["bvn"]),
+            "banks": ["9PSB"],
+        }
+        async with httpx.AsyncClient(timeout=35) as client:
+            response = await client.post(
+                f'{config["base_url"]}/v2/create_account',
+                headers=self._headers(config),
+                json=body,
+            )
+        try:
+            payload = response.json()
+        except Exception as exc:
+            raise VolbooError(f"Volboo returned HTTP {response.status_code} without valid JSON.") from exc
+        results = payload.get("results") or []
+        account = next((item for item in results
+                        if str(item.get("status", "")).lower() in {"created", "existing"}
+                        and item.get("account_number") and item.get("vol_reference")), None)
+        if not account:
+            reason = next((str(item.get("message")) for item in results if item.get("message")), "")
+            raise VolbooError(reason or str(payload.get("message") or "Volboo did not return a usable test account.")[:300])
+        return {
+            "account_name": str(account.get("account_name") or ""),
+            "account_number": str(account["account_number"]),
+            "bank_name": str(account.get("bank_name") or "9PSB"),
+            "client_reference": client_ref,
+            "email": email,
+        }
+
     async def requested_amount_ngn(self, credits: int) -> int:
         config = await self.get_config()
         if not config:
