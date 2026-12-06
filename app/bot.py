@@ -58,6 +58,9 @@ from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .volboo import VolbooError, volboo_service
+
+VOLBOO_DEFAULT_FIRST_NAME = "Noyra"
+VOLBOO_DEFAULT_LAST_NAME = "AI"
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
 from . import subscriptions
@@ -2652,12 +2655,14 @@ async def admin_volboo_setup(call: CallbackQuery):
         return
     _pending_admin_actions[call.from_user.id] = "volboo_setup"
     await call.message.answer(
-        "<b>Configure Volboo Naira Pay</b>\n\n"
-        "Send these 10 values in ONE private message, separated by | in this exact order:\n"
-        "<code>API_KEY | SECRET_KEY | WEBHOOK_SECRET | BVN | PHONE | BUSINESS_EMAIL | FIRST_NAME | LAST_NAME | NGN_PER_USD | BASE_URL</code>\n\n"
-        "Use <code>https://api.volboo.com</code> for Live or <code>https://sandbox.volboo.com</code> for Sandbox.\n"
-        "Enter the Nigerian phone without its leading 0, or use the 234 country code.\n"
-        "Your approved business BVN and registered phone are reused for each unique permanent Noyra account.\n\n"
+        "<b>Configure Volboo Naira Pay</b>\\n\\n"
+        "Send these 8 required values in ONE private message, separated by | in this exact order:\\n"
+        "<code>API_KEY | SECRET_KEY | WEBHOOK_SECRET | BVN | PHONE | BUSINESS_EMAIL | NGN_PER_USD | BASE_URL</code>\\n\\n"
+        "Beneficiary name defaults: <code>Noyra</code> <code>AI</code> (VOLBOO/Noyra AI). "
+        "To override it, optionally add FIRST_NAME | LAST_NAME after BUSINESS_EMAIL and before NGN_PER_USD.\\n\\n"
+        "Use <code>https://api.volboo.com</code> for Live or <code>https://sandbox.volboo.com</code> for Sandbox.\\n"
+        "Enter the Nigerian phone without its leading 0, or use the 234 country code.\\n"
+        "Your approved business BVN and registered phone are reused for each unique permanent Noyra account.\\n\\n"
         "Credentials and BVN are encrypted before database storage. Send /cancel to stop.",
         parse_mode=ParseMode.HTML)
     await call.answer()
@@ -5815,13 +5820,21 @@ async def _handle_pending_admin_action(
             await message.answer("Volboo setup cancelled.")
             return True
         parts = [part.strip() for part in raw.split("|")]
-        if len(parts) != 10:
-            await message.answer("I need exactly 10 values separated by |. Check the order shown above, or send /cancel.")
+        if len(parts) == 8:
+            keys = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
+                    "business_email", "ngn_per_usd", "base_url")
+            config = dict(zip(keys, parts))
+            config["first_name"] = VOLBOO_DEFAULT_FIRST_NAME
+            config["last_name"] = VOLBOO_DEFAULT_LAST_NAME
+        elif len(parts) == 10:
+            keys = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
+                    "business_email", "first_name", "last_name", "ngn_per_usd", "base_url")
+            config = dict(zip(keys, parts))
+        else:
+            await message.answer("I need exactly 8 required values, or 10 values when overriding the beneficiary name. Check the order shown above, or send /cancel.")
             return True
-        keys = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
-                "business_email", "first_name", "last_name", "ngn_per_usd", "base_url")
         try:
-            await volboo_service.save_config(dict(zip(keys, parts)))
+            await volboo_service.save_config(config)
         except (VolbooError, ValueError) as exc:
             await message.answer(html.escape(str(exc)))
             return True
