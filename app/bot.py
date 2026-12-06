@@ -1467,10 +1467,49 @@ async def start_command(message: Message, command: CommandObject):
         await message.answer("Your Noyra account is unavailable. Please contact support if you think this is a mistake.")
         return
 
+    # Deep-link payloads are handled before the normal dashboard route.
+    # Reader invitations are one-time, user-bound tokens; never let them fall
+    # through to the dashboard or allow a different Telegram account to claim them.
+    payload = str(command.args or "").strip()
+    if payload.startswith("reader_"):
+        token = payload[len("reader_"):].strip()
+        if not token:
+            await message.answer("This Raid Reader invitation link is invalid. Ask the Super Admin for a new invitation.")
+            return
+        try:
+            accepted = await repository.consume_raid_reader_invite(token, int(user.id))
+        except Exception:
+            logger.exception("[RAID READER INVITE] Could not validate invitation for Telegram ID %s", user.id)
+            await message.answer("I couldn't verify this Raid Reader invitation right now. Please try again shortly.")
+            return
+        if not accepted:
+            await message.answer("This Raid Reader invitation is invalid, expired, already used, or belongs to another Telegram account. Ask the Super Admin for a new invitation.")
+            return
+        _pending_reader_logins[int(user.id)] = {
+            "stage": "choose_mode",
+            "invited": True,
+            "owner_telegram_id": int(user.id),
+        }
+        await message.answer(
+            "<b>Raid Reader Invitation Accepted</b>\n\n"
+            "Connect your own Telegram account to Noyra. Your reader will be linked "
+            "to your Noyra account, and generated replies will use your persona and credits.\n\n"
+            "Choose how you want to connect:",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [
+                    InlineKeyboardButton(style="success", text="Phone Number Login", callback_data="raid_reader:self_phone"),
+                    InlineKeyboardButton(style="success", text="QR Code Login", callback_data="raid_reader:self_qr"),
+                ],
+                [InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")],
+            ]),
+        )
+        logger.info("[RAID READER INVITE] Accepted invitation for Telegram ID %s", user.id)
+        return
+
     # Referral payloads use /start ref_<telegram_id>. Invalid or self-referrals
     # are ignored; onboarding remains idempotent for existing accounts.
     referrer_id = None
-    payload = str(command.args or "").strip()
     if payload.startswith("ref_"):
         try:
             candidate = int(payload[4:])
