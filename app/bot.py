@@ -1679,7 +1679,7 @@ async def user_plans_open(call: CallbackQuery):
             f"<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
         )
         rows = [[
-            InlineKeyboardButton(style="success", text="Extend / Change Plan", callback_data="subscribe:open"),
+            InlineKeyboardButton(style="success", text="Change Plan", callback_data="subscribe:open"),
             InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
         ]]
     else:
