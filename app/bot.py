@@ -59,6 +59,7 @@ from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .volboo import VolbooError, volboo_service
 from .owlet import OwletError, owlet_client, format_rate
+from . import secure_config
 
 VOLBOO_DEFAULT_FIRST_NAME = "Noyra"
 VOLBOO_DEFAULT_LAST_NAME = "AI"
@@ -519,9 +520,6 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             [
                 InlineKeyboardButton(style="success", text="Send Credit", callback_data="reply_admin:gift"),
                 InlineKeyboardButton(style="success", text="Broadcast", callback_data="reply_admin:broadcast"),
-            ],
-            [
-                InlineKeyboardButton(style="success", text="SMM Control", callback_data="smm:open"),
             ],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -5308,6 +5306,50 @@ def _smm_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+
+
+
+@router.callback_query(F.data == "smm:config")
+async def smm_config_screen(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    body = (
+        "<b>SMM API Settings · The Owlet</b>\\n\\n"
+        f"<b>API Key:</b> {'Configured' if owlet_client.configured else 'Not configured'}\\n"
+        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\\n"
+        "<b>Endpoint:</b> <code>https://theowlet.com/api/v2</code>\\n\\n"
+        "The API key is never displayed after saving and is not added to Railway Variables.\\n"
+        "Use Set API Key to securely replace it."
+    )
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Set / Replace API Key", callback_data="smm:key_set")],
+            [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "smm:key_set")
+async def smm_key_set_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Send API credentials only in your private chat with Noyra.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "owlet_api_key"
+    await call.message.answer(
+        "<b>Set Owlet API Key</b>\\n\\n"
+        "Send your API key as the next private message. It will be encrypted in Neon and never shown again.\\n"
+        "The key will not be added to Railway Variables.\\n\\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
 @router.callback_query(F.data == "smm:open")
 async def smm_open(call: CallbackQuery):
     if not _is_smm_super_admin(call.from_user.id):
@@ -6109,6 +6151,7 @@ async def reply_admin_status(
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
+        f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
@@ -6124,6 +6167,12 @@ async def reply_admin_status(
         reader_button = InlineKeyboardButton(
             style="success", text="RM", callback_data="reply_admin:reader_manage"
         )
+        smm_button = InlineKeyboardButton(
+            style="success", text="SMM Control", callback_data="smm:open"
+        )
+        smm_config_button = InlineKeyboardButton(
+            style="success", text="SMM API Settings", callback_data="smm:config"
+        )
         if generation_paused:
             rows.extend([
                 [
@@ -6135,6 +6184,7 @@ async def reply_admin_status(
                     ),
                 ],
                 [reader_button],
+                [smm_button, smm_config_button],
                 [
                     InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
                     InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
@@ -6149,6 +6199,7 @@ async def reply_admin_status(
         else:
             rows.extend([
                 [maintenance_button, reader_button],
+                [smm_button, smm_config_button],
                 [InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
                 [
                     InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
@@ -6226,6 +6277,40 @@ async def _handle_pending_admin_action(
         or ""
 
     ).strip()
+
+    if action == "owlet_api_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != "private":
+            await message.answer("Please send the Owlet API key only in your private chat with Noyra.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Owlet API key setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:status"))
+            return True
+        if len(raw) < 8 or len(raw) > 500:
+            await message.answer("That API key length looks invalid. Send the key again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("OWLET_API_KEY", raw)
+        except Exception:
+            logger.exception("[OWLET CONFIG] Could not save encrypted API key; value was not logged.")
+            await message.answer("I couldn't save the Owlet API key securely. Check encrypted config is enabled and try again.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>Owlet API key saved securely.</b>\\n\\n"
+            "It is encrypted in Neon runtime config and active in this bot process.\\n"
+            "Open System / Bot Status → SMM API Settings to check configuration, then SMM Control to test balance/catalogue.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+        )
+        return True
 
     if action == "volboo_setup":
         if role != "super_admin":
