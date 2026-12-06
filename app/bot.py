@@ -1718,7 +1718,7 @@ async def subscribe_open(call: CallbackQuery):
     role = await role_for(call.from_user.id)
     plan_description = (
         "Admins receive unlimited generation while their subscription is active. "
-        "Without an active subscription, Admins retain 200 daily credits."
+        "Without an active subscription, Admins retain 100 daily credits."
         if role == "admin"
         else "Choose a plan to receive 500 daily credits. "
              "Unused daily allowance expires at 00:00 UTC; it does not roll over."
