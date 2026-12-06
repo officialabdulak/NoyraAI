@@ -57,6 +57,7 @@ from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
+from .volboo import VolbooError, volboo_service
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
 from . import referral_campaigns
 from . import subscriptions
@@ -1025,6 +1026,8 @@ def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, h
             ],
             [InlineKeyboardButton(style="success", text="Set Milestone Bonus", callback_data="refcampaign:milestone")],
         ])
+    if role == "super_admin":
+        rows.append([InlineKeyboardButton(style="success", text="Volboo Naira Pay Settings", callback_data="reply_admin:volboo")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -2547,6 +2550,94 @@ async def admin_ai_usage_report(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
     await call.answer()
+
+
+async def _show_volboo_admin(call: CallbackQuery) -> None:
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        config = await volboo_service.get_config()
+        enabled = await volboo_service.is_enabled()
+    except VolbooError as exc:
+        config = None
+        enabled = False
+        config_error = str(exc)
+    else:
+        config_error = ""
+    settings = get_settings()
+    webhook_url = (settings.PUBLIC_BASE_URL.strip().rstrip("/") + "/webhooks/volboo") if settings.PUBLIC_BASE_URL.strip() else "Set PUBLIC_BASE_URL in Railway"
+    lines = [
+        "<b>Volboo Naira Pay</b>", "",
+        f"<b>Status:</b> {'ENABLED' if enabled else 'DISABLED'}",
+        f"<b>Credentials:</b> {'Saved securely' if config else 'Not configured'}",
+        f"<b>Environment:</b> {'Sandbox' if config and 'sandbox' in str(config.get('base_url')) else 'Live' if config else 'Not set'}",
+        f"<b>NGN / USD:</b> {html.escape(str(config.get('ngn_per_usd')) if config else 'Not set')}",
+        "<b>Account strategy:</b> Permanent 9PSB account per Noyra user", "",
+        f"<b>Webhook URL:</b> <code>{html.escape(webhook_url)}</code>",
+        "<i>Register this HTTPS URL in Volboo Business Settings → Webhook.</i>",
+    ]
+    if config_error:
+        lines.extend(["", f"<b>Configuration error:</b> {html.escape(config_error)}"])
+    rows = [
+        [InlineKeyboardButton(style="success", text="Configure / Update", callback_data="reply_admin:volboo_setup")],
+        [InlineKeyboardButton(style="success", text="Test Connection", callback_data="reply_admin:volboo_test")],
+        [InlineKeyboardButton(style="success", text="Enable", callback_data="reply_admin:volboo_toggle:on"),
+         InlineKeyboardButton(style="success", text="Disable", callback_data="reply_admin:volboo_toggle:off")],
+        [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
+    ]
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), disable_web_page_preview=True)
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:volboo")
+async def admin_volboo_home(call: CallbackQuery):
+    await _show_volboo_admin(call)
+
+
+@router.callback_query(F.data == "reply_admin:volboo_setup")
+async def admin_volboo_setup(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    _pending_admin_actions[call.from_user.id] = "volboo_setup"
+    await call.message.answer(
+        "<b>Configure Volboo Naira Pay</b>\n\n"
+        "Send these 10 values in ONE private message, separated by | in this exact order:\n"
+        "<code>API_KEY | SECRET_KEY | WEBHOOK_SECRET | BVN | PHONE | BUSINESS_EMAIL | FIRST_NAME | LAST_NAME | NGN_PER_USD | BASE_URL</code>\n\n"
+        "Use <code>https://api.volboo.com</code> for Live or <code>https://sandbox.volboo.com</code> for Sandbox.\n"
+        "Your approved business BVN and registered phone are reused for each unique permanent Noyra account.\n\n"
+        "Credentials and BVN are encrypted before database storage. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML)
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:volboo_test")
+async def admin_volboo_test(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.answer("Testing Volboo…")
+    try:
+        await call.message.answer(await volboo_service.test_connection())
+    except VolbooError as exc:
+        await call.message.answer(f"Volboo test failed: {html.escape(str(exc))}")
+
+
+@router.callback_query(F.data.startswith("reply_admin:volboo_toggle:"))
+async def admin_volboo_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    enabled = call.data.endswith(":on")
+    try:
+        await volboo_service.set_enabled(enabled)
+    except VolbooError as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    await call.answer("Naira Pay enabled." if enabled else "Naira Pay disabled.", show_alert=True)
+    await _show_volboo_admin(call)
 
 
 @router.callback_query(F.data == "reply_admin:payments")
@@ -5659,7 +5750,42 @@ async def _handle_pending_admin_action(
 
         or ""
 
-    ).strip()
+    ).strip()).strip()
+
+    if action == "volboo_setup":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Volboo setup cancelled.")
+            return True
+        parts = [part.strip() for part in raw.split("|")]
+        if len(parts) != 10:
+            await message.answer("I need exactly 10 values separated by |. Check the order shown above, or send /cancel.")
+            return True
+        keys = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
+                "business_email", "first_name", "last_name", "ngn_per_usd", "base_url")
+        try:
+            await volboo_service.save_config(dict(zip(keys, parts)))
+        except (VolbooError, ValueError) as exc:
+            await message.answer(html.escape(str(exc)))
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>Volboo settings saved securely.</b>\n\n"
+            "Naira Pay remains disabled until you test the API connection. "
+            "Open System / Bot Status → Volboo Naira Pay Settings, run Test Connection, "
+            "then enable it. Register the displayed webhook URL in your Volboo dashboard.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:volboo"))
+        return True
+
+
 
     if action in {"gift_target", "purchase_target", "gift_amount", "broadcast_content", "adj_input"}:
         if role != "super_admin":
