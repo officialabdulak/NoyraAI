@@ -1434,12 +1434,12 @@ async def credits_choose_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        "<b>Naira Pay · Bank Transfer</b>\\n\\n"
-        f"Transfer exactly <b>₦{amount_ngn:,}</b> to the account below.\\n"
-        f"Credits on payment: <b>{credits:,}</b>\\n\\n"
-        f"<b>Bank:</b> {html.escape(str(account['bank_name']))}\\n"
-        f"<b>Account name:</b> {html.escape(str(account['account_name']))}\\n"
-        f"<b>Account number:</b> <code>{html.escape(str(account['account_number']))}</code>\\n\\n"
+        "<b>Naira Pay · Bank Transfer</b>\n\n"
+        f"Transfer exactly <b>₦{amount_ngn:,}</b> to the account below.\n"
+        f"Credits on payment: <b>{credits:,}</b>\n\n"
+        f"<b>Bank:</b> {html.escape(str(account['bank_name']))}\n"
+        f"<b>Account name:</b> {html.escape(str(account['account_name']))}\n"
+        f"<b>Account number:</b> <code>{html.escape(str(account['account_number']))}</code>\n\n"
         "This is your permanent Noyra account, so you can reuse it for future top-ups. "
         "Credits are added automatically after Volboo confirms your transfer. "
         "If you transfer a different amount, credits are calculated from the amount received."
@@ -2663,7 +2663,6 @@ async def admin_volboo_toggle(call: CallbackQuery):
     except VolbooError as exc:
         await call.answer(str(exc)[:180], show_alert=True)
         return
-    await call.answer("Naira Pay enabled." if enabled else "Naira Pay disabled.", show_alert=True)
     await _show_volboo_admin(call)
 
 
