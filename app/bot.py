@@ -1026,8 +1026,6 @@ def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, h
             ],
             [InlineKeyboardButton(style="success", text="Set Milestone Bonus", callback_data="refcampaign:milestone")],
         ])
-    if role == "super_admin":
-        rows.append([InlineKeyboardButton(style="success", text="Volboo Naira Pay Settings", callback_data="reply_admin:volboo")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -5717,6 +5715,8 @@ async def reply_admin_status(
                     InlineKeyboardButton(style="success", text="Manage Admins", callback_data="reply_admin:manage_admins"),
                 ],
             ])
+    if role == "super_admin":
+        rows.append([InlineKeyboardButton(style="success", text="Volboo Naira Pay Settings", callback_data="reply_admin:volboo")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
