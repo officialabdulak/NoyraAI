@@ -1742,31 +1742,87 @@ async def subscribe_plan(call: CallbackQuery):
     if not plan:
         await call.answer("That plan is no longer available.", show_alert=True)
         return
-    methods = await payment_service.list_methods(enabled_only=True)
-    if not methods:
-        await call.answer("No payment methods are currently available.", show_alert=True)
-        return
-    rows = _payment_method_keyboard_rows(methods, 0, subscription_plan_id=plan_id)
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="subscribe:open")])
     is_admin = await role_for(call.from_user.id) == "admin"
     allowance_line = (
         "Generation: <b>Unlimited while active</b>\n"
         if is_admin
         else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
     )
-    whitelisted = await subscriptions.is_whitelisted(call.from_user.id)
-    price_text = (f"{Decimal(str(plan['price_usd'])):,.2f}" if whitelisted
-                  else format(Decimal(str(plan['price_usd'])).normalize(), "f"))
+    price_text = format(Decimal(str(plan["price_usd"])).normalize(), "f")
     await call.message.edit_text(
         f"<b>{html.escape(str(plan['name']))}</b>\n"
         f"Price: <b>${price_text}</b>\n"
         + allowance_line
         + f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
-        + "Choose a payment network:",
+        + "Choose how you want to pay:",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"subscribe:naira:{plan_id}"),
+                InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"subscribe:crypto:{plan_id}"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="subscribe:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("subscribe:naira:"))
+async def subscribe_naira(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    plan_id = call.data.rsplit(":", 1)[-1]
+    try:
+        checkout = await volboo_service.create_subscription_intent(call.from_user.id, plan_id)
+    except (VolbooError, ValueError) as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    account = checkout["account"]
+    intent = checkout["intent"]
+    await call.message.edit_text(
+        f"<b>{html.escape(checkout['plan_name'])} subscription · Naira Pay</b>\n\n"
+        f"Transfer exactly <b>₦{int(checkout['amount_ngn']):,}</b> to the account below.\n"
+        f"Duration: <b>{int(checkout['duration_days'])} days</b>\n\n"
+        f"<b>Bank:</b> {html.escape(str(account['bank_name']))}\n"
+        f"<b>Account name:</b> {html.escape(str(account['account_name']))}\n"
+        f"<b>Account number:</b> <code>{html.escape(str(account['account_number']))}</code>\n\n"
+        "Your subscription activates automatically after Volboo confirms the exact transfer. "
+        "This payment order expires in 30 minutes.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="subscribe:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("subscribe:crypto:"))
+async def subscribe_crypto(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Subscriptions are available to user accounts.", show_alert=True)
+        return
+    plan_id = call.data.rsplit(":", 1)[-1]
+    plan = next((p for p in await subscriptions.list_plans() if str(p["id"]) == plan_id), None)
+    if not plan:
+        await call.answer("That plan is no longer available.", show_alert=True)
+        return
+    methods = await payment_service.list_methods(enabled_only=True)
+    if not methods:
+        await call.answer("No crypto payment networks are currently available.", show_alert=True)
+        return
+    rows = _payment_method_keyboard_rows(methods, 0, subscription_plan_id=plan_id)
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}")])
+    await call.message.edit_text(
+        f"<b>{html.escape(str(plan['name']))} subscription · Crypto Pay</b>\n"
+        f"Price: <b>${format(Decimal(str(plan['price_usd'])).normalize(), 'f')}</b>\n\n"
+        "Choose a payment network:",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
     await call.answer()
+
 
 @router.callback_query(F.data.startswith("subscribe:method:"))
 async def subscribe_method(call: CallbackQuery):
