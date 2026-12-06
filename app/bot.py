@@ -628,7 +628,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
         if await repository.is_maintenance_mode() else ""
     )
-    daily_limit = 500 if active_subscription else int(balances.get("daily_limit") or 10)
+    daily_limit = 500 if active_subscription else int(balances.get("daily_limit") or 5)
     daily_remaining = min(daily_limit, max(0, int(balances.get("daily") or 0)))
     daily_allowance_value = (
         f"<b>Daily allowance:</b> {daily_remaining:,}/{daily_limit:,} (resets at 00:00 UTC)\n\n"
@@ -992,7 +992,7 @@ async def _show_credits(target, telegram_id: int) -> None:
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
-        f"{daily_label}: <b>{balances['daily']}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n"
+        f"{daily_label}: <b>{min(int(balances['daily']), int(balances['daily_limit']))}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n"
         f"Trial credits: <b>{balances.get('trial', 0):,}</b>\n"
         f"Purchased credits: <b>{balances['purchased']:,}</b>\n"
         f"Giftable: <b>{giftable_balance:,}</b>\n"
@@ -3892,7 +3892,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
             if balances.get("unlimited") and str(user.get("role") or "").lower() == "admin"
             else "Generation: <b>Unlimited (whitelist)</b>\n"
             if balances.get("unlimited")
-            else f"Daily allowance: <b>{balances['daily']:,}/{balances['daily_limit']:,}</b>\n"
+            else f"Daily allowance: <b>{min(int(balances['daily']), int(balances['daily_limit'])):,}/{balances['daily_limit']:,}</b>\n"
         )
         + f"Purchased / bonus credits: <b>{balances['purchased']:,}</b>"
         + f"{plan_line}{whitelist_line}{payment_line}"
@@ -5090,7 +5090,7 @@ async def _render_admin_home(
         balances = await repository.get_credit_balances(target.from_user.id)
         body += (
             f"\n\n<b>Credits:</b> {balances['total']:,} available"
-            f"\n<b>Daily allowance:</b> {balances['daily']}/{balances['daily_limit']} (resets at 00:00 UTC)"
+            f"\n<b>Daily allowance:</b> {min(int(balances['daily']), int(balances['daily_limit']))}/{balances['daily_limit']} (resets at 00:00 UTC)"
         )
 
     has_active_subscription = (
