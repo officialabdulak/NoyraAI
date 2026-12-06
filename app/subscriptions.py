@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -264,7 +265,7 @@ async def create_naira_subscription_intent(
     )
     if not plan:
         raise ValueError("That subscription plan is no longer available.")
-    intent_id = __import__("uuid").uuid4()
+    intent_id = uuid.uuid4()
     async with pool().acquire() as conn:
         async with conn.transaction():
             await conn.execute(
@@ -295,6 +296,8 @@ async def activate_naira_subscription_payment(
     )
     if previous:
         return dict(previous)
+    if amount_ngn != amount_ngn.to_integral_value():
+        return None
     intent = await conn.fetchrow(
         """SELECT * FROM naira_subscription_intents
            WHERE telegram_id=$1 AND expected_amount_ngn=$2
