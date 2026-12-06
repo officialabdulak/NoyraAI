@@ -117,7 +117,14 @@ async def load_encrypted_settings() -> bool:
                 f"Could not authenticate encrypted configuration setting: {setting_key}"
             ) from exc
 
-    validated = Settings.model_validate(merged)
+    try:
+        validated = Settings.model_validate(merged)
+    except Exception:
+        # Pydantic errors can echo input values. Do not expose any setting values
+        # (especially credentials) in exception text or startup logs.
+        raise RuntimeError(
+            "Encrypted Noyra configuration failed validation; setting values were not logged."
+        ) from None
     # Preserve object identity because several modules hold the cached Settings
     # instance and services are imported before FastAPI startup.
     settings.__dict__.update(validated.__dict__)
@@ -132,8 +139,14 @@ async def set_encrypted_setting(setting_key: str, value: Any) -> None:
     """Persist a registered application setting using authenticated encryption."""
     if setting_key not in Settings.model_fields or setting_key in _EXCLUDED_KEYS:
         raise ValueError("Unknown or reserved Noyra configuration setting.")
+    current = get_settings().model_dump()
+    current[setting_key] = value
+    try:
+        normalized = getattr(Settings.model_validate(current), setting_key)
+    except Exception:
+        raise ValueError("Invalid value for the requested Noyra setting.") from None
     cipher = _cipher()
-    encrypted_value = _encrypt(cipher, setting_key, value)
+    encrypted_value = _encrypt(cipher, setting_key, normalized)
     await pool().execute(
         """
         INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
