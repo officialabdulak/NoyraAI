@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     )
 
     # Core service
-    BOT_TOKEN: str
+    BOT_TOKEN: str = ""
     DATABASE_URL: str
 
     SUPER_ADMIN_IDS: str = ""
