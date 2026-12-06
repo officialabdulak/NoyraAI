@@ -475,6 +475,7 @@ async def _run_account(bot, account: dict) -> None:
                     await client.send_message(
                         bot_username,
                         f"{RAID_READER_MESSAGE_PREFIX}\n{link}",
+                        link_preview=False,
                     )
                     logger.info("Raid Reader account %s forwarded an X link", account_id)
             except Exception:
