@@ -9,6 +9,7 @@ import io
 import json
 
 import logging
+import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -5466,8 +5467,6 @@ async def smm_services_command(message: Message):
         lines = ["Owlet Service Catalogue", ""]
         for service in services[:90]:
             lines.append(f"{service.get('service')} | {service.get('name')} | rate {service.get('rate')} | min {service.get('min')} max {service.get('max')}")
-        if len(services) > 90:
-            lines.append(f"Showing 90 of {len(services)} services.")
         await message.answer("\n".join(lines)[:3900])
     except OwletError as exc:
         await message.answer(str(exc))
@@ -5523,6 +5522,15 @@ async def smm_status_command(message: Message, command: CommandObject):
 
 
 
+def _rss_is_x_service(service: dict) -> bool:
+    """Return True only when the provider explicitly identifies the service as X/Twitter."""
+    searchable = " ".join(
+        str(service.get(field, "") or "")
+        for field in ("name", "category", "type", "description", "platform")
+    ).lower()
+    return bool(re.search(r"\\b(twitter|tweet|retweet|x)\\b", searchable))
+
+
 def _rss_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -5574,8 +5582,15 @@ async def rss_services(call: CallbackQuery):
         return
     await call.answer("Loading provider catalogue…")
     try:
-        services = await rss_client.services()
-        lines = ["Really Simple Social Service Catalogue", "", "ID | Service | Rate | Min–Max"]
+        all_services = await rss_client.services()
+        services = [service for service in all_services if _rss_is_x_service(service)]
+        lines = [
+            "Really Simple Social · X (Twitter) Services",
+            "",
+            f"Showing {len(services)} X services out of {len(all_services)} total services.",
+            "",
+            "ID | Service | Rate | Min–Max",
+        ]
         for service in services:
             sid = str(service.get("service", "—"))
             name = str(service.get("name", "Unnamed service"))[:90]
@@ -5605,9 +5620,15 @@ async def rss_services_command(message: Message):
         await message.answer("Super Admin access only.")
         return
     try:
-        services = await rss_client.services()
-        lines = ["Really Simple Social Service Catalogue", ""]
-        for service in services[:90]:
+        all_services = await rss_client.services()
+        services = [service for service in all_services if _rss_is_x_service(service)]
+        lines = [
+            "Really Simple Social · X (Twitter) Services",
+            "",
+            f"Showing {len(services)} X services out of {len(all_services)} total services.",
+            "",
+        ]
+        for service in services:
             lines.append(
                 f"{service.get('service')} | {service.get('name')} | rate {service.get('rate')} "
                 f"| min {service.get('min')} max {service.get('max')}"
