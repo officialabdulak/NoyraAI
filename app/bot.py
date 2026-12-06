@@ -5528,7 +5528,7 @@ def _rss_is_x_service(service: dict) -> bool:
         str(service.get(field, "") or "")
         for field in ("name", "category", "type", "description", "platform")
     ).lower()
-    return bool(re.search(r"\\b(twitter|tweet|retweet|x)\\b", searchable))
+    return bool(re.search(r"\b(twitter|tweet|retweet|x)\b", searchable))
 
 
 def _rss_keyboard() -> InlineKeyboardMarkup:
