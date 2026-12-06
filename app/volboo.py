@@ -55,7 +55,7 @@ class VolbooService:
 
     async def save_config(self, data: dict[str, Any]) -> None:
         required = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
-                    "business_email", "ngn_per_usd", "base_url")
+                    "business_email", "first_name", "last_name", "ngn_per_usd", "base_url")
         if any(not str(data.get(key, "")).strip() for key in required):
             raise VolbooError("All Volboo configuration fields are required.")
         if not re.fullmatch(r"\d{11}", str(data["bvn"]).strip()):
@@ -67,6 +67,10 @@ class VolbooService:
             raise VolbooError("Phone must contain 10 to 15 digits. For Nigerian numbers, enter 10 digits without the leading zero, or the 234 country code.")
         if "@" not in str(data["business_email"]):
             raise VolbooError("Enter a valid business email address.")
+        for key, label in (("first_name", "First name"), ("last_name", "Last name")):
+            value = str(data[key]).strip()
+            if not re.fullmatch(r"[A-Za-z][A-Za-z '\\-]{0,59}", value):
+                raise VolbooError(f"{label} must contain 2 to 60 letters, spaces, hyphens or apostrophes.")
         rate = Decimal(str(data["ngn_per_usd"]))
         if rate <= 0 or rate > Decimal("10000000"):
             raise VolbooError("NGN per USD must be a positive number.")
@@ -173,8 +177,8 @@ class VolbooService:
                 "type": "static",
                 "email": email,
                 "ref": client_ref,
-                "fname": "Noyra",
-                "lname": "AI",
+                "fname": str(config["first_name"]).strip(),
+                "lname": str(config["last_name"]).strip(),
                 "phone": int(config["phone"]),
                 "bvn": int(config["bvn"]),
                 "banks": ["9PSB"],
