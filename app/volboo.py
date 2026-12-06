@@ -87,8 +87,9 @@ class VolbooService:
             config = await self.get_config()
             if not config:
                 raise VolbooError("Configure Volboo first.")
-            if not str(get_settings().PUBLIC_BASE_URL).strip():
-                raise VolbooError("Set PUBLIC_BASE_URL in Railway before enabling Naira Pay.")
+            public_url = str(get_settings().PUBLIC_BASE_URL).strip().rstrip("/")
+            if not public_url.startswith("https://"):
+                raise VolbooError("Set PUBLIC_BASE_URL to your public HTTPS Railway domain before enabling Naira Pay.")
             await self.test_connection()
         await pool().execute(
             """UPDATE volboo_config SET enabled=$1,updated_at=NOW() WHERE id=TRUE""",
@@ -111,8 +112,8 @@ class VolbooService:
         if not config:
             raise VolbooError("Configure Volboo first.")
         async with httpx.AsyncClient(timeout=25) as client:
-            response = await client.get(
-                f'{config["base_url"]}/v1/user_banks',
+            response = await client.request(
+                "GET", f'{config["base_url"]}/v1/user_banks',
                 headers=self._headers(config),
                 json={"email": config["business_email"]},
             )
@@ -255,8 +256,8 @@ class VolbooService:
             return {"processed": True, "duplicate": True}
         account_ref = str(event_row["account_reference"])
         async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.get(
-                f'{config["base_url"]}/v1/transaction',
+            response = await client.request(
+                "GET", f'{config["base_url"]}/v1/transaction',
                 headers=self._headers(config),
                 json={"transaction_reference": transaction_ref},
             )
