@@ -15,21 +15,32 @@ class OwletError(RuntimeError):
 
 
 class OwletClient:
-    """Minimal client for The Owlet's standard reseller API v2."""
+    """Minimal client for The Owlet's standard reseller API v2.
 
-    def __init__(self) -> None:
-        settings = get_settings()
-        self.api_key = str(settings.OWLET_API_KEY or "").strip()
-        self.base_url = str(settings.OWLET_API_URL or "https://theowlet.com/api/v2").strip().rstrip("/")
+    Read credentials from shared Settings on every request so keys entered
+    through Noyra's encrypted Neon configuration panel take effect immediately.
+    """
+
+    @property
+    def api_key(self) -> str:
+        return str(get_settings().OWLET_API_KEY or "").strip()
+
+    @property
+    def base_url(self) -> str:
+        return str(get_settings().OWLET_API_URL or "https://theowlet.com/api/v2").strip().rstrip("/")
 
     @property
     def configured(self) -> bool:
         return bool(self.api_key)
 
     async def request(self, action: str, **params):
-        if not self.configured:
-            raise OwletError("Owlet API key is not configured. Add OWLET_API_KEY in Railway Variables.")
-        payload = {"key": self.api_key, "action": action, **params}
+        api_key = self.api_key
+        if not api_key:
+            raise OwletError(
+                "Owlet API key is not configured. Set it in Admin Panel → "
+                "System / Bot Status → SMM API Settings."
+            )
+        payload = {"key": api_key, "action": action, **params}
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(self.base_url, data=payload)
