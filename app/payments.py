@@ -154,13 +154,17 @@ class PaymentService:
     """
 
     def __init__(self) -> None:
+        self.settings = get_settings()
+        self._gas_lock = asyncio.Lock()
+        self.refresh_from_settings()
+
+    def refresh_from_settings(self) -> None:
         settings = get_settings()
         self.settings = settings
         key = settings.WALLET_ENCRYPTION_KEY.strip()
         self.fernet = Fernet(key.encode()) if key else None
         self.credits_per_usd = max(1, int(settings.CREDITS_PER_USD))
         self.confirmations_required = max(1, int(settings.PAYMENT_CONFIRMATIONS))
-        self._gas_lock = asyncio.Lock()
 
     def _require_encryption(self) -> Fernet:
         if self.fernet is None:
