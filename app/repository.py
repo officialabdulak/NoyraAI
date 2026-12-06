@@ -29032,7 +29032,11 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
            ORDER BY expires_at DESC LIMIT 1""",
         int(telegram_id),
     )
-    allowance = 200 if role == "admin" else (int(subscription_allowance) if subscription_allowance is not None else 10)
+    whitelisted = await conn.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM subscription_whitelist WHERE telegram_id=$1 AND enabled=TRUE)",
+        int(telegram_id),
+    )
+    allowance = 200 if role == "admin" else (500 if whitelisted or subscription_allowance is not None else 5)
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -29102,9 +29106,12 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
                          THEN 200
-                         ELSE COALESCE((SELECT us.daily_allowance FROM user_subscriptions us
-                           WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW()
-                           ORDER BY us.expires_at DESC LIMIT 1),10)
+                         WHEN EXISTS(SELECT 1 FROM user_subscriptions us
+                           WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW())
+                           OR EXISTS(SELECT 1 FROM subscription_whitelist w
+                           WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE)
+                         THEN 500
+                         ELSE 5
                        END AS daily_limit,
                        FALSE AS unlimited
                 FROM user_accounts u
@@ -29115,9 +29122,9 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                 int(telegram_id),
             )
     purchased = int(row["purchased"]) if row else 0
-    daily = int(row["daily"]) if row else 0
-    unlimited = False
-    return {"daily": daily, "daily_limit": int(row["daily_limit"]) if row else 10,
+    daily_limit = int(row["daily_limit"]) if row else 5
+    daily = min(max(0, int(row["daily"]) if row else 0), daily_limit)
+    return {"daily": daily, "daily_limit": daily_limit,
             "purchased": purchased, "total": daily + purchased, "unlimited": False}
 
 
