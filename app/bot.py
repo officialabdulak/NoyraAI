@@ -2634,6 +2634,7 @@ async def admin_volboo_setup(call: CallbackQuery):
         "Send these 10 values in ONE private message, separated by | in this exact order:\n"
         "<code>API_KEY | SECRET_KEY | WEBHOOK_SECRET | BVN | PHONE | BUSINESS_EMAIL | FIRST_NAME | LAST_NAME | NGN_PER_USD | BASE_URL</code>\n\n"
         "Use <code>https://api.volboo.com</code> for Live or <code>https://sandbox.volboo.com</code> for Sandbox.\n"
+        "Enter the Nigerian phone without its leading 0, or use the 234 country code.\n"
         "Your approved business BVN and registered phone are reused for each unique permanent Noyra account.\n\n"
         "Credentials and BVN are encrypted before database storage. Send /cancel to stop.",
         parse_mode=ParseMode.HTML)
