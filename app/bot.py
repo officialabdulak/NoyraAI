@@ -4750,6 +4750,10 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
                 chat_id=int(recipient_id),
                 from_chat_id=int(pending["chat_id"]),
                 message_id=int(pending["message_id"]),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
+                ]]),
             )
             try:
                 await repository.record_admin_broadcast_delivery(
