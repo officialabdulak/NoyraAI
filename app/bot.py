@@ -4078,9 +4078,51 @@ async def reply_admin_user_status(call: CallbackQuery):
     if not target or str(target["role"]).lower() != "user":
         await call.answer("Only ordinary user accounts can be changed.", show_alert=True)
         return
+    if status not in {"active", "suspended"}:
+        await call.answer("Invalid account status.", show_alert=True)
+        return
+    previous_status = str(target.get("account_status") or "active").lower()
     if not await repository.set_user_account_status(target_id, status):
         await call.answer("Account status was not changed.", show_alert=True)
         return
+
+    # Notify the affected user only when their account actually changes state.
+    if previous_status != status:
+        try:
+            if status == "suspended":
+                await call.bot.send_message(
+                    target_id,
+                    "<b>Account Suspension Notice</b>\n\n"
+                    "Your Noyra AI account has been suspended. Reply generation "
+                    "and access to your account are currently unavailable.\n\n"
+                    "If you think this is a mistake, please contact @Oaaketh.",
+                    parse_mode=ParseMode.HTML,
+                )
+            else:
+                restore_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(
+                        style="success", text="My Dashboard",
+                        callback_data="user_dashboard:open",
+                    ),
+                    InlineKeyboardButton(
+                        style="success", text="My Persona",
+                        callback_data="user_persona:open",
+                    ),
+                ]])
+                await call.bot.send_message(
+                    target_id,
+                    "<b>Account Restored</b>\n\n"
+                    "Your Noyra AI account has been restored. You can now "
+                    "continue using Noyra AI.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=restore_keyboard,
+                )
+        except Exception:
+            logger.exception(
+                "[ACCOUNT_STATUS] Could not send %s notification to user %s",
+                status, target_id,
+            )
+
     await call.answer("User restored." if status == "active" else "User suspended.")
     updated = await repository.get_user_profile(target_id)
     await _render_user_profile(call, dict(updated), viewer_role="super_admin")
