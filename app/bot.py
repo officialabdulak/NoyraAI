@@ -3901,7 +3901,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     target_role = str(user.get("role") or "user").lower()
     can_manage_subscription = viewer_role in {"admin", "super_admin"} and target_role in {"user", "admin"}
     if viewer_role == "super_admin":
-        white_label = "Remove Insider Access" if subscription_info["whitelisted"] else "Enable Insider Access"
+        white_label = "Remove Insider" if subscription_info["whitelisted"] else "Enable Insider"
         rows.append([InlineKeyboardButton(style="success", text=white_label, callback_data=f"reply_admin:subscription:whitelist:{telegram_id}")])
     if can_manage_subscription:
         if subscription_info["whitelisted"]:
