@@ -59,6 +59,7 @@ from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .volboo import VolbooError, volboo_service
 from .owlet import OwletError, owlet_client, format_rate
+from .rss import RssError, rss_client
 from . import secure_config
 
 VOLBOO_DEFAULT_FIRST_NAME = "Noyra"
@@ -5302,6 +5303,7 @@ def _smm_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="smm:balance"),
             InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="smm:services"),
         ],
+        [InlineKeyboardButton(style="success", text="Really Simple Social Control", callback_data="rss:open")],
         [InlineKeyboardButton(style="success", text="← Admin Panel", callback_data="reply_admin:home")],
     ])
 
@@ -5325,7 +5327,8 @@ async def smm_config_screen(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Set / Replace API Key", callback_data="smm:key_set")],
+            [InlineKeyboardButton(style="success", text="Set / Replace Owlet API Key", callback_data="smm:key_set")],
+            [InlineKeyboardButton(style="success", text="Really Simple Social API Settings", callback_data="rss:config")],
             [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
         ]),
     )
@@ -5343,6 +5346,49 @@ async def smm_key_set_start(call: CallbackQuery):
     _pending_admin_actions[int(call.from_user.id)] = "owlet_api_key"
     await call.message.answer(
         "<b>Set Owlet API Key</b>\n\n"
+        "Send your API key as the next private message. It will be encrypted in Neon and never shown again.\n"
+        "The key will not be added to Railway Variables.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+
+@router.callback_query(F.data == "rss:config")
+async def rss_config_screen(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    body = (
+        "<b>SMM API Settings · Really Simple Social</b>\n\n"
+        f"<b>API Key:</b> {'Configured' if rss_client.configured else 'Not configured'}\n"
+        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
+        "<b>Endpoint:</b> <code>https://reallysimplesocial.com/api/v2</code>\n\n"
+        "This provider is available only to Super Admins. Its key is never displayed after saving "
+        "and is not added to Railway Variables."
+    )
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Set / Replace API Key", callback_data="rss:key_set")],
+            [InlineKeyboardButton(style="success", text="← SMM API Settings", callback_data="smm:config")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "rss:key_set")
+async def rss_key_set_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Send API credentials only in your private chat with Noyra.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "rss_api_key"
+    await call.message.answer(
+        "<b>Set Really Simple Social API Key</b>\n\n"
         "Send your API key as the next private message. It will be encrypted in Neon and never shown again.\n"
         "The key will not be added to Railway Variables.\n\n"
         "Send /cancel to stop.",
@@ -5474,6 +5520,160 @@ async def smm_status_command(message: Message, command: CommandObject):
     except OwletError as exc:
         await message.answer("Owlet status failed: " + html.escape(str(exc)), parse_mode=ParseMode.HTML)
 
+
+
+
+def _rss_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="rss:balance"),
+            InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="rss:services"),
+        ],
+        [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
+    ])
+
+
+@router.callback_query(F.data == "rss:open")
+async def rss_open(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    body = (
+        "<b>SMM Control · Really Simple Social</b>\n\n"
+        f"<b>API:</b> {'Configured' if rss_client.configured else 'Not configured'}\n"
+        "<b>Access:</b> Super Admin only\n\n"
+        "Check this provider's wallet or browse its service catalogue.\n"
+        "Submit an order with:\n<code>/rssorder SERVICE_ID URL QUANTITY</code>\n"
+        "Check an order with:\n<code>/rssstatus ORDER_ID</code>\n\n"
+        "This provider uses its own wallet and does not debit Noyra user credits."
+    )
+    await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_rss_keyboard())
+    await call.answer()
+
+
+@router.callback_query(F.data == "rss:balance")
+async def rss_balance(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.answer("Checking provider wallet…")
+    try:
+        data = await rss_client.balance()
+        balance = html.escape(str(data.get("balance", "Unavailable")))
+        currency = html.escape(str(data.get("currency", "")))
+        body = f"<b>Really Simple Social Wallet Balance</b>\n\n<b>Balance:</b> {balance} {currency}"
+    except RssError as exc:
+        body = f"<b>Really Simple Social API</b>\n\n{html.escape(str(exc))}"
+    await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_rss_keyboard())
+
+
+@router.callback_query(F.data == "rss:services")
+async def rss_services(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.answer("Loading provider catalogue…")
+    try:
+        services = await rss_client.services()
+        lines = ["Really Simple Social Service Catalogue", "", "ID | Service | Rate | Min–Max"]
+        for service in services:
+            sid = str(service.get("service", "—"))
+            name = str(service.get("name", "Unnamed service"))[:90]
+            rate = format_rate(service.get("rate"))
+            minimum = str(service.get("min", "—"))
+            maximum = str(service.get("max", "—"))
+            entry = f"{sid} | {name} | {rate} | {minimum}–{maximum}"
+            if sum(len(line) + 1 for line in lines) + len(entry) + 2 > 3500:
+                lines.append("")
+                lines.append(
+                    f"Catalogue shortened safely: showing {len(lines) - 3} entries out of {len(services)}. "
+                    "Use /rssservices for the full text list."
+                )
+                break
+            lines.append(entry)
+        await call.message.edit_text("\n".join(lines), reply_markup=_rss_keyboard())
+    except RssError as exc:
+        await call.message.edit_text(
+            f"<b>Really Simple Social API</b>\n\n{html.escape(str(exc))}",
+            parse_mode=ParseMode.HTML, reply_markup=_rss_keyboard(),
+        )
+
+
+@router.message(Command("rssservices"))
+async def rss_services_command(message: Message):
+    if not _is_smm_super_admin(message.from_user.id):
+        await message.answer("Super Admin access only.")
+        return
+    try:
+        services = await rss_client.services()
+        lines = ["Really Simple Social Service Catalogue", ""]
+        for service in services[:90]:
+            lines.append(
+                f"{service.get('service')} | {service.get('name')} | rate {service.get('rate')} "
+                f"| min {service.get('min')} max {service.get('max')}"
+            )
+        if len(services) > 90:
+            lines.append(f"Showing 90 of {len(services)} services.")
+        await message.answer("\n".join(lines)[:3900])
+    except RssError as exc:
+        await message.answer(str(exc))
+
+
+@router.message(Command("rssorder"))
+async def rss_order_command(message: Message, command: CommandObject):
+    if not _is_smm_super_admin(message.from_user.id):
+        await message.answer("Super Admin access only.")
+        return
+    parts = (command.args or "").split()
+    if len(parts) != 3:
+        await message.answer("Format: /rssorder SERVICE_ID URL QUANTITY")
+        return
+    service_id, link, quantity_text = parts
+    if not service_id.isdigit() or not quantity_text.isdigit() or int(quantity_text) < 1:
+        await message.answer("Service ID and quantity must be positive whole numbers.")
+        return
+    if not link.startswith(("https://x.com/", "https://twitter.com/")):
+        await message.answer("Use a public X/Twitter URL beginning https://x.com/ or https://twitter.com/.")
+        return
+    try:
+        data = await rss_client.add_order(int(service_id), link, int(quantity_text))
+        order_id = data.get("order") if isinstance(data, dict) else None
+        if not order_id:
+            await message.answer(
+                "Unexpected provider response: " + html.escape(str(data))[:1000],
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        await message.answer(
+            "<b>Really Simple Social order submitted</b>\n\n"
+            f"<b>Order ID:</b> <code>{html.escape(str(order_id))}</code>\n"
+            f"<b>Service:</b> <code>{int(service_id)}</code>\n"
+            f"<b>Quantity:</b> {int(quantity_text)}\n\n"
+            f"Check delivery with <code>/rssstatus {html.escape(str(order_id))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    except RssError as exc:
+        await message.answer("Provider order failed: " + html.escape(str(exc)), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("rssstatus"))
+async def rss_status_command(message: Message, command: CommandObject):
+    if not _is_smm_super_admin(message.from_user.id):
+        await message.answer("Super Admin access only.")
+        return
+    order_id = (command.args or "").strip()
+    if not order_id:
+        await message.answer("Format: /rssstatus ORDER_ID")
+        return
+    try:
+        data = await rss_client.order_status(order_id)
+        await message.answer(
+            "<b>Really Simple Social Order Status</b>\n\n<code>"
+            + html.escape(json.dumps(data, ensure_ascii=False))[:3500] + "</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    except RssError as exc:
+        await message.answer("Provider status failed: " + html.escape(str(exc)), parse_mode=ParseMode.HTML)
 
 @router.message(Command("admin"))
 async def admin_cmd(message: Message):
@@ -6156,6 +6356,7 @@ async def reply_admin_status(
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
+        f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
@@ -6311,6 +6512,47 @@ async def _handle_pending_admin_action(
             "<b>Owlet API key saved securely.</b>\n\n"
             "It is encrypted in Neon runtime config and active in this bot process.\n"
             "Open System / Bot Status → SMM API Settings to check configuration, then SMM Control to test balance/catalogue.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+        )
+        return True
+
+    if action == "rss_api_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != "private":
+            await message.answer("Please send the Really Simple Social API key only in your private chat with Noyra.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer(
+                "Really Simple Social API key setup cancelled.",
+                reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+            )
+            return True
+        if len(raw) < 8 or len(raw) > 500:
+            await message.answer("That API key length looks invalid. Send the key again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("RSS_API_KEY", raw)
+        except Exception:
+            logger.exception("[RSS CONFIG] Could not save encrypted API key; value was not logged.")
+            await message.answer(
+                "I couldn't save the Really Simple Social API key securely. "
+                "Check encrypted config is enabled and try again."
+            )
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>Really Simple Social API key saved securely.</b>\n\n"
+            "It is encrypted in Neon runtime config and active in this bot process.\n"
+            "Open System / Bot Status → SMM API Settings → Really Simple Social API Settings "
+            "to check configuration, then use SMM Control to test its balance and catalogue.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
         )
