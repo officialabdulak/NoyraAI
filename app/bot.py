@@ -1528,28 +1528,25 @@ async def purchase_command(message: Message):
 
 
 @router.message(Command("clear_naira_account"))
-async def clear_own_naira_account_command(message: Message):
-    """One-time Super Admin recovery for an unused generated Naira account."""
+async def clear_all_naira_accounts_command(message: Message):
+    """Super Admin command to clear every user's saved Naira virtual account."""
     telegram_id = int(message.from_user.id)
     if telegram_id not in get_settings().super_admin_ids:
         await message.answer("This command is only available to the Super Admin.")
         return
     try:
-        cleared = await volboo_service.clear_unused_account(telegram_id)
-    except VolbooError as exc:
-        await message.answer(str(exc))
-        return
-    if not cleared:
-        await message.answer(
-            "No generated Naira account is currently saved for your account."
-        )
+        cleared = await volboo_service.clear_all_accounts()
+    except Exception:
+        logger.exception("[VOLBOO] Global Naira account reset failed")
+        await message.answer("The global Naira account reset failed. No success was reported.")
         return
     await message.answer(
-        "Your unused Naira account mapping has been cleared. "
-        "Your credits and purchase history are unchanged.\n\n"
-        "Open My Credits, choose Buy Credits, then select Naira Pay to request a fresh account."
+        f"Global Naira account reset completed.\n\n"
+        f"Saved account mappings cleared: <b>{cleared:,}</b>\n"
+        "All users can now request a fresh Naira Pay account.\n\n"
+        "Credits, purchase history, and payment event records were preserved.",
+        parse_mode=ParseMode.HTML,
     )
-
 
 async def _send_referral_details(target, telegram_id: int) -> None:
     me = await target.bot.get_me()
