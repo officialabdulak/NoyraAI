@@ -135,34 +135,14 @@ class VolbooService:
         safe_id = re.sub(r"[^a-zA-Z0-9-]", "", user_id.lower())
         return f"{local}+noyra-{safe_id}@{domain}"
 
-    async def clear_unused_account(self, telegram_id: int) -> bool:
-        """Clear only an unused local account mapping; preserve all payment records."""
+    async def clear_all_accounts(self) -> int:
+        """Clear every user's saved virtual-account mapping, preserving payment history and credits."""
         async with _config_lock:
-            async with pool().acquire() as conn:
-                async with conn.transaction():
-                    account = await conn.fetchrow(
-                        """SELECT vol_reference FROM volboo_virtual_accounts
-                           WHERE telegram_id=$1 FOR UPDATE""",
-                        int(telegram_id),
-                    )
-                    if not account:
-                        return False
-                    has_payment = await conn.fetchval(
-                        """SELECT EXISTS(
-                             SELECT 1 FROM volboo_payment_events
-                             WHERE account_reference=$1
-                           )""",
-                        str(account["vol_reference"]),
-                    )
-                    if has_payment:
-                        raise VolbooError(
-                            "This account already has payment activity. It cannot be cleared automatically."
-                        )
-                    await conn.execute(
-                        "DELETE FROM volboo_virtual_accounts WHERE telegram_id=$1",
-                        int(telegram_id),
-                    )
-                    return True
+            result = await pool().execute("DELETE FROM volboo_virtual_accounts")
+        try:
+            return int(str(result).rsplit(" ", 1)[-1])
+        except (TypeError, ValueError):
+            return 0
 
     async def get_or_create_account(self, telegram_id: int) -> dict[str, Any]:
         config = await self.get_config()
