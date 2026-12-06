@@ -1885,10 +1885,12 @@ async def admin_subscription_action(call: CallbackQuery):
         await subscriptions.set_whitelist(target_id, not current, call.from_user.id)
         notice = "Insider access enabled." if not current else "Insider access removed."
     elif action in {"3m", "6m", "1y", "standard_1m", "standard_3m", "standard_6m"}:
-        target_whitelisted = await subscriptions.is_whitelisted(target_id)
-        plan = next((x for x in await subscriptions.list_plans(whitelisted=target_whitelisted) if x["id"] == action), None)
+        # Admin profile buttons may intentionally grant legacy insider plans
+        # (3m/6m/1y), which are hidden from the public subscription catalogue.
+        # Resolve the selected ID directly instead of searching list_plans().
+        plan = await subscriptions.get_plan(action)
         if not plan:
-            await call.answer("Plan not found.", show_alert=True)
+            await call.answer("Plan not found or inactive. Refresh the user profile and try again.", show_alert=True)
             return
         granted = await subscriptions.activate_subscription(target_id, action, admin_id=call.from_user.id)
         await _notify_plan_change(
