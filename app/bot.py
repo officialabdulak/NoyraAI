@@ -5315,11 +5315,11 @@ async def smm_config_screen(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     body = (
-        "<b>SMM API Settings · The Owlet</b>\\n\\n"
-        f"<b>API Key:</b> {'Configured' if owlet_client.configured else 'Not configured'}\\n"
-        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\\n"
-        "<b>Endpoint:</b> <code>https://theowlet.com/api/v2</code>\\n\\n"
-        "The API key is never displayed after saving and is not added to Railway Variables.\\n"
+        "<b>SMM API Settings · The Owlet</b>\n\n"
+        f"<b>API Key:</b> {'Configured' if owlet_client.configured else 'Not configured'}\n"
+        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
+        "<b>Endpoint:</b> <code>https://theowlet.com/api/v2</code>\n\n"
+        "The API key is never displayed after saving and is not added to Railway Variables.\n"
         "Use Set API Key to securely replace it."
     )
     await call.message.edit_text(
@@ -5342,9 +5342,9 @@ async def smm_key_set_start(call: CallbackQuery):
         return
     _pending_admin_actions[int(call.from_user.id)] = "owlet_api_key"
     await call.message.answer(
-        "<b>Set Owlet API Key</b>\\n\\n"
-        "Send your API key as the next private message. It will be encrypted in Neon and never shown again.\\n"
-        "The key will not be added to Railway Variables.\\n\\n"
+        "<b>Set Owlet API Key</b>\n\n"
+        "Send your API key as the next private message. It will be encrypted in Neon and never shown again.\n"
+        "The key will not be added to Railway Variables.\n\n"
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
     )
