@@ -60,8 +60,11 @@ class VolbooService:
             raise VolbooError("All Volboo configuration fields are required.")
         if not re.fullmatch(r"\d{11}", str(data["bvn"]).strip()):
             raise VolbooError("BVN must contain exactly 11 digits.")
-        if not re.fullmatch(r"\d{10,15}", str(data["phone"]).strip()):
-            raise VolbooError("Phone must contain 10 to 15 digits.")
+        phone = re.sub(r"\D", "", str(data["phone"]))
+        if len(phone) == 11 and phone.startswith("0"):
+            phone = phone[1:]
+        if not re.fullmatch(r"\d{10,15}", phone):
+            raise VolbooError("Phone must contain 10 to 15 digits. For Nigerian numbers, enter 10 digits without the leading zero, or the 234 country code.")
         if "@" not in str(data["business_email"]):
             raise VolbooError("Enter a valid business email address.")
         rate = Decimal(str(data["ngn_per_usd"]))
@@ -72,6 +75,7 @@ class VolbooService:
             raise VolbooError("Use https://api.volboo.com or https://sandbox.volboo.com.")
         clean = {key: str(data[key]).strip() for key in required}
         clean["base_url"] = base_url
+        clean["phone"] = phone
         clean["ngn_per_usd"] = str(rate)
         encrypted = self._fernet().encrypt(json.dumps(clean, separators=(",", ":")).encode()).decode()
         await pool().execute(
