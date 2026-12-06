@@ -20,9 +20,11 @@ class Settings(BaseSettings):
 
     SUPER_ADMIN_IDS: str = ""
 
-    # The Owlet reseller API (Super Admin-only SMM controls)
+    # SMM provider APIs (Super Admin-only; keys stored encrypted in Neon)
     OWLET_API_KEY: str = ""
     OWLET_API_URL: str = "https://theowlet.com/api/v2"
+    RSS_API_KEY: str = ""
+    RSS_API_URL: str = "https://reallysimplesocial.com/api/v2"
 
     # Personal Telegram account Raid Reader (set secrets in Railway only)
     TELEGRAM_API_ID: int = 0
