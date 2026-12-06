@@ -5786,6 +5786,9 @@ async def _handle_pending_admin_action(
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
             return False
+        if message.chat.type != "private":
+            await message.answer("Please send Volboo credentials only in your private chat with Noyra.")
+            return True
         if raw.lower() == "/cancel":
             _pending_admin_actions.pop(message.from_user.id, None)
             await message.answer("Volboo setup cancelled.")
