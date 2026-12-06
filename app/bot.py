@@ -1841,6 +1841,32 @@ async def admin_subscription_action(call: CallbackQuery):
         await _render_user_profile(call, dict(user), viewer_role=viewer_role)
     await call.answer(notice)
 
+@router.message(Command("generate_test_acc"))
+async def super_admin_generate_volboo_test_account(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Use /generate_test_acc in your private chat with Noyra.")
+        return
+    await message.answer("Generating a fresh Volboo test account...")
+    try:
+        account = await volboo_service.create_test_account(message.from_user.id)
+    except (VolbooError, Exception) as exc:
+        logger.exception("[VOLBOO] Super Admin test account generation failed")
+        await message.answer(f"Volboo test account failed: {html.escape(str(exc))[:500]}")
+        return
+    await message.answer(
+        "<b>Volboo Test Account Generated</b>\n\n"
+        f"Account name: <b>{html.escape(account['account_name'] or 'Not returned by Volboo')}</b>\n"
+        f"Account number: <code>{html.escape(account['account_number'])}</code>\n"
+        f"Bank: <b>{html.escape(account['bank_name'])}</b>\n"
+        f"Reference: <code>{html.escape(account['client_reference'])}</code>\n\n"
+        "This test account is not linked to a Noyra user and will not credit anyone.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 @router.message(Command("grant_subscription"))
 async def grant_custom_subscription(message: Message):
     viewer_role = await role_for(message.from_user.id)
