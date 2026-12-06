@@ -3159,7 +3159,7 @@ def _effective_daily_allowance(
     if subscription_allowance is not None and int(subscription_allowance) > 0:
         return min(500, int(subscription_allowance))
     if whitelisted:
-        return 1000
+        return 500
     return 5
 
 
@@ -3255,7 +3255,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN 500
              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE)
-             THEN 1000
+             THEN 500
              ELSE LEAST(1000,COALESCE((
                  SELECT s.daily_allowance
                  FROM user_subscriptions s
@@ -7000,7 +7000,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     if role == "admin":
         allowance = 200
     elif access and access["subscribed"]:
-        allowance = 1000 if access["whitelisted"] else 500
+        allowance = 500
     else:
         allowance = 10
     await conn.execute(
@@ -7062,7 +7062,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             THEN 500
              ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
@@ -10672,7 +10672,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     if role == "admin":
         allowance = 200
     elif access and access["subscribed"]:
-        allowance = 1000 if access["whitelisted"] else 500
+        allowance = 500
     else:
         allowance = 10
     await conn.execute(
@@ -10734,7 +10734,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             THEN 500
              ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
@@ -14344,7 +14344,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     if role == "admin":
         allowance = 200
     elif access and access["subscribed"]:
-        allowance = 1000 if access["whitelisted"] else 500
+        allowance = 500
     else:
         allowance = 10
     await conn.execute(
@@ -14406,7 +14406,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             THEN 500
              ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
@@ -18016,7 +18016,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     if role == "admin":
         allowance = 200
     elif access and access["subscribed"]:
-        allowance = 1000 if access["whitelisted"] else 500
+        allowance = 500
     else:
         allowance = 10
     await conn.execute(
@@ -18078,7 +18078,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             THEN 500
              ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
@@ -21688,7 +21688,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     if role == "admin":
         allowance = 200
     elif access and access["subscribed"]:
-        allowance = 1000 if access["whitelisted"] else 500
+        allowance = 500
     else:
         allowance = 10
     await conn.execute(
@@ -21750,7 +21750,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             THEN 500
              ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
@@ -25360,7 +25360,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     if role == "admin":
         allowance = 200
     elif access and access["subscribed"]:
-        allowance = 1000 if access["whitelisted"] else 500
+        allowance = 500
     else:
         allowance = 10
     await conn.execute(
@@ -25422,7 +25422,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN CASE WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE) THEN 1000 ELSE 500 END
+             THEN 500
              ELSE 5 END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
