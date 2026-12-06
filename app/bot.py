@@ -6308,8 +6308,8 @@ async def _handle_pending_admin_action(
         except Exception:
             pass
         await message.answer(
-            "<b>Owlet API key saved securely.</b>\\n\\n"
-            "It is encrypted in Neon runtime config and active in this bot process.\\n"
+            "<b>Owlet API key saved securely.</b>\n\n"
+            "It is encrypted in Neon runtime config and active in this bot process.\n"
             "Open System / Bot Status → SMM API Settings to check configuration, then SMM Control to test balance/catalogue.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
