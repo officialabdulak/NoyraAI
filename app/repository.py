@@ -3230,7 +3230,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 5 END) AS daily,
+                           THEN 100 ELSE 5 END) AS daily,
                        CASE WHEN u.role='admin'
                                   OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                                   OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
@@ -29033,7 +29033,7 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         int(telegram_id),
     )
     # Insider access is a separate privilege and does not grant a paid daily quota.
-    allowance = 200 if role == "admin" else (500 if subscription_allowance is not None else 5)
+    allowance = 100 if role == "admin" else (500 if subscription_allowance is not None else 5)
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -29061,16 +29061,15 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         int(telegram_id), allowance,
     )
 
-    # Legacy admins may have been initialized with the standard 10-credit
-    # allowance. Reconcile today's admin balance against actual daily debits
-    # so the 200-credit allowance is correct without erasing prior usage.
+    # Reconcile today's admin balance against actual daily debits
+    # so the 100-credit allowance is correct without erasing prior usage.
     if role == "admin":
         await conn.execute(
             """
             UPDATE daily_credit_allowances AS d
             SET remaining=GREATEST(
                     0,
-                    200 - COALESCE((
+                    100 - COALESCE((
                         SELECT SUM(COALESCE((cl.metadata->>'daily_credits_used')::int,0))
                         FROM credit_ledger AS cl
                         WHERE cl.telegram_id=$1
@@ -29102,7 +29101,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                          WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
-                         THEN 200
+                         THEN 100
                          WHEN EXISTS(SELECT 1 FROM user_subscriptions us
                            WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW())
                          THEN 500
