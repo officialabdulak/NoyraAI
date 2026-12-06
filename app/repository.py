@@ -29032,11 +29032,8 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
            ORDER BY expires_at DESC LIMIT 1""",
         int(telegram_id),
     )
-    whitelisted = await conn.fetchval(
-        "SELECT EXISTS(SELECT 1 FROM subscription_whitelist WHERE telegram_id=$1 AND enabled=TRUE)",
-        int(telegram_id),
-    )
-    allowance = 200 if role == "admin" else (500 if whitelisted or subscription_allowance is not None else 5)
+    # Insider access is a separate privilege and does not grant a paid daily quota.
+    allowance = 200 if role == "admin" else (500 if subscription_allowance is not None else 5)
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -29108,8 +29105,6 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                          THEN 200
                          WHEN EXISTS(SELECT 1 FROM user_subscriptions us
                            WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW())
-                           OR EXISTS(SELECT 1 FROM subscription_whitelist w
-                           WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE)
                          THEN 500
                          ELSE 5
                        END AS daily_limit,
