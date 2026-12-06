@@ -1862,6 +1862,11 @@ async def super_admin_generate_volboo_test_account(message: Message):
         f"Account number: <code>{html.escape(account['account_number'])}</code>\n"
         f"Bank: <b>{html.escape(account['bank_name'])}</b>\n"
         f"Reference: <code>{html.escape(account['client_reference'])}</code>\n\n"
+        "<b>Volboo request diagnostics</b>\n"
+        f"Submitted first name: <code>{html.escape(account['submitted_fname'])}</code>\n"
+        f"Submitted last name: <code>{html.escape(account['submitted_lname'])}</code>\n"
+        f"API request reference: <code>{html.escape(account['request_ref'])}</code>\n"
+        f"API status: <code>{html.escape(account['response_status'])}</code>\n\n"
         "This test account is not linked to a Noyra user and will not credit anyone.",
         parse_mode=ParseMode.HTML,
     )
