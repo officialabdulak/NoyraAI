@@ -4588,6 +4588,126 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     await call.answer("Credits issued.")
 
 
+@router.message(Command("lastbroadcast", ignore_case=True))
+async def admin_last_broadcast_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    run = await repository.get_last_admin_broadcast()
+    if not run:
+        await message.answer("No tracked manual broadcasts have been sent yet.")
+        return
+    created = run.get("created_at")
+    created_label = created.strftime("%d %b %Y, %H:%M UTC") if created and hasattr(created, "strftime") else "Unknown"
+    tracked = int(run.get("tracked_deliveries") or 0)
+    deleted = int(run.get("deleted_deliveries") or 0)
+    await message.answer(
+        "<b>Latest Manual Broadcast</b>\\n\\n"
+        f"Broadcast ID: <code>{int(run['id'])}</code>\\n"
+        f"Sent: <b>{created_label}</b>\\n"
+        f"Recipients: <b>{int(run.get('recipient_count') or 0):,}</b>\\n"
+        f"Delivered: <b>{int(run.get('delivered_count') or 0):,}</b>\\n"
+        f"Tracked messages: <b>{tracked:,}</b>\\n"
+        f"Already deleted: <b>{deleted:,}</b>\\n"
+        f"Failed / unreachable: <b>{int(run.get('failed_count') or 0):,}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    try:
+        await message.bot.copy_message(
+            chat_id=int(message.chat.id),
+            from_chat_id=int(run["source_chat_id"]),
+            message_id=int(run["source_message_id"]),
+        )
+    except Exception:
+        logger.info("[BROADCAST] Could not copy source message for broadcast %s", run["id"], exc_info=True)
+        await message.answer("The original announcement is no longer available to preview.")
+    await message.answer(
+        "To remove this broadcast from recipient chats, use /deletelastbroadcast."
+    )
+
+
+@router.message(Command("deletelastbroadcast", ignore_case=True))
+async def admin_delete_last_broadcast_command(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+    run = await repository.get_last_admin_broadcast()
+    if not run:
+        await message.answer("No tracked manual broadcast is available to delete.")
+        return
+    pending = await repository.list_pending_admin_broadcast_deletions(int(run["id"]))
+    if not pending:
+        await message.answer("The latest tracked broadcast has no remaining messages to delete.")
+        return
+    await message.answer(
+        "<b>Delete Latest Broadcast?</b>\\n\\n"
+        f"Broadcast ID: <code>{int(run['id'])}</code>\\n"
+        f"Recipient messages remaining: <b>{len(pending):,}</b>\\n\\n"
+        "This will attempt to delete the copied announcement from every tracked recipient chat.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="danger", text="Confirm Delete", callback_data=f"reply_admin:broadcast_delete_confirm:{int(run['id'])}")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:broadcast_delete_cancel")],
+        ]),
+    )
+
+
+@router.callback_query(F.data.startswith("reply_admin:broadcast_delete_confirm:"))
+async def admin_delete_last_broadcast_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        broadcast_id = int(call.data.rsplit(":", 1)[1])
+    except (TypeError, ValueError):
+        await call.answer("Invalid broadcast ID.", show_alert=True)
+        return
+    latest = await repository.get_last_admin_broadcast()
+    if not latest or int(latest["id"]) != broadcast_id:
+        await call.answer("This is no longer the latest broadcast. Check /lastbroadcast.", show_alert=True)
+        return
+    pending = await repository.list_pending_admin_broadcast_deletions(broadcast_id)
+    if not pending:
+        await call.message.edit_text("There are no remaining tracked messages to delete.")
+        await call.answer()
+        return
+    await call.answer("Broadcast deletion started.")
+    deleted = 0
+    failed = 0
+    for item in pending:
+        recipient_id = int(item["recipient_telegram_id"])
+        try:
+            await call.bot.delete_message(
+                chat_id=recipient_id,
+                message_id=int(item["message_id"]),
+            )
+            await repository.mark_admin_broadcast_delivery_deleted(broadcast_id, recipient_id)
+            deleted += 1
+        except Exception as exc:
+            failed += 1
+            await repository.mark_admin_broadcast_delivery_delete_error(
+                broadcast_id, recipient_id, str(exc)
+            )
+            logger.debug("[BROADCAST] Could not delete broadcast=%s recipient=%s", broadcast_id, recipient_id, exc_info=True)
+        await asyncio.sleep(0.04)
+    await call.message.edit_text(
+        "<b>Broadcast Deletion Finished</b>\\n\\n"
+        f"Deleted: <b>{deleted:,}</b>\\n"
+        f"Could not delete: <b>{failed:,}</b>\\n"
+        f"Broadcast ID: <code>{broadcast_id}</code>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data == "reply_admin:broadcast_delete_cancel")
+async def admin_delete_last_broadcast_cancel(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.message.edit_text("Broadcast deletion cancelled.")
+    await call.answer()
+
+
 @router.callback_query(F.data == "reply_admin:broadcast")
 async def reply_admin_broadcast_prompt(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
