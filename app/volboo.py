@@ -114,6 +114,7 @@ class VolbooService:
             response = await client.get(
                 f'{config["base_url"]}/v1/user_banks',
                 headers=self._headers(config),
+                json={"email": config["business_email"]},
             )
         try:
             payload = response.json()
@@ -252,7 +253,6 @@ class VolbooService:
             raise VolbooError("Payment event was not found.")
         if str(event_row["status"]) == "processed":
             return {"processed": True, "duplicate": True}
-        raw_payload = event_row["payload"]\n        payload = json.loads(raw_payload) if isinstance(raw_payload, str) else dict(raw_payload)
         account_ref = str(event_row["account_reference"])
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.get(
