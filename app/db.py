@@ -545,12 +545,15 @@ CHECK (commission_percent IN (0,5,15));
 -- Regular referrals remain at 5%; super-admin referrals remain at 0%.
 ALTER TABLE referral_commission_state
 DROP CONSTRAINT IF EXISTS referral_commission_state_commission_percent_check;
-ALTER TABLE referral_commission_state
-ADD CONSTRAINT referral_commission_state_commission_percent_check
-CHECK (commission_percent IN (0,5,15));
+
+-- Normalize legacy 25% rows before enforcing the new allowed rates.
 UPDATE referral_commission_state
 SET commission_percent=15,updated_at=NOW()
 WHERE commission_percent=25;
+
+ALTER TABLE referral_commission_state
+ADD CONSTRAINT referral_commission_state_commission_percent_check
+CHECK (commission_percent IN (0,5,15));
 
 -- Correct Emkay's previously credited 25% commission to the new 15% rate.
 -- Use a single idempotent CTE so the wallet debit and ledger record happen together.
