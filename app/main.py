@@ -24,6 +24,7 @@ from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
 from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker
+from .weekend_broadcast import weekend_broadcast_worker
 
 
 settings = get_settings()
@@ -87,6 +88,7 @@ trial_expiry_task: asyncio.Task | None = None
 command_registration_task: asyncio.Task | None = None
 raid_reader_task: asyncio.Task | None = None
 volboo_event_task: asyncio.Task | None = None
+weekend_broadcast_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -121,7 +123,7 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task
+    global bot, polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task
 
     logger.info("Starting Noyra AI...")
 
@@ -161,6 +163,11 @@ async def lifespan(app: FastAPI):
     trial_expiry_task = asyncio.create_task(
         trial_expiry_worker(bot),
         name="noyra-trial-credit-expiry",
+    )
+
+    weekend_broadcast_task = asyncio.create_task(
+        weekend_broadcast_worker(bot),
+        name="noyra-weekend-broadcast",
     )
 
     try:
@@ -232,6 +239,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Trial credit expiry worker stopped with an error")
         trial_expiry_task = None
+
+        if weekend_broadcast_task and not weekend_broadcast_task.done():
+            weekend_broadcast_task.cancel()
+            try:
+                await weekend_broadcast_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Weekend broadcast task stopped with an error")
+        weekend_broadcast_task = None
 
         try:
             if bot is not None:
