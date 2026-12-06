@@ -3906,7 +3906,7 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     if can_manage_subscription:
         if subscription_info["whitelisted"]:
             rows.append([
-                InlineKeyboardButton(style="success", text="Grant / Extend 3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
+                InlineKeyboardButton(style="success", text="3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
                 InlineKeyboardButton(style="success", text="Grant / Extend 6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
             ])
             rows.append([InlineKeyboardButton(style="success", text="Grant / Extend 1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
