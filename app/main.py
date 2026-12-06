@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from .api import router as api_router
 from .bot import build_dispatcher
 from .config import get_settings
+from .secure_config import load_encrypted_settings
 from .db import close, connect
 from .payments import payment_service
 from .notifications import notification_worker
@@ -77,7 +78,7 @@ _configure_logging()
 
 logger = logging.getLogger(__name__)
 
-bot = Bot(token=settings.BOT_TOKEN)
+bot: Bot | None = None
 dp = build_dispatcher()
 
 polling_task: asyncio.Task | None = None
@@ -120,11 +121,17 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task
+    global bot, polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task
 
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    await load_encrypted_settings()
+    _configure_logging()
+    if not settings.BOT_TOKEN.strip():
+        raise RuntimeError("BOT_TOKEN is missing from encrypted Noyra configuration.")
+    bot = Bot(token=settings.BOT_TOKEN)
+    payment_service.refresh_from_settings()
     await subscriptions.ensure_schema()
     await ensure_referral_campaign_schema()
     await expire_legacy_signup_trials(bot)
@@ -227,7 +234,8 @@ async def lifespan(app: FastAPI):
         trial_expiry_task = None
 
         try:
-            await bot.session.close()
+            if bot is not None:
+                await bot.session.close()
         except Exception:
             logger.exception(
                 "Failed to close Telegram bot session cleanly"
@@ -240,6 +248,7 @@ async def lifespan(app: FastAPI):
                 "Failed to close database pool cleanly"
             )
 
+        bot = None
         logger.info("Noyra AI stopped")
 
 
