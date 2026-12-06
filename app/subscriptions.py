@@ -134,8 +134,10 @@ async def is_whitelisted(telegram_id: int) -> bool:
     ))
 
 async def list_plans(active_only: bool = True, *, whitelisted: bool = False) -> list[dict[str, Any]]:
-    eligibility = "id NOT LIKE 'standard_%'" if whitelisted else "id IN ('standard_1m','standard_3m','standard_6m')"
-    conditions = [eligibility]
+    # Insider access changes account privileges, not subscription pricing.
+    # Every account sees the same public plans; legacy insider plans remain
+    # in the database so existing subscriptions retain their recorded terms.
+    conditions = ["id IN ('standard_1m','standard_3m','standard_6m')"]
     if active_only:
         conditions.append("active=TRUE")
     rows = await pool().fetch(
