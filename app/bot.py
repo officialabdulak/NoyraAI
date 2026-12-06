@@ -1346,7 +1346,7 @@ def _payment_method_button_label(method: dict) -> str:
     return f"{token} • {network_code}"
 
 
-async def _show_payment_methods(
+async def _show_crypto_payment_methods(
     call: CallbackQuery,
     credits: int,
     *,
@@ -1359,19 +1359,67 @@ async def _show_payment_methods(
             return
     methods = await payment_service.list_methods(enabled_only=True)
     if not methods:
-        await call.answer("No payment methods are currently available.", show_alert=True)
+        await call.answer("No crypto payment networks are currently available.", show_alert=True)
         return
     rows = _payment_method_keyboard_rows(methods, credits)
-    rows.append([InlineKeyboardButton(style="success", 
+    rows.append([InlineKeyboardButton(style="success",
         text="Cancel All Orders",
         callback_data=f"credits:cancel_all:{credits}",
     )])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="credits:open")])
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")])
     await call.message.edit_text(
-        f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits"
+        f"<b>Crypto Pay — choose network</b>\n\nPurchase: {credits:,} credits"
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_active: bool = True) -> None:
+    if resume_active:
+        active_intent = await payment_service.get_active_intent(call.from_user.id)
+        if active_intent:
+            await _show_active_payment(call, active_intent)
+            return
+    await call.message.edit_text(
+        f"<b>Choose payment method</b>\\n\\nPurchase: {credits:,} credits"
+        + _credit_purchase_promo_text(credits),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
+                InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
+            ],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
+        ]),
+    )
+
+
+@router.callback_query(F.data.startswith("credits:crypto:"))
+async def credits_choose_crypto(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    try:
+        credits = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid credit amount.", show_alert=True)
+        return
+    if not 1 <= credits <= 100_000_000:
+        await call.answer("Invalid credit amount.", show_alert=True)
+        return
+    await _show_crypto_payment_methods(call, credits)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("credits:naira:"))
+async def credits_choose_naira(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    await call.answer(
+        "Naira Pay is being connected to Volboo. Crypto checkout is still available.",
+        show_alert=True,
     )
 
 
