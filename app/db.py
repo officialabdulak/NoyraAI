@@ -945,6 +945,7 @@ CREATE TABLE IF NOT EXISTS volboo_payment_events (
 );
 CREATE INDEX IF NOT EXISTS ix_volboo_events_status_received
 ON volboo_payment_events(status,received_at);
+ALTER TABLE volboo_payment_events ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
 
 """
 
