@@ -608,12 +608,12 @@ WHERE referrer_telegram_id=6720634884
 CREATE TABLE IF NOT EXISTS daily_credit_allowances (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
     allowance_date DATE NOT NULL,
-    remaining BIGINT NOT NULL DEFAULT 10 CHECK (remaining BETWEEN 0 AND 10),
+    remaining BIGINT NOT NULL DEFAULT 5 CHECK (remaining BETWEEN 0 AND 5),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE daily_credit_allowances DROP CONSTRAINT IF EXISTS daily_credit_allowances_remaining_check;
--- Regular users use 10, Admins use 200, and active subscribers use 1,000 daily credits.
+-- Regular users use 5, Admins use 200, and active subscribers use their plan allowance.
 -- Keep this startup migration aligned with subscriptions.ensure_schema(), which also
 -- enforces the 1,000-credit ceiling. A lower limit makes existing subscriber rows
 -- violate the constraint before subscriptions.ensure_schema() can run.
