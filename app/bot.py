@@ -4602,13 +4602,13 @@ async def admin_last_broadcast_command(message: Message):
     tracked = int(run.get("tracked_deliveries") or 0)
     deleted = int(run.get("deleted_deliveries") or 0)
     await message.answer(
-        "<b>Latest Manual Broadcast</b>\\n\\n"
-        f"Broadcast ID: <code>{int(run['id'])}</code>\\n"
-        f"Sent: <b>{created_label}</b>\\n"
-        f"Recipients: <b>{int(run.get('recipient_count') or 0):,}</b>\\n"
-        f"Delivered: <b>{int(run.get('delivered_count') or 0):,}</b>\\n"
-        f"Tracked messages: <b>{tracked:,}</b>\\n"
-        f"Already deleted: <b>{deleted:,}</b>\\n"
+        "<b>Latest Manual Broadcast</b>\n\n"
+        f"Broadcast ID: <code>{int(run['id'])}</code>\n"
+        f"Sent: <b>{created_label}</b>\n"
+        f"Recipients: <b>{int(run.get('recipient_count') or 0):,}</b>\n"
+        f"Delivered: <b>{int(run.get('delivered_count') or 0):,}</b>\n"
+        f"Tracked messages: <b>{tracked:,}</b>\n"
+        f"Already deleted: <b>{deleted:,}</b>\n"
         f"Failed / unreachable: <b>{int(run.get('failed_count') or 0):,}</b>",
         parse_mode=ParseMode.HTML,
     )
@@ -4640,8 +4640,8 @@ async def admin_delete_last_broadcast_command(message: Message):
         await message.answer("The latest tracked broadcast has no remaining messages to delete.")
         return
     await message.answer(
-        "<b>Delete Latest Broadcast?</b>\\n\\n"
-        f"Broadcast ID: <code>{int(run['id'])}</code>\\n"
+        "<b>Delete Latest Broadcast?</b>\n\n"
+        f"Broadcast ID: <code>{int(run['id'])}</code>\n"
         f"Recipient messages remaining: <b>{len(pending):,}</b>\\n\\n"
         "This will attempt to delete the copied announcement from every tracked recipient chat.",
         parse_mode=ParseMode.HTML,
@@ -4691,9 +4691,9 @@ async def admin_delete_last_broadcast_confirm(call: CallbackQuery):
             logger.debug("[BROADCAST] Could not delete broadcast=%s recipient=%s", broadcast_id, recipient_id, exc_info=True)
         await asyncio.sleep(0.04)
     await call.message.edit_text(
-        "<b>Broadcast Deletion Finished</b>\\n\\n"
-        f"Deleted: <b>{deleted:,}</b>\\n"
-        f"Could not delete: <b>{failed:,}</b>\\n"
+        "<b>Broadcast Deletion Finished</b>\n\n"
+        f"Deleted: <b>{deleted:,}</b>\n"
+        f"Could not delete: <b>{failed:,}</b>\n"
         f"Broadcast ID: <code>{broadcast_id}</code>",
         parse_mode=ParseMode.HTML,
     )
