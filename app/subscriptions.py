@@ -405,7 +405,7 @@ async def cancel_granted_subscription(
                 int(telegram_id),
             )
             # Insider access remains untouched; only an active subscription grants 500/day.
-            allowance = 200 if role == "admin" else (500 if has_subscription else 5)
+            allowance = 100 if role == "admin" else (500 if has_subscription else 5)
 
             await conn.execute(
                 """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
