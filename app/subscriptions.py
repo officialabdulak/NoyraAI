@@ -404,12 +404,8 @@ async def cancel_granted_subscription(
                    WHERE telegram_id=$1 AND status='active' AND expires_at>NOW())""",
                 int(telegram_id),
             )
-            whitelisted = await conn.fetchval(
-                """SELECT EXISTS(SELECT 1 FROM subscription_whitelist
-                   WHERE telegram_id=$1 AND enabled=TRUE)""",
-                int(telegram_id),
-            )
-            allowance = 200 if role == "admin" else (500 if has_subscription or whitelisted else 5)
+            # Insider access remains untouched; only an active subscription grants 500/day.
+            allowance = 200 if role == "admin" else (500 if has_subscription else 5)
 
             await conn.execute(
                 """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
