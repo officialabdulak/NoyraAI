@@ -1,0 +1,336 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import re
+import uuid
+from decimal import Decimal, ROUND_CEILING, ROUND_DOWN
+from typing import Any
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken
+
+from .config import get_settings
+from .db import pool
+from .payments import payment_service
+
+logger = logging.getLogger(__name__)
+_config_lock = asyncio.Lock()
+
+
+class VolbooError(RuntimeError):
+    pass
+
+
+class VolbooService:
+    """Permanent Volboo virtual accounts and verified Naira crediting."""
+
+    def _fernet(self) -> Fernet:
+        key = get_settings().WALLET_ENCRYPTION_KEY.strip()
+        if not key:
+            raise VolbooError("Set WALLET_ENCRYPTION_KEY in Railway before saving Volboo credentials.")
+        try:
+            return Fernet(key.encode())
+        except Exception as exc:
+            raise VolbooError("WALLET_ENCRYPTION_KEY is not a valid Fernet key.") from exc
+
+    async def _config_row(self):
+        return await pool().fetchrow(
+            "SELECT encrypted_config,enabled FROM volboo_config WHERE id=TRUE"
+        )
+
+    async def get_config(self) -> dict[str, Any] | None:
+        row = await self._config_row()
+        if not row:
+            return None
+        try:
+            data = json.loads(self._fernet().decrypt(str(row["encrypted_config"]).encode()).decode())
+        except (InvalidToken, ValueError, json.JSONDecodeError) as exc:
+            raise VolbooError("Saved Volboo settings cannot be decrypted. Check WALLET_ENCRYPTION_KEY.") from exc
+        data["enabled"] = bool(row["enabled"])
+        return data
+
+    async def save_config(self, data: dict[str, Any]) -> None:
+        required = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
+                    "business_email", "first_name", "last_name", "ngn_per_usd", "base_url")
+        if any(not str(data.get(key, "")).strip() for key in required):
+            raise VolbooError("All Volboo configuration fields are required.")
+        if not re.fullmatch(r"\d{11}", str(data["bvn"]).strip()):
+            raise VolbooError("BVN must contain exactly 11 digits.")
+        if not re.fullmatch(r"\d{10,15}", str(data["phone"]).strip()):
+            raise VolbooError("Phone must contain 10 to 15 digits.")
+        if "@" not in str(data["business_email"]):
+            raise VolbooError("Enter a valid business email address.")
+        rate = Decimal(str(data["ngn_per_usd"]))
+        if rate <= 0 or rate > Decimal("10000000"):
+            raise VolbooError("NGN per USD must be a positive number.")
+        base_url = str(data["base_url"]).strip().rstrip("/")
+        if base_url not in {"https://api.volboo.com", "https://sandbox.volboo.com"}:
+            raise VolbooError("Use https://api.volboo.com or https://sandbox.volboo.com.")
+        clean = {key: str(data[key]).strip() for key in required}
+        clean["base_url"] = base_url
+        clean["ngn_per_usd"] = str(rate)
+        encrypted = self._fernet().encrypt(json.dumps(clean, separators=(",", ":")).encode()).decode()
+        await pool().execute(
+            """INSERT INTO volboo_config(id,encrypted_config,enabled,updated_at)
+               VALUES(TRUE,$1,FALSE,NOW())
+               ON CONFLICT(id) DO UPDATE SET encrypted_config=EXCLUDED.encrypted_config,
+                 enabled=FALSE,updated_at=NOW()""",
+            encrypted,
+        )
+
+    async def set_enabled(self, enabled: bool) -> None:
+        if enabled:
+            config = await self.get_config()
+            if not config:
+                raise VolbooError("Configure Volboo first.")
+            if not str(get_settings().PUBLIC_BASE_URL).strip():
+                raise VolbooError("Set PUBLIC_BASE_URL in Railway before enabling Naira Pay.")
+            await self.test_connection()
+        await pool().execute(
+            """UPDATE volboo_config SET enabled=$1,updated_at=NOW() WHERE id=TRUE""",
+            bool(enabled),
+        )
+
+    async def is_enabled(self) -> bool:
+        row = await self._config_row()
+        return bool(row and row["enabled"])
+
+    def _headers(self, config: dict[str, Any]) -> dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "api-key": str(config["api_key"]),
+            "secret-key": str(config["secret_key"]),
+        }
+
+    async def test_connection(self) -> str:
+        config = await self.get_config()
+        if not config:
+            raise VolbooError("Configure Volboo first.")
+        async with httpx.AsyncClient(timeout=25) as client:
+            response = await client.get(
+                f'{config["base_url"]}/v1/user_banks',
+                headers=self._headers(config),
+            )
+        try:
+            payload = response.json()
+        except Exception as exc:
+            raise VolbooError(f"Volboo returned HTTP {response.status_code} without valid JSON.") from exc
+        if response.status_code >= 400 or str(payload.get("status", "")).lower() != "success":
+            raise VolbooError(str(payload.get("message") or "Volboo connection test failed.")[:300])
+        return "Volboo API connection verified."
+
+    def _user_email(self, base_email: str, user_id: str) -> str:
+        local, domain = base_email.strip().rsplit("@", 1)
+        local = local.split("+", 1)[0]
+        safe_id = re.sub(r"[^a-zA-Z0-9-]", "", user_id.lower())
+        return f"{local}+noyra-{safe_id}@{domain}"
+
+    async def get_or_create_account(self, telegram_id: int) -> dict[str, Any]:
+        config = await self.get_config()
+        if not config or not await self.is_enabled():
+            raise VolbooError("Naira Pay is not available right now.")
+        async with _config_lock:
+            existing = await pool().fetchrow(
+                "SELECT * FROM volboo_virtual_accounts WHERE telegram_id=$1",
+                int(telegram_id),
+            )
+            if existing:
+                return dict(existing)
+            user = await pool().fetchrow(
+                "SELECT user_id FROM user_accounts WHERE telegram_id=$1 AND account_status='active'",
+                int(telegram_id),
+            )
+            if not user:
+                raise VolbooError("Your Noyra account could not be found.")
+            user_id = str(user["user_id"])
+            client_ref = f"noyra-{user_id.lower()}"
+            email = self._user_email(str(config["business_email"]), user_id)
+            body = {
+                "type": "static",
+                "email": email,
+                "ref": client_ref,
+                "fname": config["first_name"],
+                "lname": config["last_name"],
+                "phone": int(config["phone"]),
+                "bvn": int(config["bvn"]),
+                "banks": ["9PSB"],
+            }
+            async with httpx.AsyncClient(timeout=35) as client:
+                response = await client.post(
+                    f'{config["base_url"]}/v2/create_account',
+                    headers=self._headers(config),
+                    json=body,
+                )
+            try:
+                payload = response.json()
+            except Exception as exc:
+                raise VolbooError(f"Volboo returned HTTP {response.status_code} without valid JSON.") from exc
+            if response.status_code >= 400 or str(payload.get("status", "")).lower() != "success":
+                raise VolbooError(str(payload.get("message") or "Volboo could not create your virtual account.")[:300])
+            results = payload.get("results") or []
+            account = next((item for item in results if str(item.get("status", "")).lower() in {"created", "existing"}
+                            and item.get("account_number") and item.get("vol_reference")), None)
+            if not account:
+                reason = next((str(item.get("message")) for item in results if item.get("message")), "")
+                raise VolbooError(reason or "Volboo did not return a usable 9PSB account.")
+            saved = await pool().fetchrow(
+                """INSERT INTO volboo_virtual_accounts(
+                     telegram_id,client_reference,vol_reference,account_name,account_number,bank_name,email
+                   ) VALUES($1,$2,$3,$4,$5,$6,$7)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                     client_reference=EXCLUDED.client_reference,
+                     vol_reference=EXCLUDED.vol_reference,
+                     account_name=EXCLUDED.account_name,
+                     account_number=EXCLUDED.account_number,
+                     bank_name=EXCLUDED.bank_name,
+                     email=EXCLUDED.email,
+                     updated_at=NOW()
+                   RETURNING *""",
+                int(telegram_id), client_ref, str(account["vol_reference"]),
+                str(account.get("account_name") or "Noyra AI"),
+                str(account["account_number"]), str(account.get("bank_name") or "9PSB"), email,
+            )
+            return dict(saved)
+
+    async def requested_amount_ngn(self, credits: int) -> int:
+        config = await self.get_config()
+        if not config:
+            raise VolbooError("Volboo is not configured.")
+        rate = Decimal(str(config["ngn_per_usd"]))
+        credits_per_usd = max(1, int(get_settings().CREDITS_PER_USD))
+        amount = (Decimal(int(credits)) / Decimal(credits_per_usd) * rate)
+        return int(amount.to_integral_value(rounding=ROUND_CEILING))
+
+    async def receive_webhook(self, raw_body: bytes, signature: str) -> dict[str, Any]:
+        config = await self.get_config()
+        if not config:
+            raise VolbooError("Volboo is not configured.")
+        expected = hmac.new(
+            str(config["webhook_secret"]).encode(), raw_body, hashlib.sha256
+        ).hexdigest()
+        supplied = (signature or "").strip()
+        if not supplied or not hmac.compare_digest(expected, supplied):
+            raise VolbooError("Invalid webhook signature.")
+        try:
+            event = json.loads(raw_body.decode("utf-8"))
+        except Exception as exc:
+            raise VolbooError("Invalid webhook JSON.") from exc
+        if str(event.get("event") or "") != "payment.success":
+            return {"accepted": True, "ignored": True}
+        transaction_ref = str(event.get("transaction_reference") or "").strip()
+        account_ref = str(event.get("acct_reference") or "").strip()
+        if not transaction_ref or not account_ref:
+            raise VolbooError("Webhook is missing its transaction or account reference.")
+        inserted = await pool().fetchrow(
+            """INSERT INTO volboo_payment_events(transaction_reference,account_reference,payload,status)
+               VALUES($1,$2,$3::jsonb,'pending')
+               ON CONFLICT(transaction_reference) DO NOTHING
+               RETURNING transaction_reference""",
+            transaction_ref, account_ref, json.dumps(event),
+        )
+        if inserted:
+            return {"accepted": True, "transaction_reference": transaction_ref, "queued": True}
+        row = await pool().fetchrow(
+            "SELECT status FROM volboo_payment_events WHERE transaction_reference=$1",
+            transaction_ref,
+        )
+        return {"accepted": True, "duplicate": True, "status": str(row["status"]) if row else "unknown"}
+
+    async def process_event(self, transaction_ref: str) -> dict[str, Any]:
+        config = await self.get_config()
+        if not config:
+            raise VolbooError("Volboo is not configured.")
+        event_row = await pool().fetchrow(
+            "SELECT * FROM volboo_payment_events WHERE transaction_reference=$1",
+            transaction_ref,
+        )
+        if not event_row:
+            raise VolbooError("Payment event was not found.")
+        if str(event_row["status"]) == "processed":
+            return {"processed": True, "duplicate": True}
+        payload = dict(event_row["payload"])
+        account_ref = str(event_row["account_reference"])
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                f'{config["base_url"]}/v1/transaction',
+                headers=self._headers(config),
+                json={"transaction_reference": transaction_ref},
+            )
+        try:
+            verified = response.json()
+        except Exception as exc:
+            raise VolbooError("Volboo transaction verification returned invalid JSON.") from exc
+        if response.status_code >= 400 or str(verified.get("status", "")).lower() != "success":
+            raise VolbooError(str(verified.get("message") or "Volboo could not verify this transaction.")[:300])
+        rows = verified.get("data") or []
+        transaction = next((item for item in rows
+                            if str(item.get("transaction_reference") or "") == transaction_ref), None)
+        if not transaction:
+            raise VolbooError("Verified transaction reference was not found in Volboo's response.")
+        if str(transaction.get("status") or "").lower() not in {"completed", "success", "successful"}:
+            raise VolbooError("Volboo transaction is not completed.")
+        verified_account_ref = str(
+            transaction.get("acct_reference") or transaction.get("client_reference") or ""
+        )
+        if verified_account_ref != account_ref:
+            raise VolbooError("Verified transaction does not match the Noyra virtual account.")
+        account = await pool().fetchrow(
+            """SELECT telegram_id FROM volboo_virtual_accounts
+               WHERE client_reference=$1 OR vol_reference=$2""",
+            account_ref, str(transaction.get("acct_vol_reference") or ""),
+        )
+        if not account:
+            raise VolbooError("The paid virtual account is not linked to a Noyra user.")
+        amount = Decimal(str(transaction.get("amount") or "0"))
+        if amount <= 0:
+            raise VolbooError("Verified payment amount is invalid.")
+        rate = Decimal(str(config["ngn_per_usd"]))
+        credits_per_usd = max(1, int(get_settings().CREDITS_PER_USD))
+        credits = int((amount / rate * Decimal(credits_per_usd)).to_integral_value(rounding=ROUND_DOWN))
+        if credits < 1:
+            raise VolbooError("Payment is below the minimum creditable amount.")
+        user_id = int(account["telegram_id"])
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                locked = await conn.fetchrow(
+                    "SELECT status FROM volboo_payment_events WHERE transaction_reference=$1 FOR UPDATE",
+                    transaction_ref,
+                )
+                if not locked or str(locked["status"]) == "processed":
+                    return {"processed": True, "duplicate": True}
+                await payment_service._credit_verified_payment(
+                    conn,
+                    {"id": uuid.uuid4(), "telegram_id": user_id, "purpose": "credits"},
+                    transaction_ref,
+                    amount,
+                    credits,
+                    0,
+                    "NGN",
+                )
+                await conn.execute(
+                    """UPDATE volboo_payment_events SET status='processed',telegram_id=$2,
+                         amount_ngn=$3,credited_credits=$4,verified_payload=$5::jsonb,
+                         processed_at=NOW(),updated_at=NOW()
+                       WHERE transaction_reference=$1""",
+                    transaction_ref, user_id, amount, credits, json.dumps(transaction),
+                )
+        try:
+            from .main import bot
+            await bot.send_message(
+                user_id,
+                f"<b>Naira payment received</b>\n\n"
+                f"Amount: <b>₦{amount:,.2f}</b>\n"
+                f"Credits added: <b>{credits:,}</b>\n"
+                f"Reference: <code>{transaction_ref}</code>",
+                parse_mode="HTML",
+            )
+        except Exception:
+            logger.warning("Volboo payment notification failed for Noyra user %s", user_id, exc_info=True)
+        return {"processed": True, "telegram_id": user_id, "credits": credits, "amount_ngn": str(amount)}
+
+
+volboo_service = VolbooService()
