@@ -2628,6 +2628,9 @@ async def admin_volboo_setup(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
+    if call.message.chat.type != "private":
+        await call.answer("Open Noyra in a private chat before entering Volboo credentials.", show_alert=True)
+        return
     _pending_admin_actions[call.from_user.id] = "volboo_setup"
     await call.message.answer(
         "<b>Configure Volboo Naira Pay</b>\n\n"
