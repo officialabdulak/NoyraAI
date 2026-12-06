@@ -123,6 +123,27 @@ CREATE TABLE IF NOT EXISTS subscription_prompt_deliveries (
 );
 CREATE INDEX IF NOT EXISTS ix_subscription_prompt_last_sent
 ON subscription_prompt_deliveries(last_sent_at);
+
+CREATE TABLE IF NOT EXISTS naira_subscription_intents (
+    id UUID PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    plan_id TEXT NOT NULL REFERENCES subscription_plans(id),
+    expected_amount_ngn BIGINT NOT NULL CHECK (expected_amount_ngn > 0),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','expired','paid','cancelled')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    paid_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_naira_subscription_intents_match
+ON naira_subscription_intents(telegram_id,expected_amount_ngn,status,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS naira_subscription_payment_events (
+    transaction_reference TEXT PRIMARY KEY,
+    subscription_id BIGINT NOT NULL UNIQUE REFERENCES user_subscriptions(id) ON DELETE CASCADE,
+    intent_id UUID NOT NULL UNIQUE REFERENCES naira_subscription_intents(id),
+    amount_ngn NUMERIC(14,2) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 """
 
 async def ensure_schema() -> None:
@@ -230,6 +251,108 @@ async def activate_subscription(
                     int(payment_id), int(row["id"]), str(tx_hash)
                 )
             return dict(row)
+
+async def create_naira_subscription_intent(
+    telegram_id: int, plan_id: str, expected_amount_ngn: int
+) -> dict[str, Any]:
+    allowed = {"standard_1m", "standard_3m", "standard_6m"}
+    if str(plan_id) not in allowed or int(expected_amount_ngn) < 1:
+        raise ValueError("That Naira subscription checkout is invalid.")
+    plan = await pool().fetchrow(
+        "SELECT * FROM subscription_plans WHERE id=$1 AND active=TRUE AND is_custom=FALSE",
+        str(plan_id),
+    )
+    if not plan:
+        raise ValueError("That subscription plan is no longer available.")
+    intent_id = __import__("uuid").uuid4()
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """UPDATE naira_subscription_intents SET status='expired'
+                   WHERE telegram_id=$1 AND status='pending'""",
+                int(telegram_id),
+            )
+            row = await conn.fetchrow(
+                """INSERT INTO naira_subscription_intents(
+                     id,telegram_id,plan_id,expected_amount_ngn,expires_at
+                   ) VALUES($1,$2,$3,$4,NOW()+INTERVAL '30 minutes')
+                   RETURNING *""",
+                intent_id, int(telegram_id), str(plan_id), int(expected_amount_ngn),
+            )
+    return {**dict(row), "plan_name": str(plan["name"]), "price_usd": str(plan["price_usd"]),
+            "duration_days": int(plan["duration_days"]), "daily_allowance": int(plan["daily_allowance"])}
+
+
+async def activate_naira_subscription_payment(
+    conn, *, telegram_id: int, amount_ngn: Decimal, transaction_reference: str
+) -> dict[str, Any] | None:
+    """Activate a matching bank-transfer order atomically with its Volboo event."""
+    previous = await conn.fetchrow(
+        """SELECT s.* FROM naira_subscription_payment_events e
+           JOIN user_subscriptions s ON s.id=e.subscription_id
+           WHERE e.transaction_reference=$1""",
+        str(transaction_reference),
+    )
+    if previous:
+        return dict(previous)
+    intent = await conn.fetchrow(
+        """SELECT * FROM naira_subscription_intents
+           WHERE telegram_id=$1 AND expected_amount_ngn=$2
+             AND status IN ('pending','expired')
+             AND created_at>NOW()-INTERVAL '7 days'
+           ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
+        int(telegram_id), int(amount_ngn),
+    )
+    if not intent:
+        return None
+    plan = await conn.fetchrow(
+        "SELECT * FROM subscription_plans WHERE id=$1",
+        str(intent["plan_id"]),
+    )
+    if not plan:
+        raise ValueError("The paid subscription plan no longer exists. Contact support.")
+    current = await conn.fetchrow(
+        """SELECT id,expires_at FROM user_subscriptions
+           WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
+           ORDER BY expires_at DESC LIMIT 1 FOR UPDATE""",
+        int(telegram_id),
+    )
+    starts = current["expires_at"] if current else datetime.now(timezone.utc)
+    from datetime import timedelta
+    expires = starts + timedelta(days=int(plan["duration_days"]))
+    if current:
+        await conn.execute(
+            "UPDATE user_subscriptions SET status='expired' WHERE id=$1",
+            int(current["id"]),
+        )
+    subscription = await conn.fetchrow(
+        """INSERT INTO user_subscriptions(
+             telegram_id,plan_id,plan_name,duration_days,price_usd,daily_allowance,
+             starts_at,expires_at
+           ) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *""",
+        int(telegram_id), str(plan["id"]), str(plan["name"]),
+        int(plan["duration_days"]), Decimal(str(plan["price_usd"])),
+        int(plan["daily_allowance"]), starts, expires,
+    )
+    await conn.execute(
+        """INSERT INTO naira_subscription_payment_events(
+             transaction_reference,subscription_id,intent_id,amount_ngn
+           ) VALUES($1,$2,$3,$4)""",
+        str(transaction_reference), int(subscription["id"]), intent["id"], amount_ngn,
+    )
+    await conn.execute(
+        "UPDATE naira_subscription_intents SET status='paid',paid_at=NOW() WHERE id=$1",
+        intent["id"],
+    )
+    await conn.execute(
+        """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+           VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+           ON CONFLICT(telegram_id) DO UPDATE SET
+             allowance_date=EXCLUDED.allowance_date,remaining=EXCLUDED.remaining,updated_at=NOW()""",
+        int(telegram_id), int(plan["daily_allowance"]),
+    )
+    return dict(subscription)
+
 
 async def cancel_granted_subscription(
     telegram_id: int, *, admin_id: int, allow_any: bool = False
