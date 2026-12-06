@@ -5523,12 +5523,69 @@ async def smm_status_command(message: Message, command: CommandObject):
 
 
 def _rss_is_x_service(service: dict) -> bool:
-    """Return True only when the provider explicitly identifies the service as X/Twitter."""
-    searchable = " ".join(
-        str(service.get(field, "") or "")
-        for field in ("name", "category", "type", "description", "platform")
-    ).lower()
-    return bool(re.search(r"\b(twitter|tweet|retweet|x)\b", searchable))
+    """Identify X services across common reseller API field-name variations."""
+    if not isinstance(service, dict):
+        return False
+
+    # Providers do not always use the same schema: some use name/category,
+    # others use service_name/category_name/network/platform or nested metadata.
+    platform_fields = {
+        "platform", "network", "social", "social_network", "category",
+        "category_name", "platform_name", "network_name",
+    }
+    searchable = []
+    platform_labels = []
+
+    def collect(value, key=""):
+        normalized_key = str(key or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if isinstance(value, dict):
+            for child_key, child_value in value.items():
+                collect(child_value, child_key)
+        elif isinstance(value, (list, tuple, set)):
+            for item in value:
+                collect(item, key)
+        elif value is not None:
+            text_value = str(value).strip().lower()
+            if text_value:
+                searchable.append(text_value)
+                if normalized_key in platform_fields or any(
+                    token in normalized_key for token in ("platform", "network", "category")
+                ):
+                    platform_labels.append(text_value)
+
+    collect(service)
+
+    # Twitter/Tweet terminology is definitive wherever it appears in the
+    # service metadata. A bare "x" is accepted only in an explicit platform
+    # or category field to avoid matching unrelated words/descriptions.
+    combined = " ".join(searchable)
+    if re.search(r"\b(twitter|tweets?|retweets?|tweet\s+views?)\b", combined):
+        return True
+
+    for label in platform_labels:
+        if re.search(r"(^|[^a-z0-9])x([^a-z0-9]|$)", label):
+            return True
+        if "x.com" in label or "twitter.com" in label:
+            return True
+
+    return False
+
+
+def _rss_catalogue_diagnostic(services: list) -> str:
+    """Compact, secret-free schema sample to help diagnose provider catalogue variants."""
+    samples = []
+    for item in services[:5]:
+        if not isinstance(item, dict):
+            samples.append(type(item).__name__)
+            continue
+        safe = {
+            str(key): str(value)[:180]
+            for key, value in item.items()
+            if not any(secret in str(key).lower() for secret in ("key", "token", "password", "secret"))
+            and not isinstance(value, (dict, list))
+        }
+        samples.append(json.dumps(safe, ensure_ascii=False)[:650])
+    return "\\n".join(samples)[:2500]
 
 
 def _rss_keyboard() -> InlineKeyboardMarkup:
@@ -5591,6 +5648,13 @@ async def rss_services(call: CallbackQuery):
             "",
             "ID | Service | Rate | Min–Max",
         ]
+        if not services:
+            lines.extend([
+                "",
+                "No X matches were found using the provider's current service metadata.",
+                "Raw catalogue field sample (secret fields excluded):",
+                _rss_catalogue_diagnostic(all_services),
+            ])
         for service in services:
             sid = str(service.get("service", "—"))
             name = str(service.get("name", "Unnamed service"))[:90]
@@ -5628,6 +5692,12 @@ async def rss_services_command(message: Message):
             f"Showing {len(services)} X services out of {len(all_services)} total services.",
             "",
         ]
+        if not services:
+            lines.extend([
+                "No X matches found. Provider catalogue schema sample (secret fields excluded):",
+                _rss_catalogue_diagnostic(all_services),
+                "",
+            ])
         for service in services:
             lines.append(
                 f"{service.get('service')} | {service.get('name')} | rate {service.get('rate')} "
