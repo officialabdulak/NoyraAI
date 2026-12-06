@@ -22,6 +22,7 @@ from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
 from .raid_reader import raid_reader_worker
+from .volboo import volboo_event_worker
 
 
 settings = get_settings()
@@ -84,6 +85,7 @@ notification_task: asyncio.Task | None = None
 trial_expiry_task: asyncio.Task | None = None
 command_registration_task: asyncio.Task | None = None
 raid_reader_task: asyncio.Task | None = None
+volboo_event_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -118,7 +120,7 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task
+    global polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task
 
     logger.info("Starting Noyra AI...")
 
@@ -129,6 +131,7 @@ async def lifespan(app: FastAPI):
     await expire_legacy_referral_admin_gifts(bot)
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
+    volboo_event_task = asyncio.create_task(volboo_event_worker(), name="noyra-volboo-payment-events")
     command_registration_task = asyncio.create_task(
         _register_bot_commands_until_success(),
         name="noyra-telegram-command-registration",
@@ -182,6 +185,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Raid Reader task stopped with an error")
         raid_reader_task = None
+
+        if volboo_event_task and not volboo_event_task.done():
+            volboo_event_task.cancel()
+            try:
+                await volboo_event_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Volboo payment event worker stopped with an error")
+        volboo_event_task = None
 
         if command_registration_task and not command_registration_task.done():
             command_registration_task.cancel()
