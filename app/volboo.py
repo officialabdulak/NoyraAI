@@ -351,3 +351,34 @@ class VolbooService:
 
 
 volboo_service = VolbooService()
+
+
+
+async def volboo_event_worker() -> None:
+    """Retry persisted Volboo events after transient verification or API failures."""
+    logger.info("[VOLBOO] Payment event retry worker started")
+    while True:
+        try:
+            rows = await pool().fetch(
+                """SELECT transaction_reference FROM volboo_payment_events
+                   WHERE status IN ('pending','failed') AND attempts < 5
+                     AND updated_at < NOW()-INTERVAL '60 seconds'
+                   ORDER BY received_at ASC LIMIT 10"""
+            )
+            for row in rows:
+                reference = str(row["transaction_reference"])
+                try:
+                    await volboo_service.process_event(reference)
+                except Exception as exc:
+                    logger.warning("[VOLBOO] Retry failed for transaction %s: %s", reference, exc)
+                    await pool().execute(
+                        """UPDATE volboo_payment_events
+                           SET status='failed',attempts=attempts+1,error_message=$2,updated_at=NOW()
+                           WHERE transaction_reference=$1 AND status<>'processed'""",
+                        reference, str(exc)[:500],
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[VOLBOO] Event retry worker iteration failed")
+        await asyncio.sleep(30)
