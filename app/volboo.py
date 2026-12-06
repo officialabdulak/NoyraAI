@@ -171,11 +171,27 @@ class VolbooService:
                 payload = response.json()
             except Exception as exc:
                 raise VolbooError(f"Volboo returned HTTP {response.status_code} without valid JSON.") from exc
-            if response.status_code >= 400 or str(payload.get("status", "")).lower() != "success":
-                raise VolbooError(str(payload.get("message") or "Volboo could not create your virtual account.")[:300])
             results = payload.get("results") or []
             account = next((item for item in results if str(item.get("status", "")).lower() in {"created", "existing"}
                             and item.get("account_number") and item.get("vol_reference")), None)
+            if not account and (response.status_code >= 400 or str(payload.get("status", "")).lower() != "success"):
+                # Recover a previously-created account if Volboo accepted the first
+                # request but the application did not persist its response.
+                async with httpx.AsyncClient(timeout=25) as client:
+                    lookup = await client.request(
+                        "GET", f'{config["base_url"]}/v1/user_banks',
+                        headers=self._headers(config), json={"email": email},
+                    )
+                try:
+                    lookup_payload = lookup.json()
+                except Exception:
+                    lookup_payload = {}
+                if lookup.status_code < 400 and str(lookup_payload.get("status", "")).lower() == "success":
+                    account = next((item for item in (lookup_payload.get("data") or [])
+                                    if str(item.get("client_reference") or "") == client_ref
+                                    and item.get("account_number") and item.get("vol_reference")), None)
+                if not account:
+                    raise VolbooError(str(payload.get("message") or "Volboo could not create your virtual account.")[:300])
             if not account:
                 reason = next((str(item.get("message")) for item in results if item.get("message")), "")
                 raise VolbooError(reason or "Volboo did not return a usable 9PSB account.")
