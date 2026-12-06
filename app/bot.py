@@ -8756,6 +8756,38 @@ async def _handle_link_batch(
 
 
 
+async def _delete_raid_reader_source_message_after_delay(
+    *, bot, chat_id: int, message_id: int, delay_seconds: int = 600,
+) -> None:
+    """Delete only the incoming tagged Raid Reader link after generation finishes."""
+    await asyncio.sleep(delay_seconds)
+    try:
+        await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
+        logger.info(
+            "[RAID READER] Deleted source link message chat=%s message=%s after %ss",
+            chat_id, message_id, delay_seconds,
+        )
+    except Exception:
+        logger.warning(
+            "[RAID READER] Could not delete source link message chat=%s message=%s",
+            chat_id, message_id, exc_info=True,
+        )
+
+
+def _schedule_raid_reader_source_message_deletion(message: Message) -> None:
+    task = asyncio.create_task(
+        _delete_raid_reader_source_message_after_delay(
+            bot=message.bot,
+            chat_id=int(message.chat.id),
+            message_id=int(message.message_id),
+            delay_seconds=600,
+        ),
+        name=f"noyra-raid-reader-delete-{message.message_id}",
+    )
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
 @router.message(F.text | F.caption | F.photo | F.video | F.document)
 
 async def generate_from_text(
@@ -8835,14 +8867,20 @@ async def generate_from_text(
             "[RAID READER] Auto-generating %s link(s) for owner=%s from reader=%s",
             len(reader_links), owner_id, telegram_id,
         )
-        await _handle_link_batch(
-            message=message,
-            role=owner_role,
-            telegram_id=owner_id,
-            links=reader_links,
-            batch_balances_before=balances_before,
-            raid_reader_mode=True,
-        )
+        try:
+            await _handle_link_batch(
+                message=message,
+                role=owner_role,
+                telegram_id=owner_id,
+                links=reader_links,
+                batch_balances_before=balances_before,
+                raid_reader_mode=True,
+            )
+        finally:
+            # Start the 10-minute timer after the Raid Reader batch has finished.
+            # This targets the incoming tagged link only; generated replies,
+            # POI images, and batch summaries are separate outgoing messages.
+            _schedule_raid_reader_source_message_deletion(message)
         return
 
     if telegram_id in _pending_referral_campaign_time:
