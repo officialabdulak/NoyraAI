@@ -1382,7 +1382,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
             await _show_active_payment(call, active_intent)
             return
     await call.message.edit_text(
-        f"<b>Choose payment method</b>\\n\\nPurchase: {credits:,} credits"
+        f"<b>Choose payment method</b>\n\nPurchase: {credits:,} credits"
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -4975,7 +4975,7 @@ async def reply_admin_view_admins(call: CallbackQuery):
     try:
         text = await _admin_list_text(call.bot)
         if not text.strip():
-            text = "Admin List\\n\\nNo admins found."
+            text = "Admin List\n\nNo admins found."
 
         if not call.message:
             await call.answer(
