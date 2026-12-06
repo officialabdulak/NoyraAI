@@ -58,6 +58,7 @@ from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .volboo import VolbooError, volboo_service
+from .owlet import OwletError, owlet_client, format_rate
 
 VOLBOO_DEFAULT_FIRST_NAME = "Noyra"
 VOLBOO_DEFAULT_LAST_NAME = "AI"
@@ -518,6 +519,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             [
                 InlineKeyboardButton(style="success", text="Send Credit", callback_data="reply_admin:gift"),
                 InlineKeyboardButton(style="success", text="Broadcast", callback_data="reply_admin:broadcast"),
+            ],
+            [
+                InlineKeyboardButton(style="success", text="SMM Control", callback_data="smm:open"),
             ],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -5285,6 +5289,144 @@ async def _render_admin_home(
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
+
+
+
+
+# Owlet reseller API tools. Only configured Super Admin IDs may access these.
+def _is_smm_super_admin(telegram_id: int) -> bool:
+    return int(telegram_id) in get_settings().super_admin_ids
+
+
+def _smm_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="smm:balance"),
+            InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="smm:services"),
+        ],
+        [InlineKeyboardButton(style="success", text="← Admin Panel", callback_data="reply_admin:home")],
+    ])
+
+
+@router.callback_query(F.data == "smm:open")
+async def smm_open(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    body = (
+        "<b>SMM Control · Owlet API</b>\n\n"
+        f"<b>API:</b> {'Configured' if owlet_client.configured else 'Not configured'}\n"
+        "<b>Provider:</b> The Owlet\n\n"
+        "Check provider balance or browse services below.\n"
+        "Submit an order with:\n<code>/smmorder SERVICE_ID URL QUANTITY</code>\n"
+        "Check an order with:\n<code>/smmstatus ORDER_ID</code>\n\n"
+        "Orders use the Owlet provider wallet and do not debit Noyra user credits."
+    )
+    await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_smm_keyboard())
+    await call.answer()
+
+
+@router.callback_query(F.data == "smm:balance")
+async def smm_balance(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.answer("Checking Owlet wallet…")
+    try:
+        data = await owlet_client.balance()
+        balance = html.escape(str(data.get("balance", "Unavailable")))
+        currency = html.escape(str(data.get("currency", "")))
+        body = f"<b>Owlet Wallet Balance</b>\n\n<b>Balance:</b> {balance} {currency}"
+    except OwletError as exc:
+        body = f"<b>Owlet API</b>\n\n{html.escape(str(exc))}"
+    await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_smm_keyboard())
+
+
+@router.callback_query(F.data == "smm:services")
+async def smm_services(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.answer("Loading Owlet catalogue…")
+    try:
+        services = await owlet_client.services()
+        lines = ["<b>Owlet Service Catalogue</b>", "", "<i>ID · Service · Rate · Min–Max</i>"]
+        for service in services[:40]:
+            sid = html.escape(str(service.get("service", "—")))
+            name = html.escape(str(service.get("name", "Unnamed service"))[:90])
+            rate = html.escape(format_rate(service.get("rate")))
+            minimum = html.escape(str(service.get("min", "—")))
+            maximum = html.escape(str(service.get("max", "—")))
+            lines.append(f"<code>{sid}</code> · {name}\nRate: <code>{rate}</code> · <code>{minimum}–{maximum}</code>")
+        lines.extend(["", f"Showing {min(len(services), 40)} of {len(services)} services.", "Use <code>/smmservices</code> for text catalogue."])
+        await call.message.edit_text("\n\n".join(lines)[:4000], parse_mode=ParseMode.HTML, reply_markup=_smm_keyboard())
+    except OwletError as exc:
+        await call.message.edit_text(f"<b>Owlet API</b>\n\n{html.escape(str(exc))}", parse_mode=ParseMode.HTML, reply_markup=_smm_keyboard())
+
+
+@router.message(Command("smmservices"))
+async def smm_services_command(message: Message):
+    if not _is_smm_super_admin(message.from_user.id):
+        await message.answer("Super Admin access only.")
+        return
+    try:
+        services = await owlet_client.services()
+        lines = ["Owlet Service Catalogue", ""]
+        for service in services[:90]:
+            lines.append(f"{service.get('service')} | {service.get('name')} | rate {service.get('rate')} | min {service.get('min')} max {service.get('max')}")
+        if len(services) > 90:
+            lines.append(f"Showing 90 of {len(services)} services.")
+        await message.answer("\n".join(lines)[:3900])
+    except OwletError as exc:
+        await message.answer(str(exc))
+
+
+@router.message(Command("smmorder"))
+async def smm_order_command(message: Message, command: CommandObject):
+    if not _is_smm_super_admin(message.from_user.id):
+        await message.answer("Super Admin access only.")
+        return
+    parts = (command.args or "").split()
+    if len(parts) != 3:
+        await message.answer("Format: /smmorder SERVICE_ID URL QUANTITY")
+        return
+    service_id, link, quantity_text = parts
+    if not service_id.isdigit() or not quantity_text.isdigit():
+        await message.answer("Service ID and quantity must be numbers.")
+        return
+    if not link.startswith(("https://x.com/", "https://twitter.com/")):
+        await message.answer("Use a public X/Twitter URL beginning https://x.com/ or https://twitter.com/.")
+        return
+    try:
+        data = await owlet_client.add_order(int(service_id), link, int(quantity_text))
+        order_id = data.get("order") if isinstance(data, dict) else None
+        if not order_id:
+            await message.answer("Unexpected Owlet response: " + html.escape(str(data))[:1000], parse_mode=ParseMode.HTML)
+            return
+        await message.answer(
+            f"<b>Owlet order submitted</b>\n\n<b>Order ID:</b> <code>{html.escape(str(order_id))}</code>\n"
+            f"<b>Service:</b> <code>{int(service_id)}</code>\n<b>Quantity:</b> {int(quantity_text)}\n\n"
+            f"Check delivery with <code>/smmstatus {html.escape(str(order_id))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    except OwletError as exc:
+        await message.answer("Owlet order failed: " + html.escape(str(exc)), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("smmstatus"))
+async def smm_status_command(message: Message, command: CommandObject):
+    if not _is_smm_super_admin(message.from_user.id):
+        await message.answer("Super Admin access only.")
+        return
+    order_id = (command.args or "").strip()
+    if not order_id:
+        await message.answer("Format: /smmstatus ORDER_ID")
+        return
+    try:
+        data = await owlet_client.order_status(order_id)
+        await message.answer("<b>Owlet Order Status</b>\n\n<code>" + html.escape(json.dumps(data, ensure_ascii=False))[:3500] + "</code>", parse_mode=ParseMode.HTML)
+    except OwletError as exc:
+        await message.answer("Owlet status failed: " + html.escape(str(exc)), parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("admin"))
