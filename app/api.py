@@ -28,7 +28,7 @@ async def _process_volboo_event(transaction_reference: str) -> None:
         try:
             await pool().execute(
                 """UPDATE volboo_payment_events
-                   SET status='failed',error_message=$2,updated_at=NOW()
+                   SET status='failed',attempts=attempts+1,error_message=$2,updated_at=NOW()
                    WHERE transaction_reference=$1 AND status<>'processed'""",
                 transaction_reference,
                 str(exc)[:500],
