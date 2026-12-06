@@ -157,3 +157,6 @@ async def set_encrypted_setting(setting_key: str, value: Any) -> None:
         setting_key,
         encrypted_value,
     )
+    # Keep the shared cached Settings object in sync for modules/services
+    # already imported in this process; the next startup also reloads DB values.
+    get_settings().__dict__.update(Settings.model_validate(current).__dict__)
