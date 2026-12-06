@@ -1420,10 +1420,37 @@ async def credits_choose_naira(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
-    await call.answer(
-        "Naira Pay is being connected to Volboo. Crypto checkout is still available.",
-        show_alert=True,
+    try:
+        credits = int(call.data.rsplit(":", 1)[-1])
+        if not 1 <= credits <= 100_000_000:
+            raise ValueError
+    except ValueError:
+        await call.answer("Invalid credit amount.", show_alert=True)
+        return
+    try:
+        account = await volboo_service.get_or_create_account(call.from_user.id)
+        amount_ngn = await volboo_service.requested_amount_ngn(credits)
+    except VolbooError as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Naira Pay · Bank Transfer</b>\\n\\n"
+        f"Transfer exactly <b>₦{amount_ngn:,}</b> to the account below.\\n"
+        f"Credits on payment: <b>{credits:,}</b>\\n\\n"
+        f"<b>Bank:</b> {html.escape(str(account['bank_name']))}\\n"
+        f"<b>Account name:</b> {html.escape(str(account['account_name']))}\\n"
+        f"<b>Account number:</b> <code>{html.escape(str(account['account_number']))}</code>\\n\\n"
+        "This is your permanent Noyra account, so you can reuse it for future top-ups. "
+        "Credits are added automatically after Volboo confirms your transfer. "
+        "If you transfer a different amount, credits are calculated from the amount received."
+        + _credit_purchase_promo_text(credits),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
+        ]),
     )
+    await call.answer()
 
 
 @router.message(CommandStart())
@@ -5750,7 +5777,7 @@ async def _handle_pending_admin_action(
 
         or ""
 
-    ).strip()).strip()
+    ).strip()
 
     if action == "volboo_setup":
         if role != "super_admin":
