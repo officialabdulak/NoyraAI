@@ -3567,7 +3567,7 @@ async def x_views_choose_package(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     parts = call.data.split(":")
-    delivery = parts[-2] if len(parts) == 5 else "slow"
+    delivery = parts[-2] if len(parts) == 4 else "slow"
     try:
         quantity = int(parts[-1])
         rate = 25 if delivery == "quick" else 20
