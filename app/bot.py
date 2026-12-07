@@ -3514,9 +3514,46 @@ async def x_views_open(call: CallbackQuery):
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>Buy 𝕏 Views</b>\n\nChoose a package. Each 1,000 views costs 20 credits.",
+        "<b>Choose your delivery needs</b>\\n\\nSelect how you want your X Views delivered.",
         parse_mode=ParseMode.HTML,
-        reply_markup=_x_views_packages_keyboard(),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Quick Drip", callback_data="xviews:delivery:quick")],
+            [InlineKeyboardButton(style="success", text="Slow Drip", callback_data="xviews:delivery:slow")],
+            [InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xviews:delivery:"))
+async def x_views_choose_delivery(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    delivery = call.data.rsplit(":", 1)[-1]
+    if delivery not in {"quick", "slow"}:
+        await call.answer("That delivery option is unavailable.", show_alert=True)
+        return
+    rate = 25 if delivery == "quick" else 20
+    _pending_x_views[int(call.from_user.id)] = {"delivery": delivery, "rate": rate}
+    packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text=f"1K Views · {packages[1000]} Credits", callback_data=f"xviews:package:{delivery}:1000"),
+            InlineKeyboardButton(style="success", text=f"5K Views · {packages[5000]} Credits", callback_data=f"xviews:package:{delivery}:5000"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text=f"10K Views · {packages[10000]} Credits", callback_data=f"xviews:package:{delivery}:10000"),
+            InlineKeyboardButton(style="success", text=f"20K Views · {packages[20000]} Credits", callback_data=f"xviews:package:{delivery}:20000"),
+        ],
+        [InlineKeyboardButton(style="success", text="Custom Views", callback_data=f"xviews:custom:{delivery}")],
+        [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
+    ])
+    label = "Quick Drip" if delivery == "quick" else "Slow Drip"
+    await call.message.edit_text(
+        f"<b>{label}</b>\\n\\nEach 1,000 views costs {rate} credits.\\n\\nChoose a package.",
+        parse_mode=ParseMode.HTML, reply_markup=keyboard,
     )
     await call.answer()
 
@@ -3526,18 +3563,24 @@ async def x_views_choose_package(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    parts = call.data.split(":")
+    delivery = parts[-2] if len(parts) == 5 else "slow"
     try:
-        quantity = int(call.data.rsplit(":", 1)[-1])
-        cost = _X_VIEW_PACKAGES[quantity]
+        quantity = int(parts[-1])
+        rate = 25 if delivery == "quick" else 20
+        if quantity not in {1000, 5000, 10000, 20000}:
+            raise ValueError
+        cost = quantity * rate // 1000
     except (ValueError, KeyError):
         await call.answer("That package is unavailable.", show_alert=True)
         return
     _pending_x_views[int(call.from_user.id)] = {
         "stage": "link", "quantity": quantity, "credits": cost,
+        "delivery": delivery, "rate": rate,
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        f"<b>{quantity:,} X Views</b>\n\nCost: <b>{cost:,} credits</b>\n\n"
+        f"<b>{quantity:,} X Views</b>\\n\\nCost: <b>{cost:,} credits</b>\\n\\n"
         "Send the X post link you want to promote.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
