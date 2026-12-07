@@ -3397,12 +3397,12 @@ def _x_views_credit_cost(quantity: int) -> int:
 def _x_views_packages_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="1K Views · 20 Credits", callback_data="xviews:package:1000"),
-            InlineKeyboardButton(style="success", text="5K Views · 100 Credits", callback_data="xviews:package:5000"),
+            InlineKeyboardButton(style="success", text="1K Views · 15 Credits", callback_data="xviews:package:1000"),
+            InlineKeyboardButton(style="success", text="5K Views · 75 Credits", callback_data="xviews:package:5000"),
         ],
         [
-            InlineKeyboardButton(style="success", text="10K Views · 200 Credits", callback_data="xviews:package:10000"),
-            InlineKeyboardButton(style="success", text="20K Views · 400 Credits", callback_data="xviews:package:20000"),
+            InlineKeyboardButton(style="success", text="10K Views · 150 Credits", callback_data="xviews:package:10000"),
+            InlineKeyboardButton(style="success", text="20K Views · 300 Credits", callback_data="xviews:package:20000"),
         ],
         [InlineKeyboardButton(style="success", text="Custom Views", callback_data="xviews:custom")],
         [
@@ -3621,13 +3621,20 @@ async def x_views_choose_package(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data == "xviews:custom")
+@router.callback_query(F.data.startswith("xviews:custom"))
 async def x_views_custom(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    parts = call.data.split(":")
+    delivery = parts[2] if len(parts) == 3 else "slow"
+    if delivery not in {"quick", "slow"}:
+        await call.answer("That delivery option is unavailable.", show_alert=True)
+        return
+    rate = 25 if delivery == "quick" else 15
     _pending_x_views[int(call.from_user.id)] = {
-        "stage": "quantity", "delivery": (call.data.rsplit(":", 1)[-1] if call.data.count(":") > 2 else "slow"), "rate": (25 if call.data.rsplit(":", 1)[-1] == "quick" else 15), "chat_id": int(call.message.chat.id),
+        "stage": "quantity", "delivery": delivery, "rate": rate,
+        "chat_id": int(call.message.chat.id),
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
