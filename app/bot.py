@@ -65,7 +65,7 @@ from . import secure_config
 
 VOLBOO_DEFAULT_FIRST_NAME = "Noyra"
 VOLBOO_DEFAULT_LAST_NAME = "AI"
-from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast
+from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
 from . import subscriptions
 from .raid_reader import (
@@ -1283,12 +1283,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             sent = failed = 0
             for recipient_id in result["recipient_ids"]:
                 try:
-                    await call.bot.send_message(
-                        recipient_id,
-                        f"🎉 Your {settings['credits']:,} 𝕏 Views Bonus Is Ready!\n\n"
-                        f"You’ve received {settings['credits']:,} bonus credits to buy {settings['credits']*50:,} 𝕏 Views.\n\n"
-                        f"Use your bonus within {settings['days']} days before it expires.",
-                        reply_markup=markup,
+                    await send_x_views_bonus_notice(
+                        call.bot, recipient_id, settings['credits'], settings['days']
                     )
                     sent += 1
                 except Exception:
