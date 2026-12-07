@@ -3224,7 +3224,7 @@ async def _x_views_capture_input(message: Message) -> bool:
     if state.get("stage") == "quantity":
         if not raw.isdigit():
             await edit(
-                "<b>Invalid quantity.</b>\\n\\nEnter a whole number between 100 and 20,000,000, in multiples of 50.",
+                "<b>Invalid quantity.</b>\n\nEnter a whole number between 100 and 20,000,000, in multiples of 50.",
                 _x_views_cancel_keyboard(),
             )
             try:
@@ -3236,7 +3236,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         try:
             cost = _x_views_credit_cost(quantity)
         except ValueError as exc:
-            await edit(f"<b>Invalid quantity.</b>\\n\\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
+            await edit(f"<b>Invalid quantity.</b>\n\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
             try:
                 await message.delete()
             except Exception:
@@ -3244,8 +3244,8 @@ async def _x_views_capture_input(message: Message) -> bool:
             return True
         state.update({"quantity": quantity, "credits": cost, "stage": "link"})
         await edit(
-            f"<b>Custom Views</b>\\n\\nQuantity: <b>{quantity:,} views</b>\\n"
-            f"Cost: <b>{cost:,} credits</b>\\n\\nSend the X post link you want to promote.",
+            f"<b>Custom Views</b>\n\nQuantity: <b>{quantity:,} views</b>\n"
+            f"Cost: <b>{cost:,} credits</b>\n\nSend the X post link you want to promote.",
             _x_views_cancel_keyboard(),
         )
         try:
@@ -3256,13 +3256,13 @@ async def _x_views_capture_input(message: Message) -> bool:
 
     if state.get("stage") == "link":
         match = re.match(
-            r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)",
+            r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)",
             raw,
             re.IGNORECASE,
         )
         if not match:
             await edit(
-                "<b>Invalid X post link.</b>\\n\\nSend a public X post URL, such as https://x.com/username/status/123456789.",
+                "<b>Invalid X post link.</b>\n\nSend a public X post URL, such as https://x.com/username/status/123456789.",
                 _x_views_cancel_keyboard(),
             )
             try:
@@ -3279,11 +3279,11 @@ async def _x_views_capture_input(message: Message) -> bool:
         cost = int(state["credits"])
         state["stage"] = "confirm"
         await edit(
-            "<b>Confirm X Views</b>\\n\\n"
-            f"<b>Package:</b> {quantity:,} views\\n"
-            f"<b>Cost:</b> {cost:,} credits\\n"
-            f"<b>Available:</b> {available:,} credits\\n"
-            f"<b>Target:</b> <a href=\\"{html.escape(canonical_url, quote=True)}\\">Open X post</a>\\n\\n"
+            "<b>Confirm X Views</b>\n\n"
+            f"<b>Package:</b> {quantity:,} views\n"
+            f"<b>Cost:</b> {cost:,} credits\n"
+            f"<b>Available:</b> {available:,} credits\n"
+            f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
             "<i>Checkout preview only. No credits will be charged until live ordering is enabled.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
                 [
@@ -3308,7 +3308,7 @@ async def x_views_open(call: CallbackQuery):
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>Buy X Views</b>\\n\\nChoose a package. Each 1,000 views costs 20 credits.",
+        "<b>Buy X Views</b>\n\nChoose a package. Each 1,000 views costs 20 credits.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_packages_keyboard(),
     )
@@ -3331,7 +3331,7 @@ async def x_views_choose_package(call: CallbackQuery):
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        f"<b>{quantity:,} X Views</b>\\n\\nCost: <b>{cost:,} credits</b>\\n\\n"
+        f"<b>{quantity:,} X Views</b>\n\nCost: <b>{cost:,} credits</b>\n\n"
         "Send the X post link you want to promote.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
@@ -3349,9 +3349,9 @@ async def x_views_custom(call: CallbackQuery):
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<b>Custom X Views</b>\\n\\nEnter your quantity.\\n"
-        "Minimum: 100 · Maximum: 20,000,000\\n"
-        "Quantities must be multiples of 50.\\n\\n"
+        "<b>Custom X Views</b>\n\nEnter your quantity.\n"
+        "Minimum: 100 · Maximum: 20,000,000\n"
+        "Quantities must be multiples of 50.\n\n"
         "Pricing: 20 credits per 1,000 views.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
@@ -3366,7 +3366,7 @@ async def x_views_orders(call: CallbackQuery):
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>My X Views Orders</b>\\n\\nYou don't have any view orders yet. "
+        "<b>My X Views Orders</b>\n\nYou don't have any view orders yet. "
         "Order tracking will appear here when live ordering is enabled.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -3398,7 +3398,7 @@ async def x_views_confirm_preview(call: CallbackQuery):
     # UI-test mode: never debit credits or submit a provider order here.
     _pending_x_views.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>X Views checkout preview complete.</b>\\n\\n"
+        "<b>X Views checkout preview complete.</b>\n\n"
         "No credits were charged and no order was submitted. "
         "Live ordering will be enabled after provider routing and order tracking are ready.",
         parse_mode=ParseMode.HTML,
