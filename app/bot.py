@@ -3594,14 +3594,14 @@ async def x_views_custom(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views[int(call.from_user.id)] = {
-        "stage": "quantity", "chat_id": int(call.message.chat.id),
+        "stage": "quantity", "delivery": (call.data.rsplit(":", 1)[-1] if call.data.count(":") > 2 else "slow"), "rate": (25 if call.data.rsplit(":", 1)[-1] == "quick" else 20), "chat_id": int(call.message.chat.id),
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
         "<b>Custom X Views</b>\n\nEnter your quantity.\n"
         "Minimum: 100 · Maximum: 20,000,000\n"
         "Quantities must be multiples of 50.\n\n"
-        "Pricing: 20 credits per 1,000 views.",
+        f"Pricing: {int(_pending_x_views[int(call.from_user.id)].get('rate') or 20)} credits per 1,000 views.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
     )
