@@ -3556,7 +3556,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
     ])
     label = "Quick Drip" if delivery == "quick" else "Slow Drip"
     await call.message.edit_text(
-        f"<b>{label}</b>\n\n{rate} Credits per 1,000 views.\n\nChoose a package.",
+        f"<b>{label}</b> · {rate} Credits per 1,000 views · Choose a package.",
         parse_mode=ParseMode.HTML, reply_markup=keyboard,
     )
     await call.answer()
