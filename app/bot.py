@@ -978,14 +978,15 @@ async def link_review_action(call: CallbackQuery):
 
 
 
-def _credits_purchase_keyboard(*, allow_gifting: bool = True) -> InlineKeyboardMarkup:
-    actions = [InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:amounts")]
+def _credits_purchase_keyboard(*, allow_gifting: bool = True, allow_purchase: bool = True) -> InlineKeyboardMarkup:
+    actions = []
+    if allow_purchase:
+        actions.append(InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:amounts"))
     if allow_gifting:
         actions.append(InlineKeyboardButton(style="success", text="Gift Credits", callback_data="usergift:start"))
-    return InlineKeyboardMarkup(inline_keyboard=[
-        actions,
-        [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
-    ])
+    rows = [actions] if actions else []
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _show_credits(target, telegram_id: int) -> None:
@@ -994,18 +995,30 @@ async def _show_credits(target, telegram_id: int) -> None:
     daily_label = "Daily allowance" if role == "admin" else "Daily free"
     cost = await repository.get_reply_credit_cost(telegram_id, role)
     giftable_balance = await repository.get_giftable_balance(telegram_id)
+    x_views_bonus = await repository.get_x_views_bonus_status(telegram_id)
+    bonus_line = ""
+    if x_views_bonus:
+        bonus_expiry = x_views_bonus["expires_at"].strftime("%d %b %Y, %H:%M UTC")
+        bonus_line = (
+            f"X Views bonus: <b>{int(x_views_bonus['available_credits']):,}</b> credits "
+            f"(X Views only; expires {bonus_expiry})\n"
+        )
     text = (
         "<b>Noyra Credits</b>\n\n"
         f"Available: <b>{balances['total']:,}</b> credits\n"
         f"{daily_label}: <b>{min(int(balances['daily']), int(balances['daily_limit']))}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n"
         f"Trial credits: <b>{balances.get('trial', 0):,}</b>\n"
         f"Purchased credits: <b>{balances['purchased']:,}</b>\n"
-        f"Giftable: <b>{giftable_balance:,}</b>\n"
-        f"{cost} credit(s) per successful reply\n\n"
+        + bonus_line
+        + f"Giftable: <b>{giftable_balance:,}</b>\n"
+        + f"{cost} credit(s) per successful reply\n\n"
         + "Purchase credits or send transferable credits to another Noyra user.\n\n"
         + "Rate: 1,000 credits = $1.00."
     )
-    keyboard = _credits_purchase_keyboard(allow_gifting=(role == "user"))
+    keyboard = _credits_purchase_keyboard(
+        allow_gifting=(role == "user"),
+        allow_purchase=(role in {"user", "admin"}),
+    )
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
     else:
@@ -2098,7 +2111,7 @@ async def admin_ad_toggle(message: Message):
 
 @router.callback_query(F.data == "credits:open")
 async def credits_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     await _show_credits(call, call.from_user.id)
@@ -3275,6 +3288,8 @@ async def _x_views_capture_input(message: Message) -> bool:
         state["url"] = canonical_url
         balances = await repository.get_credit_balances(telegram_id)
         available = int(balances.get("purchase_eligible", 0))
+        bonus_status = await repository.get_x_views_bonus_status(telegram_id)
+        bonus_available = int((bonus_status or {}).get("available_credits", 0))
         quantity = int(state["quantity"])
         cost = int(state["credits"])
         state["stage"] = "confirm"
@@ -3282,9 +3297,10 @@ async def _x_views_capture_input(message: Message) -> bool:
             "<b>Confirm X Views</b>\n\n"
             f"<b>Package:</b> {quantity:,} views\n"
             f"<b>Cost:</b> {cost:,} credits\n"
+            f"<b>X Views bonus:</b> {bonus_available:,} credits\n"
             f"<b>Available P•C:</b> {available:,} credits\n"
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
-            "<i>Only bot-purchased credits and Super Admin P•C qualify. Bonuses, gifts, daily and subscription credits are excluded.</i>\n\n"
+            "<i>Your X Views bonus is used first. Only bot-purchased credits and Super Admin P•C can cover the remaining cost. Other bonuses, gifts, daily and subscription credits are excluded.</i>\n\n"
             "<i>Confirm below to place your order. Your credits are reserved when the order is submitted.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
                 [
@@ -3449,7 +3465,7 @@ async def x_views_confirm(call: CallbackQuery):
 
     if not order:
         state["stage"] = "confirm"
-        await call.answer("Not enough eligible P•C. Only bot purchases and Super Admin P•C can pay for X Views.", show_alert=True)
+        await call.answer("Not enough X Views bonus and eligible P•C. Other credits cannot be used.", show_alert=True)
         return
 
     await call.message.edit_text(
