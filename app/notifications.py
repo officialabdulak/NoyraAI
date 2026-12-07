@@ -589,18 +589,18 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
         now - timedelta(minutes=10),
     )
     initial_users = await pool().fetch(
-        """SELECT b.telegram_id
-           FROM x_views_bonus_accounts b
-           JOIN user_accounts u ON u.telegram_id=b.telegram_id
-           WHERE u.account_status='active'
-             AND b.remaining_credits>0 AND b.expires_at>$1
+        """SELECT g.telegram_id
+           FROM x_views_bonus_grants g
+           JOIN user_accounts u ON u.telegram_id=g.telegram_id
+           WHERE u.account_status='active' AND g.campaign_id='launch_20261207'
+             AND g.remaining_credits>0 AND g.expires_at>$1
              AND NOT EXISTS (
                  SELECT 1 FROM notification_deliveries d
-                 WHERE d.telegram_id=b.telegram_id
+                 WHERE d.telegram_id=g.telegram_id
                    AND d.notification_type='x_views_bonus_initial'
                    AND d.period_key=$2 AND d.sent_at IS NOT NULL
              )
-           ORDER BY b.awarded_at,b.telegram_id""",
+           ORDER BY g.awarded_at,g.telegram_id""",
         now, initial_period,
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
@@ -651,20 +651,18 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
              AND sent_at IS NULL AND created_at < $1""",
         now - timedelta(minutes=10),
     )
+    bonus_settings = await repository.get_x_views_bonus_settings()
+    if not bonus_settings["reminders"]:
+        return
     reminders = await pool().fetch(
-        """SELECT b.telegram_id,b.remaining_credits,b.expires_at
-           FROM x_views_bonus_accounts b
-           JOIN user_accounts u ON u.telegram_id=b.telegram_id
-           WHERE u.account_status='active'
-             AND b.remaining_credits>0 AND b.expires_at>$1
-             AND EXISTS (
-                 SELECT 1 FROM notification_deliveries i
-                 WHERE i.telegram_id=b.telegram_id
-                   AND i.notification_type='x_views_bonus_initial'
-                   AND i.period_key=$2 AND i.sent_at IS NOT NULL
-             )
-           ORDER BY b.expires_at,b.telegram_id""",
-        now, initial_period,
+        """SELECT g.telegram_id,SUM(g.remaining_credits) AS remaining_credits,
+                  MIN(g.expires_at) FILTER (WHERE g.remaining_credits>0) AS expires_at
+           FROM x_views_bonus_grants g
+           JOIN user_accounts u ON u.telegram_id=g.telegram_id
+           WHERE u.account_status='active' AND g.remaining_credits>0 AND g.expires_at>$1
+           GROUP BY g.telegram_id
+           ORDER BY MIN(g.expires_at),g.telegram_id""",
+        now,
     )
     for row in reminders:
         telegram_id = int(row["telegram_id"])
