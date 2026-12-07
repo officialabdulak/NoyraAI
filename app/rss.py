@@ -10,7 +10,11 @@ logger = logging.getLogger(__name__)
 
 
 class RssError(RuntimeError):
-    """Raised when Really Simple Social API requests fail."""
+    """Provider error; uncertain=True means the order may have been accepted."""
+
+    def __init__(self, message: str, *, uncertain: bool = False):
+        super().__init__(message)
+        self.uncertain = bool(uncertain)
 
 
 class RssClient:
@@ -52,7 +56,7 @@ class RssClient:
             logger.warning("[RSS] API request failed for action=%s: %s", action, exc)
             raise RssError(
                 "Really Simple Social API request failed. Check provider availability "
-                "and the configured API endpoint."
+                "and the configured API endpoint.", uncertain=True
             ) from exc
 
         if isinstance(data, dict) and data.get("error"):
