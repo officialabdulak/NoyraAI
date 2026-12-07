@@ -176,7 +176,7 @@ async def _process_slow_order(bot, order: dict) -> None:
         await repository.update_x_views_delivery_state(
             order_id, delivery_state=state, status="completed",
             provider_response=fresh or order.get("provider_response") or {},
-            next_batch_at=None,
+            clear_next_batch_at=True,
         )
         if not order.get("completion_notified_at"):
             await _notify_completed(bot, order, "slow")
@@ -255,6 +255,17 @@ async def x_views_delivery_worker(bot) -> None:
                     raise
                 except Exception:
                     logger.exception("[X_VIEWS] Slow Drip scheduler failed for order %s", str(order.get("id"))[:8])
+
+            for order in await repository.list_x_views_orders_pending_completion(limit=300):
+                try:
+                    await _notify_completed(
+                        bot, order,
+                        "slow" if str(order.get("delivery_type") or "quick").lower() == "slow" else "quick",
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("[X_VIEWS] Completion alert retry failed for order %s", str(order.get("id"))[:8])
         except asyncio.CancelledError:
             raise
         except Exception:
