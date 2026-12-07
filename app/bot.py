@@ -3572,7 +3572,7 @@ async def x_views_orders(call: CallbackQuery):
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10)
-    keyboard_rows = []
+    valid_tweet_links = []
     if orders:
         lines = ["<b>My X Views Orders</b>"]
         for item in orders:
@@ -3610,19 +3610,22 @@ async def x_views_orders(call: CallbackQuery):
             delivered = max(0, quantity - remaining)
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\n<code>{short_id}</code> · {quantity:,} views"
+                f"\\n<code>{short_id}</code> · {quantity:,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
-                f"\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
+                f"\\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
+                f"\\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
             )
             post_url = str(item.get("post_url") or "").strip()
             if post_url.startswith(("https://x.com/", "https://twitter.com/")):
-                keyboard_rows.append([
-                    InlineKeyboardButton(text=f"View Tweet · {short_id}", callback_data=f"xviews:tweet:{item['id']}")
-                ])
-        body = "\n".join(lines)
+                valid_tweet_links.append(post_url)
+        body = "\\n".join(lines)
     else:
-        body = "<b>My X Views Orders</b>\n\nNo orders yet."
+        body = "<b>My X Views Orders</b>\\n\\nNo orders yet."
+    keyboard_rows = []
+    if valid_tweet_links:
+        keyboard_rows.append([
+            InlineKeyboardButton(style="success", text="View Tweet", callback_data="xviews:tweets")
+        ])
     keyboard_rows.append([
         InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")
     ])
@@ -3633,33 +3636,34 @@ async def x_views_orders(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data.startswith("xviews:tweet:"))
-async def x_views_open_tweet(call: CallbackQuery):
+@router.callback_query(F.data == "xviews:tweets")
+async def x_views_open_tweets(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
-    order_id = call.data.split(":", 2)[2]
-    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
-    item = next((row for row in orders if str(row.get("id")) == order_id), None)
-    if not item:
-        await call.answer("Order not found.", show_alert=True)
+    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10)
+    links = []
+    for item in orders:
+        post_url = str(item.get("post_url") or "").strip()
+        if post_url.startswith(("https://x.com/", "https://twitter.com/")) and post_url not in links:
+            links.append(post_url)
+    if not links:
+        await call.answer("No tweet links are available in your orders.", show_alert=True)
         return
-    post_url = str(item.get("post_url") or "").strip()
-    if not post_url.startswith(("https://x.com/", "https://twitter.com/")):
-        await call.answer("Tweet link is unavailable.", show_alert=True)
-        return
-    short_id = str(item["id"])[:8].upper()
+    link_lines = [
+        f'<a href="{html.escape(url, quote=True)}">Open Tweet on X</a>'
+        for url in links
+    ]
+    body = "<b>Tweets from My Orders</b>\\n\\n" + "\\n".join(link_lines)
     await call.message.edit_text(
-        f"<b>Open Tweet on X</b>\\n\\nOrder: <code>{short_id}</code>\\nTap below to view the tweet.",
+        body,
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Open Tweet on X", url=post_url)],
-            [InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")],
-        ]),
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
+        ]]),
     )
     await call.answer()
-
-
 @router.callback_query(F.data == "xviews:cancel")
 async def x_views_cancel(call: CallbackQuery):
     _pending_x_views.pop(int(call.from_user.id), None)
