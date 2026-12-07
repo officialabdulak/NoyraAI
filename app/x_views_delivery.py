@@ -148,6 +148,8 @@ async def _process_slow_order(bot, order: dict) -> None:
         return
 
     fresh = await _fetch_status(provider, provider_order_id)
+    if not fresh and str(current.get("status") or "").lower() != "completed":
+        return
     if fresh:
         status = _normalize_provider_status(fresh)
         current["last_response"] = fresh
