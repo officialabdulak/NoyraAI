@@ -538,7 +538,13 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
                   delivery_finish_by,delivery_next_batch_at,delivery_state,completion_notified_at
            FROM x_views_orders
            WHERE delivery_type='slow'
-             AND status IN ('submitting','pending','processing','checking','in_progress','partial')
+             AND (
+                 status IN ('submitting','pending','processing','checking','in_progress','partial')
+                 OR (
+                     status='completed'
+                     AND COALESCE((delivery_state->>'remaining_views')::bigint,0)>0
+                 )
+             )
            ORDER BY COALESCE(delivery_next_batch_at,updated_at),created_at
            LIMIT $1""",
         max(1, min(int(limit), 500)),
@@ -561,6 +567,10 @@ async def update_x_views_delivery_state(
                provider_order_id=COALESCE($5,provider_order_id),
                provider_response=COALESCE($6::jsonb,provider_response),
                delivery_next_batch_at=CASE WHEN $8 THEN NULL ELSE COALESCE($7,delivery_next_batch_at) END,
+               completion_notified_at=CASE
+                   WHEN status='completed' AND $3='processing'
+                        AND COALESCE(($2::jsonb->>'remaining_views')::bigint,0)>0
+                   THEN NULL ELSE completion_notified_at END,
                updated_at=NOW()
            WHERE id=$1""",
         order_id, json.dumps(delivery_state), status, provider, provider_order_id,
