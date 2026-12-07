@@ -3391,13 +3391,13 @@ async def x_views_orders(call: CallbackQuery):
                     pass
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\\n<code>{short_id}</code> · {int(item['quantity']):,} views"
+                f"\n<code>{short_id}</code> · {int(item['quantity']):,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
+                f"\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
             )
-        body = "\\n".join(lines)
+        body = "\n".join(lines)
     else:
-        body = "<b>My X Views Orders</b>\\n\\nNo orders yet."
+        body = "<b>My X Views Orders</b>\n\nNo orders yet."
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
