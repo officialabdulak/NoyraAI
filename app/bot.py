@@ -10,6 +10,7 @@ import json
 
 import logging
 import re
+import random
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -3414,6 +3415,51 @@ def _x_views_packages_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+def _x_views_package_keyboard(delivery: str, rate: int) -> InlineKeyboardMarkup:
+    packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text=f"1K Views · {packages[1000]} Credits", callback_data=f"xviews:package:{delivery}:1000"),
+            InlineKeyboardButton(style="success", text=f"5K Views · {packages[5000]} Credits", callback_data=f"xviews:package:{delivery}:5000"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text=f"10K Views · {packages[10000]} Credits", callback_data=f"xviews:package:{delivery}:10000"),
+            InlineKeyboardButton(style="success", text=f"20K Views · {packages[20000]} Credits", callback_data=f"xviews:package:{delivery}:20000"),
+        ],
+        [InlineKeyboardButton(style="success", text="Custom Views", callback_data=f"xviews:custom:{delivery}")],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open"),
+        ],
+    ])
+
+
+def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
+    total_views = max(100, int(total_views))
+    duration_seconds = max(7200, int(duration_seconds))
+    finish_window = max(0, duration_seconds - 45 * 60)
+    time_slots = max(1, finish_window // (90 * 60) + 1)
+    desired_batches = max(1, (total_views + 249) // 250)
+    batch_count = min(int(time_slots), desired_batches, max(1, total_views // 100))
+    if batch_count <= 1:
+        return [total_views]
+    average = total_views / batch_count
+    remaining = total_views
+    plan = []
+    for index in range(batch_count - 1):
+        slots_left = batch_count - index - 1
+        low = max(100, int(average * 0.75))
+        high = min(remaining - slots_left * 100, max(100, int(average * 1.25)))
+        if high < low:
+            amount = max(100, remaining // (slots_left + 1))
+        else:
+            amount = random.randint(low, high)
+        plan.append(amount)
+        remaining -= amount
+    plan.append(remaining)
+    return plan
+
+
 def _x_views_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel")
@@ -3444,6 +3490,40 @@ async def _x_views_capture_input(message: Message) -> bool:
             InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")
             ]]),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "duration":
+        match = re.fullmatch(r"(\\d+)\\s*(h|hr|hrs|hour|hours|d|day|days)", raw.lower())
+        if not match:
+            await edit(
+                "<b>Invalid delivery duration.</b>\\n\\nSend a value such as <code>6 hours</code> or <code>2 days</code>.",
+                _x_views_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        amount = int(match.group(1))
+        unit = match.group(2)
+        duration_seconds = amount * (86400 if unit in {"d", "day", "days"} else 3600)
+        if not 7200 <= duration_seconds <= 30 * 86400:
+            await edit("<b>Duration must be between 2 hours and 30 days.</b>", _x_views_cancel_keyboard())
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        state["duration_seconds"] = duration_seconds
+        state["stage"] = "choose_package"
+        await edit(
+            f"<b>Slow Drip · {html.escape(raw)}</b>\\n\\nChoose a views package or Custom quantity.",
+            _x_views_package_keyboard("slow", int(state.get("rate") or 10)),
         )
         try:
             await message.delete()
@@ -3568,28 +3648,28 @@ async def x_views_choose_delivery(call: CallbackQuery):
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
     rate = 15 if delivery == "quick" else 10
-    _pending_x_views[int(call.from_user.id)] = {"delivery": delivery, "rate": rate}
-    packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(style="success", text=f"1K Views · {packages[1000]} Credits", callback_data=f"xviews:package:{delivery}:1000"),
-            InlineKeyboardButton(style="success", text=f"5K Views · {packages[5000]} Credits", callback_data=f"xviews:package:{delivery}:5000"),
-        ],
-        [
-            InlineKeyboardButton(style="success", text=f"10K Views · {packages[10000]} Credits", callback_data=f"xviews:package:{delivery}:10000"),
-            InlineKeyboardButton(style="success", text=f"20K Views · {packages[20000]} Credits", callback_data=f"xviews:package:{delivery}:20000"),
-        ],
-        [InlineKeyboardButton(style="success", text="Custom Views", callback_data=f"xviews:custom:{delivery}")],
-        [
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open"),
-        ],
-    ])
-    label = "Quick Drip" if delivery == "quick" else "Slow Drip"
-    await call.message.edit_text(
-        f"<b>{label}</b> · {rate} Credits per 1,000 views · Choose a package.",
-        parse_mode=ParseMode.HTML, reply_markup=keyboard,
-    )
+    if delivery == "slow":
+        _pending_x_views[int(call.from_user.id)] = {
+            "stage": "duration", "delivery": delivery, "rate": rate,
+            "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+        }
+        await call.message.edit_text(
+            "<b>Slow Drip · Delivery Duration</b>\n\n"
+            "How long should it take to complete your views?\n"
+            "Send a duration such as <code>6 hours</code>, <code>12 hours</code>, or <code>2 days</code>.\n\n"
+            "Minimum: 2 hours · Maximum: 30 days",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_x_views_cancel_keyboard(),
+        )
+    else:
+        _pending_x_views[int(call.from_user.id)] = {
+            "delivery": delivery, "rate": rate,
+            "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+        }
+        await call.message.edit_text(
+            f"<b>Quick Drip</b> · {rate} Credits per 1,000 views · Choose a package.",
+            parse_mode=ParseMode.HTML, reply_markup=_x_views_package_keyboard(delivery, rate),
+        )
     await call.answer()
 
 
@@ -3609,9 +3689,11 @@ async def x_views_choose_package(call: CallbackQuery):
     except (ValueError, KeyError):
         await call.answer("That package is unavailable.", show_alert=True)
         return
+    previous_state = _pending_x_views.get(int(call.from_user.id)) or {}
     _pending_x_views[int(call.from_user.id)] = {
         "stage": "link", "quantity": quantity, "credits": cost,
         "delivery": delivery, "rate": rate,
+        "duration_seconds": int(previous_state.get("duration_seconds") or 0),
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
@@ -3634,8 +3716,10 @@ async def x_views_custom(call: CallbackQuery):
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
     rate = 15 if delivery == "quick" else 10
+    previous_state = _pending_x_views.get(int(call.from_user.id)) or {}
     _pending_x_views[int(call.from_user.id)] = {
         "stage": "quantity", "delivery": delivery, "rate": rate,
+        "duration_seconds": int(previous_state.get("duration_seconds") or 0),
         "chat_id": int(call.message.chat.id),
         "message_id": int(call.message.message_id),
     }
@@ -3781,6 +3865,8 @@ async def x_views_confirm(call: CallbackQuery):
         order = await repository.create_x_views_order(
             telegram_id, order_id=order_id, post_url=post_url,
             quantity=quantity, credits=credits,
+            delivery_type=str(state.get("delivery") or "quick"),
+            delivery_duration_seconds=int(state.get("duration_seconds") or 0) or None,
         )
     except Exception:
         logger.exception("[X_VIEWS] Could not reserve credits or create order")
