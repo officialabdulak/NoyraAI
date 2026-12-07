@@ -22,6 +22,18 @@ SEND_DELAY_SECONDS = 0.08
 MODE_LABELS = {"basic": "Basic", "custom": "Custom", "plus": "Plus", "ultra": "Ultra"}
 
 
+async def send_x_views_bonus_notice(bot, telegram_id: int, credits: int, days: int) -> None:
+    """Send the standard X Views bonus notification for launch grants and admin regifts."""
+    bot = BlockedUserCleanupBot(bot)
+    await bot.send_message(
+        telegram_id,
+        f"🎉 Your {credits:,} 𝕏 Views Bonus Is Ready!\\n\\n"
+        f"You’ve received {credits:,} bonus credits to buy {credits * 50:,} 𝕏 Views.\\n\\n"
+        f"Use your bonus within {days} days before it expires.",
+        reply_markup=keyboard,
+    )
+
+
 async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
     """Notify every active Noyra account once for the latest generation-resume event."""
     bot = BlockedUserCleanupBot(bot)
