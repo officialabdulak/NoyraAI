@@ -3372,7 +3372,7 @@ async def x_views_orders(call: CallbackQuery):
             current_status = str(item["status"])
             provider_order_id = item.get("provider_order_id")
             provider = item.get("provider")
-            if current_status == "processing" and provider_order_id:
+            if current_status in {"processing", "pending", "in_progress"} and provider_order_id:
                 try:
                     provider_data = (
                         await rss_client.order_status(str(provider_order_id))
