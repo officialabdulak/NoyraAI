@@ -524,6 +524,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(style="success", text="Send Credit", callback_data="reply_admin:gift"),
                 InlineKeyboardButton(style="success", text="Broadcast", callback_data="reply_admin:broadcast"),
             ],
+            [
+                InlineKeyboardButton(style="success", text="X Views Panel", callback_data="xviews_admin:open"),
+            ],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -1129,6 +1132,177 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
         await target.message.edit_text(text_body, parse_mode=ParseMode.HTML, reply_markup=markup)
     else:
         await target.answer(text_body, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("xviews_admin:"))
+async def super_admin_x_views_panel(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    action = call.data.split(":", 1)[1]
+    if action == "open":
+        stats = await repository.get_x_views_admin_analytics(limit=5, offset=0)
+        summary = stats["summary"]
+        settings = await repository.get_x_views_bonus_settings()
+        await call.message.edit_text(
+            "<b>X Views Panel</b>\\n\\n"
+            f"Orders: <b>{int(summary['orders']):,}</b> · Buyers: <b>{int(summary['buyers']):,}</b>\\n"
+            f"Views ordered: <b>{int(summary['views_ordered']):,}</b>\\n"
+            f"Credits spent: <b>{int(summary['credits_charged']):,}</b>\\n"
+            f"Bonus credits currently available: <b>{int(stats['bonus']['remaining']):,}</b>\\n\\n"
+            f"Regift settings: <b>{settings['credits']:,} credits / {settings['days']} days</b>\\n"
+            f"Bonus reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
+                [InlineKeyboardButton(style="success", text="Regift Everyone", callback_data="xviews_admin:regift")],
+                [InlineKeyboardButton(style="success", text="Bonus Settings", callback_data="xviews_admin:settings")],
+                [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+            ]),
+        )
+        await call.answer()
+        return
+    if action == "analytics":
+        stats = await repository.get_x_views_admin_analytics(limit=12, offset=0)
+        summary, bonus, campaigns = stats["summary"], stats["bonus"], stats["campaign"]
+        lines = [
+            "<b>X Views Analytics</b>", "",
+            f"Total orders: <b>{int(summary['orders']):,}</b>",
+            f"Unique buyers: <b>{int(summary['buyers']):,}</b>",
+            f"Views ordered: <b>{int(summary['views_ordered']):,}</b>",
+            f"Credits spent: <b>{int(summary['credits_charged']):,}</b>",
+            f"Completed: <b>{int(summary['completed']):,}</b> · Pending: <b>{int(summary['pending']):,}</b>",
+            f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b>", "",
+            "<b>Bonus campaigns</b>",
+            f"Campaigns created: <b>{int(campaigns['campaigns']):,}</b>",
+            f"Recipients awarded: <b>{int(campaigns['total_awarded_users']):,}</b>",
+            f"Bonus credits awarded: <b>{int(bonus['awarded']):,}</b>",
+            f"Unused active credits: <b>{int(bonus['remaining']):,}</b>",
+            f"Users with active bonus: <b>{int(bonus['users_with_bonus'] or 0):,}</b>", "",
+            "<b>Top X Views Buyers</b>",
+        ]
+        for index, row in enumerate(stats["buyers"], 1):
+            name = html.escape(str(row.get("display_name") or "Unknown"))
+            handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
+            lines.append(
+                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\\n"
+                f"Orders {int(row['orders']):,} · Views {int(row['views']):,} · Credits {int(row['credits']):,}"
+            )
+        await call.message.edit_text(
+            "\\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+            ]),
+        )
+        await call.answer()
+        return
+    if action == "settings":
+        settings = await repository.get_x_views_bonus_settings()
+        await call.message.edit_text(
+            "<b>X Views Bonus Settings</b>\\n\\n"
+            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\\n"
+            f"Expiry: <b>{settings['days']} days</b>\\n"
+            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\\n\\n"
+            "Changes apply to the next Regift Everyone campaign.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
+                [InlineKeyboardButton(style="success", text="Set Expiry Days", callback_data="xviews_admin:set_days")],
+                [InlineKeyboardButton(style="success", text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
+                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+            ]),
+        )
+        await call.answer()
+        return
+    if action == "set_credits":
+        _pending_admin_actions[call.from_user.id] = "x_views_bonus_credits"
+        await call.message.answer("Send bonus credits per user (1–10,000), or /cancel.")
+        await call.answer()
+        return
+    if action == "set_days":
+        _pending_admin_actions[call.from_user.id] = "x_views_bonus_days"
+        await call.message.answer("Send bonus expiry days (1–90), or /cancel.")
+        await call.answer()
+        return
+    if action == "toggle_reminders":
+        settings = await repository.get_x_views_bonus_settings()
+        await repository.set_x_views_bonus_setting("x_views_bonus_reminders", "false" if settings["reminders"] else "true")
+        await call.answer("Bonus reminders setting updated.")
+        await super_admin_x_views_panel(call.model_copy(update={"data":"xviews_admin:settings"}))
+        return
+    if action == "regift":
+        settings = await repository.get_x_views_bonus_settings()
+        recipients = await repository.count_broadcast_recipients()
+        await call.message.edit_text(
+            "<b>Confirm X Views Bonus Regift</b>\\n\\n"
+            f"Recipients: <b>{recipients:,}</b> active accounts plus configured Super Admins\\n"
+            f"Bonus: <b>{settings['credits']:,} credits each</b>\\n"
+            f"Expiry: <b>{settings['days']} days from award</b>\\n\\n"
+            "Each user receives a separate X Views-only grant. Existing bonus grants keep their own expiry.\\n"
+            "A notification with Buy 𝕏 Views and My Credits buttons will be sent.\\n\\n"
+            "Confirm to award the campaign.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Confirm & Regift Everyone", callback_data="xviews_admin:regift_confirm")],
+                [InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews_admin:open")],
+            ]),
+        )
+        await call.answer()
+        return
+    if action == "regift_confirm":
+        settings = await repository.get_x_views_bonus_settings()
+        campaign_id = "admin_regift_" + uuid.uuid4().hex
+        result = await repository.create_x_views_bonus_campaign(
+            campaign_id=campaign_id,
+            name="Super Admin X Views Regift",
+            credits=settings["credits"],
+            duration_days=settings["days"],
+            awarded_by=call.from_user.id,
+        )
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+        ]])
+        async def deliver_regift():
+            sent = failed = 0
+            for recipient_id in result["recipient_ids"]:
+                try:
+                    await call.bot.send_message(
+                        recipient_id,
+                        f"🎉 Your {settings['credits']:,} 𝕏 Views Bonus Is Ready!\\n\\n"
+                        f"You’ve received {settings['credits']:,} bonus credits to buy {settings['credits']*50:,} 𝕏 Views.\\n\\n"
+                        f"Use your bonus within {settings['days']} days before it expires.",
+                        reply_markup=markup,
+                    )
+                    sent += 1
+                except Exception:
+                    failed += 1
+                    logger.info("[X_VIEWS ADMIN] Regift notice failed for %s", recipient_id, exc_info=True)
+                await asyncio.sleep(SEND_DELAY_SECONDS)
+            try:
+                await call.bot.send_message(
+                    call.from_user.id,
+                    f"X Views bonus campaign delivery finished.\\n\\nAwarded: {result['recipients']:,} users\\nSent: {sent:,}\\nFailed: {failed:,}",
+                )
+            except Exception:
+                logger.info("[X_VIEWS ADMIN] Could not send campaign completion to admin", exc_info=True)
+        task=asyncio.create_task(deliver_regift(),name=f"xviews-regift-{campaign_id}")
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+        await call.message.edit_text(
+            "<b>X Views Bonus Regift Created</b>\\n\\n"
+            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\\n"
+            f"Expiry: <b>{result['days']} days</b>.\\n\\nNotification delivery is running in the background.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
+                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+            ]),
+        )
+        await call.answer("Bonus campaign awarded.")
+        return
+    await call.answer("Unknown X Views panel action.", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("super_report:"))
@@ -7234,7 +7408,36 @@ async def _handle_pending_admin_action(
                 ]),
             )
             return True
-        if action == "broadcast_content":
+        if action in {"x_views_bonus_credits", "x_views_bonus_days"}:
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("X Views bonus setting cancelled.", reply_markup=_back_to_admin_keyboard("xviews_admin:settings"))
+            return True
+        if not raw.isdigit():
+            await message.answer("Send a whole number or /cancel.")
+            return True
+        value = int(raw)
+        if action == "x_views_bonus_credits":
+            if value < 1 or value > 10000:
+                await message.answer("Bonus credits must be between 1 and 10,000.")
+                return True
+            await repository.set_x_views_bonus_setting("x_views_bonus_credits", str(value))
+            label = f"{value:,} credits per user"
+        else:
+            if value < 1 or value > 90:
+                await message.answer("Expiry must be between 1 and 90 days.")
+                return True
+            await repository.set_x_views_bonus_setting("x_views_bonus_days", str(value))
+            label = f"{value} days"
+        _pending_admin_actions.pop(message.from_user.id, None)
+        await message.answer(
+            f"X Views bonus setting updated: <b>{html.escape(label)}</b>.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("xviews_admin:settings"),
+        )
+        return True
+
+    if action == "broadcast_content":
             if not (message.text or message.caption or message.photo or message.video or message.document):
                 await message.answer("Send a text message, photo, video, or document (optionally with a caption).")
                 return True
