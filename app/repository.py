@@ -3419,7 +3419,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                    VALUES($1,$2,'debit',$3,'X Views order',$4::jsonb)""",
                 telegram_id, -credits, f"xviews:{order_id}",
-                json.dumps({"source":"x_views_order","order_id":order_id,
+                json.dumps({"source":"x_views_order","order_id":str(order_id),
                             "giftable_credits_used":giftable_used}),
             )
             row = await conn.fetchrow(
@@ -3469,7 +3469,7 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                    ON CONFLICT(reference) DO NOTHING RETURNING id""",
                 int(order["telegram_id"]), int(order["credits"]),
                 f"xviews-refund:{order_id}",
-                json.dumps({"source":"x_views_refund","order_id":order_id,"reason":reason[:300]}),
+                json.dumps({"source":"x_views_refund","order_id":str(order_id),"reason":reason[:300]}),
             )
             if not inserted:
                 await conn.execute(
