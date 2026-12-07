@@ -3567,7 +3567,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
     if delivery not in {"quick", "slow"}:
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
-    rate = 20 if delivery == "quick" else 15
+    rate = 15 if delivery == "quick" else 10
     _pending_x_views[int(call.from_user.id)] = {"delivery": delivery, "rate": rate}
     packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -3602,7 +3602,7 @@ async def x_views_choose_package(call: CallbackQuery):
     delivery = parts[-2] if len(parts) == 4 else "slow"
     try:
         quantity = int(parts[-1])
-        rate = 20 if delivery == "quick" else 15
+        rate = 15 if delivery == "quick" else 10
         if quantity not in {1000, 5000, 10000, 20000}:
             raise ValueError
         cost = quantity * rate // 1000
@@ -3633,7 +3633,7 @@ async def x_views_custom(call: CallbackQuery):
     if delivery not in {"quick", "slow"}:
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
-    rate = 25 if delivery == "quick" else 15
+    rate = 15 if delivery == "quick" else 10
     _pending_x_views[int(call.from_user.id)] = {
         "stage": "quantity", "delivery": delivery, "rate": rate,
         "chat_id": int(call.message.chat.id),
@@ -3819,7 +3819,7 @@ async def x_views_confirm(call: CallbackQuery):
             provider_response = {"message": str(exc)[:300], "uncertain": uncertain}
     else:
         try:
-            result = await rss_client.add_order(6449, post_url, quantity)
+            result = await rss_client.add_order(6451, post_url, quantity)
             provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
             provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
             if not provider_order_id:
