@@ -641,10 +641,11 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $pc$
 DECLARE
-    source_name TEXT := COALESCE(NEW.metadata->>'source','');
+    source_name TEXT;
     delta BIGINT := 0;
     wallet_used BIGINT := 0;
 BEGIN
+    source_name := COALESCE(NEW.metadata->>'source','');
     IF NEW.entry_type = 'credit' AND NEW.amount > 0 THEN
         IF NEW.reference LIKE 'payment:%' OR source_name = 'admin_purchase' THEN
             delta := NEW.amount;
