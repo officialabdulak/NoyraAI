@@ -3436,9 +3436,12 @@ async def _x_views_capture_input(message: Message) -> bool:
             return True
         quantity = int(raw)
         try:
-            cost = _x_views_credit_cost(quantity)
+            if quantity < _X_VIEWS_CUSTOM_MIN or quantity > _X_VIEWS_CUSTOM_MAX or quantity % 50:
+                raise ValueError("Choose 100–20,000,000 views in multiples of 50.")
+            rate = int(state.get("rate") or 20)
+            cost = (quantity * rate + 999) // 1000
         except ValueError as exc:
-            await edit(f"<b>Invalid quantity.</b>\n\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
+            await edit(f"<b>Invalid quantity.</b>\\n\\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
             try:
                 await message.delete()
             except Exception:
