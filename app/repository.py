@@ -415,6 +415,13 @@ async def award_x_views_bonus(telegram_id: int, *, credits: int = 20) -> bool:
 
 async def award_x_views_bonus_to_all(extra_telegram_ids: list[int] | None = None) -> int:
     """Idempotently award existing accounts and configured Super Admins."""
+    extra_ids = [int(value) for value in (extra_telegram_ids or [])]
+    for telegram_id in extra_ids:
+        await pool().execute(
+            """INSERT INTO user_accounts(telegram_id,role,account_status)
+               VALUES($1,'user','active') ON CONFLICT(telegram_id) DO NOTHING""",
+            telegram_id,
+        )
     rows = await pool().fetch(
         """INSERT INTO x_views_bonus_accounts(
                telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at,updated_at
@@ -427,7 +434,7 @@ async def award_x_views_bonus_to_all(extra_telegram_ids: list[int] | None = None
            ) AS cohort
            ON CONFLICT(telegram_id) DO NOTHING
            RETURNING telegram_id""",
-        [int(value) for value in (extra_telegram_ids or [])],
+        extra_ids,
     )
     return len(rows)
 
