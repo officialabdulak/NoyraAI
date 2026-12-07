@@ -11,7 +11,9 @@ logger = logging.getLogger(__name__)
 
 
 class OwletError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, uncertain: bool = False):
+        super().__init__(message)
+        self.uncertain = bool(uncertain)
 
 
 class OwletClient:
@@ -48,7 +50,7 @@ class OwletClient:
                 data = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("[OWLET] API request failed for action=%s: %s", action, exc)
-            raise OwletError("Owlet API request failed. Check provider availability and try again.") from exc
+            raise OwletError("Owlet API request failed. Check provider availability and try again.", uncertain=True) from exc
 
         if isinstance(data, dict) and data.get("error"):
             raise OwletError(str(data["error"])[:500])
