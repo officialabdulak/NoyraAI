@@ -747,7 +747,7 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
         days_left = max(1, int((seconds_left + 86399) // 86400))
         reminder = (
             "Your 𝕏 Views Bonus Is Waiting!\n\n"
-            f"You still have {int(row['remaining_credits']):,} bonus credits available for 𝕏 Views.\n\n"
+            f"You still have {int(row['remaining_credits']):,} bonus credits available for {(int(row['remaining_credits']) * 1000) // 15:,} 𝕏 Views.\n\n"
             f"Use your bonus before it expires in {days_left} day(s)."
         )
         try:
