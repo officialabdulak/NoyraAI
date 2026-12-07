@@ -25,6 +25,7 @@ from . import subscriptions
 from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker
 from .weekend_broadcast import weekend_broadcast_worker
+from .x_views_delivery import x_views_delivery_worker
 
 
 settings = get_settings()
@@ -89,6 +90,7 @@ command_registration_task: asyncio.Task | None = None
 raid_reader_task: asyncio.Task | None = None
 volboo_event_task: asyncio.Task | None = None
 weekend_broadcast_task: asyncio.Task | None = None
+x_views_delivery_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -123,7 +125,7 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task
+    global bot, polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, x_views_delivery_task
 
     logger.info("Starting Noyra AI...")
 
@@ -168,6 +170,10 @@ async def lifespan(app: FastAPI):
     weekend_broadcast_task = asyncio.create_task(
         weekend_broadcast_worker(bot),
         name="noyra-weekend-broadcast",
+    )
+    x_views_delivery_task = asyncio.create_task(
+        x_views_delivery_worker(bot),
+        name="noyra-x-views-delivery",
     )
 
     try:
@@ -249,6 +255,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Weekend broadcast task stopped with an error")
         weekend_broadcast_task = None
+
+        if x_views_delivery_task and not x_views_delivery_task.done():
+            x_views_delivery_task.cancel()
+            try:
+                await x_views_delivery_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("X Views delivery worker stopped with an error")
+        x_views_delivery_task = None
 
         try:
             if bot is not None:
