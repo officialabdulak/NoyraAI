@@ -25,10 +25,14 @@ MODE_LABELS = {"basic": "Basic", "custom": "Custom", "plus": "Plus", "ultra": "U
 async def send_x_views_bonus_notice(bot, telegram_id: int, credits: int, days: int) -> None:
     """Send the standard X Views bonus notification for launch grants and admin regifts."""
     bot = BlockedUserCleanupBot(bot)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+    ]])
     await bot.send_message(
-        telegram_id,
-        f"🎉 Your {credits:,} 𝕏 Views Bonus Is Ready!\\n\\n"
-        f"You’ve received {credits:,} bonus credits to buy {credits * 50:,} 𝕏 Views.\\n\\n"
+        int(telegram_id),
+        f"🎉 Your {credits:,} 𝕏 Views Bonus Is Ready!\n\n"
+        f"You’ve received {credits:,} bonus credits to buy {credits * 50:,} 𝕏 Views.\n\n"
         f"Use your bonus within {days} days before it expires.",
         reply_markup=keyboard,
     )
@@ -580,6 +584,67 @@ async def _retroactive_credit_bonus_today() -> None:
     logger.info("[NOTIFICATIONS] Retroactive credit bonus applied: %s credits", applied)
 
 
+async def _send_missed_50_credit_regift_notices(bot, now: datetime) -> dict[str, int]:
+    """Catch up recipients of earlier 50-credit admin regifts without awarding credits again."""
+    rows = await pool().fetch(
+        """SELECT g.telegram_id, g.campaign_id, g.bonus_credits, g.expires_at
+           FROM x_views_bonus_grants g
+           JOIN x_views_bonus_campaigns c ON c.campaign_id=g.campaign_id
+           JOIN user_accounts u ON u.telegram_id=g.telegram_id
+           WHERE c.campaign_name='Super Admin X Views Regift'
+             AND c.credits_per_user=50
+             AND g.bonus_credits=50
+             AND g.expires_at>$1
+             AND u.account_status='active'
+           ORDER BY g.awarded_at,g.telegram_id""",
+        now,
+    )
+    sent = failed = skipped = 0
+    for row in rows:
+        telegram_id = int(row["telegram_id"])
+        campaign_id = str(row["campaign_id"])
+        period_key = f"regift_50_catchup:{campaign_id}"
+        # Recover a worker interruption after a claim but before delivery.
+        await pool().execute(
+            """DELETE FROM notification_deliveries
+               WHERE telegram_id=$1 AND notification_type='x_views_bonus_regift_catchup'
+                 AND period_key=$2 AND sent_at IS NULL AND created_at<$3""",
+            telegram_id, period_key, now - timedelta(minutes=10),
+        )
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'x_views_bonus_regift_catchup',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, period_key,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        seconds_left = max(0, (row["expires_at"] - now).total_seconds())
+        days_left = max(1, int((seconds_left + 86399) // 86400))
+        try:
+            await send_x_views_bonus_notice(bot, telegram_id, int(row["bonus_credits"]), days_left)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_regift_catchup'
+                     AND period_key=$2""",
+                telegram_id, period_key,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[X_VIEWS_BONUS] 50-credit regift catch-up notice failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_regift_catchup'
+                     AND period_key=$2""",
+                telegram_id, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    logger.info("[X_VIEWS_BONUS] 50-credit regift catch-up finished sent=%s failed=%s skipped=%s", sent, failed, skipped)
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
 async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
     """Award every account once, deliver the launch note, and remind at 09:00/21:00 WAT."""
     await repository.award_x_views_bonus_to_all(
@@ -723,6 +788,7 @@ async def notification_worker(bot) -> None:
     while True:
         try:
             now = datetime.now(timezone.utc)
+            await _send_missed_50_credit_regift_notices(bot, now)
             await _run_x_views_bonus_campaign(bot, now)
             await _run_credit_bonus_campaign(bot, now)
             await _prepare_schedules(now)
