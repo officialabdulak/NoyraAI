@@ -574,7 +574,7 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
     has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
     rows = [
         [
-            InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
             InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
         ],
     ]
@@ -3212,7 +3212,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         await edit(
             "<b>X Views checkout cancelled.</b>",
             InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")
+                InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")
             ]]),
         )
         try:
@@ -3308,7 +3308,7 @@ async def x_views_open(call: CallbackQuery):
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>Buy X Views</b>\n\nChoose a package. Each 1,000 views costs 20 credits.",
+        "<b>Buy 𝕏 Views</b>\n\nChoose a package. Each 1,000 views costs 20 credits.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_packages_keyboard(),
     )
@@ -3401,7 +3401,7 @@ async def x_views_orders(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
+            [InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
         ]),
     )
@@ -3415,7 +3415,7 @@ async def x_views_cancel(call: CallbackQuery):
         "<b>X Views checkout cancelled.</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")
+            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")
         ]]),
     )
     await call.answer()
@@ -3530,7 +3530,7 @@ async def x_views_confirm(call: CallbackQuery):
         status_text, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")],
-            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
+            [InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")],
         ]),
     )
 
