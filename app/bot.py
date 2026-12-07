@@ -3274,7 +3274,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         canonical_url = f"https://x.com/{username}/status/{tweet_id}"
         state["url"] = canonical_url
         balances = await repository.get_credit_balances(telegram_id)
-        available = int(balances.get("purchased", 0))
+        available = int(balances.get("purchase_eligible", 0))
         quantity = int(state["quantity"])
         cost = int(state["credits"])
         state["stage"] = "confirm"
@@ -3282,7 +3282,7 @@ async def _x_views_capture_input(message: Message) -> bool:
             "<b>Confirm X Views</b>\n\n"
             f"<b>Package:</b> {quantity:,} views\n"
             f"<b>Cost:</b> {cost:,} credits\n"
-            f"<b>Available:</b> {available:,} credits\n"
+            f"<b>Available P•C:</b> {available:,} credits\n
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
             "<i>Confirm below to place your order. Your credits are reserved when the order is submitted.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
@@ -3448,7 +3448,7 @@ async def x_views_confirm(call: CallbackQuery):
 
     if not order:
         state["stage"] = "confirm"
-        await call.answer("Insufficient purchased credits. Please add credits first.", show_alert=True)
+        await call.answer("Not enough eligible P•C. Only bot purchases and Super Admin P•C can pay for X Views.", show_alert=True)
         return
 
     await call.message.edit_text(
