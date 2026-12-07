@@ -3274,7 +3274,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         canonical_url = f"https://x.com/{username}/status/{tweet_id}"
         state["url"] = canonical_url
         balances = await repository.get_credit_balances(telegram_id)
-        available = int(balances.get("total", 0))
+        available = int(balances.get("purchased", 0))
         quantity = int(state["quantity"])
         cost = int(state["credits"])
         state["stage"] = "confirm"
@@ -3365,12 +3365,24 @@ async def x_views_orders(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
+    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10)
+    if orders:
+        lines = ["<b>My X Views Orders</b>"]
+        for item in orders:
+            short_id = str(item["id"])[:8].upper()
+            lines.append(
+                f"\\n<code>{short_id}</code> · {int(item['quantity']):,} views"
+                f" · {int(item['credits']):,} credits"
+                f"\\nStatus: <b>{html.escape(str(item['status']).replace('_',' ').title())}</b>"
+            )
+        body = "\\n".join(lines)
+    else:
+        body = "<b>My X Views Orders</b>\\n\\nNo orders yet."
     await call.message.edit_text(
-        "<b>My X Views Orders</b>\n\nYou don't have any view orders yet. "
-        "Order tracking will appear here when live ordering is enabled.",
-        parse_mode=ParseMode.HTML,
+        body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
         ]),
     )
     await call.answer()
@@ -3390,24 +3402,120 @@ async def x_views_cancel(call: CallbackQuery):
 
 
 @router.callback_query(F.data == "xviews:confirm")
-async def x_views_confirm_preview(call: CallbackQuery):
-    state = _pending_x_views.get(int(call.from_user.id))
+async def x_views_confirm(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    state = _pending_x_views.get(telegram_id)
     if not state or state.get("stage") != "confirm":
         await call.answer("This checkout has expired. Start again.", show_alert=True)
         return
-    # UI-test mode: never debit credits or submit a provider order here.
-    _pending_x_views.pop(int(call.from_user.id), None)
+
+    # Lock the UI against double taps while the provider request is running.
+    state["stage"] = "submitting"
+    order_id = str(uuid.uuid4())
+    quantity = int(state["quantity"])
+    credits = int(state["credits"])
+    post_url = str(state["url"])
+
+    try:
+        order = await repository.create_x_views_order(
+            telegram_id, order_id=order_id, post_url=post_url,
+            quantity=quantity, credits=credits,
+        )
+    except Exception:
+        logger.exception("[X_VIEWS] Could not reserve credits or create order")
+        state["stage"] = "confirm"
+        await call.answer("Could not start the order. Please try again.", show_alert=True)
+        return
+
+    if not order:
+        state["stage"] = "confirm"
+        await call.answer("Insufficient purchased credits. Please add credits first.", show_alert=True)
+        return
+
     await call.message.edit_text(
-        "<b>X Views checkout preview complete.</b>\n\n"
-        "No credits were charged and no order was submitted. "
-        "Live ordering will be enabled after provider routing and order tracking are ready.",
+        "<b>Submitting your X Views order…</b>\n\n"
+        f"Quantity: <b>{quantity:,} views</b>\nCost: <b>{credits:,} credits</b>\n"
+        "Please wait while Noyra processes your order.",
         parse_mode=ParseMode.HTML,
+    )
+    await call.answer("Order processing")
+
+    # RSS is primary. Owlet is used only after a definitive RSS rejection.
+    provider_name = None
+    provider_order_id = None
+    provider_response = None
+    uncertain = False
+    try:
+        result = await rss_client.add_order(6444, post_url, quantity)
+        provider_name = "rss"
+        provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
+        provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
+        if not provider_order_id:
+            uncertain = True
+    except RssError as exc:
+        if exc.uncertain:
+            uncertain = True
+            provider_name = "rss"
+            provider_response = {"message": str(exc)[:300], "uncertain": True}
+        else:
+            try:
+                result = await owlet_client.add_order(22178, post_url, quantity)
+                provider_name = "owlet"
+                provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
+                provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
+                if not provider_order_id:
+                    uncertain = True
+            except OwletError as owlet_exc:
+                uncertain = bool(owlet_exc.uncertain)
+                provider_name = "owlet"
+                provider_response = {"message": str(owlet_exc)[:300], "uncertain": uncertain}
+
+    if provider_order_id:
+        await repository.update_x_views_order(
+            order_id, status="processing", provider=provider_name,
+            provider_order_id=provider_order_id, provider_response=provider_response or {},
+        )
+        status_text = (
+            "<b>Your X Views order has been submitted.</b>\n\n"
+            f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\n"
+            f"Quantity: <b>{quantity:,} views</b>\n"
+            f"Cost: <b>{credits:,} credits</b>\nStatus: <b>Processing</b>"
+        )
+    elif uncertain:
+        await repository.update_x_views_order(
+            order_id, status="checking", provider=provider_name,
+            provider_response=provider_response or {"uncertain": True},
+        )
+        status_text = (
+            "<b>Your order is being verified.</b>\n\n"
+            f"Order reference: <code>{html.escape(order_id[:8].upper())}</code>\n"
+            "We are checking the provider response before attempting another submission. "
+            "Your credits remain reserved."
+        )
+    else:
+        await repository.update_x_views_order(
+            order_id, status="rejected", provider=provider_name,
+            provider_response=provider_response or {"message": "Both providers rejected the order"},
+        )
+        refunded = await repository.refund_x_views_order(
+            order_id, reason="Both configured providers rejected the order"
+        )
+        status_text = (
+            "<b>We couldn't submit your order.</b>\n\n"
+            + ("Your credits have been refunded." if refunded else "Please contact support to review the order.")
+        )
+
+    _pending_x_views.pop(telegram_id, None)
+    await call.message.edit_text(
+        status_text, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
             [InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")],
+            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
         ]),
     )
-    await call.answer("UI test complete. No purchase was made.")
+
+
+
 
 
 @router.callback_query(F.data == "user_dashboard:open")
