@@ -515,6 +515,20 @@ async def count_x_views_bonus_recipients() -> int:
     return int(row["total"] or 0)
 
 
+async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
+    """Return non-terminal provider orders for an explicit status refresh."""
+    rows = await pool().fetch(
+        """SELECT id,provider,provider_order_id,status
+           FROM x_views_orders
+           WHERE provider_order_id IS NOT NULL
+             AND status IN ('submitting','pending','processing','checking','in_progress','partial')
+           ORDER BY updated_at ASC
+           LIMIT $1""",
+        max(1, min(int(limit), 500)),
+    )
+    return [dict(row) for row in rows]
+
+
 async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
     summary = await pool().fetchrow(
         """SELECT COUNT(*) AS orders,
