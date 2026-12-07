@@ -3360,7 +3360,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
@@ -3383,14 +3383,15 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                    VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
                 int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
                 json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
-                            "giftable_credits_removed": min(giftable, deducted)}),
+                            "giftable_credits_removed": min(giftable, deducted),
+                            "purchased_credits_used": purchased_used}),
             )
     return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
 
 
 async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str,
                                quantity: int, credits: int) -> dict | None:
-    """Atomically reserve purchased credits and create one X Views order."""
+    """Atomically reserve only eligible P•C and create one X Views order."""
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
@@ -3399,11 +3400,12 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             if existing:
                 return dict(existing) if int(existing["telegram_id"]) == telegram_id else None
             account = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 telegram_id,
             )
             balance = int(account["balance"]) if account else 0
-            if balance < credits:
+            purchased_balance = int(account["purchased_balance"] or 0) if account else 0
+            if balance < credits or purchased_balance < credits:
                 return None
             giftable = int(account["giftable_balance"] or 0) if account else 0
             giftable_used = min(giftable, credits)
@@ -3420,6 +3422,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                    VALUES($1,$2,'debit',$3,'X Views order',$4::jsonb)""",
                 telegram_id, -credits, f"xviews:{order_id}",
                 json.dumps({"source":"x_views_order","order_id":str(order_id),
+                            "purchased_credits_used":credits,
                             "giftable_credits_used":giftable_used}),
             )
             row = await conn.fetchrow(
@@ -3469,7 +3472,9 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                    ON CONFLICT(reference) DO NOTHING RETURNING id""",
                 int(order["telegram_id"]), int(order["credits"]),
                 f"xviews-refund:{order_id}",
-                json.dumps({"source":"x_views_refund","order_id":str(order_id),"reason":reason[:300]}),
+                json.dumps({"source":"x_views_refund","order_id":str(order_id),
+                            "purchased_credits_restored":int(order["credits"]),
+                            "reason":reason[:300]}),
             )
             if not inserted:
                 await conn.execute(
@@ -3970,7 +3975,7 @@ async def create_credit_gift(
             if not target:
                 raise ValueError("The recipient is not an active Noyra user.")
             wallet = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 sender,
             )
             balance = max(0, int(wallet["balance"])) if wallet else 0
@@ -3981,6 +3986,7 @@ async def create_credit_gift(
                 )
             if int(wallet["balance"]) < amount:
                 raise ValueError("Your available credit balance is too low.")
+            purchased_used = min(max(0, int(wallet["purchased_balance"] or 0)), amount)
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=balance-$2,giftable_balance=giftable_balance-$2,updated_at=NOW()
@@ -4060,6 +4066,19 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
                         "recipient_telegram_id": int(gift["recipient_telegram_id"])}
             sender = int(sender_telegram_id)
             amount = int(gift["amount"])
+            debit = await conn.fetchrow(
+                "SELECT metadata FROM credit_ledger WHERE reference=$1",
+                f"gift-send:{gift_id}",
+            )
+            debit_metadata = debit["metadata"] if debit else {}
+            if isinstance(debit_metadata, str):
+                try:
+                    debit_metadata = json.loads(debit_metadata)
+                except Exception:
+                    debit_metadata = {}
+            purchased_restored = min(
+                amount, max(0, int((debit_metadata or {}).get("purchased_credits_used", 0)))
+            )
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=balance+$2,giftable_balance=giftable_balance+$2,updated_at=NOW()
@@ -4070,7 +4089,9 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                    VALUES($1,$2,'credit',$3,'Reversed pending credit gift',$4::jsonb)""",
                 sender, amount, f"gift-reverse:{gift_id}",
-                json.dumps({"source": "user_gift", "recipient_telegram_id": int(gift["recipient_telegram_id"])}),
+                json.dumps({"source": "user_gift",
+                            "recipient_telegram_id": int(gift["recipient_telegram_id"]),
+                            "purchased_credits_restored": purchased_restored}),
             )
             await conn.execute(
                 "UPDATE credit_gifts SET status='reversed',resolved_at=NOW() WHERE id=$1::uuid",
