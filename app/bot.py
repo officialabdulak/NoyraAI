@@ -1001,7 +1001,11 @@ async def _show_credits(target, telegram_id: int) -> None:
     x_views_bonus = await repository.get_x_views_bonus_status(telegram_id)
     bonus_line = ""
     if x_views_bonus:
-        bonus_expiry = x_views_bonus["expires_at"].strftime("%d %b %Y, %H:%M UTC")
+        expires_at = x_views_bonus.get("expires_at")
+        bonus_expiry = (
+            expires_at.strftime("%d %b %Y, %H:%M UTC")
+            if expires_at else "expiry not available"
+        )
         bonus_line = (
             f"X Views bonus: <b>{int(x_views_bonus['available_credits']):,}</b> credits "
             f"(X Views only; expires {bonus_expiry})\n"
