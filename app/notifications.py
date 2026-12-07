@@ -630,13 +630,7 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
         if claimed is None:
             continue
         try:
-            await bot.send_message(
-                telegram_id,
-                "🎉 Your 20 𝕏 Views Bonus Is Ready!\n\n"
-                "You’ve received 20 bonus credits to buy 1,000 𝕏 Views.\n\n"
-                "Use your bonus within 14 days before it expires.",
-                reply_markup=keyboard,
-            )
+            await send_x_views_bonus_notice(bot, telegram_id, 20, 14)
             await pool().execute(
                 """UPDATE notification_deliveries SET sent_at=NOW()
                    WHERE telegram_id=$1 AND notification_type='x_views_bonus_initial' AND period_key=$2""",
