@@ -5510,6 +5510,54 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     await call.answer("Credits issued.")
 
 
+@router.message(Command("mode", ignore_case=True))
+async def admin_check_user_mode_command(message: Message, command: CommandObject):
+    """Read-only Super Admin lookup for a user's saved reply mode."""
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Super Admin access is required.")
+        return
+
+    identifier = str(command.args or "").strip()
+    if not identifier:
+        await message.answer(
+            "Usage: <code>/mode TG_ID</code> or <code>/mode N-XXXXXXXX</code>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    user = await repository.find_user_account(identifier)
+    if not user:
+        await message.answer("No Noyra account was found for that ID.")
+        return
+
+    telegram_id = int(user["telegram_id"])
+    role = str(user.get("role") or "user").strip().lower()
+    mode = await repository.get_creator_reply_mode(telegram_id, role)
+    mode_label, price, detail = _REPLY_MODE_DETAILS.get(
+        mode, (mode.title(), "Unknown", "No mode description available")
+    )
+
+    lines = [
+        "<b>User Reply Mode</b>",
+        "",
+        f"Noyra ID: <code>{html.escape(str(user.get('user_id') or 'Unavailable'))}</code>",
+        f"Telegram ID: <code>{telegram_id}</code>",
+        f"Role: <b>{html.escape(role.replace('_', ' ').title())}</b>",
+        f"Account: <b>{html.escape(str(user.get('account_status') or 'Unknown').title())}</b>",
+        f"Reply Mode: <b>{html.escape(mode_label)}</b>",
+        f"Cost: {html.escape(price)}",
+        html.escape(detail),
+    ]
+    if mode == "custom":
+        custom_prompt = await repository.get_creator_custom_prompt(telegram_id)
+        lines.append(
+            f"Custom prompt: <b>{'Saved' if str(custom_prompt or '').strip() else 'Not saved'}</b>"
+        )
+
+    lines.extend(["", "<i>View only. No user settings were changed.</i>"])
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
 @router.message(Command("lastbroadcast", ignore_case=True))
 async def admin_last_broadcast_command(message: Message):
     if await role_for(message.from_user.id) != "super_admin":
