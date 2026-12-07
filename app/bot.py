@@ -3759,35 +3759,45 @@ async def x_views_confirm(call: CallbackQuery):
     )
     await call.answer("Order processing")
 
-    # RSS is primary. Owlet is used only after a definitive RSS rejection.
-    provider_name = None
+    # Delivery choice selects the provider; provider identity stays internal.
+    delivery = str(state.get("delivery") or "slow")
+    provider_name = "owlet" if delivery == "quick" else "rss"
     provider_order_id = None
     provider_response = None
     uncertain = False
-    try:
-        result = await rss_client.add_order(6444, post_url, quantity)
-        provider_name = "rss"
-        provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
-        provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
-        if not provider_order_id:
-            uncertain = True
-    except RssError as exc:
-        if exc.uncertain:
-            uncertain = True
-            provider_name = "rss"
-            provider_response = {"message": str(exc)[:300], "uncertain": True}
-        else:
-            try:
-                result = await owlet_client.add_order(22178, post_url, quantity)
-                provider_name = "owlet"
-                provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
-                provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
-                if not provider_order_id:
-                    uncertain = True
-            except OwletError as owlet_exc:
-                uncertain = bool(owlet_exc.uncertain)
-                provider_name = "owlet"
-                provider_response = {"message": str(owlet_exc)[:300], "uncertain": uncertain}
+    if delivery == "quick":
+        try:
+            result = await owlet_client.add_order(22178, post_url, quantity)
+            provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
+            provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
+            if not provider_order_id:
+                uncertain = True
+        except OwletError as exc:
+            uncertain = bool(exc.uncertain)
+            provider_response = {"message": str(exc)[:300], "uncertain": uncertain}
+    else:
+        try:
+            result = await rss_client.add_order(6444, post_url, quantity)
+            provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
+            provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
+            if not provider_order_id:
+                uncertain = True
+        except RssError as exc:
+            if exc.uncertain:
+                uncertain = True
+                provider_response = {"message": str(exc)[:300], "uncertain": True}
+            else:
+                try:
+                    result = await owlet_client.add_order(22178, post_url, quantity)
+                    provider_name = "owlet"
+                    provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
+                    provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
+                    if not provider_order_id:
+                        uncertain = True
+                except OwletError as owlet_exc:
+                    uncertain = bool(owlet_exc.uncertain)
+                    provider_name = "owlet"
+                    provider_response = {"message": str(owlet_exc)[:300], "uncertain": uncertain}
 
     if provider_order_id:
         await repository.update_x_views_order(
