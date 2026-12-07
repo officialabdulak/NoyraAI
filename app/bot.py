@@ -3401,7 +3401,6 @@ async def x_views_orders(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
         ]),
     )
