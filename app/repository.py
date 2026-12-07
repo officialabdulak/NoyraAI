@@ -3370,6 +3370,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                 raise ValueError("There are no purchased credits to deduct.")
             if deducted > balance:
                 raise ValueError(f"User has only {balance:,} purchased credits.")
+            purchased_used = min(max(0, int(row["purchased_balance"] or 0)) if row else 0, deducted)
             new_balance = balance - deducted
             # Keep the transferable portion within the remaining purchased balance,
             # including accounts whose legacy giftable value was already inconsistent.
@@ -3998,7 +3999,8 @@ async def create_credit_gift(
                    VALUES($1,$2,'debit',$3,'Credit gift sent',$4::jsonb)""",
                 sender, -amount, f"gift-send:{gift_id}",
                 json.dumps({"source": "user_gift", "recipient_telegram_id": recipient,
-                            "giftable_credits_used": amount}),
+                            "giftable_credits_used": amount,
+                            "purchased_credits_used": purchased_used}),
             )
             await conn.execute(
                 """INSERT INTO credit_gifts(id,sender_telegram_id,recipient_telegram_id,amount)
