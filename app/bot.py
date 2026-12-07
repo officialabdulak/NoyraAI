@@ -3572,43 +3572,63 @@ async def x_views_orders(call: CallbackQuery):
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10)
+    keyboard_rows = []
     if orders:
         lines = ["<b>My X Views Orders</b>"]
         for item in orders:
+            quantity = max(0, int(item.get("quantity") or 0))
             current_status = str(item["status"])
             provider_order_id = item.get("provider_order_id")
             provider = item.get("provider")
-            if current_status in {"processing", "pending", "in_progress"} and provider_order_id:
+            provider_data = item.get("provider_response") if isinstance(item.get("provider_response"), dict) else {}
+            if current_status in {"processing", "pending", "in_progress", "partial"} and provider_order_id:
                 try:
-                    provider_data = (
+                    fresh_data = (
                         await rss_client.order_status(str(provider_order_id))
                         if provider == "rss"
                         else await owlet_client.order_status(str(provider_order_id))
                     )
-                    raw_status = str(provider_data.get("status") or "Processing") if isinstance(provider_data, dict) else "Processing"
-                    normalized = raw_status.strip().lower().replace(" ", "_")
-                    if normalized in {"completed", "partial", "processing", "pending", "canceled", "cancelled", "failed", "in_progress"}:
-                        current_status = normalized
-                        await repository.update_x_views_order(
-                            str(item["id"]), status=current_status,
-                            provider_response=provider_data if isinstance(provider_data, dict) else {"status": raw_status},
-                        )
+                    if isinstance(fresh_data, dict):
+                        provider_data = fresh_data
+                        raw_status = str(fresh_data.get("status") or current_status)
+                        normalized = raw_status.strip().lower().replace(" ", "_")
+                        if normalized in {"completed", "partial", "processing", "pending", "canceled", "cancelled", "failed", "in_progress"}:
+                            current_status = normalized
+                            await repository.update_x_views_order(
+                                str(item["id"]), status=current_status,
+                                provider_response=fresh_data,
+                            )
                 except (RssError, OwletError):
                     pass
+            remains_raw = provider_data.get("remains", provider_data.get("remaining", provider_data.get("remaining_views")))
+            try:
+                remaining = max(0, min(quantity, int(float(remains_raw)))) if remains_raw is not None else (
+                    0 if current_status == "completed" else quantity
+                )
+            except (TypeError, ValueError, OverflowError):
+                remaining = 0 if current_status == "completed" else quantity
+            delivered = max(0, quantity - remaining)
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\n<code>{short_id}</code> · {int(item['quantity']):,} views"
+                f"\\n<code>{short_id}</code> · {quantity:,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
+                f"\\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
+                f"\\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
             )
-        body = "\n".join(lines)
+            post_url = str(item.get("post_url") or "").strip()
+            if post_url.startswith(("https://x.com/", "https://twitter.com/")):
+                keyboard_rows.append([
+                    InlineKeyboardButton(text=f"View Tweet · {short_id}", url=post_url)
+                ])
+        body = "\\n".join(lines)
     else:
-        body = "<b>My X Views Orders</b>\n\nNo orders yet."
+        body = "<b>My X Views Orders</b>\\n\\nNo orders yet."
+    keyboard_rows.append([
+        InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")
+    ])
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
-        ]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
     await call.answer()
 
