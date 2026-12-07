@@ -550,6 +550,7 @@ async def update_x_views_delivery_state(
     order_id: str, *, delivery_state: dict, status: str | None = None,
     provider: str | None = None, provider_order_id: str | None = None,
     provider_response: dict | None = None, next_batch_at=None,
+    clear_next_batch_at: bool = False,
 ) -> None:
     order_id = uuid.UUID(str(order_id))
     await pool().execute(
@@ -559,12 +560,24 @@ async def update_x_views_delivery_state(
                provider=COALESCE($4,provider),
                provider_order_id=COALESCE($5,provider_order_id),
                provider_response=COALESCE($6::jsonb,provider_response),
-               delivery_next_batch_at=$7,
+               delivery_next_batch_at=CASE WHEN $8 THEN NULL ELSE COALESCE($7,delivery_next_batch_at) END,
                updated_at=NOW()
            WHERE id=$1""",
         order_id, json.dumps(delivery_state), status, provider, provider_order_id,
         json.dumps(provider_response) if provider_response is not None else None, next_batch_at,
+        bool(clear_next_batch_at),
     )
+
+
+async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT id,telegram_id,quantity,delivery_type,status,completion_notified_at
+           FROM x_views_orders
+           WHERE status='completed' AND completion_notified_at IS NULL
+           ORDER BY updated_at ASC LIMIT $1""",
+        max(1, min(int(limit), 500)),
+    )
+    return [dict(row) for row in rows]
 
 
 async def mark_x_views_completion_notified(order_id: str) -> bool:
