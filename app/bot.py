@@ -7169,6 +7169,35 @@ async def _handle_pending_admin_action(
 
     ).strip()
 
+    if action in {"x_views_bonus_credits", "x_views_bonus_days"}:
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("X Views bonus setting cancelled.", reply_markup=_back_to_admin_keyboard("xviews_admin:settings"))
+            return True
+        if not raw.isdigit():
+            await message.answer("Send a whole number or /cancel.")
+            return True
+        value = int(raw)
+        if action == "x_views_bonus_credits":
+            if value < 1 or value > 10000:
+                await message.answer("Bonus credits must be between 1 and 10,000.")
+                return True
+            await repository.set_x_views_bonus_setting("x_views_bonus_credits", str(value))
+            label = f"{value:,} credits per user"
+        else:
+            if value < 1 or value > 90:
+                await message.answer("Expiry must be between 1 and 90 days.")
+                return True
+            await repository.set_x_views_bonus_setting("x_views_bonus_days", str(value))
+            label = f"{value} days"
+        _pending_admin_actions.pop(message.from_user.id, None)
+        await message.answer(
+            f"X Views bonus setting updated: <b>{html.escape(label)}</b>.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("xviews_admin:settings"),
+        )
+        return True
+
     if action == "owlet_api_key":
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
@@ -7423,35 +7452,6 @@ async def _handle_pending_admin_action(
                 ]),
             )
             return True
-        if action in {"x_views_bonus_credits", "x_views_bonus_days"}:
-            if raw.lower() == "/cancel":
-                _pending_admin_actions.pop(message.from_user.id, None)
-                await message.answer("X Views bonus setting cancelled.", reply_markup=_back_to_admin_keyboard("xviews_admin:settings"))
-                return True
-            if not raw.isdigit():
-                await message.answer("Send a whole number or /cancel.")
-                return True
-            value = int(raw)
-            if action == "x_views_bonus_credits":
-                if value < 1 or value > 10000:
-                    await message.answer("Bonus credits must be between 1 and 10,000.")
-                    return True
-                await repository.set_x_views_bonus_setting("x_views_bonus_credits", str(value))
-                label = f"{value:,} credits per user"
-            else:
-                if value < 1 or value > 90:
-                    await message.answer("Expiry must be between 1 and 90 days.")
-                    return True
-                await repository.set_x_views_bonus_setting("x_views_bonus_days", str(value))
-                label = f"{value} days"
-            _pending_admin_actions.pop(message.from_user.id, None)
-            await message.answer(
-                f"X Views bonus setting updated: <b>{html.escape(label)}</b>.",
-                parse_mode=ParseMode.HTML,
-                reply_markup=_back_to_admin_keyboard("xviews_admin:settings"),
-            )
-            return True
-
     if action == "broadcast_content":
             if not (message.text or message.caption or message.photo or message.video or message.document):
                 await message.answer("Send a text message, photo, video, or document (optionally with a caption).")
