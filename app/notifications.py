@@ -32,7 +32,7 @@ async def send_x_views_bonus_notice(bot, telegram_id: int, credits: int, days: i
     await bot.send_message(
         int(telegram_id),
         f"🎉 Your {credits:,} 𝕏 Views Bonus Is Ready!\n\n"
-        f"You’ve received {credits:,} bonus credits to buy {credits * 50:,} 𝕏 Views.\n\n"
+        f"You’ve received {credits:,} bonus credits to buy {(credits * 1000) // 15:,} 𝕏 Views.\n\n"
         f"Use your bonus within {days} days before it expires.",
         reply_markup=keyboard,
     )
