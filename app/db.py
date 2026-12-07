@@ -911,6 +911,23 @@ CREATE TABLE IF NOT EXISTS raid_reader_poi_backfill (
 
 
 -- Volboo permanent Naira accounts and idempotent verified collections.
+-- Customer X Views orders and provider reconciliation.
+CREATE TABLE IF NOT EXISTS x_views_orders (
+    id UUID PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    post_url TEXT NOT NULL,
+    quantity BIGINT NOT NULL CHECK (quantity >= 100),
+    credits BIGINT NOT NULL CHECK (credits > 0),
+    provider TEXT,
+    provider_order_id TEXT,
+    status TEXT NOT NULL DEFAULT 'submitting',
+    provider_response JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_x_views_orders_user_created
+ON x_views_orders(telegram_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS volboo_config (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     encrypted_config TEXT NOT NULL,
