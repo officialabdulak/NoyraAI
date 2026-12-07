@@ -3750,7 +3750,9 @@ async def x_views_orders(call: CallbackQuery):
             provider_order_id = item.get("provider_order_id")
             provider = item.get("provider")
             provider_data = item.get("provider_response") if isinstance(item.get("provider_response"), dict) else {}
-            if current_status in {"processing", "pending", "in_progress", "partial"} and provider_order_id:
+            delivery_type = str(item.get("delivery_type") or "quick").lower()
+            delivery_state = item.get("delivery_state") if isinstance(item.get("delivery_state"), dict) else {}
+            if delivery_type != "slow" and current_status in {"processing", "pending", "in_progress", "partial"} and provider_order_id:
                 try:
                     fresh_data = (
                         await rss_client.order_status(str(provider_order_id))
@@ -3776,7 +3778,12 @@ async def x_views_orders(call: CallbackQuery):
                 )
             except (TypeError, ValueError, OverflowError):
                 remaining = 0 if current_status == "completed" else quantity
-            delivered = max(0, quantity - remaining)
+            if delivery_type == "slow" and delivery_state:
+                delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
+                remaining = max(0, quantity - delivered)
+                current_status = str(item.get("status") or current_status)
+            else:
+                delivered = max(0, quantity - remaining)
             short_id = str(item["id"])[:8].upper()
             lines.append(
                 f"\n<code>{short_id}</code> · {quantity:,} views"
