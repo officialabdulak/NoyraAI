@@ -29,14 +29,21 @@ def _normalize_provider_status(payload: dict) -> str:
     return aliases.get(raw, raw)
 
 
-def _is_batch_complete(status: str, payload: dict) -> bool:
-    if status in {"completed", "complete", "success", "finished"}:
-        return True
+def _provider_remaining(payload: dict) -> int | None:
     remains = payload.get("remains", payload.get("remaining", payload.get("remaining_views")))
     try:
-        return remains is not None and int(float(remains)) <= 0 and status not in {"failed", "rejected", "cancelled"}
+        return max(0, int(float(remains))) if remains is not None else None
     except (TypeError, ValueError, OverflowError):
-        return False
+        return None
+
+
+def _is_batch_complete(status: str, payload: dict) -> bool:
+    # A provider may mark a batch completed after a partial delivery.
+    # Treat that provider job as terminal, then re-queue its undelivered views.
+    if status in {"completed", "complete", "success", "finished", "partial"}:
+        return True
+    remains = _provider_remaining(payload)
+    return remains is not None and remains <= 0 and status not in {"failed", "rejected", "cancelled"}
 
 
 def _completion_keyboard() -> InlineKeyboardMarkup:
@@ -162,15 +169,26 @@ async def _process_slow_order(bot, order: dict) -> None:
             )
             return
         if current.get("completed_at") is None:
+            batch_quantity = max(0, int(current.get("quantity") or 0))
+            provider_remaining = _provider_remaining(fresh)
+            batch_remaining = min(batch_quantity, provider_remaining) if provider_remaining is not None else 0
+            batch_delivered = max(0, batch_quantity - batch_remaining)
             current["completed_at"] = datetime.now(timezone.utc).isoformat()
-            current["status"] = "completed"
-            state["completed_views"] = int(state.get("completed_views") or 0) + int(current.get("quantity") or 0)
-            state["remaining_views"] = max(0, int(state.get("total_views") or order.get("quantity") or 0) - int(state["completed_views"]))
+            current["delivered_quantity"] = batch_delivered
+            current["undelivered_quantity"] = batch_remaining
+            current["status"] = "partial" if batch_remaining else "completed"
+            state["completed_views"] = int(state.get("completed_views") or 0) + batch_delivered
+            total_views = int(state.get("total_views") or order.get("quantity") or 0)
+            state["remaining_views"] = max(0, total_views - int(state["completed_views"]))
             state["batches"] = batches
+            if batch_remaining:
+                remaining_plan = [int(x) for x in (state.get("remaining_batch_plan") or []) if int(x) > 0]
+                remaining_plan.insert(0, batch_remaining)
+                state["remaining_batch_plan"] = remaining_plan
 
     remaining_plan = [int(x) for x in (state.get("remaining_batch_plan") or []) if int(x) > 0]
     remaining_views = max(0, int(state.get("remaining_views") or 0))
-    if remaining_views <= 0 or not remaining_plan:
+    if remaining_views <= 0:
         state["remaining_views"] = 0
         state["completed_views"] = int(state.get("total_views") or order.get("quantity") or 0)
         await repository.update_x_views_delivery_state(
@@ -181,6 +199,12 @@ async def _process_slow_order(bot, order: dict) -> None:
         if not order.get("completion_notified_at"):
             await _notify_completed(bot, order, "slow")
         return
+
+    # Never finish just because the original batch plan ran out. If a plan
+    # was exhausted while views remain, schedule the outstanding quantity.
+    if not remaining_plan:
+        remaining_plan = [remaining_views]
+        state["remaining_batch_plan"] = remaining_plan
 
     next_batch_at = order.get("delivery_next_batch_at")
     now = datetime.now(timezone.utc)
