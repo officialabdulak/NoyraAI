@@ -3643,6 +3643,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
     started_at = datetime.now(timezone.utc) if delivery_type == "slow" else None
     deadline_at = started_at + timedelta(seconds=delivery_duration_seconds) if started_at else None
     finish_by = deadline_at - timedelta(minutes=45) if deadline_at else None
+    next_batch_at = started_at + timedelta(minutes=90) if started_at else None
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
@@ -3720,10 +3721,11 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                        id,telegram_id,post_url,quantity,credits,x_views_bonus_credits_used,x_views_bonus_allocation,
                        delivery_type,delivery_duration_seconds,delivery_started_at,delivery_deadline_at,
                        delivery_finish_by,delivery_next_batch_at,delivery_state,status
-                   ) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$10,$13::jsonb,'submitting') RETURNING *""",
+                   ) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$14,$13::jsonb,'submitting') RETURNING *""",
                 order_id, telegram_id, post_url, quantity, credits, bonus_used, json.dumps(bonus_allocation),
                 delivery_type, delivery_duration_seconds, started_at, deadline_at, finish_by,
                 json.dumps({"total_views":quantity,"remaining_views":quantity,"batches":[],"next_batch_number":1}),
+                next_batch_at,
             )
             return dict(row)
 
