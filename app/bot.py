@@ -3284,7 +3284,7 @@ async def _x_views_capture_input(message: Message) -> bool:
             f"<b>Cost:</b> {cost:,} credits\n"
             f"<b>Available:</b> {available:,} credits\n"
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
-            "<i>Checkout preview only. No credits will be charged until live ordering is enabled.</i>",
+            "<i>Confirm below to place your order. Your credits are reserved when the order is submitted.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
                 [
                     InlineKeyboardButton(style="success", text="Confirm", callback_data="xviews:confirm"),
@@ -3371,9 +3371,9 @@ async def x_views_orders(call: CallbackQuery):
         for item in orders:
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\\n<code>{short_id}</code> · {int(item['quantity']):,} views"
+                f"\n<code>{short_id}</code> · {int(item['quantity']):,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\\nStatus: <b>{html.escape(str(item['status']).replace('_',' ').title())}</b>"
+                f"\nStatus: <b>{html.escape(str(item['status']).replace('_',' ').title())}</b>"
             )
         body = "\\n".join(lines)
     else:
