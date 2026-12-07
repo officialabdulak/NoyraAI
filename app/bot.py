@@ -3618,7 +3618,7 @@ async def x_views_orders(call: CallbackQuery):
             post_url = str(item.get("post_url") or "").strip()
             if post_url.startswith(("https://x.com/", "https://twitter.com/")):
                 keyboard_rows.append([
-                    InlineKeyboardButton(text=f"View Tweet · {short_id}", url=post_url)
+                    InlineKeyboardButton(text=f"View Tweet · {short_id}", callback_data=f"xviews:tweet:{item['id']}")
                 ])
         body = "\n".join(lines)
     else:
@@ -3629,6 +3629,33 @@ async def x_views_orders(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xviews:tweet:"))
+async def x_views_open_tweet(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    order_id = call.data.split(":", 2)[2]
+    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
+    item = next((row for row in orders if str(row.get("id")) == order_id), None)
+    if not item:
+        await call.answer("Order not found.", show_alert=True)
+        return
+    post_url = str(item.get("post_url") or "").strip()
+    if not post_url.startswith(("https://x.com/", "https://twitter.com/")):
+        await call.answer("Tweet link is unavailable.", show_alert=True)
+        return
+    short_id = str(item["id"])[:8].upper()
+    await call.message.edit_text(
+        f"<b>Open Tweet on X</b>\\n\\nOrder: <code>{short_id}</code>\\nTap below to view the tweet.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Open Tweet on X", url=post_url)],
+            [InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")],
+        ]),
     )
     await call.answer()
 
