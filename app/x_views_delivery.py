@@ -171,7 +171,22 @@ async def _process_slow_order(bot, order: dict) -> None:
         if current.get("completed_at") is None:
             batch_quantity = max(0, int(current.get("quantity") or 0))
             provider_remaining = _provider_remaining(fresh)
-            batch_remaining = min(batch_quantity, provider_remaining) if provider_remaining is not None else 0
+            # A provider's "completed" label alone is not proof that all
+            # requested views were delivered. Without an explicit remaining
+            # count, keep the overall order processing and retry the status
+            # check rather than incorrectly completing or resubmitting views.
+            if provider_remaining is None:
+                current["status"] = "awaiting_delivery_confirmation"
+                await repository.update_x_views_delivery_state(
+                    order_id, delivery_state=state, status="processing",
+                    provider_response=fresh,
+                )
+                logger.warning(
+                    "[X_VIEWS] Slow Drip batch %s completed without a remaining count; awaiting provider confirmation",
+                    str(provider_order_id)[:24],
+                )
+                return
+            batch_remaining = min(batch_quantity, provider_remaining)
             batch_delivered = max(0, batch_quantity - batch_remaining)
             current["completed_at"] = datetime.now(timezone.utc).isoformat()
             current["delivered_quantity"] = batch_delivered
