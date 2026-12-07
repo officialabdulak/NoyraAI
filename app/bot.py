@@ -3350,7 +3350,7 @@ async def reply_mode_set(call: CallbackQuery):
 
 # X Views checkout UI. Live provider submission stays disabled until
 # provider routing, price validation, and persistent order tracking are ready.
-_X_VIEW_PACKAGES = {1000: 20, 5000: 100, 10000: 200, 20000: 400}
+_X_VIEW_PACKAGES = {1000: 15, 5000: 75, 10000: 150, 20000: 300}
 _X_VIEWS_CUSTOM_MIN = 100
 _X_VIEWS_CUSTOM_MAX = 20_000_000
 
@@ -3434,7 +3434,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         try:
             if quantity < _X_VIEWS_CUSTOM_MIN or quantity > _X_VIEWS_CUSTOM_MAX or quantity % 50:
                 raise ValueError("Choose 100–20,000,000 views in multiples of 50.")
-            rate = int(state.get("rate") or 20)
+            rate = int(state.get("rate") or 15)
             cost = (quantity * rate + 999) // 1000
         except ValueError as exc:
             await edit(f"<b>Invalid quantity.</b>\\n\\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
@@ -3535,7 +3535,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
     if delivery not in {"quick", "slow"}:
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
-    rate = 25 if delivery == "quick" else 20
+    rate = 25 if delivery == "quick" else 15
     _pending_x_views[int(call.from_user.id)] = {"delivery": delivery, "rate": rate}
     packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -3570,7 +3570,7 @@ async def x_views_choose_package(call: CallbackQuery):
     delivery = parts[-2] if len(parts) == 4 else "slow"
     try:
         quantity = int(parts[-1])
-        rate = 25 if delivery == "quick" else 20
+        rate = 25 if delivery == "quick" else 15
         if quantity not in {1000, 5000, 10000, 20000}:
             raise ValueError
         cost = quantity * rate // 1000
@@ -3597,14 +3597,14 @@ async def x_views_custom(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views[int(call.from_user.id)] = {
-        "stage": "quantity", "delivery": (call.data.rsplit(":", 1)[-1] if call.data.count(":") > 2 else "slow"), "rate": (25 if call.data.rsplit(":", 1)[-1] == "quick" else 20), "chat_id": int(call.message.chat.id),
+        "stage": "quantity", "delivery": (call.data.rsplit(":", 1)[-1] if call.data.count(":") > 2 else "slow"), "rate": (25 if call.data.rsplit(":", 1)[-1] == "quick" else 15), "chat_id": int(call.message.chat.id),
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
         "<b>Custom X Views</b>\n\nEnter your quantity.\n"
         "Minimum: 100 · Maximum: 20,000,000\n"
         "Quantities must be multiples of 50.\n\n"
-        f"Pricing: {int(_pending_x_views[int(call.from_user.id)].get('rate') or 20)} credits per 1,000 views.",
+        f"Pricing: {int(_pending_x_views[int(call.from_user.id)].get('rate') or 15)} credits per 1,000 views.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
     )
