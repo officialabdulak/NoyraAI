@@ -400,13 +400,14 @@ async def ensure_user_account(telegram_id: int):
 
 
 async def award_x_views_bonus(telegram_id: int, *, credits: int = 20) -> bool:
-    """Grant the dedicated X Views-only launch bonus once per Telegram account."""
+    """Grant the signup X Views bonus once per user in the launch campaign."""
     inserted = await pool().fetchval(
-        """INSERT INTO x_views_bonus_accounts(
-               telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at,updated_at
+        """INSERT INTO x_views_bonus_grants(
+               campaign_id,telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at
            )
-           VALUES($1,$2,$2,NOW(),NOW()+INTERVAL '14 days',NOW())
-           ON CONFLICT(telegram_id) DO NOTHING
+           SELECT 'launch_20261207',$1,$2,$2,NOW(),NOW()+INTERVAL '14 days'
+           WHERE EXISTS(SELECT 1 FROM x_views_bonus_campaigns WHERE campaign_id='launch_20261207')
+           ON CONFLICT(campaign_id,telegram_id) DO NOTHING
            RETURNING telegram_id""",
         int(telegram_id), int(credits),
     )
@@ -414,7 +415,7 @@ async def award_x_views_bonus(telegram_id: int, *, credits: int = 20) -> bool:
 
 
 async def award_x_views_bonus_to_all(extra_telegram_ids: list[int] | None = None) -> int:
-    """Idempotently award existing accounts and configured Super Admins."""
+    """Idempotently award launch bonus to all current accounts and Super Admins."""
     extra_ids = [int(value) for value in (extra_telegram_ids or [])]
     for telegram_id in extra_ids:
         await pool().execute(
@@ -423,16 +424,15 @@ async def award_x_views_bonus_to_all(extra_telegram_ids: list[int] | None = None
             telegram_id,
         )
     rows = await pool().fetch(
-        """INSERT INTO x_views_bonus_accounts(
-               telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at,updated_at
+        """INSERT INTO x_views_bonus_grants(
+               campaign_id,telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at
            )
-           SELECT cohort.telegram_id,20,20,NOW(),NOW()+INTERVAL '14 days',NOW()
+           SELECT 'launch_20261207',cohort.telegram_id,20,20,NOW(),NOW()+INTERVAL '14 days'
            FROM (
                SELECT telegram_id FROM user_accounts
-               UNION
-               SELECT unnest($1::bigint[])
+               UNION SELECT unnest($1::bigint[])
            ) AS cohort
-           ON CONFLICT(telegram_id) DO NOTHING
+           ON CONFLICT(campaign_id,telegram_id) DO NOTHING
            RETURNING telegram_id""",
         extra_ids,
     )
@@ -441,13 +441,110 @@ async def award_x_views_bonus_to_all(extra_telegram_ids: list[int] | None = None
 
 async def get_x_views_bonus_status(telegram_id: int) -> dict | None:
     row = await pool().fetchrow(
-        """SELECT bonus_credits,remaining_credits,
-                  CASE WHEN expires_at>NOW() THEN remaining_credits ELSE 0 END AS available_credits,
-                  awarded_at,expires_at
-           FROM x_views_bonus_accounts WHERE telegram_id=$1""",
+        """SELECT COALESCE(SUM(bonus_credits),0) AS bonus_credits,
+                  COALESCE(SUM(remaining_credits) FILTER (WHERE expires_at>NOW()),0) AS remaining_credits,
+                  COALESCE(SUM(remaining_credits) FILTER (WHERE expires_at>NOW()),0) AS available_credits,
+                  MIN(expires_at) FILTER (WHERE remaining_credits>0 AND expires_at>NOW()) AS expires_at,
+                  MIN(awarded_at) AS awarded_at
+           FROM x_views_bonus_grants WHERE telegram_id=$1""",
         int(telegram_id),
     )
-    return dict(row) if row else None
+    if not row or int(row["bonus_credits"] or 0) == 0:
+        return None
+    return dict(row)
+
+
+async def get_x_views_bonus_settings() -> dict:
+    rows = await pool().fetch(
+        "SELECT key,value FROM bot_settings WHERE key IN ('x_views_bonus_credits','x_views_bonus_days','x_views_bonus_reminders')"
+    )
+    values = {str(row["key"]): str(row["value"]) for row in rows}
+    return {
+        "credits": max(1, min(10000, int(values.get("x_views_bonus_credits", "20")))),
+        "days": max(1, min(90, int(values.get("x_views_bonus_days", "14")))),
+        "reminders": values.get("x_views_bonus_reminders", "true").lower() in {"1","true","yes","on"},
+    }
+
+
+async def set_x_views_bonus_setting(key: str, value: str) -> None:
+    if key not in {"x_views_bonus_credits","x_views_bonus_days","x_views_bonus_reminders"}:
+        raise ValueError("Unknown X Views bonus setting")
+    await pool().execute(
+        """INSERT INTO bot_settings(key,value,updated_at) VALUES($1,$2,NOW())
+           ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()""",
+        key, str(value),
+    )
+
+
+async def create_x_views_bonus_campaign(*, campaign_id: str, name: str, credits: int,
+                                        duration_days: int, awarded_by: int) -> dict:
+    """Create a new 14-day-style bonus campaign and award all active accounts atomically."""
+    credits, duration_days = int(credits), int(duration_days)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            recipients = await conn.fetch(
+                """SELECT telegram_id FROM user_accounts WHERE account_status='active'
+                   UNION SELECT telegram_id FROM access_users WHERE active=TRUE AND role='super_admin'"""
+            )
+            await conn.execute(
+                """INSERT INTO x_views_bonus_campaigns(
+                       campaign_id,campaign_name,credits_per_user,duration_days,awarded_by,recipients_count
+                   ) VALUES($1,$2,$3,$4,$5,$6)""",
+                campaign_id, name[:120], credits, duration_days, int(awarded_by), len(recipients),
+            )
+            for recipient in recipients:
+                await conn.execute(
+                    """INSERT INTO x_views_bonus_grants(
+                           campaign_id,telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at
+                       ) VALUES($1,$2,$3,$3,NOW(),NOW()+($4::int * INTERVAL '1 day'))
+                       ON CONFLICT(campaign_id,telegram_id) DO NOTHING""",
+                    campaign_id, int(recipient["telegram_id"]), credits, duration_days,
+                )
+    return {"campaign_id":campaign_id,"recipients":len(recipients),"credits":credits,"days":duration_days}
+
+
+async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
+    summary = await pool().fetchrow(
+        """SELECT COUNT(*) AS orders,
+                  COALESCE(SUM(quantity),0) AS views_ordered,
+                  COALESCE(SUM(credits),0) AS credits_charged,
+                  COUNT(*) FILTER (WHERE status IN ('completed','complete','success')) AS completed,
+                  COUNT(*) FILTER (WHERE status IN ('rejected','failed','refunded')) AS failed_or_refunded,
+                  COUNT(*) FILTER (WHERE status IN ('submitting','pending','processing','checking')) AS pending,
+                  COUNT(DISTINCT telegram_id) AS buyers
+           FROM x_views_orders"""
+    )
+    buyers = await pool().fetch(
+        """SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
+                  tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS views,
+                  COALESCE(SUM(o.credits),0) AS credits,
+                  MAX(o.created_at) AS last_order
+           FROM x_views_orders o
+           LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
+           GROUP BY o.telegram_id,tp.display_name,tp.username
+           ORDER BY SUM(o.credits) DESC,MAX(o.created_at) DESC
+           LIMIT $1 OFFSET $2""",
+        max(1,min(int(limit),50)),max(0,int(offset)),
+    )
+    campaign = await pool().fetchrow(
+        """SELECT COUNT(*) AS campaigns,COALESCE(SUM(recipients_count),0) AS total_awarded_users
+           FROM x_views_bonus_campaigns"""
+    )
+    bonus = await pool().fetchrow(
+        """SELECT COALESCE(SUM(bonus_credits),0) AS awarded,
+                  COALESCE(SUM(remaining_credits) FILTER (WHERE expires_at>NOW()),0) AS remaining,
+                  COUNT(DISTINCT telegram_id) FILTER (WHERE remaining_credits>0 AND expires_at>NOW()) AS users_with_bonus
+           FROM x_views_bonus_grants"""
+    )
+    return {"summary":dict(summary),"buyers":[dict(row) for row in buyers],
+            "campaign":dict(campaign),"bonus":dict(bonus)}
+
+
+async def award_x_views_bonus_campaign(*, campaign_id: str, name: str, credits: int,
+                                       duration_days: int, awarded_by: int) -> dict:
+    return await create_x_views_bonus_campaign(
+        campaign_id=campaign_id,name=name,credits=credits,duration_days=duration_days,awarded_by=awarded_by
+    )
 
 
 async def get_user_account(telegram_id: int):
@@ -3448,7 +3545,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
 
 async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str,
                                quantity: int, credits: int) -> dict | None:
-    """Atomically spend the X Views bonus first, then eligible purchased credits."""
+    """Spend eligible X Views promo grants FIFO by expiry, then eligible purchased credits."""
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
@@ -3466,15 +3563,13 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                 "SELECT balance,giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 telegram_id,
             )
-            bonus = await conn.fetchrow(
-                "SELECT remaining_credits,expires_at FROM x_views_bonus_accounts WHERE telegram_id=$1 FOR UPDATE",
+            grants = await conn.fetch(
+                """SELECT campaign_id,remaining_credits FROM x_views_bonus_grants
+                   WHERE telegram_id=$1 AND expires_at>NOW() AND remaining_credits>0
+                   ORDER BY expires_at,awarded_at FOR UPDATE""",
                 telegram_id,
             )
-            bonus_available = (
-                int(bonus["remaining_credits"] or 0)
-                if bonus and bonus["expires_at"] > datetime.now(timezone.utc)
-                else 0
-            )
+            bonus_available = sum(int(row["remaining_credits"]) for row in grants)
             bonus_used = min(bonus_available, credits)
             purchased_used = credits - bonus_used
             balance = int(account["balance"] or 0) if account else 0
@@ -3482,25 +3577,34 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             if balance < purchased_used or purchased_balance < purchased_used:
                 return None
 
-            if bonus_used:
-                updated_bonus = await conn.fetchval(
-                    """UPDATE x_views_bonus_accounts
-                       SET remaining_credits=remaining_credits-$2,updated_at=NOW()
-                       WHERE telegram_id=$1 AND expires_at>NOW() AND remaining_credits >= $2
-                       RETURNING telegram_id""",
-                    telegram_id, bonus_used,
-                )
-                if updated_bonus is None:
-                    return None
+            remaining_bonus_to_spend = bonus_used
+            bonus_allocation = []
+            for grant in grants:
+                if remaining_bonus_to_spend <= 0:
+                    break
+                available = int(grant["remaining_credits"])
+                take = min(available, remaining_bonus_to_spend)
+                if take:
+                    changed = await conn.fetchval(
+                        """UPDATE x_views_bonus_grants
+                           SET remaining_credits=remaining_credits-$3
+                           WHERE campaign_id=$1 AND telegram_id=$2 AND remaining_credits >= $3
+                           RETURNING campaign_id""",
+                        str(grant["campaign_id"]), telegram_id, take,
+                    )
+                    if changed is None:
+                        return None
+                    bonus_allocation.append({"campaign_id":str(grant["campaign_id"]),"credits":take})
+                    remaining_bonus_to_spend -= take
+            if remaining_bonus_to_spend:
+                return None
 
             giftable = int(account["giftable_balance"] or 0) if account else 0
             giftable_used = min(giftable, purchased_used)
             if purchased_used:
                 await conn.execute(
                     """UPDATE credit_accounts
-                       SET balance=balance-$2,
-                           giftable_balance=GREATEST(0,giftable_balance-$3),
-                           updated_at=NOW()
+                       SET balance=balance-$2,giftable_balance=GREATEST(0,giftable_balance-$3),updated_at=NOW()
                        WHERE telegram_id=$1""",
                     telegram_id, purchased_used, giftable_used,
                 )
@@ -3511,15 +3615,15 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                     json.dumps({"source":"x_views_order","order_id":str(order_id),
                                 "purchased_credits_used":purchased_used,
                                 "giftable_credits_used":giftable_used,
-                                "x_views_bonus_credits_used":bonus_used}),
+                                "x_views_bonus_credits_used":bonus_used,
+                                "x_views_bonus_allocation":bonus_allocation}),
                 )
 
             row = await conn.fetchrow(
                 """INSERT INTO x_views_orders(
-                       id,telegram_id,post_url,quantity,credits,x_views_bonus_credits_used,status
-                   )
-                   VALUES($1,$2,$3,$4,$5,$6,'submitting') RETURNING *""",
-                order_id, telegram_id, post_url, quantity, credits, bonus_used,
+                       id,telegram_id,post_url,quantity,credits,x_views_bonus_credits_used,x_views_bonus_allocation,status
+                   ) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'submitting') RETURNING *""",
+                order_id, telegram_id, post_url, quantity, credits, bonus_used, json.dumps(bonus_allocation),
             )
             return dict(row)
 
@@ -3588,13 +3692,15 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                     int(order["telegram_id"]), purchased_used, giftable_used,
                 )
 
-            if bonus_used:
+            allocation = order.get("x_views_bonus_allocation") or []
+            if isinstance(allocation, str):
+                allocation = json.loads(allocation)
+            for grant in allocation:
                 await conn.execute(
-                    """UPDATE x_views_bonus_accounts
-                       SET remaining_credits=LEAST(bonus_credits,remaining_credits+$2),
-                           updated_at=NOW()
-                       WHERE telegram_id=$1""",
-                    int(order["telegram_id"]), bonus_used,
+                    """UPDATE x_views_bonus_grants
+                       SET remaining_credits=LEAST(bonus_credits,remaining_credits+$3)
+                       WHERE campaign_id=$1 AND telegram_id=$2""",
+                    str(grant["campaign_id"]), int(order["telegram_id"]), int(grant["credits"]),
                 )
 
             await conn.execute(
