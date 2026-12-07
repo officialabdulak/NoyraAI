@@ -13,7 +13,7 @@ import re
 import random
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from dataclasses import dataclass
@@ -3888,14 +3888,17 @@ async def x_views_confirm(call: CallbackQuery):
     await call.answer("Order processing")
 
     # Delivery choice selects the provider; provider identity stays internal.
-    delivery = str(state.get("delivery") or "slow")
+    delivery = str(state.get("delivery") or "quick")
+    duration_seconds = int(state.get("duration_seconds") or 0)
+    batch_plan = _slow_drip_batch_plan(quantity, duration_seconds) if delivery == "slow" else [quantity]
+    provider_quantity = int(batch_plan[0])
     provider_name = "owlet" if delivery == "quick" else "rss"
     provider_order_id = None
     provider_response = None
     uncertain = False
     if delivery == "quick":
         try:
-            result = await owlet_client.add_order(22178, post_url, quantity)
+            result = await owlet_client.add_order(22178, post_url, provider_quantity)
             provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
             provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
             if not provider_order_id:
@@ -3905,7 +3908,7 @@ async def x_views_confirm(call: CallbackQuery):
             provider_response = {"message": str(exc)[:300], "uncertain": uncertain}
     else:
         try:
-            result = await rss_client.add_order(6451, post_url, quantity)
+            result = await rss_client.add_order(6451, post_url, provider_quantity)
             provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
             provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
             if not provider_order_id:
@@ -3932,6 +3935,26 @@ async def x_views_confirm(call: CallbackQuery):
             order_id, status="processing", provider=provider_name,
             provider_order_id=provider_order_id, provider_response=provider_response or {},
         )
+        if delivery == "slow":
+            started_at = datetime.now(timezone.utc)
+            delivery_state = {
+                "total_views": quantity,
+                "remaining_views": quantity - provider_quantity,
+                "completed_views": 0,
+                "batch_plan": batch_plan,
+                "next_batch_number": 2,
+                "batches": [{
+                    "number": 1, "quantity": provider_quantity,
+                    "provider": provider_name, "provider_order_id": provider_order_id,
+                    "status": "processing", "submitted_at": started_at.isoformat(),
+                }],
+                "last_status_check_at": None,
+            }
+            await repository.update_x_views_delivery_state(
+                order_id, delivery_state=delivery_state,
+                next_batch_at=started_at + timedelta(minutes=90),
+                provider_response=provider_response or {},
+            )
         status_text = (
             "<b>Your X Views order has been submitted.</b>\n\n"
             f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\n"
