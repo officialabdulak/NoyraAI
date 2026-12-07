@@ -518,7 +518,7 @@ async def count_x_views_bonus_recipients() -> int:
 async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
     """Return non-terminal provider orders for an explicit status refresh."""
     rows = await pool().fetch(
-        """SELECT id,provider,provider_order_id,status
+        """SELECT id,telegram_id,quantity,provider,provider_order_id,status,provider_response,delivery_type,completion_notified_at
            FROM x_views_orders
            WHERE provider_order_id IS NOT NULL
              AND status IN ('submitting','pending','processing','checking','in_progress','partial')
