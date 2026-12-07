@@ -1145,12 +1145,12 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         summary = stats["summary"]
         settings = await repository.get_x_views_bonus_settings()
         await call.message.edit_text(
-            "<b>X Views Panel</b>\\n\\n"
-            f"Orders: <b>{int(summary['orders']):,}</b> · Buyers: <b>{int(summary['buyers']):,}</b>\\n"
-            f"Views ordered: <b>{int(summary['views_ordered']):,}</b>\\n"
-            f"Credits spent: <b>{int(summary['credits_charged']):,}</b>\\n"
-            f"Bonus credits currently available: <b>{int(stats['bonus']['remaining']):,}</b>\\n\\n"
-            f"Regift settings: <b>{settings['credits']:,} credits / {settings['days']} days</b>\\n"
+            "<b>X Views Panel</b>\n\n"
+            f"Orders: <b>{int(summary['orders']):,}</b> · Buyers: <b>{int(summary['buyers']):,}</b>\n"
+            f"Views ordered: <b>{int(summary['views_ordered']):,}</b>\n"
+            f"Credits spent: <b>{int(summary['credits_charged']):,}</b>\n"
+            f"Bonus credits currently available: <b>{int(stats['bonus']['remaining']):,}</b>\n\n"
+            f"Regift settings: <b>{settings['credits']:,} credits / {settings['days']} days</b>\n"
             f"Bonus reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -1185,11 +1185,11 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             name = html.escape(str(row.get("display_name") or "Unknown"))
             handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
             lines.append(
-                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\\n"
+                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
                 f"Orders {int(row['orders']):,} · Views {int(row['views']):,} · Credits {int(row['credits']):,}"
             )
         await call.message.edit_text(
-            "\\n".join(lines),
+            "\n".join(lines),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
@@ -1200,10 +1200,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
     if action == "settings":
         settings = await repository.get_x_views_bonus_settings()
         await call.message.edit_text(
-            "<b>X Views Bonus Settings</b>\\n\\n"
-            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\\n"
-            f"Expiry: <b>{settings['days']} days</b>\\n"
-            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\\n\\n"
+            "<b>X Views Bonus Settings</b>\n\n"
+            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\n"
+            f"Expiry: <b>{settings['days']} days</b>\n"
+            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\n\n"
             "Changes apply to the next Regift Everyone campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -1231,10 +1231,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         await repository.set_x_views_bonus_setting("x_views_bonus_reminders", "true" if enabled else "false")
         settings["reminders"] = enabled
         await call.message.edit_text(
-            "<b>X Views Bonus Settings</b>\\n\\n"
-            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\\n"
-            f"Expiry: <b>{settings['days']} days</b>\\n"
-            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\\n\\n"
+            "<b>X Views Bonus Settings</b>\n\n"
+            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\n"
+            f"Expiry: <b>{settings['days']} days</b>\n"
+            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\n\n"
             "Changes apply to the next Regift Everyone campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -1250,12 +1250,12 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         settings = await repository.get_x_views_bonus_settings()
         recipients = await repository.count_broadcast_recipients()
         await call.message.edit_text(
-            "<b>Confirm X Views Bonus Regift</b>\\n\\n"
-            f"Recipients: <b>{recipients:,}</b> active accounts plus configured Super Admins\\n"
-            f"Bonus: <b>{settings['credits']:,} credits each</b>\\n"
-            f"Expiry: <b>{settings['days']} days from award</b>\\n\\n"
-            "Each user receives a separate X Views-only grant. Existing bonus grants keep their own expiry.\\n"
-            "A notification with Buy 𝕏 Views and My Credits buttons will be sent.\\n\\n"
+            "<b>Confirm X Views Bonus Regift</b>\n\n"
+            f"Recipients: <b>{recipients:,}</b> active accounts plus configured Super Admins\n"
+            f"Bonus: <b>{settings['credits']:,} credits each</b>\n"
+            f"Expiry: <b>{settings['days']} days from award</b>\n\n"
+            "Each user receives a separate X Views-only grant. Existing bonus grants keep their own expiry.\n"
+            "A notification with Buy 𝕏 Views and My Credits buttons will be sent.\n\n"
             "Confirm to award the campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -1285,8 +1285,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 try:
                     await call.bot.send_message(
                         recipient_id,
-                        f"🎉 Your {settings['credits']:,} 𝕏 Views Bonus Is Ready!\\n\\n"
-                        f"You’ve received {settings['credits']:,} bonus credits to buy {settings['credits']*50:,} 𝕏 Views.\\n\\n"
+                        f"🎉 Your {settings['credits']:,} 𝕏 Views Bonus Is Ready!\n\n"
+                        f"You’ve received {settings['credits']:,} bonus credits to buy {settings['credits']*50:,} 𝕏 Views.\n\n"
                         f"Use your bonus within {settings['days']} days before it expires.",
                         reply_markup=markup,
                     )
@@ -1298,7 +1298,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             try:
                 await call.bot.send_message(
                     call.from_user.id,
-                    f"X Views bonus campaign delivery finished.\\n\\nAwarded: {result['recipients']:,} users\\nSent: {sent:,}\\nFailed: {failed:,}",
+                    f"X Views bonus campaign delivery finished.\n\nAwarded: {result['recipients']:,} users\nSent: {sent:,}\nFailed: {failed:,}",
                 )
             except Exception:
                 logger.info("[X_VIEWS ADMIN] Could not send campaign completion to admin", exc_info=True)
@@ -1306,9 +1306,9 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         _background_tasks.add(task)
         task.add_done_callback(_background_tasks.discard)
         await call.message.edit_text(
-            "<b>X Views Bonus Regift Created</b>\\n\\n"
-            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\\n"
-            f"Expiry: <b>{result['days']} days</b>.\\n\\nNotification delivery is running in the background.",
+            "<b>X Views Bonus Regift Created</b>\n\n"
+            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\n"
+            f"Expiry: <b>{result['days']} days</b>.\n\nNotification delivery is running in the background.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
