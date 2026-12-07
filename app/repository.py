@@ -3388,6 +3388,117 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
     return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
 
 
+async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str,
+                               quantity: int, credits: int) -> dict | None:
+    """Atomically reserve purchased credits and create one X Views order."""
+    telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow("SELECT * FROM x_views_orders WHERE id=$1 FOR UPDATE", order_id)
+            if existing:
+                return dict(existing) if int(existing["telegram_id"]) == telegram_id else None
+            account = await conn.fetchrow(
+                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                telegram_id,
+            )
+            balance = int(account["balance"]) if account else 0
+            if balance < credits:
+                return None
+            giftable = int(account["giftable_balance"] or 0) if account else 0
+            giftable_used = min(giftable, credits)
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance-$2,
+                       giftable_balance=GREATEST(0,giftable_balance-$3),
+                       updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                telegram_id, credits, giftable_used,
+            )
+            await conn.execute(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'debit',$3,'X Views order',$4::jsonb)""",
+                telegram_id, -credits, f"xviews:{order_id}",
+                json.dumps({"source":"x_views_order","order_id":order_id,
+                            "giftable_credits_used":giftable_used}),
+            )
+            row = await conn.fetchrow(
+                """INSERT INTO x_views_orders(id,telegram_id,post_url,quantity,credits,status)
+                   VALUES($1,$2,$3,$4,$5,'submitting') RETURNING *""",
+                order_id, telegram_id, post_url, quantity, credits,
+            )
+            return dict(row)
+
+
+async def update_x_views_order(order_id: str, *, status: str, provider: str | None = None,
+                               provider_order_id: str | None = None,
+                               provider_response: dict | None = None) -> None:
+    await pool().execute(
+        """UPDATE x_views_orders
+           SET status=$2, provider=COALESCE($3,provider),
+               provider_order_id=COALESCE($4,provider_order_id),
+               provider_response=$5::jsonb, updated_at=NOW()
+           WHERE id=$1""",
+        order_id, status, provider, provider_order_id,
+        json.dumps(provider_response or {}),
+    )
+
+
+async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
+    """Idempotently refund a rejected order and restore its original paid-credit bucket."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            order = await conn.fetchrow(
+                "SELECT * FROM x_views_orders WHERE id=$1 FOR UPDATE", order_id
+            )
+            if not order or order["status"] == "refunded":
+                return False
+            if order["status"] not in {"rejected", "failed"}:
+                return False
+            debit = await conn.fetchrow(
+                "SELECT metadata FROM credit_ledger WHERE reference=$1",
+                f"xviews:{order_id}",
+            )
+            metadata = dict(debit["metadata"] or {}) if debit else {}
+            giftable_used = int(metadata.get("giftable_credits_used", 0))
+            inserted = await conn.fetchrow(
+                """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                   VALUES($1,$2,'credit',$3,'X Views order refund',$4::jsonb)
+                   ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                int(order["telegram_id"]), int(order["credits"]),
+                f"xviews-refund:{order_id}",
+                json.dumps({"source":"x_views_refund","order_id":order_id,"reason":reason[:300]}),
+            )
+            if not inserted:
+                await conn.execute(
+                    "UPDATE x_views_orders SET status='refunded',updated_at=NOW() WHERE id=$1",
+                    order_id,
+                )
+                return False
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance+$2,
+                       giftable_balance=LEAST(balance+$2,giftable_balance+$3),
+                       updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(order["telegram_id"]), int(order["credits"]), giftable_used,
+            )
+            await conn.execute(
+                "UPDATE x_views_orders SET status='refunded',updated_at=NOW() WHERE id=$1",
+                order_id,
+            )
+            return True
+
+
+async def list_x_views_orders(telegram_id: int, limit: int = 10) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT id,quantity,credits,status,created_at
+           FROM x_views_orders WHERE telegram_id=$1
+           ORDER BY created_at DESC LIMIT $2""",
+        int(telegram_id), max(1, min(int(limit), 20)),
+    )
+    return [dict(row) for row in rows]
+
+
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                         description: str = "Successful reply generation") -> bool:
     amount = int(amount)
