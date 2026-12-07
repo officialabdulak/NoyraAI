@@ -3537,13 +3537,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -3615,8 +3617,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -3701,7 +3707,10 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             if purchased_used:
                 await conn.execute(
                     """UPDATE credit_accounts
-                       SET balance=balance-$2,giftable_balance=GREATEST(0,giftable_balance-$3),updated_at=NOW()
+                       SET balance=balance-$2,
+                           purchased_balance=GREATEST(0,purchased_balance-$2),
+                           giftable_balance=GREATEST(0,giftable_balance-$3),
+                           updated_at=NOW()
                        WHERE telegram_id=$1""",
                     telegram_id, purchased_used, giftable_used,
                 )
@@ -3788,6 +3797,7 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance+$2,
+                           purchased_balance=purchased_balance+$2,
                            giftable_balance=LEAST(balance+$2,giftable_balance+$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
@@ -3890,6 +3900,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
+                           purchased_balance=GREATEST(0,purchased_balance-LEAST(purchased_balance,$2)),
                            giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
@@ -7548,13 +7559,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -7625,8 +7638,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -11220,13 +11237,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -11297,8 +11316,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -14892,13 +14915,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -14969,8 +14994,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -18564,13 +18593,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -18641,8 +18672,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -22236,13 +22271,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -22313,8 +22350,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -25908,13 +25949,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -25985,8 +26028,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -29597,13 +29644,15 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
+                amount if transferable else 0,
             )
     return True
 
@@ -29674,8 +29723,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             # including accounts whose legacy giftable value was already inconsistent.
             new_giftable = min(max(0, giftable - deducted), new_balance)
             await conn.execute(
-                "UPDATE credit_accounts SET balance=$2,giftable_balance=$3,updated_at=NOW() WHERE telegram_id=$1",
-                int(telegram_id), new_balance, new_giftable,
+                """UPDATE credit_accounts
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$3),
+                       giftable_balance=$4,updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(telegram_id), new_balance, purchased_used, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
