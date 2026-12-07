@@ -3755,7 +3755,14 @@ async def x_views_orders(call: CallbackQuery):
             provider = item.get("provider")
             provider_data = item.get("provider_response") if isinstance(item.get("provider_response"), dict) else {}
             delivery_type = str(item.get("delivery_type") or "quick").lower()
-            delivery_state = item.get("delivery_state") if isinstance(item.get("delivery_state"), dict) else {}
+            delivery_state = item.get("delivery_state") or {}
+            if isinstance(delivery_state, str):
+                try:
+                    delivery_state = json.loads(delivery_state)
+                except (TypeError, ValueError):
+                    delivery_state = {}
+            if not isinstance(delivery_state, dict):
+                delivery_state = {}
             if delivery_type != "slow" and current_status in {"processing", "pending", "in_progress", "partial"} and provider_order_id:
                 try:
                     fresh_data = (
