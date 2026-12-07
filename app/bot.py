@@ -3658,7 +3658,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
             "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
         }
         await call.message.edit_text(
-            "<b>Slow Drip · Delivery Duration</b>\\n\\n"
+            "<b>Slow Drip · Delivery Duration</b>\n\n"
             "Choose how long you want your views delivered.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -3699,8 +3699,8 @@ async def x_views_choose_duration(call: CallbackQuery):
         state["stage"] = "duration"
         _pending_x_views[int(call.from_user.id)] = state
         await call.message.edit_text(
-            "<b>Slow Drip · Custom Duration</b>\\n\\n"
-            "Send the duration you want, such as <code>5 hours</code>, <code>3 days</code>, or <code>12 hours</code>.\\n"
+            "<b>Slow Drip · Custom Duration</b>\n\n"
+            "Send the duration you want, such as <code>5 hours</code>, <code>3 days</code>, or <code>12 hours</code>.\n"
             "Minimum: 2 hours · Maximum: 30 days",
             parse_mode=ParseMode.HTML,
             reply_markup=_x_views_cancel_keyboard(),
@@ -3719,7 +3719,7 @@ async def x_views_choose_duration(call: CallbackQuery):
     state["stage"] = "choose_package"
     _pending_x_views[int(call.from_user.id)] = state
     await call.message.edit_text(
-        f"<b>Slow Drip · {hours} Hours</b>\\n\\nChoose a views package or Custom quantity.",
+        f"<b>Slow Drip · {hours} Hours</b>\n\nChoose a views package or Custom quantity.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_package_keyboard("slow", int(state.get("rate") or 10)),
     )
