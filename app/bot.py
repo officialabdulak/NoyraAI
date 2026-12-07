@@ -3610,17 +3610,17 @@ async def x_views_orders(call: CallbackQuery):
             delivered = max(0, quantity - remaining)
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\\n<code>{short_id}</code> · {quantity:,} views"
+                f"\n<code>{short_id}</code> · {quantity:,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
-                f"\\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
+                f"\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
+                f"\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
             )
             post_url = str(item.get("post_url") or "").strip()
             if post_url.startswith(("https://x.com/", "https://twitter.com/")):
                 valid_tweet_links.append(post_url)
-        body = "\\n".join(lines)
+        body = "\n".join(lines)
     else:
-        body = "<b>My X Views Orders</b>\\n\\nNo orders yet."
+        body = "<b>My X Views Orders</b>\n\nNo orders yet."
     keyboard_rows = []
     if valid_tweet_links:
         keyboard_rows.append([
@@ -3654,7 +3654,7 @@ async def x_views_open_tweets(call: CallbackQuery):
         f'<a href="{html.escape(url, quote=True)}">Open Tweet on X</a>'
         for url in links
     ]
-    body = "<b>Tweets from My Orders</b>\\n\\n" + "\\n".join(link_lines)
+    body = "<b>Tweets from My Orders</b>\n\n" + "\n".join(link_lines)
     await call.message.edit_text(
         body,
         parse_mode=ParseMode.HTML,
