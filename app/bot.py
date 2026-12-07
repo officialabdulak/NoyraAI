@@ -3658,12 +3658,20 @@ async def x_views_choose_delivery(call: CallbackQuery):
             "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
         }
         await call.message.edit_text(
-            "<b>Slow Drip · Delivery Duration</b>\n\n"
-            "How long should it take to complete your views?\n"
-            "Send a duration such as <code>6 hours</code>, <code>12 hours</code>, or <code>2 days</code>.\n\n"
-            "Minimum: 2 hours · Maximum: 30 days",
+            "<b>Slow Drip · Delivery Duration</b>\\n\\n"
+            "Choose how long you want your views delivered.",
             parse_mode=ParseMode.HTML,
-            reply_markup=_x_views_cancel_keyboard(),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [
+                    InlineKeyboardButton(style="success", text="6 Hours", callback_data="xviews:duration:6"),
+                    InlineKeyboardButton(style="success", text="18 Hours", callback_data="xviews:duration:18"),
+                ],
+                [
+                    InlineKeyboardButton(style="success", text="48 Hours", callback_data="xviews:duration:48"),
+                    InlineKeyboardButton(style="success", text="Custom", callback_data="xviews:duration:custom"),
+                ],
+                [InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel")],
+            ]),
         )
     else:
         _pending_x_views[int(call.from_user.id)] = {
@@ -3674,6 +3682,47 @@ async def x_views_choose_delivery(call: CallbackQuery):
             f"<b>Quick Drip</b> · {rate} Credits per 1,000 views · Choose a package.",
             parse_mode=ParseMode.HTML, reply_markup=_x_views_package_keyboard(delivery, rate),
         )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xviews:duration:"))
+async def x_views_choose_duration(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    value = call.data.rsplit(":", 1)[-1]
+    state = _pending_x_views.get(int(call.from_user.id)) or {}
+    if state.get("delivery") != "slow":
+        await call.answer("Please choose Slow Drip first.", show_alert=True)
+        return
+    if value == "custom":
+        state["stage"] = "duration"
+        _pending_x_views[int(call.from_user.id)] = state
+        await call.message.edit_text(
+            "<b>Slow Drip · Custom Duration</b>\\n\\n"
+            "Send the duration you want, such as <code>5 hours</code>, <code>3 days</code>, or <code>12 hours</code>.\\n"
+            "Minimum: 2 hours · Maximum: 30 days",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_x_views_cancel_keyboard(),
+        )
+        await call.answer()
+        return
+    try:
+        hours = int(value)
+    except ValueError:
+        await call.answer("Invalid duration.", show_alert=True)
+        return
+    if hours not in {6, 18, 48}:
+        await call.answer("Invalid duration.", show_alert=True)
+        return
+    state["duration_seconds"] = hours * 3600
+    state["stage"] = "choose_package"
+    _pending_x_views[int(call.from_user.id)] = state
+    await call.message.edit_text(
+        f"<b>Slow Drip · {hours} Hours</b>\\n\\nChoose a views package or Custom quantity.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_views_package_keyboard("slow", int(state.get("rate") or 10)),
+    )
     await call.answer()
 
 
