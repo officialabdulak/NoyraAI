@@ -1163,6 +1163,36 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         await call.answer()
         return
     if action == "analytics":
+        # Refresh provider-side statuses before calculating the admin analytics.
+        # Otherwise orders remain locally "processing" until a buyer opens My Orders.
+        for order in await repository.list_x_views_orders_needing_sync(limit=100):
+            provider_order_id = str(order.get("provider_order_id") or "").strip()
+            provider = str(order.get("provider") or "").strip().lower()
+            if not provider_order_id or provider not in {"rss", "owlet"}:
+                continue
+            try:
+                fresh = (
+                    await rss_client.order_status(provider_order_id)
+                    if provider == "rss"
+                    else await owlet_client.order_status(provider_order_id)
+                )
+                if not isinstance(fresh, dict):
+                    continue
+                raw_status = str(fresh.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+                status_aliases = {
+                    "complete": "completed", "success": "completed",
+                    "successful": "completed", "finished": "completed",
+                    "inprogress": "in_progress", "in_process": "processing",
+                    "awaiting": "pending", "canceled": "cancelled",
+                }
+                normalized = status_aliases.get(raw_status, raw_status)
+                if normalized in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
+                    await repository.update_x_views_order(
+                        str(order["id"]), status=normalized,
+                        provider_response=fresh,
+                    )
+            except (RssError, OwletError):
+                logger.info("[X_VIEWS] Analytics status refresh failed for order %s", str(order.get("id"))[:8], exc_info=True)
         stats = await repository.get_x_views_admin_analytics(limit=12, offset=0)
         summary, bonus, campaigns = stats["summary"], stats["bonus"], stats["campaign"]
         lines = [
