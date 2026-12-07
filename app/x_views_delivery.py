@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from datetime import datetime, timedelta, timezone
+
+from aiogram.enums import ParseMode
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from . import repository
+from .owlet import OwletError, owlet_client
+from .rss import RssError, rss_client
+
+logger = logging.getLogger(__name__)
+
+POLL_INTERVAL_SECONDS = 15 * 60
+BATCH_INTERVAL = timedelta(minutes=90)
+FINISH_BUFFER = timedelta(minutes=45)
+
+
+def _normalize_provider_status(payload: dict) -> str:
+    raw = str(payload.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    aliases = {
+        "complete": "completed", "success": "completed", "successful": "completed",
+        "finished": "completed", "inprogress": "in_progress", "in_process": "processing",
+        "awaiting": "pending", "canceled": "cancelled",
+    }
+    return aliases.get(raw, raw)
+
+
+def _is_batch_complete(status: str, payload: dict) -> bool:
+    if status in {"completed", "complete", "success", "finished"}:
+        return True
+    remains = payload.get("remains", payload.get("remaining", payload.get("remaining_views")))
+    try:
+        return remains is not None and int(float(remains)) <= 0 and status not in {"failed", "rejected", "cancelled"}
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _completion_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
+    ]])
+
+
+async def _notify_completed(bot, order: dict, delivery: str) -> None:
+    order_id = str(order.get("id") or "")
+    telegram_id = int(order.get("telegram_id") or 0)
+    if not order_id or not telegram_id:
+        return
+    if delivery == "quick":
+        body = (
+            "<b>Quick Drip Order Completed.</b>\n\n"
+            "Your X Views order has been successfully completed.\n\n"
+            "Enjoy your boosted reach!"
+        )
+    else:
+        body = (
+            "<b>Slow Drip Order Completed.</b>\n\n"
+            "Your scheduled X Views delivery is now complete.\n\n"
+            "Enjoy your boosted reach!"
+        )
+    try:
+        await bot.send_message(
+            telegram_id, body, parse_mode=ParseMode.HTML,
+            reply_markup=_completion_keyboard(),
+        )
+        await repository.mark_x_views_completion_notified(order_id)
+    except Exception:
+        logger.warning("[X_VIEWS] Completion alert failed for order %s", order_id[:8], exc_info=True)
+
+
+async def _fetch_status(provider: str, provider_order_id: str) -> dict | None:
+    try:
+        result = (
+            await rss_client.order_status(provider_order_id)
+            if provider == "rss"
+            else await owlet_client.order_status(provider_order_id)
+        )
+        return result if isinstance(result, dict) else None
+    except (RssError, OwletError):
+        logger.info("[X_VIEWS] Provider status check failed for order %s", provider_order_id, exc_info=True)
+        return None
+
+
+async def _submit_batch(post_url: str, quantity: int, preferred_provider: str) -> tuple[str, str, dict] | None:
+    providers = [preferred_provider, "owlet" if preferred_provider == "rss" else "rss"]
+    for provider in providers:
+        try:
+            result = (
+                await rss_client.add_order(6451, post_url, int(quantity))
+                if provider == "rss"
+                else await owlet_client.add_order(22178, post_url, int(quantity))
+            )
+            payload = result if isinstance(result, dict) else {"response": str(result)[:500]}
+            order_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+            if order_id:
+                return provider, order_id, payload
+            logger.warning("[X_VIEWS] Provider accepted batch without returning order ID: %s", provider)
+            return None
+        except (RssError, OwletError) as exc:
+            if bool(getattr(exc, "uncertain", False)):
+                logger.error("[X_VIEWS] Uncertain provider submission; refusing fallback to prevent duplicate batch")
+                return None
+            logger.info("[X_VIEWS] Provider rejected batch on %s; trying alternate", provider, exc_info=True)
+    return None
+
+
+async def _process_quick_order(bot, order: dict) -> None:
+    provider = str(order.get("provider") or "").lower()
+    provider_order_id = str(order.get("provider_order_id") or "").strip()
+    if provider not in {"rss", "owlet"} or not provider_order_id:
+        return
+    fresh = await _fetch_status(provider, provider_order_id)
+    if not fresh:
+        return
+    status = _normalize_provider_status(fresh)
+    if status not in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
+        return
+    await repository.update_x_views_order(
+        str(order["id"]), status=status, provider_response=fresh,
+    )
+    if status == "completed" and not order.get("completion_notified_at"):
+        await _notify_completed(bot, order, "quick")
+
+
+async def _process_slow_order(bot, order: dict) -> None:
+    order_id = str(order.get("id") or "")
+    state = order.get("delivery_state") or {}
+    if isinstance(state, str):
+        import json
+        try:
+            state = json.loads(state)
+        except Exception:
+            state = {}
+    if not isinstance(state, dict) or not state.get("batches"):
+        logger.warning("[X_VIEWS] Slow Drip order %s has no persisted batch schedule", order_id[:8])
+        return
+
+    batches = list(state.get("batches") or [])
+    current = batches[-1]
+    provider = str(current.get("provider") or order.get("provider") or "rss").lower()
+    provider_order_id = str(current.get("provider_order_id") or order.get("provider_order_id") or "").strip()
+    if not provider_order_id:
+        return
+
+    fresh = await _fetch_status(provider, provider_order_id)
+    if fresh:
+        status = _normalize_provider_status(fresh)
+        current["last_response"] = fresh
+        current["status"] = status
+        current["last_checked_at"] = datetime.now(timezone.utc).isoformat()
+        if not _is_batch_complete(status, fresh):
+            await repository.update_x_views_delivery_state(
+                order_id, delivery_state=state, status=status,
+                provider_response=fresh,
+            )
+            return
+        if current.get("completed_at") is None:
+            current["completed_at"] = datetime.now(timezone.utc).isoformat()
+            current["status"] = "completed"
+            state["completed_views"] = int(state.get("completed_views") or 0) + int(current.get("quantity") or 0)
+            state["remaining_views"] = max(0, int(state.get("total_views") or order.get("quantity") or 0) - int(state["completed_views"]))
+            state["batches"] = batches
+
+    remaining_plan = [int(x) for x in (state.get("remaining_batch_plan") or []) if int(x) > 0]
+    remaining_views = max(0, int(state.get("remaining_views") or 0))
+    if remaining_views <= 0 or not remaining_plan:
+        state["remaining_views"] = 0
+        state["completed_views"] = int(state.get("total_views") or order.get("quantity") or 0)
+        await repository.update_x_views_delivery_state(
+            order_id, delivery_state=state, status="completed",
+            provider_response=fresh or order.get("provider_response") or {},
+            next_batch_at=None,
+        )
+        if not order.get("completion_notified_at"):
+            await _notify_completed(bot, order, "slow")
+        return
+
+    next_batch_at = order.get("delivery_next_batch_at")
+    now = datetime.now(timezone.utc)
+    if next_batch_at and getattr(next_batch_at, "tzinfo", None) is None:
+        next_batch_at = next_batch_at.replace(tzinfo=timezone.utc)
+    if next_batch_at and now < next_batch_at:
+        await repository.update_x_views_delivery_state(
+            order_id, delivery_state=state, status="processing",
+            provider_response=fresh or order.get("provider_response") or {},
+            next_batch_at=next_batch_at,
+        )
+        return
+
+    finish_by = order.get("delivery_finish_by") or order.get("delivery_deadline_at")
+    if finish_by and getattr(finish_by, "tzinfo", None) is None:
+        finish_by = finish_by.replace(tzinfo=timezone.utc)
+    slots_left = max(1, int((finish_by - now).total_seconds() // BATCH_INTERVAL.total_seconds()) + 1) if finish_by else 1
+    merge_count = max(1, math.ceil(len(remaining_plan) / slots_left))
+    batch_quantity = sum(remaining_plan[:merge_count])
+    state["remaining_batch_plan"] = remaining_plan[merge_count:]
+
+    submitted = await _submit_batch(str(order.get("post_url") or ""), batch_quantity, provider)
+    if not submitted:
+        # Leave the order reserved and retry on the next 15-minute status cycle.
+        state["remaining_batch_plan"] = remaining_plan
+        await repository.update_x_views_delivery_state(
+            order_id, delivery_state=state, status="checking",
+            next_batch_at=now + timedelta(minutes=15),
+        )
+        return
+
+    next_provider, next_provider_order_id, response = submitted
+    batch_number = len(batches) + 1
+    batches.append({
+        "number": batch_number, "quantity": batch_quantity,
+        "provider": next_provider, "provider_order_id": next_provider_order_id,
+        "status": "processing", "submitted_at": now.isoformat(),
+    })
+    state["batches"] = batches
+    state["remaining_views"] = max(0, remaining_views)
+    state["last_submitted_at"] = now.isoformat()
+    next_due = min(now + BATCH_INTERVAL, finish_by - timedelta(minutes=30)) if finish_by else now + BATCH_INTERVAL
+    if next_due < now:
+        next_due = now
+    await repository.update_x_views_delivery_state(
+        order_id, delivery_state=state, status="processing",
+        provider=next_provider, provider_order_id=next_provider_order_id,
+        provider_response=response, next_batch_at=next_due,
+    )
+
+
+async def x_views_delivery_worker(bot) -> None:
+    """Refresh Quick Drip every 15 minutes and advance hidden Slow Drip batches."""
+    while True:
+        try:
+            orders = await repository.list_x_views_orders_needing_sync(limit=300)
+            for order in orders:
+                try:
+                    if str(order.get("delivery_type") or "quick").lower() == "slow":
+                        continue
+                    await _process_quick_order(bot, order)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("[X_VIEWS] Quick Drip sync failed for order %s", str(order.get("id"))[:8])
+
+            slow_orders = await repository.list_active_slow_x_views_orders(limit=300)
+            for order in slow_orders:
+                try:
+                    await _process_slow_order(bot, order)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("[X_VIEWS] Slow Drip scheduler failed for order %s", str(order.get("id"))[:8])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[X_VIEWS] Delivery worker cycle failed")
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
