@@ -204,6 +204,7 @@ _pending_payment_method_action: dict[int, bool] = {}
 _pending_referral_campaign_time: set[int] = set()
 _pending_referral_campaign_milestone: set[int] = set()
 _pending_reader_logins: dict[int, dict] = {}
+_pending_x_views: dict[int, dict] = {}
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -573,7 +574,7 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
     has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
     rows = [
         [
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
             InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
         ],
     ]
@@ -3146,6 +3147,267 @@ async def reply_mode_set(call: CallbackQuery):
             return
     await repository.set_creator_reply_mode(call.from_user.id, mode)
     await reply_mode_open(call)
+
+
+
+# X Views checkout UI. Live provider submission stays disabled until
+# provider routing, price validation, and persistent order tracking are ready.
+_X_VIEW_PACKAGES = {1000: 20, 5000: 100, 10000: 200, 20000: 400}
+_X_VIEWS_CUSTOM_MIN = 100
+_X_VIEWS_CUSTOM_MAX = 20_000_000
+
+
+def _x_views_credit_cost(quantity: int) -> int:
+    quantity = int(quantity)
+    if quantity < _X_VIEWS_CUSTOM_MIN or quantity > _X_VIEWS_CUSTOM_MAX:
+        raise ValueError("Choose between 100 and 20,000,000 views.")
+    if quantity % 50:
+        raise ValueError("Custom quantity must be in multiples of 50 views.")
+    return quantity // 50
+
+
+def _x_views_packages_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="1K Views · 20 Credits", callback_data="xviews:package:1000"),
+            InlineKeyboardButton(style="success", text="5K Views · 100 Credits", callback_data="xviews:package:5000"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="10K Views · 200 Credits", callback_data="xviews:package:10000"),
+            InlineKeyboardButton(style="success", text="20K Views · 400 Credits", callback_data="xviews:package:20000"),
+        ],
+        [InlineKeyboardButton(style="success", text="Custom Views", callback_data="xviews:custom")],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open"),
+        ],
+    ])
+
+
+def _x_views_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel")
+    ]])
+
+
+async def _x_views_capture_input(message: Message) -> bool:
+    telegram_id = int(message.from_user.id)
+    state = _pending_x_views.get(telegram_id)
+    if not state or not message.text:
+        return False
+
+    raw = message.text.strip()
+    chat_id = int(state["chat_id"])
+    message_id = int(state["message_id"])
+
+    async def edit(text: str, markup=None):
+        await message.bot.edit_message_text(
+            text, chat_id=chat_id, message_id=message_id,
+            parse_mode=ParseMode.HTML, reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+
+    if raw.lower() in {"/cancel", "cancel"}:
+        _pending_x_views.pop(telegram_id, None)
+        await edit(
+            "<b>X Views checkout cancelled.</b>",
+            InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")
+            ]]),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "quantity":
+        if not raw.isdigit():
+            await edit(
+                "<b>Invalid quantity.</b>\\n\\nEnter a whole number between 100 and 20,000,000, in multiples of 50.",
+                _x_views_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        quantity = int(raw)
+        try:
+            cost = _x_views_credit_cost(quantity)
+        except ValueError as exc:
+            await edit(f"<b>Invalid quantity.</b>\\n\\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        state.update({"quantity": quantity, "credits": cost, "stage": "link"})
+        await edit(
+            f"<b>Custom Views</b>\\n\\nQuantity: <b>{quantity:,} views</b>\\n"
+            f"Cost: <b>{cost:,} credits</b>\\n\\nSend the X post link you want to promote.",
+            _x_views_cancel_keyboard(),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "link":
+        match = re.match(
+            r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)",
+            raw,
+            re.IGNORECASE,
+        )
+        if not match:
+            await edit(
+                "<b>Invalid X post link.</b>\\n\\nSend a public X post URL, such as https://x.com/username/status/123456789.",
+                _x_views_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        username, tweet_id = match.group(1), match.group(2)
+        canonical_url = f"https://x.com/{username}/status/{tweet_id}"
+        state["url"] = canonical_url
+        balances = await repository.get_credit_balances(telegram_id)
+        available = int(balances.get("total", 0))
+        quantity = int(state["quantity"])
+        cost = int(state["credits"])
+        state["stage"] = "confirm"
+        await edit(
+            "<b>Confirm X Views</b>\\n\\n"
+            f"<b>Package:</b> {quantity:,} views\\n"
+            f"<b>Cost:</b> {cost:,} credits\\n"
+            f"<b>Available:</b> {available:,} credits\\n"
+            f"<b>Target:</b> <a href=\\"{html.escape(canonical_url, quote=True)}\\">Open X post</a>\\n\\n"
+            "<i>Checkout preview only. No credits will be charged until live ordering is enabled.</i>",
+            InlineKeyboardMarkup(inline_keyboard=[
+                [
+                    InlineKeyboardButton(style="success", text="Confirm", callback_data="xviews:confirm"),
+                    InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel"),
+                ],
+                [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
+            ]),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+    return False
+
+
+@router.callback_query(F.data == "xviews:open")
+async def x_views_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_views.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>Buy X Views</b>\\n\\nChoose a package. Each 1,000 views costs 20 credits.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_views_packages_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xviews:package:"))
+async def x_views_choose_package(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    try:
+        quantity = int(call.data.rsplit(":", 1)[-1])
+        cost = _X_VIEW_PACKAGES[quantity]
+    except (ValueError, KeyError):
+        await call.answer("That package is unavailable.", show_alert=True)
+        return
+    _pending_x_views[int(call.from_user.id)] = {
+        "stage": "link", "quantity": quantity, "credits": cost,
+        "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        f"<b>{quantity:,} X Views</b>\\n\\nCost: <b>{cost:,} credits</b>\\n\\n"
+        "Send the X post link you want to promote.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_views_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xviews:custom")
+async def x_views_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_views[int(call.from_user.id)] = {
+        "stage": "quantity", "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<b>Custom X Views</b>\\n\\nEnter your quantity.\\n"
+        "Minimum: 100 · Maximum: 20,000,000\\n"
+        "Quantities must be multiples of 50.\\n\\n"
+        "Pricing: 20 credits per 1,000 views.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_views_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xviews:orders")
+async def x_views_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_views.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>My X Views Orders</b>\\n\\nYou don't have any view orders yet. "
+        "Order tracking will appear here when live ordering is enabled.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xviews:cancel")
+async def x_views_cancel(call: CallbackQuery):
+    _pending_x_views.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>X Views checkout cancelled.</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xviews:confirm")
+async def x_views_confirm_preview(call: CallbackQuery):
+    state = _pending_x_views.get(int(call.from_user.id))
+    if not state or state.get("stage") != "confirm":
+        await call.answer("This checkout has expired. Start again.", show_alert=True)
+        return
+    # UI-test mode: never debit credits or submit a provider order here.
+    _pending_x_views.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>X Views checkout preview complete.</b>\\n\\n"
+        "No credits were charged and no order was submitted. "
+        "Live ordering will be enabled after provider routing and order tracking are ready.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
+            [InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")],
+        ]),
+    )
+    await call.answer("UI test complete. No purchase was made.")
 
 
 @router.callback_query(F.data == "user_dashboard:open")
@@ -9568,6 +9830,9 @@ async def generate_from_text(
 ):
 
     telegram_id = int(message.from_user.id)
+
+    if message.text and await _x_views_capture_input(message):
+        return
 
     # Handle an active admin text prompt before checking Raid Reader ownership.
     # A connected reader account may also be used by an admin; reader routing
