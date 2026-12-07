@@ -3593,16 +3593,18 @@ async def _x_views_capture_input(message: Message) -> bool:
         quantity = int(state["quantity"])
         cost = int(state["credits"])
         state["stage"] = "confirm"
+        delivery_label = "Slow Drip" if state.get("delivery") == "slow" else "Quick Drip"
+        duration_label = f"{int(state.get('duration_seconds') or 0) // 3600} hours" if state.get("delivery") == "slow" else ""
         await edit(
-            "<b>Confirm X Views</b>\n\n"
-            f"<b>Package:</b> {quantity:,} views\n"
-            f"<b>Cost:</b> {cost:,} credits\n"
-            f"<b>Delivery:</b> {'Slow Drip' if state.get('delivery') == 'slow' else 'Quick Drip'}\n"
-            + (f"<b>Duration:</b> {int(state.get('duration_seconds') or 0) // 3600} hours\n" if state.get("delivery") == "slow" else "")
-            + f"<b>X Views bonus:</b> {bonus_available:,} credits\n"
-            f"<b>Available P•C:</b> {available:,} credits\n"
-            f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
-            "<i>Your X Views bonus is used first. Only bot-purchased credits and Super Admin P•C can cover the remaining cost. Other bonuses, gifts, daily and subscription credits are excluded.</i>\n\n"
+            "<b>Confirm X Views</b>\\n\\n"
+            f"<b>Package:</b> {quantity:,} views\\n"
+            f"<b>Cost:</b> {cost:,} credits\\n"
+            f"<b>Delivery:</b> {delivery_label}\\n"
+            + (f"<b>Duration:</b> {duration_label}\\n" if duration_label else "")
+            + f"<b>X Views bonus:</b> {bonus_available:,} credits\\n"
+            f"<b>Available P•C:</b> {available:,} credits\\n"
+            f"<b>Target:</b> <a href=\\\"{html.escape(canonical_url, quote=True)}\\\">Open X post</a>\\n\\n"
+            "<i>Your X Views bonus is used first. Only bot-purchased credits and Super Admin P•C can cover the remaining cost. Other bonuses, gifts, daily and subscription credits are excluded.</i>\\n\\n"
             "<i>Confirm below to place your order. Your credits are reserved when the order is submitted.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
                 [
