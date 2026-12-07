@@ -3389,8 +3389,6 @@ def _x_views_credit_cost(quantity: int) -> int:
     quantity = int(quantity)
     if quantity < _X_VIEWS_CUSTOM_MIN or quantity > _X_VIEWS_CUSTOM_MAX:
         raise ValueError("Choose between 100 and 20,000,000 views.")
-    if quantity % 50:
-        raise ValueError("Custom quantity must be in multiples of 50 views.")
     return quantity // 50
 
 
@@ -3452,7 +3450,7 @@ async def _x_views_capture_input(message: Message) -> bool:
     if state.get("stage") == "quantity":
         if not raw.isdigit():
             await edit(
-                "<b>Invalid quantity.</b>\n\nEnter a whole number between 100 and 20,000,000, in multiples of 50.",
+                "<b>Invalid quantity.</b>\n\nEnter any whole-number quantity between 100 and 20,000,000 views.",
                 _x_views_cancel_keyboard(),
             )
             try:
@@ -3462,8 +3460,8 @@ async def _x_views_capture_input(message: Message) -> bool:
             return True
         quantity = int(raw)
         try:
-            if quantity < _X_VIEWS_CUSTOM_MIN or quantity > _X_VIEWS_CUSTOM_MAX or quantity % 50:
-                raise ValueError("Choose 100–20,000,000 views in multiples of 50.")
+            if quantity < _X_VIEWS_CUSTOM_MIN or quantity > _X_VIEWS_CUSTOM_MAX:
+                raise ValueError("Choose any quantity from 100 to 20,000,000 views.")
             rate = int(state.get("rate") or 15)
             cost = (quantity * rate + 999) // 1000
         except ValueError as exc:
@@ -3640,7 +3638,7 @@ async def x_views_custom(call: CallbackQuery):
     await call.message.edit_text(
         "<b>Custom X Views</b>\n\nEnter your quantity.\n"
         "Minimum: 100 · Maximum: 20,000,000\n"
-        "Quantities must be multiples of 50.\n\n"
+        "Any whole-number quantity is accepted.\n\n"
         f"Pricing: {int(_pending_x_views[int(call.from_user.id)].get('rate') or 15)} credits per 1,000 views.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
