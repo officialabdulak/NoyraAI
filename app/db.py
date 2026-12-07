@@ -1045,6 +1045,40 @@ CREATE TABLE IF NOT EXISTS x_views_bonus_accounts (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (remaining_credits <= bonus_credits)
 );
+CREATE TABLE IF NOT EXISTS x_views_bonus_campaigns (
+    campaign_id TEXT PRIMARY KEY,
+    campaign_name TEXT NOT NULL,
+    credits_per_user BIGINT NOT NULL CHECK (credits_per_user > 0),
+    duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 1 AND 90),
+    awarded_by BIGINT,
+    recipients_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS x_views_bonus_grants (
+    campaign_id TEXT NOT NULL REFERENCES x_views_bonus_campaigns(campaign_id) ON DELETE CASCADE,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    bonus_credits BIGINT NOT NULL CHECK (bonus_credits > 0),
+    remaining_credits BIGINT NOT NULL CHECK (remaining_credits >= 0),
+    awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY(campaign_id,telegram_id),
+    CHECK (remaining_credits <= bonus_credits)
+);
+CREATE INDEX IF NOT EXISTS ix_x_views_bonus_grants_user_expiry
+ON x_views_bonus_grants(telegram_id,expires_at) WHERE remaining_credits > 0;
+ALTER TABLE x_views_orders
+ADD COLUMN IF NOT EXISTS x_views_bonus_allocation JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+-- Preserve each user's existing launch bonus as its own 14-day grant.
+INSERT INTO x_views_bonus_campaigns(campaign_id,campaign_name,credits_per_user,duration_days,recipients_count)
+VALUES('launch_20261207','Launch X Views Bonus',20,14,
+       (SELECT COUNT(*) FROM x_views_bonus_accounts))
+ON CONFLICT(campaign_id) DO NOTHING;
+INSERT INTO x_views_bonus_grants(campaign_id,telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at)
+SELECT 'launch_20261207',telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at
+FROM x_views_bonus_accounts
+ON CONFLICT(campaign_id,telegram_id) DO NOTHING;
+
 CREATE INDEX IF NOT EXISTS ix_x_views_bonus_expiry
 ON x_views_bonus_accounts(expires_at) WHERE remaining_credits > 0;
 
