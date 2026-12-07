@@ -639,7 +639,7 @@ CHECK (purchased_balance >= 0);
 CREATE OR REPLACE FUNCTION maintain_purchased_credit_balance()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $pc$
 DECLARE
     source_name TEXT := COALESCE(NEW.metadata->>'source','');
     delta BIGINT := 0;
@@ -685,7 +685,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$;
+$pc$;
 
 DROP TRIGGER IF EXISTS trg_credit_ledger_purchased_balance ON credit_ledger;
 CREATE TRIGGER trg_credit_ledger_purchased_balance
