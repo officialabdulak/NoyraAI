@@ -3552,7 +3552,10 @@ async def x_views_choose_delivery(call: CallbackQuery):
             InlineKeyboardButton(style="success", text=f"20K Views · {packages[20000]} Credits", callback_data=f"xviews:package:{delivery}:20000"),
         ],
         [InlineKeyboardButton(style="success", text="Custom Views", callback_data=f"xviews:custom:{delivery}")],
-        [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open"),
+        ],
     ])
     label = "Quick Drip" if delivery == "quick" else "Slow Drip"
     await call.message.edit_text(
