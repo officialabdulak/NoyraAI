@@ -48,7 +48,7 @@ def _is_batch_complete(status: str, payload: dict) -> bool:
 
 def _completion_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
         InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
     ]])
 
