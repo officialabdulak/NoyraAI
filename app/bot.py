@@ -3498,10 +3498,10 @@ async def _x_views_capture_input(message: Message) -> bool:
         return True
 
     if state.get("stage") == "duration":
-        match = re.fullmatch(r"(\\d+)\\s*(h|hr|hrs|hour|hours|d|day|days)", raw.lower())
+        match = re.fullmatch(r"(\d+)\s*(h|hr|hrs|hour|hours|d|day|days)", raw.lower())
         if not match:
             await edit(
-                "<b>Invalid delivery duration.</b>\\n\\nSend a value such as <code>6 hours</code> or <code>2 days</code>.",
+                "<b>Invalid delivery duration.</b>\n\nSend a value such as <code>6 hours</code> or <code>2 days</code>.",
                 _x_views_cancel_keyboard(),
             )
             try:
@@ -3522,7 +3522,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         state["duration_seconds"] = duration_seconds
         state["stage"] = "choose_package"
         await edit(
-            f"<b>Slow Drip · {html.escape(raw)}</b>\\n\\nChoose a views package or Custom quantity.",
+            f"<b>Slow Drip · {html.escape(raw)}</b>\n\nChoose a views package or Custom quantity.",
             _x_views_package_keyboard("slow", int(state.get("rate") or 10)),
         )
         try:
