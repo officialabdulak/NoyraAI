@@ -3610,19 +3610,19 @@ async def x_views_orders(call: CallbackQuery):
             delivered = max(0, quantity - remaining)
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\\n<code>{short_id}</code> · {quantity:,} views"
+                f"\n<code>{short_id}</code> · {quantity:,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
-                f"\\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
+                f"\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
+                f"\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
             )
             post_url = str(item.get("post_url") or "").strip()
             if post_url.startswith(("https://x.com/", "https://twitter.com/")):
                 keyboard_rows.append([
                     InlineKeyboardButton(text=f"View Tweet · {short_id}", url=post_url)
                 ])
-        body = "\\n".join(lines)
+        body = "\n".join(lines)
     else:
-        body = "<b>My X Views Orders</b>\\n\\nNo orders yet."
+        body = "<b>My X Views Orders</b>\n\nNo orders yet."
     keyboard_rows.append([
         InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")
     ])
@@ -6200,7 +6200,7 @@ def _rss_catalogue_diagnostic(services: list) -> str:
             and not isinstance(value, (dict, list))
         }
         samples.append(json.dumps(safe, ensure_ascii=False)[:650])
-    return "\\n".join(samples)[:2500]
+    return "\n".join(samples)[:2500]
 
 
 def _rss_keyboard() -> InlineKeyboardMarkup:
