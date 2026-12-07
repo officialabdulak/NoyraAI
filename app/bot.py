@@ -3369,11 +3369,31 @@ async def x_views_orders(call: CallbackQuery):
     if orders:
         lines = ["<b>My X Views Orders</b>"]
         for item in orders:
+            current_status = str(item["status"])
+            provider_order_id = item.get("provider_order_id")
+            provider = item.get("provider")
+            if current_status == "processing" and provider_order_id:
+                try:
+                    provider_data = (
+                        await rss_client.order_status(str(provider_order_id))
+                        if provider == "rss"
+                        else await owlet_client.order_status(str(provider_order_id))
+                    )
+                    raw_status = str(provider_data.get("status") or "Processing") if isinstance(provider_data, dict) else "Processing"
+                    normalized = raw_status.strip().lower().replace(" ", "_")
+                    if normalized in {"completed", "partial", "processing", "pending", "canceled", "cancelled", "failed", "in_progress"}:
+                        current_status = normalized
+                        await repository.update_x_views_order(
+                            str(item["id"]), status=current_status,
+                            provider_response=provider_data if isinstance(provider_data, dict) else {"status": raw_status},
+                        )
+                except (RssError, OwletError):
+                    pass
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\n<code>{short_id}</code> · {int(item['quantity']):,} views"
+                f"\\n<code>{short_id}</code> · {int(item['quantity']):,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\nStatus: <b>{html.escape(str(item['status']).replace('_',' ').title())}</b>"
+                f"\\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
             )
         body = "\\n".join(lines)
     else:
