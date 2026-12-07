@@ -505,6 +505,16 @@ async def create_x_views_bonus_campaign(*, campaign_id: str, name: str, credits:
             "credits":credits,"days":duration_days}
 
 
+async def count_x_views_bonus_recipients() -> int:
+    row = await pool().fetchrow(
+        """SELECT COUNT(*) AS total FROM (
+               SELECT telegram_id FROM user_accounts WHERE account_status='active'
+               UNION SELECT telegram_id FROM access_users WHERE active=TRUE AND role='super_admin'
+           ) recipients"""
+    )
+    return int(row["total"] or 0)
+
+
 async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
     summary = await pool().fetchrow(
         """SELECT COUNT(*) AS orders,
