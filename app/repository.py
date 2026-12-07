@@ -3491,7 +3491,7 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
 
 async def list_x_views_orders(telegram_id: int, limit: int = 10) -> list[dict]:
     rows = await pool().fetch(
-        """SELECT id,quantity,credits,status,created_at
+        """SELECT id,quantity,credits,status,created_at,provider,provider_order_id
            FROM x_views_orders WHERE telegram_id=$1
            ORDER BY created_at DESC LIMIT $2""",
         int(telegram_id), max(1, min(int(limit), 20)),
