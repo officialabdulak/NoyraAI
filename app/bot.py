@@ -3567,7 +3567,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
     if delivery not in {"quick", "slow"}:
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
-    rate = 25 if delivery == "quick" else 15
+    rate = 20 if delivery == "quick" else 15
     _pending_x_views[int(call.from_user.id)] = {"delivery": delivery, "rate": rate}
     packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -3602,7 +3602,7 @@ async def x_views_choose_package(call: CallbackQuery):
     delivery = parts[-2] if len(parts) == 4 else "slow"
     try:
         quantity = int(parts[-1])
-        rate = 25 if delivery == "quick" else 15
+        rate = 20 if delivery == "quick" else 15
         if quantity not in {1000, 5000, 10000, 20000}:
             raise ValueError
         cost = quantity * rate // 1000
