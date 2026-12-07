@@ -3392,6 +3392,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                quantity: int, credits: int) -> dict | None:
     """Atomically reserve purchased credits and create one X Views order."""
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
+    order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
             existing = await conn.fetchrow("SELECT * FROM x_views_orders WHERE id=$1 FOR UPDATE", order_id)
@@ -3432,6 +3433,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
 async def update_x_views_order(order_id: str, *, status: str, provider: str | None = None,
                                provider_order_id: str | None = None,
                                provider_response: dict | None = None) -> None:
+    order_id = uuid.UUID(str(order_id))
     await pool().execute(
         """UPDATE x_views_orders
            SET status=$2, provider=COALESCE($3,provider),
@@ -3445,6 +3447,7 @@ async def update_x_views_order(order_id: str, *, status: str, provider: str | No
 
 async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
     """Idempotently refund a rejected order and restore its original paid-credit bucket."""
+    order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
             order = await conn.fetchrow(
