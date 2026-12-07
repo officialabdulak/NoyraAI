@@ -529,6 +529,53 @@ async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+
+
+async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
+    rows = await pool().fetch(
+        """SELECT id,telegram_id,post_url,quantity,credits,status,provider,provider_order_id,
+                  provider_response,delivery_duration_seconds,delivery_started_at,delivery_deadline_at,
+                  delivery_finish_by,delivery_next_batch_at,delivery_state,completion_notified_at
+           FROM x_views_orders
+           WHERE delivery_type='slow'
+             AND status IN ('submitting','pending','processing','checking','in_progress','partial')
+           ORDER BY COALESCE(delivery_next_batch_at,updated_at),created_at
+           LIMIT $1""",
+        max(1, min(int(limit), 500)),
+    )
+    return [dict(row) for row in rows]
+
+
+async def update_x_views_delivery_state(
+    order_id: str, *, delivery_state: dict, status: str | None = None,
+    provider: str | None = None, provider_order_id: str | None = None,
+    provider_response: dict | None = None, next_batch_at=None,
+) -> None:
+    order_id = uuid.UUID(str(order_id))
+    await pool().execute(
+        """UPDATE x_views_orders
+           SET delivery_state=$2::jsonb,
+               status=COALESCE($3,status),
+               provider=COALESCE($4,provider),
+               provider_order_id=COALESCE($5,provider_order_id),
+               provider_response=COALESCE($6::jsonb,provider_response),
+               delivery_next_batch_at=$7,
+               updated_at=NOW()
+           WHERE id=$1""",
+        order_id, json.dumps(delivery_state), status, provider, provider_order_id,
+        json.dumps(provider_response) if provider_response is not None else None, next_batch_at,
+    )
+
+
+async def mark_x_views_completion_notified(order_id: str) -> bool:
+    result = await pool().execute(
+        """UPDATE x_views_orders SET completion_notified_at=NOW(),updated_at=NOW()
+           WHERE id=$1 AND completion_notified_at IS NULL AND status='completed'""",
+        uuid.UUID(str(order_id)),
+    )
+    return result.endswith("1")
+
+
 async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
     summary = await pool().fetchrow(
         """SELECT COUNT(*) AS orders,
@@ -3570,9 +3617,19 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
 
 
 async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str,
-                               quantity: int, credits: int) -> dict | None:
-    """Spend eligible X Views promo grants FIFO by expiry, then eligible purchased credits."""
+                               quantity: int, credits: int, delivery_type: str = "quick",
+                               delivery_duration_seconds: int | None = None) -> dict | None:
+    """Reserve eligible credits once for a Quick or scheduled multi-batch X Views order."""
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
+    delivery_type = str(delivery_type or "quick").lower()
+    if delivery_type not in {"quick", "slow"}:
+        raise ValueError("Invalid X Views delivery type.")
+    delivery_duration_seconds = int(delivery_duration_seconds or 0) if delivery_type == "slow" else None
+    if delivery_type == "slow" and not 7200 <= delivery_duration_seconds <= 30 * 86400:
+        raise ValueError("Slow Drip duration must be between 2 hours and 30 days.")
+    started_at = datetime.now(timezone.utc) if delivery_type == "slow" else None
+    deadline_at = started_at + timedelta(seconds=delivery_duration_seconds) if started_at else None
+    finish_by = deadline_at - timedelta(minutes=45) if deadline_at else None
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
@@ -3647,9 +3704,13 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
 
             row = await conn.fetchrow(
                 """INSERT INTO x_views_orders(
-                       id,telegram_id,post_url,quantity,credits,x_views_bonus_credits_used,x_views_bonus_allocation,status
-                   ) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'submitting') RETURNING *""",
+                       id,telegram_id,post_url,quantity,credits,x_views_bonus_credits_used,x_views_bonus_allocation,
+                       delivery_type,delivery_duration_seconds,delivery_started_at,delivery_deadline_at,
+                       delivery_finish_by,delivery_next_batch_at,delivery_state,status
+                   ) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$10,$13::jsonb,'submitting') RETURNING *""",
                 order_id, telegram_id, post_url, quantity, credits, bonus_used, json.dumps(bonus_allocation),
+                delivery_type, delivery_duration_seconds, started_at, deadline_at, finish_by,
+                json.dumps({"total_views":quantity,"remaining_views":quantity,"batches":[],"next_batch_number":1}),
             )
             return dict(row)
 
