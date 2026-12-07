@@ -1025,6 +1025,7 @@ CREATE TABLE IF NOT EXISTS x_views_orders (
     post_url TEXT NOT NULL,
     quantity BIGINT NOT NULL CHECK (quantity >= 100),
     credits BIGINT NOT NULL CHECK (credits > 0),
+    x_views_bonus_credits_used BIGINT NOT NULL DEFAULT 0 CHECK (x_views_bonus_credits_used >= 0),
     provider TEXT,
     provider_order_id TEXT,
     status TEXT NOT NULL DEFAULT 'submitting',
@@ -1032,6 +1033,21 @@ CREATE TABLE IF NOT EXISTS x_views_orders (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE x_views_orders
+ADD COLUMN IF NOT EXISTS x_views_bonus_credits_used BIGINT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS x_views_bonus_accounts (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    bonus_credits BIGINT NOT NULL DEFAULT 20 CHECK (bonus_credits >= 0),
+    remaining_credits BIGINT NOT NULL DEFAULT 20 CHECK (remaining_credits >= 0),
+    awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '14 days'),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (remaining_credits <= bonus_credits)
+);
+CREATE INDEX IF NOT EXISTS ix_x_views_bonus_expiry
+ON x_views_bonus_accounts(expires_at) WHERE remaining_credits > 0;
+
 CREATE INDEX IF NOT EXISTS ix_x_views_orders_user_created
 ON x_views_orders(telegram_id, created_at DESC);
 
