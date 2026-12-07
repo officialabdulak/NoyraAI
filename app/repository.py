@@ -3226,6 +3226,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
+                       COALESCE(c.purchased_balance,0) AS purchase_eligible,
                        COALESCE(t.balance,0) AS trial,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
@@ -3270,8 +3271,10 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
     # Older daily-credit rows can retain a higher balance after an allowance reduction.
     # Never expose or count more daily credits than the user's current tier permits.
     daily = min(max(0, daily), max(0, daily_limit))
+    purchase_eligible = int(row["purchase_eligible"]) if row else 0
     return {"daily": daily, "daily_limit": daily_limit, "trial": trial,
-            "purchased": purchased, "total": daily + trial + purchased}
+            "purchased": purchased, "purchase_eligible": purchase_eligible,
+            "total": daily + trial + purchased}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
