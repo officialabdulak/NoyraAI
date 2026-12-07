@@ -3282,7 +3282,7 @@ async def _x_views_capture_input(message: Message) -> bool:
             "<b>Confirm X Views</b>\n\n"
             f"<b>Package:</b> {quantity:,} views\n"
             f"<b>Cost:</b> {cost:,} credits\n"
-            f"<b>Available P•C:</b> {available:,} credits\n
+            f"<b>Available P•C:</b> {available:,} credits\n"
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
             "<i>Only bot-purchased credits and Super Admin P•C qualify. Bonuses, gifts, daily and subscription credits are excluded.</i>\n\n"
             "<i>Confirm below to place your order. Your credits are reserved when the order is submitted.</i>",
