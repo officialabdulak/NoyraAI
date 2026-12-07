@@ -1227,9 +1227,24 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         return
     if action == "toggle_reminders":
         settings = await repository.get_x_views_bonus_settings()
-        await repository.set_x_views_bonus_setting("x_views_bonus_reminders", "false" if settings["reminders"] else "true")
+        enabled = not bool(settings["reminders"])
+        await repository.set_x_views_bonus_setting("x_views_bonus_reminders", "true" if enabled else "false")
+        settings["reminders"] = enabled
+        await call.message.edit_text(
+            "<b>X Views Bonus Settings</b>\\n\\n"
+            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\\n"
+            f"Expiry: <b>{settings['days']} days</b>\\n"
+            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\\n\\n"
+            "Changes apply to the next Regift Everyone campaign.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
+                [InlineKeyboardButton(style="success", text="Set Expiry Days", callback_data="xviews_admin:set_days")],
+                [InlineKeyboardButton(style="success", text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
+                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+            ]),
+        )
         await call.answer("Bonus reminders setting updated.")
-        await super_admin_x_views_panel(call.model_copy(update={"data":"xviews_admin:settings"}))
         return
     if action == "regift":
         settings = await repository.get_x_views_bonus_settings()
