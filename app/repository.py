@@ -584,6 +584,13 @@ async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]
         """SELECT id,telegram_id,quantity,delivery_type,status,completion_notified_at
            FROM x_views_orders
            WHERE status='completed' AND completion_notified_at IS NULL
+             AND (
+                 COALESCE(delivery_type,'quick') <> 'slow'
+                 OR (
+                     COALESCE((delivery_state->>'remaining_views')::bigint,quantity::bigint)=0
+                     AND COALESCE((delivery_state->>'completed_views')::bigint,0)>=quantity
+                 )
+             )
            ORDER BY updated_at ASC LIMIT $1""",
         max(1, min(int(limit), 500)),
     )
@@ -593,7 +600,14 @@ async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]
 async def mark_x_views_completion_notified(order_id: str) -> bool:
     result = await pool().execute(
         """UPDATE x_views_orders SET completion_notified_at=NOW(),updated_at=NOW()
-           WHERE id=$1 AND completion_notified_at IS NULL AND status='completed'""",
+           WHERE id=$1 AND completion_notified_at IS NULL AND status='completed'
+             AND (
+                 COALESCE(delivery_type,'quick') <> 'slow'
+                 OR (
+                     COALESCE((delivery_state->>'remaining_views')::bigint,quantity::bigint)=0
+                     AND COALESCE((delivery_state->>'completed_views')::bigint,0)>=quantity
+                 )
+             )""",
         uuid.UUID(str(order_id)),
     )
     return result.endswith("1")
