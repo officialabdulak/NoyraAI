@@ -585,8 +585,8 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
     await pool().execute(
         """DELETE FROM notification_deliveries
            WHERE notification_type='x_views_bonus_initial'
-             AND sent_at IS NULL AND created_at < $1-INTERVAL '10 minutes'""",
-        now,
+             AND sent_at IS NULL AND created_at < $1""",
+        now - timedelta(minutes=10),
     )
     initial_users = await pool().fetch(
         """SELECT b.telegram_id
@@ -648,8 +648,8 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
     await pool().execute(
         """DELETE FROM notification_deliveries
            WHERE notification_type='x_views_bonus_reminder'
-             AND sent_at IS NULL AND created_at < $1-INTERVAL '10 minutes'""",
-        now,
+             AND sent_at IS NULL AND created_at < $1""",
+        now - timedelta(minutes=10),
     )
     reminders = await pool().fetch(
         """SELECT b.telegram_id,b.remaining_credits,b.expires_at
