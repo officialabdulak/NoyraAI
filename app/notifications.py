@@ -590,12 +590,10 @@ async def _send_missed_50_credit_regift_notices(bot, now: datetime) -> dict[str,
         """SELECT g.telegram_id, g.campaign_id, g.bonus_credits, g.expires_at
            FROM x_views_bonus_grants g
            JOIN x_views_bonus_campaigns c ON c.campaign_id=g.campaign_id
-           JOIN user_accounts u ON u.telegram_id=g.telegram_id
            WHERE c.campaign_name='Super Admin X Views Regift'
              AND c.credits_per_user=50
              AND g.bonus_credits=50
              AND g.expires_at>$1
-             AND u.account_status='active'
            ORDER BY g.awarded_at,g.telegram_id""",
         now,
     )
