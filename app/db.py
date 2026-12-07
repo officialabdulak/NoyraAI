@@ -630,6 +630,112 @@ ALTER TABLE credit_accounts
 ADD COLUMN IF NOT EXISTS giftable_balance BIGINT NOT NULL DEFAULT 0
 CHECK (giftable_balance >= 0);
 
+-- Dedicated spendable balance for genuine Purchased Credits (P•C).
+-- Only bot-verified payments and Super Admin P•C grants qualify.
+ALTER TABLE credit_accounts
+ADD COLUMN IF NOT EXISTS purchased_balance BIGINT NOT NULL DEFAULT 0
+CHECK (purchased_balance >= 0);
+
+CREATE OR REPLACE FUNCTION maintain_purchased_credit_balance()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+DECLARE
+    source_name TEXT := COALESCE(NEW.metadata->>'source','');
+    delta BIGINT := 0;
+    wallet_used BIGINT := 0;
+BEGIN
+    IF NEW.entry_type = 'credit' AND NEW.amount > 0 THEN
+        IF NEW.reference LIKE 'payment:%' OR source_name = 'admin_purchase' THEN
+            delta := NEW.amount;
+        ELSIF source_name = 'x_views_refund' THEN
+            delta := NEW.amount;
+        ELSIF NEW.reference LIKE 'gift-reverse:%' THEN
+            delta := GREATEST(0, COALESCE((NEW.metadata->>'purchased_credits_restored')::BIGINT,0));
+        END IF;
+    ELSIF NEW.entry_type = 'debit' AND NEW.amount < 0 THEN
+        IF source_name IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry') THEN
+            delta := 0;
+        ELSIF NEW.metadata ? 'purchased_credits_used' THEN
+            delta := -GREATEST(0, COALESCE((NEW.metadata->>'purchased_credits_used')::BIGINT,0));
+        ELSIF source_name IN ('x_views_order','admin_adjustment')
+              OR NEW.reference LIKE 'admin-credit-deduct:%'
+              OR NEW.reference LIKE 'gift-send:%' THEN
+            delta := NEW.amount;
+        ELSIF NEW.metadata ? 'daily_credits_used' OR NEW.metadata ? 'trial_credits_used' THEN
+            wallet_used := GREATEST(
+                0,
+                -NEW.amount
+                - COALESCE((NEW.metadata->>'daily_credits_used')::BIGINT,0)
+                - COALESCE((NEW.metadata->>'trial_credits_used')::BIGINT,0)
+            );
+            delta := -wallet_used;
+        ELSE
+            -- Unknown legacy wallet debits are treated conservatively.
+            delta := NEW.amount;
+        END IF;
+    END IF;
+
+    IF delta <> 0 THEN
+        INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,updated_at)
+        VALUES(NEW.telegram_id,0,GREATEST(0,delta),NOW())
+        ON CONFLICT(telegram_id) DO UPDATE
+        SET purchased_balance=GREATEST(0,credit_accounts.purchased_balance+delta),
+            updated_at=NOW();
+    END IF;
+    RETURN NEW;
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_credit_ledger_purchased_balance ON credit_ledger;
+CREATE TRIGGER trg_credit_ledger_purchased_balance
+AFTER INSERT ON credit_ledger
+FOR EACH ROW EXECUTE FUNCTION maintain_purchased_credit_balance();
+
+-- Reconstruct existing eligible P•C from the append-only ledger. Campaign,
+-- referral, signup, trial, admin-gift and user-gift credits are deliberately excluded.
+UPDATE credit_accounts ca
+SET purchased_balance = GREATEST(0, COALESCE((
+    SELECT SUM(
+        CASE
+            WHEN cl.entry_type='credit' AND cl.amount>0
+                 AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase')
+                THEN cl.amount
+            WHEN cl.entry_type='credit' AND cl.amount>0
+                 AND cl.metadata->>'source'='x_views_refund'
+                THEN cl.amount
+            WHEN cl.entry_type='credit' AND cl.amount>0
+                 AND cl.reference LIKE 'gift-reverse:%'
+                THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+            WHEN cl.entry_type='debit' AND cl.amount<0
+                 AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                THEN 0
+            WHEN cl.entry_type='debit' AND cl.amount<0
+                 AND cl.metadata ? 'purchased_credits_used'
+                THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+            WHEN cl.entry_type='debit' AND cl.amount<0
+                 AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                      OR cl.reference LIKE 'admin-credit-deduct:%'
+                      OR cl.reference LIKE 'gift-send:%')
+                THEN cl.amount
+            WHEN cl.entry_type='debit' AND cl.amount<0
+                 AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
+                THEN -GREATEST(
+                    0,
+                    -cl.amount
+                    -COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                    -COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0)
+                )
+            WHEN cl.entry_type='debit' AND cl.amount<0
+                THEN cl.amount
+            ELSE 0
+        END
+    )
+    FROM credit_ledger cl
+    WHERE cl.telegram_id=ca.telegram_id
+),0));
+
+
 -- Only verified purchases and user-to-user gifts are transferable.
 -- Legacy admin gifts are now non-transferable; referral/campaign rewards are excluded.
 -- Debit usage is subtracted, not added, when backfilling a zero giftable balance.
