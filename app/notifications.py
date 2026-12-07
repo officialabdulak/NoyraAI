@@ -568,6 +568,138 @@ async def _retroactive_credit_bonus_today() -> None:
     logger.info("[NOTIFICATIONS] Retroactive credit bonus applied: %s credits", applied)
 
 
+async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
+    """Award every account once, deliver the launch note, and remind at 09:00/21:00 WAT."""
+    await repository.award_x_views_bonus_to_all(
+        extra_telegram_ids=list(get_settings().super_admin_ids)
+    )
+    await pool().execute(
+        """UPDATE x_views_bonus_accounts
+           SET remaining_credits=0,updated_at=NOW()
+           WHERE expires_at <= $1 AND remaining_credits > 0""",
+        now,
+    )
+
+    initial_period = "x_views_20_launch_20261207"
+    # Recover a worker interruption that happened after claiming but before sending.
+    await pool().execute(
+        """DELETE FROM notification_deliveries
+           WHERE notification_type='x_views_bonus_initial'
+             AND sent_at IS NULL AND created_at < $1-INTERVAL '10 minutes'""",
+        now,
+    )
+    initial_users = await pool().fetch(
+        """SELECT b.telegram_id
+           FROM x_views_bonus_accounts b
+           JOIN user_accounts u ON u.telegram_id=b.telegram_id
+           WHERE u.account_status='active'
+             AND b.remaining_credits>0 AND b.expires_at>$1
+             AND NOT EXISTS (
+                 SELECT 1 FROM notification_deliveries d
+                 WHERE d.telegram_id=b.telegram_id
+                   AND d.notification_type='x_views_bonus_initial'
+                   AND d.period_key=$2 AND d.sent_at IS NOT NULL
+             )
+           ORDER BY b.awarded_at,b.telegram_id""",
+        now, initial_period,
+    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+    ]])
+    for row in initial_users:
+        telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'x_views_bonus_initial',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, initial_period,
+        )
+        if claimed is None:
+            continue
+        try:
+            await bot.send_message(
+                telegram_id,
+                "🎉 Your 20 𝕏 Views Bonus Is Ready!\n\n"
+                "You’ve received 20 bonus credits to buy 1,000 𝕏 Views.\n\n"
+                "Use your bonus within 14 days before it expires.",
+                reply_markup=keyboard,
+            )
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_initial' AND period_key=$2""",
+                telegram_id, initial_period,
+            )
+        except Exception:
+            logger.info("[X_VIEWS_BONUS] Initial notice failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_initial' AND period_key=$2""",
+                telegram_id, initial_period,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+
+    # Nigeria time (WAT, UTC+1): one reminder in the morning and one at night.
+    local_now = now + timedelta(hours=1)
+    if local_now.hour not in {9, 21} or local_now.minute > 5:
+        return
+    slot = "morning" if local_now.hour == 9 else "night"
+    period_key = f"{local_now.date().isoformat()}:{slot}"
+    await pool().execute(
+        """DELETE FROM notification_deliveries
+           WHERE notification_type='x_views_bonus_reminder'
+             AND sent_at IS NULL AND created_at < $1-INTERVAL '10 minutes'""",
+        now,
+    )
+    reminders = await pool().fetch(
+        """SELECT b.telegram_id,b.remaining_credits,b.expires_at
+           FROM x_views_bonus_accounts b
+           JOIN user_accounts u ON u.telegram_id=b.telegram_id
+           WHERE u.account_status='active'
+             AND b.remaining_credits>0 AND b.expires_at>$1
+             AND EXISTS (
+                 SELECT 1 FROM notification_deliveries i
+                 WHERE i.telegram_id=b.telegram_id
+                   AND i.notification_type='x_views_bonus_initial'
+                   AND i.period_key=$2 AND i.sent_at IS NOT NULL
+             )
+           ORDER BY b.expires_at,b.telegram_id""",
+        now, initial_period,
+    )
+    for row in reminders:
+        telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'x_views_bonus_reminder',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, period_key,
+        )
+        if claimed is None:
+            continue
+        seconds_left = max(0, (row["expires_at"] - now).total_seconds())
+        days_left = max(1, int((seconds_left + 86399) // 86400))
+        reminder = (
+            "Your 𝕏 Views Bonus Is Waiting!\n\n"
+            f"You still have {int(row['remaining_credits']):,} bonus credits available for 𝕏 Views.\n\n"
+            f"Use your bonus before it expires in {days_left} day(s)."
+        )
+        try:
+            await bot.send_message(telegram_id, reminder, reply_markup=keyboard)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_reminder' AND period_key=$2""",
+                telegram_id, period_key,
+            )
+        except Exception:
+            logger.info("[X_VIEWS_BONUS] Reminder failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_reminder' AND period_key=$2""",
+                telegram_id, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+
+
 async def notification_worker(bot) -> None:
     bot = BlockedUserCleanupBot(bot)
     logger.info("[NOTIFICATIONS] Randomized notification worker started")
@@ -587,6 +719,7 @@ async def notification_worker(bot) -> None:
     while True:
         try:
             now = datetime.now(timezone.utc)
+            await _run_x_views_bonus_campaign(bot, now)
             await _run_credit_bonus_campaign(bot, now)
             await _prepare_schedules(now)
             await _deliver_due(bot, now)
