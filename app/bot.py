@@ -3517,12 +3517,13 @@ async def x_views_open(call: CallbackQuery):
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>Choose your delivery needs</b>\\n\\nSelect how you want your X Views delivered.",
+        "<b>Choose your delivery needs</b>\n\nSelect how you want your X Views delivered.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Quick Drip", callback_data="xviews:delivery:quick")],
-            [InlineKeyboardButton(style="success", text="Slow Drip", callback_data="xviews:delivery:slow")],
-            [InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")],
+            [
+                InlineKeyboardButton(style="success", text="Quick Drip", callback_data="xviews:delivery:quick"),
+                InlineKeyboardButton(style="success", text="Slow Drip", callback_data="xviews:delivery:slow"),
+            ],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
         ]),
     )
@@ -3555,7 +3556,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
     ])
     label = "Quick Drip" if delivery == "quick" else "Slow Drip"
     await call.message.edit_text(
-        f"<b>{label}</b>\\n\\nEach 1,000 views costs {rate} credits.\\n\\nChoose a package.",
+        f"<b>{label}</b>\n\nEach 1,000 views costs {rate} credits.\n\nChoose a package.",
         parse_mode=ParseMode.HTML, reply_markup=keyboard,
     )
     await call.answer()
@@ -3583,7 +3584,7 @@ async def x_views_choose_package(call: CallbackQuery):
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        f"<b>{quantity:,} X Views</b>\\n\\nCost: <b>{cost:,} credits</b>\\n\\n"
+        f"<b>{quantity:,} X Views</b>\n\nCost: <b>{cost:,} credits</b>\n\n"
         "Send the X post link you want to promote.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
