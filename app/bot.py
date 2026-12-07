@@ -1248,7 +1248,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         return
     if action == "regift":
         settings = await repository.get_x_views_bonus_settings()
-        recipients = await repository.count_broadcast_recipients()
+        recipients = await repository.count_x_views_bonus_recipients()
         await call.message.edit_text(
             "<b>Confirm X Views Bonus Regift</b>\n\n"
             f"Recipients: <b>{recipients:,}</b> active accounts plus configured Super Admins\n"
