@@ -1069,6 +1069,20 @@ ON x_views_bonus_grants(telegram_id,expires_at) WHERE remaining_credits > 0;
 ALTER TABLE x_views_orders
 ADD COLUMN IF NOT EXISTS x_views_bonus_allocation JSONB NOT NULL DEFAULT '[]'::jsonb;
 
+-- Slow Drip delivery is one customer order with a durable hidden batch schedule.
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_type TEXT NOT NULL DEFAULT 'quick';
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_duration_seconds BIGINT;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_started_at TIMESTAMPTZ;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_deadline_at TIMESTAMPTZ;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_finish_by TIMESTAMPTZ;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_next_batch_at TIMESTAMPTZ;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_state JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS completion_notified_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS ix_x_views_orders_slow_delivery
+ON x_views_orders(status,delivery_next_batch_at)
+WHERE delivery_type='slow' AND status IN ('pending','processing','in_progress','checking');
+
+
 -- Preserve each user's existing launch bonus as its own 14-day grant.
 INSERT INTO x_views_bonus_campaigns(campaign_id,campaign_name,credits_per_user,duration_days,recipients_count)
 VALUES('launch_20261207','Launch X Views Bonus',20,14,
