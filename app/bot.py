@@ -3467,7 +3467,7 @@ async def _x_views_capture_input(message: Message) -> bool:
             rate = int(state.get("rate") or 15)
             cost = (quantity * rate + 999) // 1000
         except ValueError as exc:
-            await edit(f"<b>Invalid quantity.</b>\\n\\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
+            await edit(f"<b>Invalid quantity.</b>\n\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
             try:
                 await message.delete()
             except Exception:
