@@ -3942,6 +3942,7 @@ async def x_views_confirm(call: CallbackQuery):
                 "remaining_views": quantity - provider_quantity,
                 "completed_views": 0,
                 "batch_plan": batch_plan,
+                "remaining_batch_plan": batch_plan[1:],
                 "next_batch_number": 2,
                 "batches": [{
                     "number": 1, "quantity": provider_quantity,
