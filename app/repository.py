@@ -500,7 +500,9 @@ async def create_x_views_bonus_campaign(*, campaign_id: str, name: str, credits:
                        ON CONFLICT(campaign_id,telegram_id) DO NOTHING""",
                     campaign_id, int(recipient["telegram_id"]), credits, duration_days,
                 )
-    return {"campaign_id":campaign_id,"recipients":len(recipients),"credits":credits,"days":duration_days}
+    return {"campaign_id":campaign_id,"recipients":len(recipients),
+            "recipient_ids":[int(row["telegram_id"]) for row in recipients],
+            "credits":credits,"days":duration_days}
 
 
 async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
