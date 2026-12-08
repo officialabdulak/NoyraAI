@@ -1310,43 +1310,21 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             duration_days=settings["days"],
             awarded_by=call.from_user.id,
         )
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
-            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-        ]])
-        async def deliver_regift():
-            sent = failed = 0
-            for recipient_id in result["recipient_ids"]:
-                try:
-                    await send_x_views_bonus_notice(
-                        call.bot, recipient_id, settings['credits'], settings['days']
-                    )
-                    sent += 1
-                except Exception:
-                    failed += 1
-                    logger.info("[X_VIEWS ADMIN] Regift notice failed for %s", recipient_id, exc_info=True)
-                await asyncio.sleep(SEND_DELAY_SECONDS)
-            try:
-                await call.bot.send_message(
-                    call.from_user.id,
-                    f"X Views bonus campaign delivery finished.\n\nAwarded: {result['recipients']:,} users\nSent: {sent:,}\nFailed: {failed:,}",
-                )
-            except Exception:
-                logger.info("[X_VIEWS ADMIN] Could not send campaign completion to admin", exc_info=True)
-        task=asyncio.create_task(deliver_regift(),name=f"xviews-regift-{campaign_id}")
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
+        # Persist the campaign ID so the notification worker can deliver/retry
+        # every recipient even if this handler or Railway process exits.
+        await repository.set_bot_setting("x_views_admin_regift_pending_campaign", campaign_id)
         await call.message.edit_text(
-            "<b>X Views Bonus Regift Created</b>\n\n"
-            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\n"
-            f"Expiry: <b>{result['days']} days</b>.\n\nNotification delivery is running in the background.",
+            "<b>X Views Bonus Regift Created</b>\\n\\n"
+            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\\n"
+            f"Expiry: <b>{result['days']} days</b>.\\n\\n"
+            "Bonus notifications have been queued and will be retried automatically until delivered.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
                 [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
             ]),
         )
-        await call.answer("Bonus campaign awarded.")
+        await call.answer("Bonus campaign awarded; notifications queued.")
         return
     await call.answer("Unknown X Views panel action.", show_alert=True)
 
