@@ -7158,7 +7158,7 @@ async def raid_reader_source_remove(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_reader_logins[int(call.from_user.id)] = {"stage": "source_remove_group"}
-    await call.message.edit_text("<b>Remove Tracked Group</b>\\n\\nSend the group ID to remove it, or /cancel.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
+    await call.message.edit_text("<b>Remove Tracked Group</b>\n\nSend the group ID to remove it, or /cancel.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
     await call.answer()
 
 
