@@ -7094,7 +7094,7 @@ async def _reader_management_view():
     lines.extend(["", "<b>Tracked Groups / Topics</b>"])
     for source in tracked_sources:
         topic_text = "All topics" if not source["topics"] else "Topics: " + ", ".join(str(x) for x in source["topics"])
-        lines.append(f"Group <code>{source[\"chat_id\"]}</code> · {html.escape(topic_text)}")
+        lines.append(f"Group <code>{source['chat_id']}</code> · {html.escape(topic_text)}")
     if not tracked_sources:
         lines.append("No tracked groups configured.")
     lines.extend(["", "Empty topic list means the whole group is monitored.", "", "Enabled reader accounts forward matching X links to Noyra. Nothing is posted to X automatically.", "", "Invite a team member to link their own reader with:", "<code>/invite TelegramUserID</code>"])
