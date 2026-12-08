@@ -34,6 +34,7 @@ from .config import get_settings
 from .db import pool
 
 from . import repository
+from . import raid_reader
 
 from .resolver import (
 
@@ -7089,7 +7090,14 @@ async def _reader_management_view():
                 lines.append(f"<i>{html.escape(str(item['last_error'])[:160])}</i>")
     else:
         lines.append("No Telegram accounts connected yet.")
-    lines.extend(["", "Enabled accounts monitor groups and channels and forward X links to Noyra. Nothing is posted to X automatically.", "", "Invite a team member to link their own reader with:", "<code>/invite TelegramUserID</code>"])
+    tracked_sources = await raid_reader.get_tracked_source_settings()
+    lines.extend(["", "<b>Tracked Groups / Topics</b>"])
+    for source in tracked_sources:
+        topic_text = "All topics" if not source["topics"] else "Topics: " + ", ".join(str(x) for x in source["topics"])
+        lines.append(f"Group <code>{source[\"chat_id\"]}</code> · {html.escape(topic_text)}")
+    if not tracked_sources:
+        lines.append("No tracked groups configured.")
+    lines.extend(["", "Empty topic list means the whole group is monitored.", "", "Enabled reader accounts forward matching X links to Noyra. Nothing is posted to X automatically.", "", "Invite a team member to link their own reader with:", "<code>/invite TelegramUserID</code>"])
     rows = []
     for item in accounts:
         account_id = int(item["id"])
@@ -7099,7 +7107,7 @@ async def _reader_management_view():
             InlineKeyboardButton(style="success", text="Assign Owner", callback_data=f"raid_reader:assign:{account_id}"),
             InlineKeyboardButton(style="success", text="Remove", callback_data=f"raid_reader:remove:{account_id}"),
         ])
-    rows.append([InlineKeyboardButton(style="success", text="← Back to System / Bot Status", callback_data="reply_admin:status")])
+    rows.extend([[InlineKeyboardButton(style="success", text="Tracked Group Settings", callback_data="raid_reader:sources")], [InlineKeyboardButton(style="success", text="Add Group", callback_data="raid_reader:source_add"), InlineKeyboardButton(style="success", text="Set Topic Filter", callback_data="raid_reader:source_topics")], [InlineKeyboardButton(style="success", text="Remove Group", callback_data="raid_reader:source_remove")], [InlineKeyboardButton(style="success", text="← Back to System / Bot Status", callback_data="reply_admin:status")]])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
