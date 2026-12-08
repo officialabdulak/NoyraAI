@@ -27,7 +27,7 @@ _MAX_SEEN_LINKS = 5000
 
 # Only messages from these Telegram groups/channels are processed.
 # Add more marked Telegram chat IDs here when additional sources are approved.
-ALLOWED_READER_CHAT_IDS = frozenset({-1006079763991})
+ALLOWED_READER_CHAT_IDS = frozenset({-1005664169772})
 POI_IMAGE_CHAT_ID = -1003515344380
 _POI_BACKFILL_ADVISORY_LOCK = 3515344380
 
