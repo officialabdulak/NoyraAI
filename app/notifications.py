@@ -767,6 +767,78 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
         await asyncio.sleep(SEND_DELAY_SECONDS)
 
 
+async def _deliver_pending_admin_regift_notices(bot, now: datetime) -> None:
+    """Durably deliver notifications for the most recently queued admin regift."""
+    campaign_id = await repository.get_bot_setting("x_views_admin_regift_pending_campaign", "")
+    if not campaign_id:
+        return
+
+    rows = await pool().fetch(
+        """SELECT g.telegram_id,g.bonus_credits,g.expires_at
+           FROM x_views_bonus_grants g
+           JOIN x_views_bonus_campaigns c ON c.campaign_id=g.campaign_id
+           WHERE g.campaign_id=$1
+           ORDER BY g.telegram_id""",
+        campaign_id,
+    )
+    sent = failed = skipped = 0
+    for row in rows:
+        telegram_id = int(row["telegram_id"])
+        # Release abandoned claims after a worker restart.
+        await pool().execute(
+            """DELETE FROM notification_deliveries
+               WHERE telegram_id=$1 AND notification_type='x_views_admin_regift'
+                 AND period_key=$2 AND sent_at IS NULL AND created_at<$3""",
+            telegram_id, campaign_id, now - timedelta(minutes=10),
+        )
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'x_views_admin_regift',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, campaign_id,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        days_left = max(1, int(((row["expires_at"] - now).total_seconds() + 86399) // 86400))
+        try:
+            await send_x_views_bonus_notice(bot, telegram_id, int(row["bonus_credits"]), days_left)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='x_views_admin_regift'
+                     AND period_key=$2""",
+                telegram_id, campaign_id,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[X_VIEWS_BONUS] Admin regift notice failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='x_views_admin_regift'
+                     AND period_key=$2""",
+                telegram_id, campaign_id,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+
+    pending = await pool().fetchval(
+        """SELECT COUNT(*) FROM x_views_bonus_grants g
+           WHERE g.campaign_id=$1 AND NOT EXISTS (
+               SELECT 1 FROM notification_deliveries d
+               WHERE d.telegram_id=g.telegram_id
+                 AND d.notification_type='x_views_admin_regift'
+                 AND d.period_key=$1 AND d.sent_at IS NOT NULL
+           )""",
+        campaign_id,
+    )
+    if int(pending or 0) == 0:
+        await repository.set_bot_setting("x_views_admin_regift_pending_campaign", "")
+    logger.info(
+        "[X_VIEWS_BONUS] Admin regift delivery campaign=%s sent=%s failed=%s skipped=%s pending=%s",
+        campaign_id, sent, failed, skipped, int(pending or 0),
+    )
+
+
 async def notification_worker(bot) -> None:
     bot = BlockedUserCleanupBot(bot)
     logger.info("[NOTIFICATIONS] Randomized notification worker started")
@@ -787,6 +859,7 @@ async def notification_worker(bot) -> None:
         try:
             now = datetime.now(timezone.utc)
             await _send_missed_50_credit_regift_notices(bot, now)
+            await _deliver_pending_admin_regift_notices(bot, now)
             await _run_x_views_bonus_campaign(bot, now)
             await _run_credit_bonus_campaign(bot, now)
             await _prepare_schedules(now)
