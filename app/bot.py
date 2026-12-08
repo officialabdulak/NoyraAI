@@ -3761,7 +3761,10 @@ async def x_views_open(call: CallbackQuery):
                 InlineKeyboardButton(style="success", text="Quick Drip", callback_data="xviews:delivery:quick"),
                 InlineKeyboardButton(style="success", text="Slow Drip", callback_data="xviews:delivery:slow"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+            [
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
+                InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open"),
+            ],
         ]),
     )
     await call.answer()
