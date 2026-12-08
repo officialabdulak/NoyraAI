@@ -29733,12 +29733,14 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
+            purchased_balance = max(0, int(row["purchased_balance"])) if row else 0
             giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
             deducted = balance if amount is None else int(amount)
+            purchased_used = min(purchased_balance, deducted)
             if deducted <= 0:
                 raise ValueError("There are no purchased credits to deduct.")
             if deducted > balance:
