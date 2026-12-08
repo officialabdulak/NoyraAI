@@ -1314,9 +1314,9 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         # every recipient even if this handler or Railway process exits.
         await repository.set_bot_setting("x_views_admin_regift_pending_campaign", campaign_id)
         await call.message.edit_text(
-            "<b>X Views Bonus Regift Created</b>\\n\\n"
-            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\\n"
-            f"Expiry: <b>{result['days']} days</b>.\\n\\n"
+            "<b>X Views Bonus Regift Created</b>\n\n"
+            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\n"
+            f"Expiry: <b>{result['days']} days</b>.\n\n"
             "Bonus notifications have been queued and will be retried automatically until delivered.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
