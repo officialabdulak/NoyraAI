@@ -7140,7 +7140,7 @@ async def raid_reader_source_add(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_reader_logins[int(call.from_user.id)] = {"stage": "source_add_group"}
-    await call.message.edit_text("<b>Add Tracked Group</b>\\n\\nSend the Telegram group/channel ID (usually starts with <code>-100</code>).\\nThis monitors all topics until you set a topic filter. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
+    await call.message.edit_text("<b>Add Tracked Group</b>\n\nSend the Telegram group/channel ID (usually starts with <code>-100</code>).\nThis monitors all topics until you set a topic filter. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
     await call.answer()
 
 @router.callback_query(F.data == "raid_reader:source_topics")
@@ -7149,7 +7149,7 @@ async def raid_reader_source_topics(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_reader_logins[int(call.from_user.id)] = {"stage": "source_topics_group"}
-    await call.message.edit_text("<b>Set Topic Filter</b>\\n\\nSend the tracked group ID first, then comma-separated forum topic/thread IDs. Send <code>ALL</code> to monitor the whole group. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
+    await call.message.edit_text("<b>Set Topic Filter</b>\n\nSend the tracked group ID first, then comma-separated forum topic/thread IDs. Send <code>ALL</code> to monitor the whole group. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
     await call.answer()
 
 @router.callback_query(F.data == "raid_reader:source_remove")
