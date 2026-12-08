@@ -1699,6 +1699,78 @@ async def start_command(message: Message, command: CommandObject):
     if not user:
         return
 
+    # Check the permanent block fingerprint before writing a Telegram profile.
+    # A deleted account must stay untouched until a Super Admin approves recovery.
+    if int(user.id) not in get_settings().super_admin_ids and await is_blocked_user(int(user.id)):
+        display_name = _display_name_from_user(user)
+        username = getattr(user, "username", None)
+        try:
+            recovery = await request_blocked_user_recovery(
+                int(user.id), display_name, username
+            )
+        except Exception:
+            logger.exception("[RECOVERY] Could not create request for Telegram ID %s", user.id)
+            await message.answer(
+                "Your account is still restricted. We couldn't submit the recovery request right now. "
+                "Please try /start again shortly."
+            )
+            return
+
+        if not recovery.get("ok"):
+            await message.answer(
+                "Your Noyra account is still restricted. Please contact support if you need help."
+            )
+            return
+
+        if recovery.get("created"):
+            request_id = int(recovery["id"])
+            safe_name = html.escape(display_name)
+            clean_username = str(username or "").strip().lstrip("@")
+            username_text = f"@{html.escape(clean_username)}" if clean_username else "Not available"
+            admin_text = (
+                "<b>NOYRA AI — ACCOUNT RECOVERY REQUEST</b>\\n\\n"
+                f"Request ID: <code>{request_id}</code>\\n"
+                f"Name: <b>{safe_name}</b>\\n"
+                f"Username: <b>{username_text}</b>\\n"
+                f"Telegram ID: <code>{int(user.id)}</code>\\n\\n"
+                "This user previously blocked the bot and their account data was permanently cleared. "
+                "Approval only lifts the restriction; the user must create a new account."
+            )
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    style="success", text="Approve",
+                    callback_data=f"blocked_recovery:approve:{request_id}",
+                ),
+                InlineKeyboardButton(
+                    style="danger", text="Reject",
+                    callback_data=f"blocked_recovery:reject:{request_id}",
+                ),
+            ]])
+            for admin_id in sorted(get_settings().super_admin_ids):
+                try:
+                    await message.bot.send_message(
+                        int(admin_id), admin_text, parse_mode=ParseMode.HTML,
+                        reply_markup=keyboard,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[RECOVERY] Could not notify Super Admin %s for request %s",
+                        admin_id, request_id,
+                    )
+
+        if recovery.get("created"):
+            await message.answer(
+                "Your recovery request has been submitted to the Noyra Super Admin team. "
+                "You can use /start again after it has been reviewed. "
+                "Your previous account data and cleared credits cannot be restored."
+            )
+        else:
+            await message.answer(
+                "Your recovery request is already pending Super Admin review. "
+                "Please wait for the decision. Your previous account data and cleared credits cannot be restored."
+            )
+        return
+
     await _remember_user(user)
     role = await role_for(user.id)
     if role not in {"user", "admin", "super_admin"}:
@@ -1785,6 +1857,62 @@ async def start_command(message: Message, command: CommandObject):
         reply_markup=keyboard,
         disable_web_page_preview=True,
     )
+
+
+@router.callback_query(F.data.startswith("blocked_recovery:"))
+async def blocked_user_recovery_review(call: CallbackQuery):
+    """Allow only configured Super Admins to approve or reject recovery requests."""
+    if int(call.from_user.id) not in get_settings().super_admin_ids:
+        await call.answer("Only Super Admins can review recovery requests.", show_alert=True)
+        return
+
+    parts = str(call.data or "").split(":")
+    if len(parts) != 3 or parts[1] not in {"approve", "reject"}:
+        await call.answer("Invalid recovery action.", show_alert=True)
+        return
+    try:
+        request_id = int(parts[2])
+    except (TypeError, ValueError):
+        await call.answer("Invalid recovery request.", show_alert=True)
+        return
+
+    approve = parts[1] == "approve"
+    try:
+        result = await review_blocked_user_recovery(
+            call.bot, request_id, int(call.from_user.id), approve=approve
+        )
+    except Exception:
+        logger.exception(
+            "[RECOVERY] Review failed request_id=%s admin_id=%s",
+            request_id, call.from_user.id,
+        )
+        await call.answer("Review failed. No decision was recorded.", show_alert=True)
+        return
+
+    if not result.get("ok"):
+        reason = result.get("reason")
+        message = (
+            "This request has already been reviewed."
+            if reason == "already_reviewed"
+            else "Recovery request not found."
+        )
+        await call.answer(message, show_alert=True)
+        return
+
+    status = "APPROVED" if approve else "REJECTED"
+    reviewed_text = (
+        f"<b>NOYRA AI — RECOVERY REQUEST {status}</b>\\n\\n"
+        f"Request ID: <code>{request_id}</code>\\n"
+        f"Name: <b>{html.escape(result.get('display_name') or 'Unknown')}</b>\\n"
+        f"Telegram ID: <code>{int(result['telegram_id'])}</code>\\n"
+        f"Reviewed by: <code>{int(call.from_user.id)}</code>"
+    )
+    try:
+        if call.message:
+            await call.message.edit_text(reviewed_text, parse_mode=ParseMode.HTML)
+    except Exception:
+        logger.info("[RECOVERY] Could not update review message %s", request_id, exc_info=True)
+    await call.answer(f"Recovery request {status.lower()}.")
 
 
 @router.message(Command("credits", ignore_case=True))
