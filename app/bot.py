@@ -1760,14 +1760,11 @@ async def start_command(message: Message, command: CommandObject):
 
         if recovery.get("created"):
             await message.answer(
-                "Your recovery request has been submitted to the Noyra Super Admin team. "
-                "You can use /start again after it has been reviewed. "
-                "Your previous account data and cleared credits cannot be restored."
+                "Your recovery request has been sent to Support. Please wait for an update."
             )
         else:
             await message.answer(
-                "Your recovery request is already pending Super Admin review. "
-                "Please wait for the decision. Your previous account data and cleared credits cannot be restored."
+                "Your recovery request is already with Support. Please wait for an update."
             )
         return
 
