@@ -3918,10 +3918,34 @@ async def x_views_orders(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
-    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10)
+    await call.message.edit_text(
+        "Select the order you wanna check.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xviews:orders:processing"),
+                InlineKeyboardButton(style="success", text="Completed Order", callback_data="xviews:orders:completed"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.in_({"xviews:orders:processing", "xviews:orders:completed"}))
+async def x_views_orders_filter(call: CallbackQuery):
+    order_filter = call.data.rsplit(":", 1)[-1]
+    await _render_x_views_orders(call, order_filter)
+
+
+async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_views.pop(int(call.from_user.id), None)
+    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
     valid_tweet_links = []
     if orders:
-        lines = ["<b>My X Views Orders</b>"]
+        lines = ["<b>Completed Orders</b>" if order_filter == "completed" else "<b>Processing Orders</b>"]
         for item in orders:
             quantity = max(0, int(item.get("quantity") or 0))
             current_status = str(item["status"])
@@ -3972,12 +3996,18 @@ async def x_views_orders(call: CallbackQuery):
                 current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
             else:
                 delivered = max(0, quantity - remaining)
+            is_completed = remaining == 0 and delivered >= quantity
+            if order_filter == "completed" and not is_completed:
+                continue
+            if order_filter == "processing" and is_completed:
+                continue
+            display_status = "Completed" if is_completed else "Processing"
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\n<code>{short_id}</code> · {quantity:,} views"
+                f"\\n<code>{short_id}</code> · {quantity:,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\nStatus: <b>{html.escape(current_status.replace('_',' ').title())}</b>"
-                f"\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
+                f"\\nStatus: <b>{display_status}</b>"
+                f"\\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
             )
             post_url = str(item.get("post_url") or "").strip()
             if post_url.startswith(("https://x.com/", "https://twitter.com/")):
@@ -3991,13 +4021,14 @@ async def x_views_orders(call: CallbackQuery):
             InlineKeyboardButton(style="success", text="View Tweet", callback_data="xviews:tweets")
         ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")
+        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
     ])
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
     await call.answer()
+
 
 
 @router.callback_query(F.data == "xviews:tweets")
