@@ -4004,17 +4004,18 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
             display_status = "Completed" if is_completed else "Processing"
             short_id = str(item["id"])[:8].upper()
             lines.append(
-                f"\\n<code>{short_id}</code> · {quantity:,} views"
+                f"\n<code>{short_id}</code> · {quantity:,} views"
                 f" · {int(item['credits']):,} credits"
-                f"\\nStatus: <b>{display_status}</b>"
-                f"\\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
+                f"\nStatus: <b>{display_status}</b>"
+                f"\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
             )
             post_url = str(item.get("post_url") or "").strip()
             if post_url.startswith(("https://x.com/", "https://twitter.com/")):
                 valid_tweet_links.append(post_url)
-        body = "\n".join(lines)
+        body = "\n".join(lines) if len(lines) > 1 else lines[0] + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
     else:
-        body = "<b>My X Views Orders</b>\n\nNo orders yet."
+        heading = "<b>Completed Orders</b>" if order_filter == "completed" else "<b>Processing Orders</b>"
+        body = heading + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
     keyboard_rows = []
     if valid_tweet_links:
         keyboard_rows.append([
