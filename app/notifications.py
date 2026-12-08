@@ -769,7 +769,7 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
 
 async def _deliver_pending_admin_regift_notices(bot, now: datetime) -> None:
     """Durably deliver notifications for the most recently queued admin regift."""
-    campaign_id = await repository.get_bot_setting("x_views_admin_regift_pending_campaign", "")
+    campaign_id = await repository.get_bot_setting("x_views_admin_regift_pending_campaign", "admin_regift_075e1bea3cd540bd90f693589bb9b674")
     if not campaign_id:
         return
 
