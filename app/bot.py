@@ -1728,11 +1728,11 @@ async def start_command(message: Message, command: CommandObject):
             clean_username = str(username or "").strip().lstrip("@")
             username_text = f"@{html.escape(clean_username)}" if clean_username else "Not available"
             admin_text = (
-                "<b>NOYRA AI — ACCOUNT RECOVERY REQUEST</b>\\n\\n"
-                f"Request ID: <code>{request_id}</code>\\n"
-                f"Name: <b>{safe_name}</b>\\n"
-                f"Username: <b>{username_text}</b>\\n"
-                f"Telegram ID: <code>{int(user.id)}</code>\\n\\n"
+                "<b>NOYRA AI — ACCOUNT RECOVERY REQUEST</b>\n\n"
+                f"Request ID: <code>{request_id}</code>\n"
+                f"Name: <b>{safe_name}</b>\n"
+                f"Username: <b>{username_text}</b>\n"
+                f"Telegram ID: <code>{int(user.id)}</code>\n\n"
                 "This user previously blocked the bot and their account data was permanently cleared. "
                 "Approval only lifts the restriction; the user must create a new account."
             )
@@ -1901,10 +1901,10 @@ async def blocked_user_recovery_review(call: CallbackQuery):
 
     status = "APPROVED" if approve else "REJECTED"
     reviewed_text = (
-        f"<b>NOYRA AI — RECOVERY REQUEST {status}</b>\\n\\n"
-        f"Request ID: <code>{request_id}</code>\\n"
-        f"Name: <b>{html.escape(result.get('display_name') or 'Unknown')}</b>\\n"
-        f"Telegram ID: <code>{int(result['telegram_id'])}</code>\\n"
+        f"<b>NOYRA AI — RECOVERY REQUEST {status}</b>\n\n"
+        f"Request ID: <code>{request_id}</code>\n"
+        f"Name: <b>{html.escape(result.get('display_name') or 'Unknown')}</b>\n"
+        f"Telegram ID: <code>{int(result['telegram_id'])}</code>\n"
         f"Reviewed by: <code>{int(call.from_user.id)}</code>"
     )
     try:
