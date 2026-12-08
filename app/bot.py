@@ -7375,6 +7375,61 @@ async def _handle_reader_management_message(message: Message) -> bool:
         await message.answer("Reader authorization is available only in the invited user's private Noyra chat.")
         return True
     raw = (message.text or "").strip()
+
+    stage = pending.get("stage")
+    if stage in {"source_add_group", "source_topics_group", "source_remove_group"}:
+        if not raw.lstrip("-").isdigit() or int(raw) == 0:
+            await message.answer("Send a valid Telegram group/channel ID, or /cancel.")
+            return True
+        group_id = int(raw)
+        pending["source_group_id"] = group_id
+        if stage == "source_add_group":
+            sources = await raid_reader.get_tracked_source_settings()
+            if any(int(item["chat_id"]) == group_id for item in sources):
+                _pending_reader_logins.pop(admin_id, None)
+                await message.answer("That group is already tracked.", reply_markup=_back_to_admin_keyboard("reply_admin:reader_manage"))
+                return True
+            sources.append({"chat_id": group_id, "topics": []})
+            await raid_reader.save_tracked_source_settings(sources)
+            _pending_reader_logins.pop(admin_id, None)
+            await message.answer(f"Group <code>{group_id}</code> added. All topics are enabled.", parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:reader_manage"))
+            return True
+        if stage == "source_remove_group":
+            sources = await raid_reader.get_tracked_source_settings()
+            updated = [item for item in sources if int(item["chat_id"]) != group_id]
+            if len(updated) == len(sources):
+                await message.answer("That group is not tracked. Send another ID or /cancel.")
+                return True
+            await raid_reader.save_tracked_source_settings(updated)
+            _pending_reader_logins.pop(admin_id, None)
+            await message.answer(f"Group <code>{group_id}</code> removed.", parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:reader_manage"))
+            return True
+        pending["stage"] = "source_topics_values"
+        await message.answer(f"Group <code>{group_id}</code> selected. Send topic IDs separated by commas, or <code>ALL</code>.", parse_mode=ParseMode.HTML)
+        return True
+    if stage == "source_topics_values":
+        group_id = int(pending["source_group_id"])
+        if raw.upper() == "ALL":
+            topics = []
+        else:
+            parts = [part.strip() for part in raw.split(",") if part.strip()]
+            if not parts or any(not part.isdigit() or int(part) <= 0 for part in parts):
+                await message.answer("Send positive topic IDs separated by commas, or ALL.")
+                return True
+            topics = sorted(set(int(part) for part in parts))
+        sources = await raid_reader.get_tracked_source_settings()
+        target = next((item for item in sources if int(item["chat_id"]) == group_id), None)
+        if not target:
+            await message.answer("That group is not tracked. Add it first.")
+            _pending_reader_logins.pop(admin_id, None)
+            return True
+        target["topics"] = topics
+        await raid_reader.save_tracked_source_settings(sources)
+        _pending_reader_logins.pop(admin_id, None)
+        label = "All topics" if not topics else ", ".join(str(x) for x in topics)
+        await message.answer(f"Saved filter for <code>{group_id}</code>: <b>{html.escape(label)}</b>.", parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:reader_manage"))
+        return True
+
     if raw.lower() == "/cancel":
         _pending_reader_logins.pop(admin_id, None)
         task = pending.get("qr_task")
