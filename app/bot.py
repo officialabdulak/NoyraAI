@@ -3841,7 +3841,10 @@ async def x_views_orders(call: CallbackQuery):
             if delivery_type == "slow" and delivery_state:
                 delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
                 remaining = max(0, quantity - delivered)
-                current_status = str(item.get("status") or current_status)
+                # Provider batch status may be completed while the overall
+                # Slow Drip order still has undelivered views. Show Processing
+                # until the full order quantity has actually been delivered.
+                current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
             else:
                 delivered = max(0, quantity - remaining)
             short_id = str(item["id"])[:8].upper()
