@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import io
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,7 +28,41 @@ _MAX_SEEN_LINKS = 5000
 
 # Only messages from these Telegram groups/channels are processed.
 # Add more marked Telegram chat IDs here when additional sources are approved.
-ALLOWED_READER_CHAT_IDS = frozenset({-1005664169772})
+DEFAULT_TRACKED_SOURCE_SETTINGS = [{"chat_id": -1005664169772, "topics": []}]
+TRACKED_SOURCE_SETTINGS_KEY = "raid_reader_tracked_sources"
+
+async def get_tracked_source_settings() -> list[dict]:
+    raw = await repository.get_bot_setting(TRACKED_SOURCE_SETTINGS_KEY, "")
+    if not raw:
+        return [dict(item) for item in DEFAULT_TRACKED_SOURCE_SETTINGS]
+    try:
+        parsed = json.loads(raw)
+        return [{"chat_id": int(item["chat_id"]), "topics": sorted({int(t) for t in item.get("topics", []) if int(t) > 0})} for item in parsed if int(item.get("chat_id"))]
+    except Exception:
+        logger.exception("Invalid Raid Reader source settings; using defaults")
+        return [dict(item) for item in DEFAULT_TRACKED_SOURCE_SETTINGS]
+
+async def save_tracked_source_settings(sources: list[dict]) -> None:
+    clean = []
+    seen = set()
+    for item in sources:
+        chat_id = int(item["chat_id"])
+        if chat_id and chat_id not in seen:
+            seen.add(chat_id)
+            clean.append({"chat_id": chat_id, "topics": sorted({int(t) for t in item.get("topics", []) if int(t) > 0})})
+    await repository.set_bot_setting(TRACKED_SOURCE_SETTINGS_KEY, json.dumps(clean, separators=(",", ":")))
+
+def _message_topic_id(message) -> int | None:
+    reply = getattr(message, "reply_to", None)
+    if not reply:
+        return None
+    topic = getattr(reply, "reply_to_top_id", None)
+    if topic:
+        return int(topic)
+    if getattr(reply, "forum_topic", False):
+        topic = getattr(reply, "reply_to_msg_id", None)
+        return int(topic) if topic else None
+    return None
 POI_IMAGE_CHAT_ID = -1003515344380
 _POI_BACKFILL_ADVISORY_LOCK = 3515344380
 
@@ -442,7 +477,10 @@ async def _run_account(bot, account: dict) -> None:
                         except Exception:
                             logger.exception("Could not store live POI image message=%s", event.message.id)
                     return
-                is_allowed_source = source_chat_id in ALLOWED_READER_CHAT_IDS
+                tracked_sources = await get_tracked_source_settings()
+                source_config = next((item for item in tracked_sources if int(item["chat_id"]) == source_chat_id), None)
+                topic_id = _message_topic_id(event.message)
+                is_allowed_source = bool(source_config) and (not source_config["topics"] or topic_id in source_config["topics"])
                 logger.info(
                     "Raid Reader source detected: account_id=%s title=%r chat_id=%s is_group=%s is_channel=%s allowed=%s",
                     account_id,
