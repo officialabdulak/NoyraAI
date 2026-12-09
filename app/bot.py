@@ -255,14 +255,14 @@ async def _restore_pending_admin_action(telegram_id: int) -> str | None:
     if action:
         return str(action)
     raw = await pool().fetchval(
-        "SELECT state #>> ARRAY['_pending_admin_actions', $2] "
-        "FROM durable_user_workflows WHERE telegram_id=$1",
-        telegram_id, str(telegram_id),
+        """SELECT state #>> '{}' FROM durable_user_workflow_sessions
+           WHERE telegram_id=$1 AND workflow_key='_pending_admin_actions'""",
+        telegram_id,
     )
     if raw:
         action = str(raw)
         _pending_admin_actions[telegram_id] = action
-        logger.info("[WORKFLOW] Restored pending admin action %s for user %s from database", action, telegram_id)
+        logger.info("[WORKFLOW] Restored pending admin action %s for user %s from its session row", action, telegram_id)
         return action
     return None
 
@@ -8855,17 +8855,12 @@ async def _handle_pending_admin_action(
             if not pending:
                 # Rebuild this adjustment session from the persisted profile ID
                 # if a legacy/partial snapshot lost its payload.
-                durable = await pool().fetchrow(
-                    "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
+                durable = await pool().fetchval(
+                    """SELECT state FROM durable_user_workflow_sessions
+                       WHERE telegram_id=$1 AND workflow_key='_pending_credit_gifts'""",
                     int(message.from_user.id),
                 )
-                saved = durable["state"] if durable else {}
-                if isinstance(saved, str):
-                    try:
-                        saved = json.loads(saved)
-                    except (TypeError, ValueError):
-                        saved = {}
-                pending = (saved or {}).get("_pending_credit_gifts") if isinstance(saved, dict) else None
+                pending = _decode_workflow_session_state(durable)
                 if isinstance(pending, dict) and pending.get("target_id"):
                     _pending_credit_gifts[int(message.from_user.id)] = pending
                 else:
