@@ -294,7 +294,8 @@ async def create_naira_subscription_intent(
 
 
 async def activate_naira_subscription_payment(
-    conn, *, telegram_id: int, amount_ngn: Decimal, transaction_reference: str
+    conn, *, telegram_id: int, amount_ngn: Decimal, transaction_reference: str,
+    intent_id: uuid.UUID | None = None,
 ) -> dict[str, Any] | None:
     """Activate a matching bank-transfer order atomically with its Volboo event."""
     previous = await conn.fetchrow(
@@ -312,8 +313,9 @@ async def activate_naira_subscription_payment(
            WHERE telegram_id=$1 AND expected_amount_ngn=$2
              AND status IN ('pending','expired')
              AND created_at>NOW()-INTERVAL '7 days'
+             AND ($3::uuid IS NULL OR id=$3)
            ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
-        int(telegram_id), int(amount_ngn),
+        int(telegram_id), int(amount_ngn), intent_id,
     )
     if not intent:
         return None
