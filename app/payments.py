@@ -1404,7 +1404,86 @@ class PaymentService:
     async def ensure_admin_notification_schema(self) -> None:
         await pool().execute("""ALTER TABLE payments
             ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
-            ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ""")
+            ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ,
+            ADD COLUMN IF NOT EXISTS user_notification_claimed_at TIMESTAMPTZ,
+            ADD COLUMN IF NOT EXISTS user_notification_sent_at TIMESTAMPTZ""")
+
+    async def notify_user_for_payment(self, payment_id: int, bot) -> bool:
+        """Send one idempotent purchase confirmation after a verified sweep."""
+        if bot is None:
+            return False
+        await self.ensure_admin_notification_schema()
+        claimed = await pool().fetchrow(
+            """UPDATE payments SET user_notification_claimed_at=NOW(),updated_at=NOW()
+               WHERE id=$1 AND status='swept' AND user_notification_sent_at IS NULL
+               AND (user_notification_claimed_at IS NULL OR user_notification_claimed_at < NOW()-INTERVAL '5 minutes')
+               RETURNING id""",
+            int(payment_id),
+        )
+        if not claimed:
+            return False
+        row = await pool().fetchrow(
+            """SELECT p.telegram_id,p.tx_hash,p.amount,p.credited_credits,
+                      pi.credits,pi.purpose,pi.plan_id
+               FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+               WHERE p.id=$1 AND p.status='swept'""",
+            int(payment_id),
+        )
+        if not row:
+            await pool().execute(
+                "UPDATE payments SET user_notification_claimed_at=NULL WHERE id=$1",
+                int(payment_id),
+            )
+            return False
+        telegram_id = int(row["telegram_id"])
+        try:
+            if str(row["purpose"] or "credits") == "subscription":
+                message = (
+                    "<b>✓ Successful Purchase</b>\n\n"
+                    "Your Crypto Pay subscription payment has been received successfully.\n"
+                    "Your subscription is active."
+                )
+                keyboard = None
+            else:
+                credits = int(row["credited_credits"] or row["credits"] or 0)
+                bonus_row = await pool().fetchrow(
+                    "SELECT COALESCE(SUM(amount),0) AS bonus FROM credit_ledger WHERE reference=$1",
+                    f"credit-bonus-7d:payment:{row['tx_hash']}",
+                )
+                bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
+                message = (
+                    "<b>✓ Successful Purchase</b>\n\n"
+                    "Your Crypto Pay payment has been received successfully.\n\n"
+                    f"Purchased: <b>{credits:,} credits</b>\n"
+                    f"7-Day Bonus: <b>+{bonus:,} credits</b>\n"
+                    f"Total credited: <b>{credits + bonus:,} credits</b>\n\n"
+                    "Thank you for purchasing Noyra Credits!"
+                )
+                keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                ]])
+            await bot.send_message(
+                telegram_id, message, parse_mode="HTML", reply_markup=keyboard
+            )
+            await pool().execute(
+                """UPDATE payments SET user_notification_sent_at=NOW(),
+                   user_notification_claimed_at=NULL,updated_at=NOW()
+                   WHERE id=$1 AND user_notification_sent_at IS NULL""",
+                int(payment_id),
+            )
+            return True
+        except Exception:
+            await pool().execute(
+                "UPDATE payments SET user_notification_claimed_at=NULL WHERE id=$1 AND user_notification_sent_at IS NULL",
+                int(payment_id),
+            )
+            logger.warning("Crypto Pay purchase notification failed for Noyra user %s", telegram_id, exc_info=True)
+            return False
+
+    async def notify_admin_for_payment_id(self, payment_id: int, bot) -> bool:
+        await self.ensure_admin_notification_schema()
+        return await self._notify_super_admin_payment(int(payment_id), bot)
 
     async def _notify_super_admin_payment(self, payment_id: int, bot) -> bool:
         if bot is None:
