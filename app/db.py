@@ -1156,10 +1156,26 @@ CREATE TABLE IF NOT EXISTS feedback_prompt_state (
     last_prompt_at TIMESTAMPTZ,
     remind_at TIMESTAMPTZ,
     submitted_at TIMESTAMPTZ,
+    opted_out_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE feedback_prompt_state
+ADD COLUMN IF NOT EXISTS opted_out_at TIMESTAMPTZ;
+
+-- Move outstanding legacy seven-day reminders onto the daily 10:00 UTC schedule.
+UPDATE feedback_prompt_state
+SET remind_at=(
+    CASE
+        WHEN (date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '10 hours') AT TIME ZONE 'UTC' > NOW()
+        THEN (date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '10 hours') AT TIME ZONE 'UTC'
+        ELSE (date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day' + INTERVAL '10 hours') AT TIME ZONE 'UTC'
+    END
+),updated_at=NOW()
+WHERE submitted_at IS NULL AND opted_out_at IS NULL
+  AND (remind_at IS NULL OR remind_at > NOW()+INTERVAL '1 day');
+
 CREATE INDEX IF NOT EXISTS ix_feedback_prompt_due
-ON feedback_prompt_state(remind_at) WHERE submitted_at IS NULL;
+ON feedback_prompt_state(remind_at) WHERE submitted_at IS NULL AND opted_out_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS feedback_campaign_existing_users (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
