@@ -1729,7 +1729,7 @@ async def credits_choose_naira(call: CallbackQuery):
 def _feedback_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="Drop Feedback", callback_data="feedback:drop"),
-        InlineKeyboardButton(style="success", text="Skip", callback_data="feedback:skip"),
+        InlineKeyboardButton(style="success", text="Not now", callback_data="feedback:skip"),
     ]])
 
 
@@ -1758,7 +1758,7 @@ def _feedback_prompt_text() -> str:
 
 
 async def feedback_prompt_worker(bot) -> None:
-    """Deliver the one-time existing-user prompt and scheduled seven-day reminders."""
+    """Send feedback reminders daily at 10:00 UTC until users opt out or submit."""
     while True:
         try:
             recipients = await repository.list_feedback_prompt_recipients(limit=500)
@@ -1941,18 +1941,6 @@ async def start_command(message: Message, command: CommandObject):
         # their dashboard.
         logger.exception("[START] Onboarding registration failed for Telegram ID %s", user.id)
 
-    if role == "user":
-        try:
-            if await repository.claim_feedback_prompt(int(user.id)):
-                await message.answer(
-                    _feedback_prompt_text(),
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_feedback_prompt_keyboard(),
-                )
-                return
-        except Exception:
-            logger.exception("[FEEDBACK] Could not show prompt on /start for %s", user.id)
-
     display_name = _display_name_from_user(user)
     if role == "user":
         body = await _user_dashboard_text(user.id, display_name)
@@ -2068,9 +2056,9 @@ async def feedback_skip_or_cancel(call: CallbackQuery):
     _pending_feedback_drafts.pop(int(call.from_user.id), None)
     _pending_feedback_messages.pop(int(call.from_user.id), None)
     try:
-        await repository.postpone_feedback_prompt(int(call.from_user.id))
+        await repository.dismiss_feedback_prompt(int(call.from_user.id))
     except Exception:
-        logger.exception("[FEEDBACK] Could not postpone prompt for %s", call.from_user.id)
+        logger.exception("[FEEDBACK] Could not opt out of feedback reminders for %s", call.from_user.id)
     role = await role_for(call.from_user.id)
     if role == "user":
         await call.message.edit_text(
@@ -2087,6 +2075,78 @@ async def feedback_skip_or_cancel(call: CallbackQuery):
             ]]),
         )
     await call.answer("No credits were awarded.")
+
+
+async def _feedback_archive_content(page: int = 0):
+    page_size = 1
+    rows, total = await repository.get_feedback_submissions_page(
+        limit=page_size, offset=max(0, int(page)) * page_size
+    )
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    page = max(0, min(int(page), total_pages - 1))
+    if page != max(0, int(page)):
+        rows, total = await repository.get_feedback_submissions_page(
+            limit=page_size, offset=page * page_size
+        )
+    if not rows:
+        body = "<b>Noyra Feedback Archive</b>\\n\\nNo feedback submissions yet."
+    else:
+        row = rows[0]
+        username = "@" + html.escape(str(row.get("username") or "")) if row.get("username") else "Not set"
+        created_at = row.get("created_at")
+        created_label = (
+            created_at.strftime("%d %b %Y, %H:%M UTC")
+            if created_at and hasattr(created_at, "strftime") else "Unknown"
+        )
+        rewarded = "Rewarded" if row.get("rewarded_at") else "Reward pending"
+        body = (
+            "<b>Noyra Feedback Archive</b>\\n\\n"
+            f"<b>Submission:</b> <code>#{int(row['id'])}</code> ({page + 1}/{total})\\n"
+            f"<b>Name:</b> {html.escape(str(row.get('display_name') or 'Unknown'))}\\n"
+            f"<b>Username:</b> {username}\\n"
+            f"<b>Telegram ID:</b> <code>{int(row['telegram_id'])}</code>\\n"
+            f"<b>Date:</b> {created_label}\\n"
+            f"<b>Status:</b> {rewarded}\\n\\n"
+            "<b>Feedback:</b>\\n"
+            f"{html.escape(str(row.get('feedback_text') or ''))}"
+        )
+    buttons = []
+    if page > 0:
+        buttons.append(InlineKeyboardButton(style="success", text="Prev", callback_data=f"feedback_admin:page:{page - 1}"))
+    if page + 1 < total_pages:
+        buttons.append(InlineKeyboardButton(style="success", text="Next", callback_data=f"feedback_admin:page:{page + 1}"))
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[buttons]) if buttons else None
+    return body, keyboard, total
+
+
+@router.message(Command("viewfeedbacks", ignore_case=True))
+async def view_feedbacks_command(message: Message):
+    if int(message.from_user.id) not in get_settings().super_admin_ids:
+        await message.answer("Super Admin access is required.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Use /viewfeedbacks in your private chat with Noyra.")
+        return
+    body, keyboard, _ = await _feedback_archive_content(0)
+    await message.answer(body, parse_mode=ParseMode.HTML, reply_markup=keyboard, disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.startswith("feedback_admin:page:"))
+async def feedback_admin_page(call: CallbackQuery):
+    if int(call.from_user.id) not in get_settings().super_admin_ids:
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        page = max(0, int(str(call.data).split(":")[2]))
+    except (IndexError, TypeError, ValueError):
+        await call.answer("Invalid feedback page.", show_alert=True)
+        return
+    body, keyboard, _ = await _feedback_archive_content(page)
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML, reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data.startswith("blocked_recovery:"))
@@ -11106,7 +11166,7 @@ async def generate_from_text(
         if feedback_text.lower() in {"/cancel", "/start"}:
             _pending_feedback.discard(telegram_id)
             _pending_feedback_drafts.pop(telegram_id, None)
-            await repository.postpone_feedback_prompt(telegram_id)
+            await repository.dismiss_feedback_prompt(telegram_id)
             await message.answer(
                 await _user_dashboard_text(telegram_id, _display_name_from_user(message.from_user)),
                 parse_mode=ParseMode.HTML,
