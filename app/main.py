@@ -139,6 +139,13 @@ async def lifespan(app: FastAPI):
     if not settings.BOT_TOKEN.strip():
         raise RuntimeError("BOT_TOKEN is missing from encrypted Noyra configuration.")
     bot = Bot(token=settings.BOT_TOKEN)
+    app.state.bot = bot
+    try:
+        recovered = await paystack_service.notify_unnotified_paid_transactions(bot)
+        if recovered:
+            logger.info('Recovered %s previously paid Naira purchase notification(s)', recovered)
+    except Exception:
+        logger.exception('Could not recover previously paid Naira purchase notifications')
     payment_service.refresh_from_settings()
     await subscriptions.ensure_schema()
     await ensure_referral_campaign_schema()
