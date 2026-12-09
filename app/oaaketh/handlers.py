@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-import re
+
+import asyncpg
 
 from aiogram import Dispatcher, F
 from aiogram.enums import ChatType
@@ -83,7 +84,7 @@ async def cmd_setx(message: Message, command: CommandObject) -> None:
         return
     value = (command.args or "").strip().split()[0] if (command.args or "").strip() else ""
     try:
-        await engagement.set_member_x(
+        clean_username = await engagement.set_member_x(
             message.chat.id,
             message.from_user.id,
             value,
@@ -93,7 +94,10 @@ async def cmd_setx(message: Message, command: CommandObject) -> None:
     except ValueError as exc:
         await message.answer(str(exc))
         return
-    await message.answer(f"Your X username is saved as @{value.lstrip('@').lower()} for this group.")
+    except asyncpg.UniqueViolationError:
+        await message.answer("That X username is already linked to another member in this group.")
+        return
+    await message.answer(f"Your X username is saved as @{clean_username} for this group.")
 
 
 async def cmd_start_session(message: Message) -> None:
