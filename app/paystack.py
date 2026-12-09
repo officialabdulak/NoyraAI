@@ -355,7 +355,11 @@ class PaystackService:
             reference,
         )
         if not claimed:
-            return False
+            existing = await pool().fetchrow(
+                "SELECT notification_sent_at FROM paystack_transactions WHERE reference=$1",
+                reference,
+            )
+            return bool(existing and existing["notification_sent_at"])
         telegram_id = int(claimed["telegram_id"])
         try:
             chat_id, message_id = claimed["checkout_chat_id"], claimed["checkout_message_id"]
