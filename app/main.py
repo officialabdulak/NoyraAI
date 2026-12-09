@@ -153,6 +153,12 @@ async def lifespan(app: FastAPI):
     await expire_legacy_referral_admin_gifts(bot)
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
+    try:
+        naira_alerts = await paystack_service.notify_unalerted_paid_transactions(bot)
+        crypto_alerts = await payment_service.notify_unalerted_swept_payments(bot)
+        logger.info("Recovered historical Super Admin purchase alerts: %s Naira, %s Crypto", naira_alerts, crypto_alerts)
+    except Exception:
+        logger.exception("Could not recover historical Super Admin purchase alerts")
     volboo_event_task = asyncio.create_task(volboo_event_worker(), name="noyra-volboo-payment-events")
     command_registration_task = asyncio.create_task(
         _register_bot_commands_until_success(),
