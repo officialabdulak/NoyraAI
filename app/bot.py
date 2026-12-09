@@ -4028,7 +4028,6 @@ async def _x_views_capture_input(message: Message) -> bool:
             f"<b>Delivery:</b> {delivery_text}\n\n"
             f"<b>Bonus:</b> {bonus_available:,} X Views credits • <b>Available P•C:</b> {available:,} credits\n"
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
-            "<i>Bonus is used first. Only purchased credits can cover the remaining cost. Other credits are excluded.</i>\n\n"
             "<i>Confirm to reserve credits and place your order.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
                 [
