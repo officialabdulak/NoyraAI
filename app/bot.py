@@ -981,7 +981,12 @@ async def link_review_action(call: CallbackQuery):
     if role not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this action.", show_alert=True)
         return
-    action = call.data.split(":", 1)[1]
+    action_parts = call.data.split(":")
+    action = action_parts[1] if len(action_parts) > 1 else "open"
+    try:
+        analytics_page = max(0, int(action_parts[2])) if len(action_parts) > 2 else 0
+    except (TypeError, ValueError):
+        analytics_page = 0
     items = dict(pending["items"])
     if action == "view_previous":
         await call.answer("Loading previous replies…")
@@ -1179,68 +1184,105 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         )
         await call.answer()
         return
-    if action == "analytics":
-        # Refresh provider-side statuses before calculating the admin analytics.
-        # Otherwise orders remain locally "processing" until a buyer opens My Orders.
-        for order in await repository.list_x_views_orders_needing_sync(limit=100):
-            provider_order_id = str(order.get("provider_order_id") or "").strip()
-            provider = str(order.get("provider") or "").strip().lower()
-            if not provider_order_id or provider not in {"rss", "owlet"}:
-                continue
-            try:
-                fresh = (
-                    await rss_client.order_status(provider_order_id)
-                    if provider == "rss"
-                    else await owlet_client.order_status(provider_order_id)
-                )
-                if not isinstance(fresh, dict):
+    if action in {"analytics", "analytics_page"}:
+        # Refresh provider statuses only when opening analytics, not on every page click.
+        if action == "analytics":
+            for order in await repository.list_x_views_orders_needing_sync(limit=100):
+                provider_order_id = str(order.get("provider_order_id") or "").strip()
+                provider = str(order.get("provider") or "").strip().lower()
+                if not provider_order_id or provider not in {"rss", "owlet"}:
                     continue
-                raw_status = str(fresh.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
-                status_aliases = {
-                    "complete": "completed", "success": "completed",
-                    "successful": "completed", "finished": "completed",
-                    "inprogress": "in_progress", "in_process": "processing",
-                    "awaiting": "pending", "canceled": "cancelled",
-                }
-                normalized = status_aliases.get(raw_status, raw_status)
-                if normalized in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
-                    await repository.update_x_views_order(
-                        str(order["id"]), status=normalized,
-                        provider_response=fresh,
+                try:
+                    fresh = (
+                        await rss_client.order_status(provider_order_id)
+                        if provider == "rss"
+                        else await owlet_client.order_status(provider_order_id)
                     )
-            except (RssError, OwletError):
-                logger.info("[X_VIEWS] Analytics status refresh failed for order %s", str(order.get("id"))[:8], exc_info=True)
-        stats = await repository.get_x_views_admin_analytics(limit=12, offset=0)
+                    if not isinstance(fresh, dict):
+                        continue
+                    raw_status = str(fresh.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+                    status_aliases = {
+                        "complete": "completed", "success": "completed",
+                        "successful": "completed", "finished": "completed",
+                        "inprogress": "in_progress", "in_process": "processing",
+                        "awaiting": "pending", "canceled": "cancelled",
+                    }
+                    normalized = status_aliases.get(raw_status, raw_status)
+                    if normalized in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
+                        await repository.update_x_views_order(
+                            str(order["id"]), status=normalized,
+                            provider_response=fresh,
+                        )
+                except (RssError, OwletError):
+                    logger.info("[X_VIEWS] Analytics status refresh failed for order %s", str(order.get("id"))[:8], exc_info=True)
+
+        page_size = 5
+        stats = await repository.get_x_views_admin_analytics(
+            limit=page_size, offset=analytics_page * page_size
+        )
         summary, bonus, campaigns = stats["summary"], stats["bonus"], stats["campaign"]
+        total_buyers = int(summary["buyers"])
+        total_pages = max(1, (total_buyers + page_size - 1) // page_size)
+        analytics_page = min(analytics_page, total_pages - 1)
+
         lines = [
-            "<b>X Views Analytics</b>", "",
+            "<b>X Views Analytics</b>",
+            "",
             f"Total orders: <b>{int(summary['orders']):,}</b>",
-            f"Unique buyers: <b>{int(summary['buyers']):,}</b>",
+            "",
+            f"Unique buyers: <b>{total_buyers:,}</b>",
+            "",
             f"Views ordered: <b>{int(summary['views_ordered']):,}</b>",
+            "",
             f"Credits spent: <b>{int(summary['credits_charged']):,}</b>",
+            "",
             f"Completed: <b>{int(summary['completed']):,}</b> · Pending: <b>{int(summary['pending']):,}</b>",
-            f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b>", "",
+            "",
+            f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b>",
+            "",
             "<b>Bonus campaigns</b>",
+            "",
             f"Campaigns created: <b>{int(campaigns['campaigns']):,}</b>",
+            "",
             f"Recipients awarded: <b>{int(campaigns['total_awarded_users']):,}</b>",
+            "",
             f"Bonus credits awarded: <b>{int(bonus['awarded']):,}</b>",
+            "",
             f"Unused active credits: <b>{int(bonus['remaining']):,}</b>",
-            f"Users with active bonus: <b>{int(bonus['users_with_bonus'] or 0):,}</b>", "",
-            "<b>Top X Views Buyers</b>",
+            "",
+            f"Users with active bonus: <b>{int(bonus['users_with_bonus'] or 0):,}</b>",
+            "",
+            f"<b>Top X Views Buyers · Page {analytics_page + 1}/{total_pages}</b>",
+            "",
         ]
-        for index, row in enumerate(stats["buyers"], 1):
+        for index, row in enumerate(stats["buyers"], analytics_page * page_size + 1):
             name = html.escape(str(row.get("display_name") or "Unknown"))
             handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
             lines.append(
-                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
+                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n\n"
                 f"Orders {int(row['orders']):,} · Views {int(row['views']):,} · Credits {int(row['credits']):,}"
             )
+            lines.append("")
+
+        navigation = []
+        if analytics_page > 0:
+            navigation.append(InlineKeyboardButton(
+                style="success", text="← Prev",
+                callback_data=f"xviews_admin:analytics_page:{analytics_page - 1}",
+            ))
+        if analytics_page < total_pages - 1:
+            navigation.append(InlineKeyboardButton(
+                style="success", text="Next →",
+                callback_data=f"xviews_admin:analytics_page:{analytics_page + 1}",
+            ))
+        keyboard_rows = [navigation] if navigation else []
+        keyboard_rows.append([
+            InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")
+        ])
         await call.message.edit_text(
-            "\n".join(lines),
+            "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
-            ]),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
         )
         await call.answer()
         return
