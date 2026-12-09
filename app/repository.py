@@ -3732,7 +3732,6 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
-                           purchased_balance=GREATEST(0,purchased_balance-$2),
                            giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
@@ -3821,7 +3820,6 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance+$2,
-                           purchased_balance=purchased_balance+$2,
                            giftable_balance=LEAST(balance+$2,giftable_balance+$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
@@ -29669,15 +29667,13 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
             transferable = str(reference).startswith("payment:")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$3,$4,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$3,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
-                amount if transferable else 0,
             )
     return True
 
@@ -29752,16 +29748,16 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                       giftable_balance=$3,updated_at=NOW()
                    WHERE telegram_id=$1""",
-                int(telegram_id), new_balance, purchased_used, new_giftable,
+                int(telegram_id), new_balance, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                    VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
                 int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
                 json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
+                            "purchased_credits_used": purchased_used,
                             "giftable_credits_removed": min(giftable, deducted)}),
             )
     return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
