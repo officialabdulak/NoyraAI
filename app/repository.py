@@ -3510,7 +3510,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                                    THEN LEAST(0, cl.amount
                                        + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                        + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                               ELSE 0 END),0)) AS purchase_eligible,
+                               ELSE 0 END)),0)) AS purchase_eligible,
                        COALESCE(t.balance,0) AS trial,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
@@ -3737,7 +3737,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                    THEN LEAST(0, cl.amount
                                        + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                        + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                               ELSE 0 END),0)),
+                               ELSE 0 END)),0)),
                        updated_at=NOW()
                    WHERE ca.telegram_id=$1""",
                 telegram_id,
@@ -29690,7 +29690,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                                    THEN LEAST(0,cl.amount
                                        + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                        + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                               ELSE 0 END),0)) AS purchase_eligible,
+                               ELSE 0 END)),0)) AS purchase_eligible,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
