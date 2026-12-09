@@ -17,7 +17,7 @@ from .config import get_settings
 from .secure_config import load_encrypted_settings
 from .db import close, connect
 from .payments import payment_service
-from .notifications import notification_worker
+from .notifications import notification_worker, subscriber_allowance_reset_worker
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_admin_gifts, trial_expiry_worker)
 from .blocked_users import cleanup_historical_blocked_users
@@ -85,6 +85,7 @@ dp = build_dispatcher()
 
 polling_task: asyncio.Task | None = None
 notification_task: asyncio.Task | None = None
+subscriber_allowance_task: asyncio.Task | None = None
 trial_expiry_task: asyncio.Task | None = None
 command_registration_task: asyncio.Task | None = None
 raid_reader_task: asyncio.Task | None = None
@@ -125,7 +126,7 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, x_views_delivery_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, x_views_delivery_task
 
     logger.info("Starting Noyra AI...")
 
@@ -165,6 +166,10 @@ async def lifespan(app: FastAPI):
     trial_expiry_task = asyncio.create_task(
         trial_expiry_worker(bot),
         name="noyra-trial-credit-expiry",
+    )
+    subscriber_allowance_task = asyncio.create_task(
+        subscriber_allowance_reset_worker(bot),
+        name="noyra-subscriber-allowance-reset",
     )
 
     weekend_broadcast_task = asyncio.create_task(
@@ -245,6 +250,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Trial credit expiry worker stopped with an error")
         trial_expiry_task = None
+
+        if subscriber_allowance_task and not subscriber_allowance_task.done():
+            subscriber_allowance_task.cancel()
+            try:
+                await subscriber_allowance_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Subscriber allowance reset task stopped with an error")
+        subscriber_allowance_task = None
 
         if weekend_broadcast_task and not weekend_broadcast_task.done():
             weekend_broadcast_task.cancel()
