@@ -4512,17 +4512,27 @@ async def x_views_confirm(call: CallbackQuery):
         refunded = await repository.refund_x_views_order(
             order_id, reason="Both configured providers rejected the order"
         )
-        status_text = (
-            "<b>We couldn't submit your order.</b>\n\n"
-            + ("Your credits have been refunded." if refunded else "Please contact support to review the order.")
-        )
+        if refunded:
+            status_text = (
+                "❌ <b>X Views order failed.</b>\n\n"
+                f"Quantity: {quantity:,} views\n"
+                f"Cost: {credits:,} credits\n\n"
+                f"✅ <b>{credits:,} credits refunded</b> to your balance."
+            )
+        else:
+            status_text = (
+                "❌ <b>X Views order failed.</b>\n\n"
+                f"Quantity: {quantity:,} views\n"
+                f"Cost: {credits:,} credits\n\n"
+                "Your refund is being reviewed. Please contact support."
+            )
 
     _pending_x_views.pop(telegram_id, None)
     await call.message.edit_text(
         status_text, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")],
-            [InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")],
+            [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
         ]),
     )
 
