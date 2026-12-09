@@ -9490,21 +9490,23 @@ async def restore_durable_x_views_sessions(bot) -> int:
             order = None
             if order_id:
                 order = await pool().fetchrow(
-                    "SELECT id,status FROM x_views_orders WHERE id=$1::uuid AND telegram_id=$2",
+                    "SELECT id,status,provider_order_id FROM x_views_orders WHERE id=$1::uuid AND telegram_id=$2",
                     order_id, telegram_id,
                 )
             if order:
-                await repository.update_x_views_order(
-                    order_id, status="checking",
-                    provider_response={
-                        "uncertain": True,
-                        "message": "Deployment interrupted during provider submission; reconciliation required.",
-                    },
-                )
+                provider_accepted = bool(order["provider_order_id"])
+                if not provider_accepted:
+                    await repository.update_x_views_order(
+                        order_id, status="checking",
+                        provider_response={
+                            "uncertain": True,
+                            "message": "Deployment interrupted during provider submission; reconciliation required.",
+                        },
+                    )
                 try:
                     await bot.send_message(
                         int(state.get("chat_id") or telegram_id),
-                        "<b>Your X Views order is being verified.</b>\n\n"
+                        ("<b>Your X Views order was submitted.</b>" if provider_accepted else "<b>Your X Views order is being verified.</b>") + "\n\n"
                         f"Reference: <code>{html.escape(order_id[:8].upper())}</code>\n"
                         "Noyra kept the reservation and will not submit a duplicate order.",
                         parse_mode=ParseMode.HTML,
