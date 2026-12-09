@@ -1033,8 +1033,8 @@ async def subscriber_allowance_reset_worker(bot) -> None:
                     skipped += 1
                     continue
                 message = (
-                    "🎉 Your daily subscriber allowance has been credited!\\n\\n"
-                    f"Your available allowance: <b>{allowance:,} credits</b>\\n\\n"
+                    "🎉 Your daily subscriber allowance has been credited!\n\n"
+                    f"Your available allowance: <b>{allowance:,} credits</b>\n\n"
                     "Enjoy your daily generations!"
                 )
                 try:
