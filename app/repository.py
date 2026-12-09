@@ -4471,32 +4471,47 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                                           WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
                               THEN 500
                               ELSE 5
-                          END AS daily_limit
+                          END AS configured_daily_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
+               ), effective_limits AS (
+                   SELECT al.telegram_id,
+                          /* Preserve an already-issued daily allowance if account
+                             status metadata is temporarily out of sync. This prevents
+                             impossible displays such as 500/5. */
+                          GREATEST(
+                              al.configured_daily_limit,
+                              CASE
+                                  WHEN d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+                                  THEN GREATEST(COALESCE(d.remaining,0),0)
+                                  ELSE 0
+                              END
+                          ) AS daily_limit
+                   FROM account_limits al
+                   LEFT JOIN daily_credit_allowances d ON d.telegram_id=al.telegram_id
                )
                SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
                       COALESCE(c.balance,0) AS purchased,
-                      LEAST(al.daily_limit, GREATEST(0,
+                      LEAST(el.daily_limit, GREATEST(0,
                           CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
                                            = (NOW() AT TIME ZONE 'UTC')::date
-                               THEN COALESCE(d.remaining,al.daily_limit)
-                               ELSE al.daily_limit
+                               THEN COALESCE(d.remaining,el.daily_limit)
+                               ELSE el.daily_limit
                           END
                       )) AS daily,
-                      al.daily_limit
+                      el.daily_limit
                FROM user_accounts ua
-               JOIN account_limits al ON al.telegram_id=ua.telegram_id
+               JOIN effective_limits el ON el.telegram_id=ua.telegram_id
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
                LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
                WHERE ua.role <> 'super_admin'
                ORDER BY (COALESCE(c.balance,0) +
-                         LEAST(al.daily_limit, GREATEST(0,
+                         LEAST(el.daily_limit, GREATEST(0,
                              CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
                                               = (NOW() AT TIME ZONE 'UTC')::date
-                                  THEN COALESCE(d.remaining,al.daily_limit)
-                                  ELSE al.daily_limit
+                                  THEN COALESCE(d.remaining,el.daily_limit)
+                                  ELSE el.daily_limit
                              END
                          ))) DESC,
                         ua.created_at DESC
@@ -4528,21 +4543,33 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
                                           WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
                               THEN 500
                               ELSE 5
-                          END AS daily_limit
+                          END AS configured_daily_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
+               ), effective_limits AS (
+                   SELECT al.telegram_id,
+                          GREATEST(
+                              al.configured_daily_limit,
+                              CASE
+                                  WHEN d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
+                                  THEN GREATEST(COALESCE(d.remaining,0),0)
+                                  ELSE 0
+                              END
+                          ) AS daily_limit
+                   FROM account_limits al
+                   LEFT JOIN daily_credit_allowances d ON d.telegram_id=al.telegram_id
                )
                SELECT COUNT(*) AS total,
                       COALESCE(SUM(COALESCE(c.balance,0)),0) AS total_purchased,
-                      COALESCE(SUM(LEAST(al.daily_limit, GREATEST(0,
+                      COALESCE(SUM(LEAST(el.daily_limit, GREATEST(0,
                           CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
                                            = (NOW() AT TIME ZONE 'UTC')::date
-                               THEN COALESCE(d.remaining,al.daily_limit)
-                               ELSE al.daily_limit
+                               THEN COALESCE(d.remaining,el.daily_limit)
+                               ELSE el.daily_limit
                           END
                       ))),0) AS total_daily
                FROM user_accounts ua
-               JOIN account_limits al ON al.telegram_id=ua.telegram_id
+               JOIN effective_limits el ON el.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
                LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
                WHERE ua.role <> 'super_admin'"""
@@ -4561,7 +4588,6 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
             for row in rows
         ],
     }
-
 
 async def get_referral_stats(telegram_id: int) -> dict[str, int]:
     row = await pool().fetchrow(
