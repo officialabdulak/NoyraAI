@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import re
+import uuid
+from decimal import Decimal, ROUND_CEILING
+from typing import Any
+
+import httpx
+
+from .config import get_settings
+from .db import pool
+from .payments import payment_service
+from . import subscriptions
+
+logger = logging.getLogger(__name__)
+PAYSTACK_API = "https://api.paystack.co"
+
+
+class PaystackError(RuntimeError):
+    pass
+
+
+class PaystackService:
+    """Hosted Naira checkout with server-side verification and idempotent crediting."""
+
+    SCHEMA = """
+    CREATE TABLE IF NOT EXISTS paystack_transactions (
+        id UUID PRIMARY KEY,
+        reference TEXT NOT NULL UNIQUE,
+        telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK (purpose IN ('credits','subscription')),
+        credits BIGINT,
+        plan_id TEXT,
+        subscription_intent_id UUID,
+        amount_ngn NUMERIC(14,2) NOT NULL CHECK (amount_ngn > 0),
+        amount_kobo BIGINT NOT NULL CHECK (amount_kobo > 0),
+        ngn_per_usd NUMERIC(14,4) NOT NULL CHECK (ngn_per_usd > 0),
+        currency TEXT NOT NULL DEFAULT 'NGN' CHECK (currency='NGN'),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled')),
+        authorization_url TEXT,
+        paystack_transaction_id BIGINT UNIQUE,
+        verified_payload JSONB,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        paid_at TIMESTAMPTZ,
+        CHECK ((purpose='credits' AND credits IS NOT NULL AND credits > 0 AND plan_id IS NULL)
+            OR (purpose='subscription' AND credits IS NULL AND plan_id IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS ix_paystack_transactions_user_created
+      ON paystack_transactions(telegram_id,created_at DESC);
+    CREATE INDEX IF NOT EXISTS ix_paystack_transactions_status_created
+      ON paystack_transactions(status,created_at);
+    """
+
+    async def ensure_schema(self) -> None:
+        await pool().execute(self.SCHEMA)
+
+    def _settings(self):
+        return get_settings()
+
+    def _secret(self) -> str:
+        return str(self._settings().PAYSTACK_SECRET_KEY or "").strip()
+
+    def _webhook_secret(self) -> str:
+        return str(self._settings().PAYSTACK_WEBHOOK_SECRET or "").strip() or self._secret()
+
+    def _rate(self) -> Decimal:
+        raw = str(self._settings().PAYSTACK_NGN_PER_USD or "").strip()
+        try:
+            rate = Decimal(raw)
+        except Exception as exc:
+            raise PaystackError("The NGN-per-USD rate has not been migrated from the previous Naira settings.") from exc
+        if rate <= 0 or rate > Decimal("10000000"):
+            raise PaystackError("The saved NGN-per-USD rate is invalid.")
+        return rate
+
+    def is_enabled(self) -> bool:
+        settings = self._settings()
+        return bool(
+            settings.PAYSTACK_ENABLED
+            and str(settings.PAYSTACK_SECRET_KEY or "").strip()
+            and str(settings.PAYSTACK_CUSTOMER_EMAIL or "").strip()
+            and str(settings.PAYSTACK_NGN_PER_USD or "").strip()
+        )
+
+    def _require_ready(self) -> None:
+        settings = self._settings()
+        if not settings.PAYSTACK_ENABLED:
+            raise PaystackError("Paystack Naira payments are currently unavailable.")
+        if not self._secret():
+            raise PaystackError("Paystack Secret Key has not been configured.")
+        email = str(settings.PAYSTACK_CUSTOMER_EMAIL or "").strip()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+            raise PaystackError("The Paystack business email has not been configured.")
+        self._rate()
+        if not str(settings.PUBLIC_BASE_URL or "").strip().startswith("https://"):
+            raise PaystackError("The public HTTPS API domain is not configured.")
+
+    def _headers(self) -> dict[str, str]:
+        secret = self._secret()
+        if not secret:
+            raise PaystackError("Paystack Secret Key has not been configured.")
+        return {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
+
+    def _customer_email(self, telegram_id: int) -> str:
+        base = str(self._settings().PAYSTACK_CUSTOMER_EMAIL or "").strip()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", base):
+            raise PaystackError("The Paystack business email has not been configured.")
+        local, domain = base.rsplit("@", 1)
+        local = local.split("+", 1)[0]
+        suffix = re.sub(r"[^a-zA-Z0-9-]", "", str(int(telegram_id)))
+        return f"{local}+noyra-{suffix}@{domain}"
+
+    async def test_connection(self) -> str:
+        if not self._secret():
+            raise PaystackError("Save the Paystack Secret Key first.")
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.get(f"{PAYSTACK_API}/balance", headers=self._headers())
+            payload = response.json()
+        except Exception as exc:
+            raise PaystackError("Paystack could not be reached. Check the saved key and try again.") from exc
+        if response.status_code >= 400 or not payload.get("status"):
+            message = str(payload.get("message") or "Paystack rejected the connection test.")
+            raise PaystackError(message[:240])
+        return "Paystack API connection verified."
+
+    async def _initialize(
+        self, *, telegram_id: int, purpose: str, amount_ngn: int,
+        credits: int | None = None, plan_id: str | None = None,
+        subscription_intent_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        self._require_ready()
+        if amount_ngn < 1:
+            raise PaystackError("The calculated Naira amount is below the minimum payment.")
+        payment_id = uuid.uuid4()
+        reference = f"NOYRA-{payment_id.hex.upper()}"
+        rate = self._rate()
+        amount_kobo = int(amount_ngn) * 100
+        base_url = str(self._settings().PUBLIC_BASE_URL).strip().rstrip("/")
+        callback_url = f"{base_url}/payments/paystack/callback"
+        metadata = {
+            "noyra_payment_id": str(payment_id),
+            "telegram_id": int(telegram_id),
+            "purpose": purpose,
+            "credits": int(credits) if credits is not None else None,
+            "plan_id": plan_id,
+        }
+        await pool().execute(
+            """INSERT INTO paystack_transactions(
+                 id,reference,telegram_id,purpose,credits,plan_id,subscription_intent_id,
+                 amount_ngn,amount_kobo,ngn_per_usd,status
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending')""",
+            payment_id, reference, int(telegram_id), purpose, credits, plan_id,
+            subscription_intent_id, Decimal(amount_ngn), amount_kobo, rate,
+        )
+        body = {
+            "email": self._customer_email(telegram_id),
+            "amount": amount_kobo,
+            "currency": "NGN",
+            "reference": reference,
+            "callback_url": callback_url,
+            "metadata": metadata,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=25) as client:
+                response = await client.post(
+                    f"{PAYSTACK_API}/transaction/initialize",
+                    headers=self._headers(),
+                    json=body,
+                )
+            payload = response.json()
+            data = payload.get("data") or {}
+            if response.status_code >= 400 or not payload.get("status") or not data.get("authorization_url"):
+                raise PaystackError(str(payload.get("message") or "Paystack could not create the checkout.")[:240])
+        except Exception as exc:
+            await pool().execute(
+                "UPDATE paystack_transactions SET status='failed',updated_at=NOW() WHERE id=$1 AND status='pending'",
+                payment_id,
+            )
+            if subscription_intent_id:
+                await pool().execute(
+                    "UPDATE naira_subscription_intents SET status='cancelled' WHERE id=$1 AND status='pending'",
+                    subscription_intent_id,
+                )
+            if isinstance(exc, PaystackError):
+                raise
+            raise PaystackError("Paystack checkout could not be initialized. Please try again.") from exc
+        await pool().execute(
+            """UPDATE paystack_transactions
+               SET authorization_url=$2,updated_at=NOW()
+               WHERE id=$1 AND status='pending'""",
+            payment_id, str(data["authorization_url"]),
+        )
+        return {
+            "reference": reference,
+            "authorization_url": str(data["authorization_url"]),
+            "amount_ngn": int(amount_ngn),
+            "amount_kobo": amount_kobo,
+        }
+
+    async def create_credit_checkout(self, telegram_id: int, credits: int) -> dict[str, Any]:
+        self._require_ready()
+        credits = int(credits)
+        if credits < 1 or credits > 100_000_000:
+            raise PaystackError("The credit amount is invalid.")
+        credits_per_usd = max(1, int(self._settings().CREDITS_PER_USD))
+        amount = (Decimal(credits) / Decimal(credits_per_usd) * self._rate())
+        amount_ngn = int(amount.to_integral_value(rounding=ROUND_CEILING))
+        return await self._initialize(
+            telegram_id=int(telegram_id), purpose="credits",
+            amount_ngn=amount_ngn, credits=credits,
+        )
+
+    async def create_subscription_checkout(self, telegram_id: int, plan_id: str) -> dict[str, Any]:
+        self._require_ready()
+        allowed = {"standard_1m", "standard_3m", "standard_6m"}
+        if str(plan_id) not in allowed:
+            raise PaystackError("That subscription plan is not available for Naira Pay.")
+        plan = await subscriptions.get_plan(str(plan_id), active_only=True)
+        if not plan or bool(plan.get("is_custom")):
+            raise PaystackError("That subscription plan is no longer available.")
+        amount_ngn = int(
+            (Decimal(str(plan["price_usd"])) * self._rate()).to_integral_value(rounding=ROUND_CEILING)
+        )
+        intent = await subscriptions.create_naira_subscription_intent(
+            int(telegram_id), str(plan_id), amount_ngn
+        )
+        try:
+            checkout = await self._initialize(
+                telegram_id=int(telegram_id), purpose="subscription",
+                amount_ngn=amount_ngn, plan_id=str(plan_id),
+                subscription_intent_id=uuid.UUID(str(intent["id"])),
+            )
+        except Exception:
+            await pool().execute(
+                "UPDATE naira_subscription_intents SET status='cancelled' WHERE id=$1 AND status='pending'",
+                intent["id"],
+            )
+            raise
+        return {
+            **checkout,
+            "plan_name": str(plan["name"]),
+            "duration_days": int(plan["duration_days"]),
+        }
+
+    def verify_webhook_signature(self, raw_body: bytes, signature: str) -> bool:
+        signature = str(signature or "").strip()
+        if not signature:
+            return False
+        secret = self._webhook_secret()
+        if not secret:
+            return False
+        # Newer signed format: t=<unix timestamp>,v1=<hex signature>.
+        if "t=" in signature and "v1=" in signature:
+            try:
+                parts = {}
+                for item in signature.split(","):
+                    key, value = item.strip().split("=", 1)
+                    parts.setdefault(key, []).append(value)
+                timestamp = parts["t"][0]
+                signatures = parts.get("v1", [])
+                import time
+                if abs(int(time.time()) - int(timestamp)) > 300:
+                    return False
+                expected = hmac.new(
+                    secret.encode(), timestamp.encode() + b"." + raw_body, hashlib.sha512
+                ).hexdigest()
+                return any(hmac.compare_digest(expected, item.split(":")[-1].lower()) for item in signatures)
+            except Exception:
+                return False
+        # Legacy Paystack webhook format signs the raw body with the API secret.
+        legacy_secret = self._secret()
+        if not legacy_secret:
+            return False
+        expected = hmac.new(legacy_secret.encode(), raw_body, hashlib.sha512).hexdigest()
+        return hmac.compare_digest(expected, signature.lower())
+
+    async def _verified_transaction(self, reference: str) -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(timeout=25) as client:
+                response = await client.get(
+                    f"{PAYSTACK_API}/transaction/verify/{reference}",
+                    headers=self._headers(),
+                )
+            payload = response.json()
+        except Exception as exc:
+            raise PaystackError("Paystack transaction verification is temporarily unavailable.") from exc
+        data = payload.get("data") or {}
+        if response.status_code >= 400 or not payload.get("status"):
+            raise PaystackError(str(payload.get("message") or "Paystack could not verify this payment.")[:240])
+        if str(data.get("status") or "").lower() != "success":
+            raise PaystackError("Paystack has not marked this transaction as successful.")
+        if str(data.get("reference") or "") != reference:
+            raise PaystackError("The verified Paystack reference does not match.")
+        if str(data.get("currency") or "").upper() != "NGN":
+            raise PaystackError("The verified payment is not in NGN.")
+        return data
+
+    async def process_reference(self, reference: str) -> dict[str, Any]:
+        reference = str(reference or "").strip()
+        if not reference or len(reference) > 120:
+            raise PaystackError("Invalid Paystack reference.")
+        row = await pool().fetchrow(
+            "SELECT * FROM paystack_transactions WHERE reference=$1",
+            reference,
+        )
+        if not row:
+            raise PaystackError("This Paystack reference is not linked to a Noyra checkout.")
+        if str(row["status"]) == "paid":
+            return {"processed": True, "duplicate": True, "telegram_id": int(row["telegram_id"])}
+        verified = await self._verified_transaction(reference)
+        expected_kobo = int(row["amount_kobo"])
+        if int(verified.get("amount") or 0) != expected_kobo:
+            raise PaystackError("The verified Paystack amount does not match this Noyra checkout.")
+        metadata = verified.get("metadata") or {}
+        if str(metadata.get("noyra_payment_id") or "") != str(row["id"]):
+            raise PaystackError("The verified payment metadata does not match this Noyra checkout.")
+        if int(metadata.get("telegram_id") or 0) != int(row["telegram_id"]):
+            raise PaystackError("The verified payment user does not match this Noyra checkout.")
+
+        telegram_id = int(row["telegram_id"])
+        amount_ngn = Decimal(expected_kobo) / Decimal(100)
+        activated_subscription = None
+        credits = int(row["credits"] or 0)
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                locked = await conn.fetchrow(
+                    "SELECT * FROM paystack_transactions WHERE reference=$1 FOR UPDATE",
+                    reference,
+                )
+                if not locked:
+                    raise PaystackError("Noyra payment record disappeared during verification.")
+                if str(locked["status"]) == "paid":
+                    return {"processed": True, "duplicate": True, "telegram_id": telegram_id}
+                if str(locked["status"]) != "pending":
+                    raise PaystackError("This Noyra payment checkout is no longer pending.")
+                if str(locked["purpose"]) == "subscription":
+                    if not locked["subscription_intent_id"]:
+                        raise PaystackError("The subscription payment is missing its checkout intent.")
+                    activated_subscription = await subscriptions.activate_naira_subscription_payment(
+                        conn,
+                        telegram_id=telegram_id,
+                        amount_ngn=amount_ngn,
+                        transaction_reference=reference,
+                        intent_id=locked["subscription_intent_id"],
+                    )
+                    if not activated_subscription:
+                        raise PaystackError("The subscription checkout could not be matched. Contact Noyra Support.")
+                else:
+                    await payment_service._credit_verified_payment(
+                        conn,
+                        {"id": locked["id"], "telegram_id": telegram_id, "purpose": "credits"},
+                        reference,
+                        amount_ngn,
+                        credits,
+                        0,
+                        "NGN",
+                    )
+                await conn.execute(
+                    """UPDATE paystack_transactions
+                       SET status='paid',paystack_transaction_id=$2,verified_payload=$3::jsonb,
+                           paid_at=NOW(),updated_at=NOW()
+                       WHERE reference=$1""",
+                    reference, int(verified["id"]) if verified.get("id") is not None else None,
+                    json.dumps(verified),
+                )
+
+        try:
+            from .main import bot
+            if bot is not None:
+                if activated_subscription:
+                    expiry = activated_subscription["expires_at"].strftime("%d %b %Y, %H:%M UTC")
+                    await bot.send_message(
+                        telegram_id,
+                        f"<b>Paystack payment received — subscription activated</b>\n\n"
+                        f"Plan: <b>{activated_subscription['plan_name']}</b>\n"
+                        f"Amount: <b>₦{amount_ngn:,.2f}</b>\n"
+                        f"Expires: <b>{expiry}</b>\n"
+                        f"Reference: <code>{reference}</code>",
+                        parse_mode="HTML",
+                    )
+                    for admin_id in self._settings().super_admin_ids:
+                        try:
+                            await bot.send_message(
+                                int(admin_id),
+                                f"<b>Paystack subscription payment confirmed</b>\n\n"
+                                f"Telegram ID: <code>{telegram_id}</code>\n"
+                                f"Plan: <b>{activated_subscription['plan_name']}</b>\n"
+                                f"Amount: <b>₦{amount_ngn:,.2f}</b>\n"
+                                f"Reference: <code>{reference}</code>",
+                                parse_mode="HTML",
+                            )
+                        except Exception:
+                            logger.warning("Could not notify Super Admin about Paystack subscription payment")
+                else:
+                    await bot.send_message(
+                        telegram_id,
+                        f"<b>Paystack payment received</b>\n\n"
+                        f"Amount: <b>₦{amount_ngn:,.2f}</b>\n"
+                        f"Credits added: <b>{credits:,}</b>\n"
+                        f"Reference: <code>{reference}</code>",
+                        parse_mode="HTML",
+                    )
+        except Exception:
+            logger.warning("Paystack payment notification failed for Noyra user %s", telegram_id, exc_info=True)
+        return {
+            "processed": True,
+            "telegram_id": telegram_id,
+            "credits": 0 if activated_subscription else credits,
+            "subscription": activated_subscription,
+            "amount_ngn": str(amount_ngn),
+        }
+
+
+paystack_service = PaystackService()
