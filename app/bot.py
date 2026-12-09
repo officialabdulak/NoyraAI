@@ -1708,11 +1708,17 @@ async def credits_choose_naira(call: CallbackQuery):
         "<b>Paystack Bank Transfer</b>\n\n"
         f"Purchase: <b>{credits:,} credits</b>\n"
         f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
-        "Complete the Bank Transfer on Paystack. Credits are added automatically after confirmation."
+        "Transfer the exact amount to the account below. Noyra will verify the payment and add your credits automatically.\n\n"
+        f"<b>Bank:</b> {html.escape(checkout['bank_name'])}\n"
+        f"<b>Account name:</b> {html.escape(checkout['account_name'])}\n"
+        f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n"
+        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n"
+        f"<b>Expires:</b> {checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
+        f"<b>Reference:</b> <code>{html.escape(checkout['reference'])}</code>\n\n"
+        "Do not transfer after the account expires. Your credits arrive after Paystack confirms the transfer."
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Pay by Bank Transfer", url=checkout["authorization_url"])],
             [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
         ]),
@@ -2443,10 +2449,16 @@ async def subscribe_naira(call: CallbackQuery):
         f"<b>{html.escape(checkout['plan_name'])} subscription · Paystack</b>\n\n"
         f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n"
         f"Duration: <b>{int(checkout['duration_days'])} days</b>\n\n"
-        "Complete the Bank Transfer on Paystack. Your subscription activates automatically after confirmation.",
+        "Transfer the exact amount to the account below. Your subscription activates automatically after Paystack confirms the transfer.\n\n"
+        f"<b>Bank:</b> {html.escape(checkout['bank_name'])}\n"
+        f"<b>Account name:</b> {html.escape(checkout['account_name'])}\n"
+        f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n"
+        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n"
+        f"<b>Expires:</b> {checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
+        f"<b>Reference:</b> <code>{html.escape(checkout['reference'])}</code>\n\n"
+        "Do not transfer after the account expires.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Pay by Bank Transfer", url=checkout["authorization_url"])],
             [InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}")],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="subscribe:open")],
         ]),
