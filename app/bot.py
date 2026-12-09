@@ -11954,8 +11954,10 @@ async def generate_from_text(
 ):
 
     telegram_id = int(message.from_user.id)
+    reader_text = (message.text or message.caption or "").strip()
+    is_reader_event = reader_text.startswith(RAID_READER_MESSAGE_PREFIX)
 
-    if telegram_id in _pending_feedback:
+    if not is_reader_event and telegram_id in _pending_feedback:
         feedback_text = str(message.text or "").strip()
         if feedback_text.lower() in {"/cancel", "/start"}:
             _pending_feedback.discard(telegram_id)
@@ -12001,29 +12003,28 @@ async def generate_from_text(
     # Admin prompts have priority over every general-purpose text collector.
     # Restore directly from Postgres as a second line of defence if an in-memory
     # snapshot was lost or stale during a deployment/restart.
-    if message.text or message.caption or message.photo or message.video or message.document:
+    if not is_reader_event and (message.text or message.caption or message.photo or message.video or message.document):
         pending_admin_action = await _restore_pending_admin_action(telegram_id)
         if pending_admin_action and await _handle_pending_admin_action(message):
             return
 
-    if message.text and await _x_views_capture_input(message):
+    if not is_reader_event and message.text and await _x_views_capture_input(message):
         return
 
     # Owner assignment/login prompts must run before Raid Reader sender routing.
 
     # Owner assignment/login prompts must run before Raid Reader sender routing.
     # Otherwise the admin's owner ID can be mistaken for an incoming reader DM.
-    if message.text and await _handle_reader_management_message(message):
+    if not is_reader_event and message.text and await _handle_reader_management_message(message):
         return
 
     # Only explicitly tagged messages emitted by the Telethon listener may
     # enter the automatic Raid Reader pipeline. Sender identity alone is not
     # sufficient: the same Telegram account can also submit manual links and
     # must receive the normal Confirm / Cancel review flow.
-    reader_text = (message.text or message.caption or "").strip()
-    is_reader_event = reader_text.startswith(RAID_READER_MESSAGE_PREFIX)
-
     if is_reader_event:
+        # Schedule cleanup immediately, before owner lookup or any other early-return path.
+        _schedule_raid_reader_source_message_deletion(message)
         reader_payload = reader_text[len(RAID_READER_MESSAGE_PREFIX):].strip()
         try:
             reader_owner_id = await repository.get_raid_reader_owner(telegram_id)
@@ -12071,20 +12072,14 @@ async def generate_from_text(
             "[RAID READER] Auto-generating %s link(s) for owner=%s from reader=%s",
             len(reader_links), owner_id, telegram_id,
         )
-        try:
-            await _handle_link_batch(
-                message=message,
-                role=owner_role,
-                telegram_id=owner_id,
-                links=reader_links,
-                batch_balances_before=balances_before,
-                raid_reader_mode=True,
-            )
-        finally:
-            # Start the 10-minute timer after the Raid Reader batch has finished.
-            # This targets the incoming tagged link only; generated replies,
-            # POI images, and batch summaries are separate outgoing messages.
-            _schedule_raid_reader_source_message_deletion(message)
+        await _handle_link_batch(
+            message=message,
+            role=owner_role,
+            telegram_id=owner_id,
+            links=reader_links,
+            batch_balances_before=balances_before,
+            raid_reader_mode=True,
+        )
         return
 
     if telegram_id in _pending_referral_campaign_time:
