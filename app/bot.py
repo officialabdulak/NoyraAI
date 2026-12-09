@@ -220,6 +220,131 @@ _pending_link_batches: dict[tuple[int, int], dict] = {}
 
 _pending_link_batches_lock = asyncio.Lock()
 
+# Link batches are user work, not process-local UI state. Keep the active
+# collection in Postgres so a Railway deployment cannot invalidate Confirm.
+async def ensure_durable_batch_schema() -> None:
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS durable_link_batches (
+            chat_id BIGINT NOT NULL,
+            telegram_id BIGINT NOT NULL,
+            role TEXT NOT NULL,
+            links JSONB NOT NULL DEFAULT '[]'::jsonb,
+            source_message_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+            status TEXT NOT NULL DEFAULT 'collecting',
+            prompt_message_id BIGINT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (chat_id, telegram_id)
+        )
+    """)
+    await pool().execute("""
+        CREATE INDEX IF NOT EXISTS ix_durable_link_batches_status
+        ON durable_link_batches(status, updated_at)
+    """)
+
+
+def _json_list(value) -> list:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return []
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+async def _load_durable_link_batch(key: tuple[int, int]) -> dict | None:
+    row = await pool().fetchrow(
+        """SELECT chat_id,telegram_id,role,links,source_message_ids,status,
+                  prompt_message_id
+           FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2""",
+        int(key[0]), int(key[1]),
+    )
+    if not row:
+        return None
+    links = _json_list(row["links"])
+    return {
+        "message": None,
+        "role": str(row["role"]),
+        "telegram_id": int(row["telegram_id"]),
+        "links": [str(item) for item in links],
+        "seen": set(str(item) for item in links),
+        "source_message_ids": [int(item) for item in _json_list(row["source_message_ids"])],
+        "status": str(row["status"]),
+        "prompt": None,
+        "prompt_message_id": int(row["prompt_message_id"]) if row["prompt_message_id"] else None,
+    }
+
+
+async def _save_durable_link_batch(key: tuple[int, int], entry: dict) -> None:
+    await pool().execute(
+        """INSERT INTO durable_link_batches(
+               chat_id,telegram_id,role,links,source_message_ids,status,
+               prompt_message_id,updated_at
+           ) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,NOW())
+           ON CONFLICT(chat_id,telegram_id) DO UPDATE SET
+               role=EXCLUDED.role,links=EXCLUDED.links,
+               source_message_ids=EXCLUDED.source_message_ids,
+               status=EXCLUDED.status,prompt_message_id=EXCLUDED.prompt_message_id,
+               updated_at=NOW()""",
+        int(key[0]), int(key[1]), str(entry["role"]),
+        json.dumps(list(entry.get("links") or [])),
+        json.dumps([int(x) for x in entry.get("source_message_ids", [])]),
+        str(entry.get("status") or "collecting"),
+        int(entry["prompt_message_id"]) if entry.get("prompt_message_id") else None,
+    )
+
+
+async def restore_durable_link_batches(bot) -> int:
+    rows = await pool().fetch(
+        """SELECT chat_id,telegram_id,role,links,source_message_ids,status,
+                  prompt_message_id
+           FROM durable_link_batches
+           ORDER BY updated_at"""
+    )
+    restored = 0
+    for row in rows:
+        key = (int(row["chat_id"]), int(row["telegram_id"]))
+        entry = await _load_durable_link_batch(key)
+        if not entry or not entry["links"]:
+            await pool().execute(
+                "DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2",
+                *key,
+            )
+            continue
+        if entry["status"] == "processing":
+            # A process can disappear at any point during deployment. Keep
+            # the original links and make the same batch explicitly retryable.
+            entry["status"] = "collecting"
+            if entry.get("prompt_message_id"):
+                try:
+                    await bot.edit_message_text(
+                        chat_id=key[0],
+                        message_id=entry["prompt_message_id"],
+                        text=(
+                            "<b>Your batch was safely kept during a Noyra update.</b>\n\n"
+                            f"{len(entry['links'])} link(s) remain saved. Press <b>Confirm</b> to continue."
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_link_batch_collection_keyboard(),
+                        disable_web_page_preview=True,
+                    )
+                except Exception:
+                    prompt = await bot.send_message(
+                        chat_id=key[0],
+                        text=(
+                            "<b>Your batch was safely kept during a Noyra update.</b>\n\n"
+                            f"{len(entry['links'])} link(s) remain saved. Press <b>Confirm</b> to continue."
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_link_batch_collection_keyboard(),
+                    )
+                    entry["prompt_message_id"] = int(prompt.message_id)
+            await _save_durable_link_batch(key, entry)
+        _pending_link_batches[key] = entry
+        restored += 1
+    return restored
+
+
+
 # Navigation is screen-local: Back buttons target explicit parent callbacks.
 
 
@@ -9309,6 +9434,8 @@ async def _queue_link_batch(
     # or document updates one logical batch and replaces its previous prompt.
     async with _pending_link_batches_lock:
         entry = _pending_link_batches.get(key)
+        if entry is None:
+            entry = await _load_durable_link_batch(key)
         if entry is None or entry.get("status") == "processing":
             entry = {
                 "message": message,
@@ -9319,6 +9446,7 @@ async def _queue_link_batch(
                 "source_message_ids": [],
                 "status": "collecting",
                 "prompt": None,
+                "prompt_message_id": None,
             }
             _pending_link_batches[key] = entry
 
@@ -9350,9 +9478,8 @@ async def _queue_link_batch(
         )
         previous_prompt = entry.get("prompt")
 
-        # Replace the old collection message instead of leaving a stale
-        # count/keyboard in the chat. If Telegram refuses deletion, edit the
-        # old message as a safe fallback so only one active prompt remains.
+        # Update the persisted prompt in place after a restart; otherwise use
+        # the current in-memory Message object for the same behavior.
         prompt = None
         if previous_prompt is not None:
             try:
@@ -9361,23 +9488,36 @@ async def _queue_link_batch(
                 logger.info("[BATCH] Could not delete previous collection prompt; trying to edit it", exc_info=True)
                 try:
                     prompt = await previous_prompt.edit_text(
-                        body,
-                        parse_mode=ParseMode.HTML,
+                        body, parse_mode=ParseMode.HTML,
                         reply_markup=_link_batch_collection_keyboard(),
                         disable_web_page_preview=True,
                     )
                 except Exception:
                     logger.warning("[BATCH] Could not replace previous collection prompt", exc_info=True)
+        elif entry.get("prompt_message_id"):
+            try:
+                await message.bot.edit_message_text(
+                    chat_id=message.chat.id,
+                    message_id=int(entry["prompt_message_id"]),
+                    text=body,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_link_batch_collection_keyboard(),
+                    disable_web_page_preview=True,
+                )
+                prompt = {"message_id": int(entry["prompt_message_id"])}
+            except Exception:
+                logger.info("[BATCH] Persisted collection prompt is unavailable; creating a replacement", exc_info=True)
 
         if prompt is None:
             prompt = await message.bot.send_message(
-                chat_id=message.chat.id,
-                text=body,
+                chat_id=message.chat.id, text=body,
                 parse_mode=ParseMode.HTML,
                 reply_markup=_link_batch_collection_keyboard(),
                 disable_web_page_preview=True,
             )
         entry["prompt"] = prompt
+        entry["prompt_message_id"] = int(prompt.message_id)
+        await _save_durable_link_batch(key, entry)
 
     if overflow:
         await message.bot.send_message(
@@ -9403,18 +9543,31 @@ async def link_batch_action(call: CallbackQuery):
 
     async with _pending_link_batches_lock:
         entry = _pending_link_batches.get(key)
+        if entry is None:
+            entry = await _load_durable_link_batch(key)
+            if entry is not None:
+                _pending_link_batches[key] = entry
         if not entry or int(entry["telegram_id"]) != int(call.from_user.id):
-            await call.answer("This batch has expired. Send your links again.", show_alert=True)
+            await call.answer("I couldn't find this saved batch. Please send the links again.", show_alert=True)
             return
+        # Callback messages survive deployments; use the current callback
+        # Message as the transport object for subsequent processing.
+        entry["message"] = call.message
         if entry.get("status") == "processing":
             await call.answer("This batch is already being processed.", show_alert=True)
             return
         if action == "cancel":
             _pending_link_batches.pop(key, None)
+            await pool().execute(
+                "DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2",
+                *key,
+            )
         elif action in {"confirm", "review"}:
             entry["status"] = "processing" if action == "confirm" else "review"
+            await _save_durable_link_batch(key, entry)
         elif action == "add":
             entry["status"] = "collecting"
+            await _save_durable_link_batch(key, entry)
         else:
             await call.answer("Unknown batch action.", show_alert=True)
             return
@@ -9446,6 +9599,7 @@ async def link_batch_action(call: CallbackQuery):
             async with _pending_link_batches_lock:
                 if _pending_link_batches.get(key) is entry:
                     entry["status"] = "collecting"
+                    await _save_durable_link_batch(key, entry)
             await call.message.edit_text(
                 f"Not enough credits. Need {summary['required_credits']:,}; "
                 f"available {summary['available_credits']:,}. Top up, then confirm this same batch.",
@@ -9473,6 +9627,7 @@ async def link_batch_action(call: CallbackQuery):
             async with _pending_link_batches_lock:
                 if _pending_link_batches.get(key) is entry:
                     entry["status"] = "collecting"
+                    await _save_durable_link_batch(key, entry)
             # The progress message now contains the pause notice and navigation buttons.
             # Remove only the temporary confirmation prompt; preserve all submitted links.
             try:
@@ -9504,6 +9659,10 @@ async def link_batch_action(call: CallbackQuery):
         async with _pending_link_batches_lock:
             if _pending_link_batches.get(key) is entry:
                 _pending_link_batches.pop(key, None)
+            await pool().execute(
+                "DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2",
+                *key,
+            )
 
         try:
             await call.message.delete()
@@ -9515,6 +9674,7 @@ async def link_batch_action(call: CallbackQuery):
         async with _pending_link_batches_lock:
             if _pending_link_batches.get(key) is entry:
                 entry["status"] = "collecting"
+                await _save_durable_link_batch(key, entry)
         try:
             await call.message.edit_text(
                 "I couldn't start this batch. Your links are still saved. "
