@@ -126,6 +126,11 @@ _DURABLE_WORKFLOW_DICTS = (
     "_pending_payment_method_action",
     "_pending_feedback_drafts",
     "_pending_feedback_messages",
+    # These prompt states were previously process-local, so an update could
+    # restore an empty workflow snapshot and lose the user's next typed value.
+    "_pending_payment_method_add",
+    "_pending_reader_logins",
+    "_pending_x_views",
 )
 _DURABLE_WORKFLOW_SETS = (
     "_pending_persona_prompts",
