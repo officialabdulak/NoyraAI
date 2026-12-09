@@ -30326,8 +30326,8 @@ async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | 
                 return {"status": "inactive", "amount": int(gift["amount"]),
                         "sender_telegram_id": int(gift["sender_telegram_id"])}
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$2,$2,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$2,$2,$2,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
                        purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
@@ -30365,7 +30365,9 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
             amount = int(gift["amount"])
             await conn.execute(
                 """UPDATE credit_accounts
-                   SET balance=balance+$2,giftable_balance=giftable_balance+$2,updated_at=NOW()
+                   SET balance=balance+$2,
+                       purchased_balance=purchased_balance+$2,
+                       giftable_balance=giftable_balance+$2,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 sender, amount,
             )
