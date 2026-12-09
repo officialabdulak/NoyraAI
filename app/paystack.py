@@ -281,15 +281,12 @@ class PaystackService:
                     diagnostics["gateway_response"],
                     diagnostics["error_code_mapping_not_found"],
                 )
-                detail = api_message or "Paystack could not generate the transfer account."
-                if response.status_code >= 400 and detail.lower() == "charge attempted":
-                    detail = (
-                        "Paystack returned HTTP "
-                        f"{response.status_code} despite saying 'Charge attempted'. "
-                        "No transfer account was confirmed; check Pay with Transfer "
-                        "activation and Paystack's API response."
-                    )
-                raise PaystackError(detail[:240])
+                # Keep provider errors and HTTP details in server logs only.
+                # Customers receive one clear fallback and can use Crypto Pay.
+                raise PaystackError(
+                    "Naira Pay is temporarily unavailable.\n\n"
+                    "You can use Crypto Pay to purchase your credits."
+                )
             account_number = str(data.get("account_number") or "").strip()
             account_name = str(data.get("account_name") or "").strip()
             bank_name = str((data.get("bank") or {}).get("name") or "").strip()
@@ -315,7 +312,10 @@ class PaystackService:
                 )
             if isinstance(exc, PaystackError):
                 raise
-            raise PaystackError("Paystack could not generate a bank-transfer account. Please try again.") from exc
+            raise PaystackError(
+                "Naira Pay is temporarily unavailable.\n\n"
+                "You can use Crypto Pay to purchase your credits."
+            ) from exc
         return {
             "reference": reference,
             "account_name": account_name,
