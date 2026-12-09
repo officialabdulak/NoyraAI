@@ -30,9 +30,9 @@ def _safe_paystack_log_value(value: Any, limit: int = 180) -> str:
     if not isinstance(value, (str, int, float, bool)):
         return ""
     text = str(value)
-    text = re.sub(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", "[redacted-email]", text)
-    text = re.sub(r"(?<!\\d)\\d{8,}(?!\\d)", "[redacted-number]", text)
-    text = re.sub(r"(?i)(bearer\\s+)[^\\s,;]+", r"\\1[redacted]", text)
+    text = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[redacted-email]", text)
+    text = re.sub(r"(?<!\d)\d{8,}(?!\d)", "[redacted-number]", text)
+    text = re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[redacted]", text)
     return text[:limit]
 
 
