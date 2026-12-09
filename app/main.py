@@ -12,7 +12,7 @@ from aiogram.types import BotCommand
 from fastapi import FastAPI
 
 from .api import router as api_router
-from .bot import build_dispatcher, feedback_prompt_worker
+from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches
 from .config import get_settings
 from .secure_config import load_encrypted_settings
 from .db import close, connect
@@ -163,6 +163,9 @@ async def lifespan(app: FastAPI):
         logger.exception('Could not recover previously paid Naira purchase notifications')
     payment_service.refresh_from_settings()
     await subscriptions.ensure_schema()
+    await ensure_durable_batch_schema()
+    restored_batches = await restore_durable_link_batches(bot)
+    logger.info("Restored %s durable link batch(es) after startup", restored_batches)
     await ensure_referral_campaign_schema()
     await expire_legacy_signup_trials(bot)
     await expire_legacy_referral_admin_gifts(bot)
