@@ -4,20 +4,12 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
-from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
 
 from ..config import get_settings
+from .engagement import ensure_schema
+from .handlers import register_handlers
 
 logger = logging.getLogger(__name__)
-async def oaaketh_start(message: Message) -> None:
-    await message.answer(
-        "OaakethBot is connected. Engagement group features are being prepared."
-    )
-
-
-async def oaaketh_status(message: Message) -> None:
-    await message.answer("OaakethBot is online.")
 
 
 class OaakethRuntime:
@@ -46,7 +38,7 @@ class OaakethRuntime:
         return self.running
 
     async def reload(self) -> bool:
-        """Validate the new token before replacing only this bot's polling session."""
+        """Validate the token and initialize isolated Oaaketh tables before polling."""
         async with self._lock:
             settings = get_settings()
             token = str(settings.OAAKETH_BOT_TOKEN or "").strip()
@@ -57,20 +49,21 @@ class OaakethRuntime:
             candidate = Bot(token=token)
             try:
                 identity = await candidate.get_me(request_timeout=10)
+                # Database pool is initialized by Noyra before this runtime starts.
+                # These tables are Oaaketh-only; no Noyra tables are altered.
+                await ensure_schema()
             except Exception:
                 try:
                     await candidate.session.close()
                 except Exception:
                     logger.warning("Could not close rejected OaakethBot validation session")
                 raise RuntimeError(
-                    "OaakethBot token validation failed. Check the token and try again."
+                    "OaakethBot could not validate its token or initialize its isolated database tables."
                 ) from None
 
             await self._stop_unlocked()
             dispatcher = Dispatcher()
-            # Register handlers on each fresh dispatcher; aiogram routers cannot be reused after attachment.
-            dispatcher.message.register(oaaketh_start, CommandStart())
-            dispatcher.message.register(oaaketh_status, Command("oaaketh_status"))
+            register_handlers(dispatcher)
             self._bot = candidate
             self._dispatcher = dispatcher
             self._username = identity.username
