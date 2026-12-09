@@ -160,6 +160,15 @@ def _decode_workflow_payload(raw) -> dict:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
+def _decode_workflow_session_state(raw):
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+    return raw
+
+
 async def _save_one_workflow_session(telegram_id: int, name: str, value) -> None:
     """Persist exactly one workflow; unrelated sessions have separate rows."""
     if name in _DURABLE_WORKFLOW_DICTS:
@@ -195,7 +204,7 @@ async def _restore_user_workflow_state(telegram_id: int) -> None:
            WHERE telegram_id=$1""",
         telegram_id,
     )
-    stored = {str(row["workflow_key"]): _decode_workflow_payload(row["state"])
+    stored = {str(row["workflow_key"]): _decode_workflow_session_state(row["state"])
               for row in rows}
 
     # Backward-compatible migration source. It is read only; new writes never
@@ -301,22 +310,25 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
         async with _workflow_lock(telegram_id):
             # Restore once after process start, not on every message/callback.
             # Thereafter this user's in-process state is authoritative and each
-            # update checkpoints it, preventing stale DB snapshots from erasing
-            # prompts set by the preceding callback or message.
-            if telegram_id not in _workflow_restored_users:
+            # workflow is checkpointed to its own database row.
+            restore_succeeded = telegram_id in _workflow_restored_users
+            if not restore_succeeded:
                 try:
                     await _restore_user_workflow_state(telegram_id)
-                except Exception:
-                    logger.exception("[WORKFLOW] Could not restore state for Telegram ID %s; continuing", telegram_id)
-                finally:
                     _workflow_restored_users.add(telegram_id)
+                    restore_succeeded = True
+                except Exception:
+                    # Never checkpoint an empty/partial in-memory snapshot after
+                    # a failed restore: that could erase sessions still in Neon.
+                    logger.exception("[WORKFLOW] Could not restore state for Telegram ID %s; skipping checkpoint", telegram_id)
             try:
                 return await handler(event, data)
             finally:
-                try:
-                    await _save_user_workflow_state(telegram_id)
-                except Exception:
-                    logger.exception("[WORKFLOW] Could not checkpoint active session for Telegram ID %s", telegram_id)
+                if restore_succeeded:
+                    try:
+                        await _save_user_workflow_state(telegram_id)
+                    except Exception:
+                        logger.exception("[WORKFLOW] Could not checkpoint active session for Telegram ID %s", telegram_id)
 
 
 class CallbackButtonSelectionMiddleware(BaseMiddleware):
