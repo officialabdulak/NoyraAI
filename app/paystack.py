@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import hmac
 import json
 import logging
@@ -394,6 +395,34 @@ class PaystackService:
                 InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
             ]])
             await bot.send_message(telegram_id, message, parse_mode="HTML", reply_markup=keyboard)
+
+            # Alert all configured Super Admins after the payment is verified and applied.
+            try:
+                settings = self._settings()
+                if str(claimed["purpose"]) == "credits":
+                    admin_detail = (
+                        f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\\n"
+                        f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>"
+                    )
+                else:
+                    admin_detail = (
+                        f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\\n"
+                        f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>"
+                    )
+                admin_message = (
+                    "💳 <b>Naira Pay Purchase Confirmed</b>\\n\\n"
+                    f"Telegram ID: <code>{telegram_id}</code>\\n"
+                    f"{admin_detail}\\n"
+                    f"Reference: <code>{html.escape(reference)}</code>"
+                )
+                for admin_id in settings.super_admin_ids:
+                    try:
+                        await bot.send_message(int(admin_id), admin_message, parse_mode="HTML")
+                    except Exception:
+                        logger.warning("Could not notify Super Admin %s about Naira purchase %s", admin_id, reference, exc_info=True)
+            except Exception:
+                logger.exception("Naira purchase Super Admin notification failed for %s", reference)
+
             await pool().execute(
                 """UPDATE paystack_transactions
                    SET notification_sent_at=NOW(),notification_claimed_at=NULL,updated_at=NOW()
