@@ -11130,8 +11130,8 @@ async def generate_from_text(
                     chat_id=prompt_chat_id,
                     message_id=prompt_message_id,
                     text=(
-                        "<b>Review your feedback</b>\\n\\n"
-                        f"{html.escape(feedback_text)}\\n\\n"
+                        "<b>Review your feedback</b>\n\n"
+                        f"{html.escape(feedback_text)}\n\n"
                         "Send this feedback to the Noyra Super Admin?"
                     ),
                     parse_mode=ParseMode.HTML,
@@ -11139,21 +11139,9 @@ async def generate_from_text(
                 )
             except Exception:
                 logger.exception("[FEEDBACK] Could not update feedback prompt for %s", telegram_id)
-                await message.answer(
-                    "<b>Review your feedback</b>\\n\\n"
-                    f"{html.escape(feedback_text)}\\n\\n"
-                    "Send this feedback to the Noyra Super Admin?",
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_feedback_review_keyboard(),
-                )
+                await message.answer("I couldn't update the feedback message. Please try again.")
         else:
-            await message.answer(
-                "<b>Review your feedback</b>\\n\\n"
-                f"{html.escape(feedback_text)}\\n\\n"
-                "Send this feedback to the Noyra Super Admin?",
-                parse_mode=ParseMode.HTML,
-                reply_markup=_feedback_review_keyboard(),
-            )
+            await message.answer("I couldn't find the feedback message. Please tap Drop Feedback again.")
         return
 
     if message.text and await _x_views_capture_input(message):
