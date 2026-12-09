@@ -94,6 +94,7 @@ volboo_event_task: asyncio.Task | None = None
 weekend_broadcast_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
+paystack_checkout_cleanup_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -126,9 +127,23 @@ async def _register_bot_commands_until_success() -> None:
 
 
 
+async def _paystack_checkout_cleanup_worker() -> None:
+    """Keep retrying deletion of paid Naira checkout messages after transient Telegram failures."""
+    while True:
+        try:
+            deleted = await paystack_service.delete_unremoved_paid_checkout_messages(bot)
+            if deleted:
+                logger.info("Deleted %s previously paid Naira checkout message(s)", deleted)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Paid Naira checkout-message cleanup pass failed")
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, x_views_delivery_task, feedback_prompt_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task
 
     logger.info("Starting Noyra AI...")
 
@@ -159,6 +174,15 @@ async def lifespan(app: FastAPI):
         logger.info("Recovered historical Super Admin purchase alerts: %s Naira, %s Crypto", naira_alerts, crypto_alerts)
     except Exception:
         logger.exception("Could not recover historical Super Admin purchase alerts")
+    try:
+        deleted_checkouts = await paystack_service.delete_unremoved_paid_checkout_messages(bot)
+        logger.info("Recovered paid Naira checkout-message deletions: %s", deleted_checkouts)
+    except Exception:
+        logger.exception("Could not recover paid Naira checkout-message deletions")
+    paystack_checkout_cleanup_task = asyncio.create_task(
+        _paystack_checkout_cleanup_worker(),
+        name="noyra-paystack-checkout-cleanup",
+    )
     volboo_event_task = asyncio.create_task(volboo_event_worker(), name="noyra-volboo-payment-events")
     command_registration_task = asyncio.create_task(
         _register_bot_commands_until_success(),
@@ -311,6 +335,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Feedback prompt worker stopped with an error")
         feedback_prompt_task = None
+
+        if paystack_checkout_cleanup_task and not paystack_checkout_cleanup_task.done():
+            paystack_checkout_cleanup_task.cancel()
+            try:
+                await paystack_checkout_cleanup_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Paystack checkout cleanup task stopped with an error")
+        paystack_checkout_cleanup_task = None
 
         try:
             if bot is not None:
