@@ -3788,6 +3788,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
+                           purchased_balance=GREATEST(0,purchased_balance-$2),
                            giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
@@ -30751,10 +30752,11 @@ async def add_purchase_credits(
             if not credited:
                 raise ValueError("This P•C transaction was already processed.")
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
-                   VALUES($1,$2,$2)
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance)
+                   VALUES($1,$2,$2,$2)
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 target_id, amount,
