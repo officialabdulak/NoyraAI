@@ -1022,7 +1022,9 @@ async def _show_credits(target, telegram_id: int) -> None:
     if x_views_bonus:
         expires_at = x_views_bonus.get("expires_at")
         bonus_expiry = (
-            expires_at.strftime("%d %b %Y, %H:%M UTC")
+            "Never"
+            if expires_at and getattr(expires_at, "year", 0) >= 9999
+            else expires_at.strftime("%d %b %Y, %H:%M UTC")
             if expires_at else "expiry not available"
         )
         bonus_line = (
