@@ -29815,7 +29815,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                    SET balance=$2,
                        giftable_balance=$3,updated_at=NOW()
                    WHERE telegram_id=$1""",
-                int(telegram_id), new_balance, new_giftable, purchased_used,
+                int(telegram_id), new_balance, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -30370,7 +30370,8 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                    VALUES($1,$2,'credit',$3,'Reversed pending credit gift',$4::jsonb)""",
                 sender, amount, f"gift-reverse:{gift_id}",
-                json.dumps({"source": "user_gift", "recipient_telegram_id": int(gift["recipient_telegram_id"])}),
+                json.dumps({"source": "user_gift", "recipient_telegram_id": int(gift["recipient_telegram_id"]),
+                            "purchased_credits_restored": amount}),
             )
             await conn.execute(
                 "UPDATE credit_gifts SET status='reversed',resolved_at=NOW() WHERE id=$1::uuid",
