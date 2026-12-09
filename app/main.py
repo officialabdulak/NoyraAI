@@ -12,7 +12,7 @@ from aiogram.types import BotCommand
 from fastapi import FastAPI
 
 from .api import router as api_router
-from .bot import build_dispatcher
+from .bot import build_dispatcher, feedback_prompt_worker
 from .config import get_settings
 from .secure_config import load_encrypted_settings
 from .db import close, connect
@@ -92,6 +92,7 @@ raid_reader_task: asyncio.Task | None = None
 volboo_event_task: asyncio.Task | None = None
 weekend_broadcast_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
+feedback_prompt_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -126,7 +127,7 @@ async def _register_bot_commands_until_success() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, x_views_delivery_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, x_views_delivery_task, feedback_prompt_task
 
     logger.info("Starting Noyra AI...")
 
@@ -179,6 +180,11 @@ async def lifespan(app: FastAPI):
     x_views_delivery_task = asyncio.create_task(
         x_views_delivery_worker(bot),
         name="noyra-x-views-delivery",
+    )
+
+    feedback_prompt_task = asyncio.create_task(
+        feedback_prompt_worker(bot),
+        name="noyra-feedback-prompts",
     )
 
     try:
@@ -280,6 +286,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("X Views delivery worker stopped with an error")
         x_views_delivery_task = None
+
+        if feedback_prompt_task and not feedback_prompt_task.done():
+            feedback_prompt_task.cancel()
+            try:
+                await feedback_prompt_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Feedback prompt worker stopped with an error")
+        feedback_prompt_task = None
 
         try:
             if bot is not None:
