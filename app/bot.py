@@ -529,6 +529,9 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             [
                 InlineKeyboardButton(style="success", text="X Views Panel", callback_data="xviews_admin:open"),
             ],
+            [
+                InlineKeyboardButton(style="success", text="← Main Dashboard", callback_data="user_dashboard:open"),
+            ],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -575,7 +578,7 @@ REPLY_STYLE_META = {
 
 
 
-async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
+async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = False) -> InlineKeyboardMarkup:
     has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
     rows = [
         [
@@ -583,6 +586,8 @@ async def _creator_home_keyboard(telegram_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
         ],
     ]
+    if is_super_admin:
+        rows.append([InlineKeyboardButton(style="success", text="System", callback_data="super_admin:system")])
     if has_active_subscription:
         rows.extend([
             [InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open")],
@@ -4208,6 +4213,19 @@ async def x_views_confirm(call: CallbackQuery):
 
 
 
+@router.callback_query(F.data == "super_admin:system")
+async def super_admin_system_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>System Management</b>\\n\\nManage Noyra operations, accounts, credits, campaigns and system health from here.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_admin_panel_keyboard(is_super_admin=True),
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data == "user_dashboard:open")
 async def user_dashboard_open(call: CallbackQuery):
     role = await role_for(call.from_user.id)
@@ -6368,21 +6386,31 @@ async def _render_admin_home(
     if await repository.is_maintenance_mode():
         body += "\n\n<b>UNDER MAINTENANCE</b>\nReply generation is temporarily unavailable."
 
-    if role == "admin":
-        balances = await repository.get_credit_balances(target.from_user.id)
-        body += (
-            f"\n\n<b>Credits:</b> {balances['total']:,} available"
-            f"\n<b>Daily allowance:</b> {min(int(balances['daily']), int(balances['daily_limit']))}/{balances['daily_limit']} (resets at 00:00 UTC)"
+    if role == "super_admin":
+        body = await _user_dashboard_text(
+            target.from_user.id,
+            _display_name_from_user(target.from_user),
         )
+        markup = await _creator_home_keyboard(
+            target.from_user.id,
+            is_super_admin=True,
+        )
+    else:
+        if role == "admin":
+            balances = await repository.get_credit_balances(target.from_user.id)
+            body += (
+                f"\n\n<b>Credits:</b> {balances['total']:,} available"
+                f"\n<b>Daily allowance:</b> {min(int(balances['daily']), int(balances['daily_limit']))}/{balances['daily_limit']} (resets at 00:00 UTC)"
+            )
 
-    has_active_subscription = (
-        bool(await subscriptions.get_subscription(target.from_user.id))
-        if role == "admin" else False
-    )
-    markup = _admin_panel_keyboard(
-        is_super_admin=is_super,
-        has_active_subscription=has_active_subscription,
-    )
+        has_active_subscription = (
+            bool(await subscriptions.get_subscription(target.from_user.id))
+            if role == "admin" else False
+        )
+        markup = _admin_panel_keyboard(
+            is_super_admin=False,
+            has_active_subscription=has_active_subscription,
+        )
 
     if isinstance(target, CallbackQuery):
         try:
