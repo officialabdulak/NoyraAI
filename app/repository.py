@@ -29673,34 +29673,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
-                       GREATEST(COALESCE(c.purchased_balance,0),0,
-                           COALESCE((
-                               SELECT SUM(CASE
-                                   WHEN cl.entry_type='credit' AND cl.amount>0
-                                        AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase')
-                                       THEN cl.amount
-                                   WHEN cl.entry_type='credit' AND cl.amount>0
-                                        AND cl.metadata->>'source'='x_views_refund'
-                                       THEN cl.amount
-                                   WHEN cl.entry_type='credit' AND cl.amount>0
-                                        AND cl.reference LIKE 'gift-reverse:%'
-                                       THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                                   WHEN cl.entry_type='debit' AND cl.amount<0
-                                        AND cl.metadata ? 'purchased_credits_used'
-                                       THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                                   WHEN cl.entry_type='debit' AND cl.amount<0
-                                        AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                             OR cl.reference LIKE 'admin-credit-deduct:%'
-                                             OR cl.reference LIKE 'gift-send:%')
-                                       THEN cl.amount
-                                   WHEN cl.entry_type='debit' AND cl.amount<0
-                                        AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                                       THEN LEAST(0,cl.amount
-                                           + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                           + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                                   ELSE 0 END)
-                               FROM credit_ledger cl WHERE cl.telegram_id=u.telegram_id
-                           ),0)) AS purchase_eligible,
+                       GREATEST(COALESCE(c.purchased_balance,0),0) AS purchase_eligible,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
@@ -29753,7 +29726,9 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                 return False
             source = str((metadata or {}).get("source") or "").lower()
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
-            transferable = str(reference).startswith("payment:")
+            transferable = (str(reference).startswith("payment:") or source in
+                             {"admin_purchase", "credit_bonus_7d_admin_purchase", "x_views_refund"}
+                             or str(reference).startswith("gift-reverse:"))
             await conn.execute(
                 """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
                    VALUES($1,$2,$3,$4,NOW())
@@ -29838,9 +29813,10 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$4),
                        giftable_balance=$3,updated_at=NOW()
                    WHERE telegram_id=$1""",
-                int(telegram_id), new_balance, new_giftable,
+                int(telegram_id), new_balance, new_giftable, purchased_used,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -29901,7 +29877,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
             giftable_used = 0
             if purchased_needed:
                 account = await conn.fetchrow(
-                    "SELECT giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    "SELECT giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                     int(telegram_id),
                 )
                 giftable_used = min(
@@ -29911,7 +29887,8 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
-                           giftable_balance=giftable_balance-$3,
+                           purchased_balance=GREATEST(0,purchased_balance-$2),
+                           giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
                     int(telegram_id), purchased_needed, giftable_used,
@@ -30306,7 +30283,9 @@ async def create_credit_gift(
                 raise ValueError("Your available credit balance is too low.")
             await conn.execute(
                 """UPDATE credit_accounts
-                   SET balance=balance-$2,giftable_balance=giftable_balance-$2,updated_at=NOW()
+                   SET balance=balance-$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$2),
+                       giftable_balance=GREATEST(0,giftable_balance-$2),updated_at=NOW()
                    WHERE telegram_id=$1""",
                 sender, amount,
             )
@@ -30348,9 +30327,10 @@ async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | 
                         "sender_telegram_id": int(gift["sender_telegram_id"])}
             await conn.execute(
                 """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$2,NOW())
+                   VALUES($1,$2,$2,$2,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 recipient, int(gift["amount"]),
