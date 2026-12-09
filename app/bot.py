@@ -4219,7 +4219,7 @@ async def super_admin_system_open(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>System Management</b>\\n\\nManage Noyra operations, accounts, credits, campaigns and system health from here.",
+        "<b>System Management</b>\n\nManage Noyra operations, accounts, credits, campaigns and system health from here.",
         parse_mode=ParseMode.HTML,
         reply_markup=_admin_panel_keyboard(is_super_admin=True),
     )
