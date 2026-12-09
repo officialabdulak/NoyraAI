@@ -1020,11 +1020,11 @@ async def _send_subscriber_allowance_catchup(bot) -> dict[str, int]:
             skipped += 1
             continue
         balance = max(0, int(row["current_remaining"] or 0))
-        message = (
-            "🎉 Your daily subscriber allowance has been credited!\n\n"
-            f"Your available allowance: <b>{balance:,} credits</b>\n\n"
-            "Enjoy your daily generations!"
-        )
+        message = f"""🎉 Your daily subscriber allowance has been credited!
+
+Your available allowance: <b>{balance:,} credits</b>
+
+Enjoy your daily generations!"""
         try:
             await bot.send_message(telegram_id, message, parse_mode=ParseMode.HTML,
                                   reply_markup=keyboard)
@@ -1103,11 +1103,11 @@ async def subscriber_allowance_reset_worker(bot) -> None:
                 if claimed is None:
                     skipped += 1
                     continue
-                message = (
-                    "🎉 Your daily subscriber allowance has been credited!\n\n"
-                    f"Your available allowance: <b>{allowance:,} credits</b>\n\n"
-                    "Enjoy your daily generations!"
-                )
+                message = f"""🎉 Your daily subscriber allowance has been credited!
+
+Your available allowance: <b>{allowance:,} credits</b>
+
+Enjoy your daily generations!"""
                 try:
                     await bot.send_message(telegram_id, message, parse_mode=ParseMode.HTML,
                                           reply_markup=keyboard)
