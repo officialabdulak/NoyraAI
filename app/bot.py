@@ -1783,6 +1783,12 @@ async def start_command(message: Message, command: CommandObject):
     user = message.from_user
     if not user:
         return
+    if int(user.id) in _pending_feedback:
+        _pending_feedback.discard(int(user.id))
+        try:
+            await repository.postpone_feedback_prompt(int(user.id))
+        except Exception:
+            logger.exception("[FEEDBACK] Could not cancel pending feedback for %s", user.id)
 
     # Check the permanent block fingerprint before writing a Telegram profile.
     # A deleted account must stay untouched until a Super Admin approves recovery.
