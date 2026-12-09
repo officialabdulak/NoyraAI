@@ -2461,6 +2461,9 @@ async def subscribe_naira(call: CallbackQuery):
         ]]),
         disable_web_page_preview=True,
     )
+    await paystack_service.attach_checkout_message(
+        checkout["reference"], call.message.chat.id, call.message.message_id
+    )
     await call.answer()
 
 
