@@ -172,7 +172,9 @@ def _decode_workflow_session_state(raw):
 async def _save_one_workflow_session(telegram_id: int, name: str, value) -> None:
     """Persist exactly one workflow; unrelated sessions have separate rows."""
     if name in _DURABLE_WORKFLOW_DICTS:
-        active = isinstance(value, dict) and bool(value)
+        # The outer registry is a dict keyed by Telegram ID, but an individual
+        # workflow value may be a dict, string, tuple/list, or another JSON value.
+        active = value is not None and value != {} and value != []
         saved_value = value if active else None
     elif name in _DURABLE_WORKFLOW_SETS:
         active = bool(value)
@@ -222,7 +224,7 @@ async def _restore_user_workflow_state(telegram_id: int) -> None:
             value = legacy.get(name)
             if name in legacy:
                 await _save_one_workflow_session(telegram_id, name, value)
-        if isinstance(value, dict) and value:
+        if value is not None and value != {} and value != []:
             target[telegram_id] = value
         else:
             target.pop(telegram_id, None)
