@@ -164,6 +164,7 @@ class PaystackService:
             "currency": "NGN",
             "reference": reference,
             "callback_url": callback_url,
+            "channels": ["bank_transfer"],
             "metadata": metadata,
         }
         try:
