@@ -111,6 +111,107 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 
+
+# Simple multi-step prompts are snapshotted after every Telegram update.
+# Objects holding live Telethon clients/tasks and payment secrets are excluded.
+_DURABLE_WORKFLOW_DICTS = (
+    "_pending_admin_actions",
+    "_pending_credit_gifts",
+    "_pending_user_gifts",
+    "_pending_broadcasts",
+    "_pending_support_replies",
+    "_pending_support_open",
+    "_pending_support_closes",
+    "_pending_credit_purchase_messages",
+    "_pending_payment_method_action",
+    "_pending_feedback_drafts",
+    "_pending_feedback_messages",
+)
+_DURABLE_WORKFLOW_SETS = (
+    "_pending_persona_prompts",
+    "_pending_persona_filters",
+    "_pending_support_tickets",
+    "_pending_credit_purchases",
+    "_pending_referral_campaign_time",
+    "_pending_referral_campaign_milestone",
+    "_pending_feedback",
+)
+_workflow_locks: dict[int, asyncio.Lock] = {}
+
+
+def _workflow_lock(telegram_id: int) -> asyncio.Lock:
+    return _workflow_locks.setdefault(int(telegram_id), asyncio.Lock())
+
+
+async def _restore_user_workflow_state(telegram_id: int) -> None:
+    raw = await pool().fetchval(
+        "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    if isinstance(raw, str):
+        try:
+            payload = json.loads(raw)
+        except (TypeError, ValueError):
+            payload = {}
+    else:
+        payload = dict(raw) if isinstance(raw, dict) else {}
+
+    for name in _DURABLE_WORKFLOW_DICTS:
+        target = globals()[name]
+        value = payload.get(name)
+        if isinstance(value, dict) and value:
+            target[int(telegram_id)] = value
+        else:
+            target.pop(int(telegram_id), None)
+    for name in _DURABLE_WORKFLOW_SETS:
+        target = globals()[name]
+        if bool(payload.get(name)):
+            target.add(int(telegram_id))
+        else:
+            target.discard(int(telegram_id))
+
+
+async def _save_user_workflow_state(telegram_id: int) -> None:
+    payload = {}
+    for name in _DURABLE_WORKFLOW_DICTS:
+        value = globals()[name].get(int(telegram_id))
+        if value is not None:
+            payload[name] = value
+    for name in _DURABLE_WORKFLOW_SETS:
+        if int(telegram_id) in globals()[name]:
+            payload[name] = True
+
+    if not payload:
+        await pool().execute(
+            "DELETE FROM durable_user_workflows WHERE telegram_id=$1",
+            int(telegram_id),
+        )
+        return
+    await pool().execute(
+        """INSERT INTO durable_user_workflows(telegram_id,state,updated_at)
+           VALUES($1,$2::jsonb,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET state=EXCLUDED.state,updated_at=NOW()""",
+        int(telegram_id), json.dumps(payload, default=str),
+    )
+
+
+class PersistentUserWorkflowMiddleware(BaseMiddleware):
+    """Restore and checkpoint simple user prompts around every Telegram update."""
+
+    async def __call__(self, handler, event, data: dict):
+        user = getattr(event, "from_user", None)
+        telegram_id = int(user.id) if user and getattr(user, "id", None) else None
+        if telegram_id is None:
+            return await handler(event, data)
+        async with _workflow_lock(telegram_id):
+            await _restore_user_workflow_state(telegram_id)
+            try:
+                return await handler(event, data)
+            finally:
+                await _save_user_workflow_state(telegram_id)
+
+
 class CallbackButtonSelectionMiddleware(BaseMiddleware):
     """Turn the pressed inline button blue while keeping other buttons green."""
 
@@ -252,6 +353,13 @@ async def ensure_durable_batch_schema() -> None:
         CREATE TABLE IF NOT EXISTS durable_x_views_sessions (
             telegram_id BIGINT PRIMARY KEY,
             state JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS durable_user_workflows (
+            telegram_id BIGINT PRIMARY KEY,
+            state JSONB NOT NULL DEFAULT '{}'::jsonb,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
@@ -12141,6 +12249,9 @@ async def generate_from_text(
 def build_dispatcher() -> Dispatcher:
 
     dispatcher = Dispatcher()
+    workflow_middleware = PersistentUserWorkflowMiddleware()
+    dispatcher.message.outer_middleware(workflow_middleware)
+    dispatcher.callback_query.outer_middleware(workflow_middleware)
     dispatcher.callback_query.outer_middleware(CallbackButtonSelectionMiddleware())
     dispatcher.include_router(router)
 
