@@ -3186,10 +3186,19 @@ async def credits_check_payment(call: CallbackQuery):
                     if purchase_amount and purchase_symbol
                     else ""
                 )
+                if str(result.get("purpose") or "credits") == "subscription":
+                    paid_sub = await subscriptions.get_subscription(call.from_user.id)
+                    purchase_detail = (
+                        f"subscribed to <b>{html.escape(str(paid_sub['plan_name']))}</b>"
+                        if paid_sub else "purchased a subscription"
+                    )
+                    purchase_title = "Subscription Purchase Confirmed"
+                else:
+                    purchase_detail = f"purchased <b>{credits:,} Noyra credits</b>"
+                    purchase_title = "Crypto Pay Purchase Confirmed"
                 notice = (
-                    "💳 <b>Credit Purchase Confirmed</b>\n\n"
-                    f"<b>{purchaser_name}</b>{purchaser_username} purchased "
-                    f"<b>{credits:,} Noyra credits</b>.{payment_line}\n"
+                    f"💳 <b>{purchase_title}</b>\\n\\n"
+                    f"<b>{purchaser_name}</b>{purchaser_username} {purchase_detail}.{payment_line}\\n"
                     f"Telegram ID: <code>{int(call.from_user.id)}</code>"
                 )
                 for admin_id in get_settings().super_admin_ids:
