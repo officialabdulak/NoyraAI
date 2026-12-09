@@ -11,6 +11,7 @@ from decimal import Decimal, ROUND_CEILING
 from typing import Any
 
 import httpx
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .config import get_settings
 from .db import pool
@@ -48,6 +49,10 @@ class PaystackService:
         bank_name TEXT,
         account_expires_at TIMESTAMPTZ,
         display_text TEXT,
+        checkout_chat_id BIGINT,
+        checkout_message_id BIGINT,
+        notification_claimed_at TIMESTAMPTZ,
+        notification_sent_at TIMESTAMPTZ,
         paystack_transaction_id BIGINT UNIQUE,
         verified_payload JSONB,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -71,7 +76,11 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS account_number TEXT,
               ADD COLUMN IF NOT EXISTS bank_name TEXT,
               ADD COLUMN IF NOT EXISTS account_expires_at TIMESTAMPTZ,
-              ADD COLUMN IF NOT EXISTS display_text TEXT
+              ADD COLUMN IF NOT EXISTS display_text TEXT,
+              ADD COLUMN IF NOT EXISTS checkout_chat_id BIGINT,
+              ADD COLUMN IF NOT EXISTS checkout_message_id BIGINT,
+              ADD COLUMN IF NOT EXISTS notification_claimed_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS notification_sent_at TIMESTAMPTZ
         """)
 
     def _settings(self):
@@ -325,25 +334,110 @@ class PaystackService:
             raise PaystackError("The verified payment is not in NGN.")
         return data
 
-    async def process_reference(self, reference: str) -> dict[str, Any]:
+    async def attach_checkout_message(self, reference: str, chat_id: int, message_id: int) -> None:
+        await pool().execute(
+            """UPDATE paystack_transactions
+               SET checkout_chat_id=$2,checkout_message_id=$3,updated_at=NOW()
+               WHERE reference=$1 AND status='pending'""",
+            str(reference), int(chat_id), int(message_id),
+        )
+
+    async def _notify_paid_transaction(self, row, bot) -> bool:
+        if bot is None:
+            return False
+        reference = str(row["reference"])
+        claimed = await pool().fetchrow(
+            """UPDATE paystack_transactions
+               SET notification_claimed_at=NOW(),updated_at=NOW()
+               WHERE reference=$1 AND notification_sent_at IS NULL
+                 AND (notification_claimed_at IS NULL OR notification_claimed_at < NOW()-INTERVAL '5 minutes')
+               RETURNING *""",
+            reference,
+        )
+        if not claimed:
+            return False
+        telegram_id = int(claimed["telegram_id"])
+        try:
+            chat_id, message_id = claimed["checkout_chat_id"], claimed["checkout_message_id"]
+            if chat_id and message_id:
+                try:
+                    await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
+                except Exception:
+                    logger.warning("Could not delete completed Naira checkout message for %s", reference, exc_info=True)
+            if str(claimed["purpose"]) == "credits":
+                credits = int(claimed["credits"] or 0)
+                bonus_row = await pool().fetchrow(
+                    "SELECT COALESCE(SUM(amount),0) AS bonus FROM credit_ledger WHERE reference=$1",
+                    f"credit-bonus-7d:payment:{reference}",
+                )
+                bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
+                message = (
+                    "<b>✓ Successful Purchase</b>\n\n"
+                    "Your Naira Pay payment has been received successfully.\n\n"
+                    f"Purchased: <b>{credits:,} credits</b>\n"
+                    f"7-Day Bonus: <b>+{bonus:,} credits</b>\n"
+                    f"Total credited: <b>{credits + bonus:,} credits</b>\n\n"
+                    "Thank you for purchasing Noyra Credits!"
+                )
+            else:
+                message = (
+                    "<b>✓ Successful Purchase</b>\n\n"
+                    "Your Naira Pay subscription payment has been received successfully.\n"
+                    "Your subscription is active."
+                )
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            ]])
+            await bot.send_message(telegram_id, message, parse_mode="HTML", reply_markup=keyboard)
+            await pool().execute(
+                """UPDATE paystack_transactions
+                   SET notification_sent_at=NOW(),notification_claimed_at=NULL,updated_at=NOW()
+                   WHERE reference=$1 AND notification_sent_at IS NULL""",
+                reference,
+            )
+            return True
+        except Exception:
+            await pool().execute(
+                """UPDATE paystack_transactions
+                   SET notification_claimed_at=NULL,updated_at=NOW()
+                   WHERE reference=$1 AND notification_sent_at IS NULL""",
+                reference,
+            )
+            logger.warning("Paystack payment notification failed for Noyra user %s", telegram_id, exc_info=True)
+            return False
+
+    async def notify_unnotified_paid_transactions(self, bot) -> int:
+        rows = await pool().fetch(
+            """SELECT * FROM paystack_transactions
+               WHERE status='paid' AND notification_sent_at IS NULL AND purpose='credits'
+               ORDER BY paid_at ASC LIMIT 100"""
+        )
+        sent = 0
+        for row in rows:
+            if await self._notify_paid_transaction(row, bot):
+                sent += 1
+        return sent
+
+    async def process_reference(self, reference: str, bot=None) -> dict[str, Any]:
         reference = str(reference or "").strip()
         if not reference or len(reference) > 120:
             raise PaystackError("Invalid Paystack reference.")
-        row = await pool().fetchrow(
-            "SELECT * FROM paystack_transactions WHERE reference=$1",
-            reference,
-        )
+        row = await pool().fetchrow("SELECT * FROM paystack_transactions WHERE reference=$1", reference)
         if not row:
             raise PaystackError("This Paystack reference is not linked to a Noyra checkout.")
         if str(row["status"]) == "paid":
-            return {"processed": True, "duplicate": True, "telegram_id": int(row["telegram_id"])}
+            notified = await self._notify_paid_transaction(row, bot)
+            return {"processed": True, "duplicate": True, "notification_sent": notified,
+                    "telegram_id": int(row["telegram_id"])}
+
         verified = await self._verified_transaction(reference)
         expected_kobo = int(row["amount_kobo"])
         if int(verified.get("amount") or 0) != expected_kobo:
             raise PaystackError("The verified Paystack amount does not match this Noyra checkout.")
         metadata = verified.get("metadata") or {}
         if str(metadata.get("noyra_payment_id") or "") != str(row["id"]):
-            raise PaystackError("The verified payment metadata does not match this Noyra checkout.")
+            raise PaystackError("The verified Paystack metadata does not match this Noyra checkout.")
         if int(metadata.get("telegram_id") or 0) != int(row["telegram_id"]):
             raise PaystackError("The verified payment user does not match this Noyra checkout.")
 
@@ -351,93 +445,46 @@ class PaystackService:
         amount_ngn = Decimal(expected_kobo) / Decimal(100)
         activated_subscription = None
         credits = int(row["credits"] or 0)
+        already_paid = False
         async with pool().acquire() as conn:
             async with conn.transaction():
                 locked = await conn.fetchrow(
-                    "SELECT * FROM paystack_transactions WHERE reference=$1 FOR UPDATE",
-                    reference,
+                    "SELECT * FROM paystack_transactions WHERE reference=$1 FOR UPDATE", reference
                 )
                 if not locked:
                     raise PaystackError("Noyra payment record disappeared during verification.")
                 if str(locked["status"]) == "paid":
-                    return {"processed": True, "duplicate": True, "telegram_id": telegram_id}
-                if str(locked["status"]) != "pending":
-                    raise PaystackError("This Noyra payment checkout is no longer pending.")
-                if str(locked["purpose"]) == "subscription":
-                    if not locked["subscription_intent_id"]:
-                        raise PaystackError("The subscription payment is missing its checkout intent.")
-                    activated_subscription = await subscriptions.activate_naira_subscription_payment(
-                        conn,
-                        telegram_id=telegram_id,
-                        amount_ngn=amount_ngn,
-                        transaction_reference=reference,
-                        intent_id=locked["subscription_intent_id"],
-                    )
-                    if not activated_subscription:
-                        raise PaystackError("The subscription checkout could not be matched. Contact Noyra Support.")
+                    already_paid = True
                 else:
-                    await payment_service._credit_verified_payment(
-                        conn,
-                        {"id": locked["id"], "telegram_id": telegram_id, "purpose": "credits"},
-                        reference,
-                        amount_ngn,
-                        credits,
-                        0,
-                        "NGN",
+                    if str(locked["status"]) != "pending":
+                        raise PaystackError("This Noyra payment checkout is no longer pending.")
+                    if str(locked["purpose"]) == "subscription":
+                        if not locked["subscription_intent_id"]:
+                            raise PaystackError("The subscription payment is missing its checkout intent.")
+                        activated_subscription = await subscriptions.activate_naira_subscription_payment(
+                            conn, telegram_id=telegram_id, amount_ngn=amount_ngn,
+                            transaction_reference=reference, intent_id=locked["subscription_intent_id"],
+                        )
+                        if not activated_subscription:
+                            raise PaystackError("The subscription checkout could not be matched. Contact Noyra Support.")
+                    else:
+                        await payment_service._credit_verified_payment(
+                            conn, {"id": locked["id"], "telegram_id": telegram_id, "purpose": "credits"},
+                            reference, amount_ngn, credits, 0, "NGN",
+                        )
+                    await conn.execute(
+                        """UPDATE paystack_transactions
+                           SET status='paid',paystack_transaction_id=$2,verified_payload=$3::jsonb,
+                               paid_at=NOW(),updated_at=NOW() WHERE reference=$1""",
+                        reference, int(verified["id"]) if verified.get("id") is not None else None,
+                        json.dumps(verified),
                     )
-                await conn.execute(
-                    """UPDATE paystack_transactions
-                       SET status='paid',paystack_transaction_id=$2,verified_payload=$3::jsonb,
-                           paid_at=NOW(),updated_at=NOW()
-                       WHERE reference=$1""",
-                    reference, int(verified["id"]) if verified.get("id") is not None else None,
-                    json.dumps(verified),
-                )
-
-        try:
-            from .main import bot
-            if bot is not None:
-                if activated_subscription:
-                    expiry = activated_subscription["expires_at"].strftime("%d %b %Y, %H:%M UTC")
-                    await bot.send_message(
-                        telegram_id,
-                        f"<b>Paystack payment received — subscription activated</b>\n\n"
-                        f"Plan: <b>{activated_subscription['plan_name']}</b>\n"
-                        f"Amount: <b>₦{amount_ngn:,.2f}</b>\n"
-                        f"Expires: <b>{expiry}</b>\n"
-                        f"Reference: <code>{reference}</code>",
-                        parse_mode="HTML",
-                    )
-                    for admin_id in self._settings().super_admin_ids:
-                        try:
-                            await bot.send_message(
-                                int(admin_id),
-                                f"<b>Paystack subscription payment confirmed</b>\n\n"
-                                f"Telegram ID: <code>{telegram_id}</code>\n"
-                                f"Plan: <b>{activated_subscription['plan_name']}</b>\n"
-                                f"Amount: <b>₦{amount_ngn:,.2f}</b>\n"
-                                f"Reference: <code>{reference}</code>",
-                                parse_mode="HTML",
-                            )
-                        except Exception:
-                            logger.warning("Could not notify Super Admin about Paystack subscription payment")
-                else:
-                    await bot.send_message(
-                        telegram_id,
-                        f"<b>Paystack payment received</b>\n\n"
-                        f"Amount: <b>₦{amount_ngn:,.2f}</b>\n"
-                        f"Credits added: <b>{credits:,}</b>\n"
-                        f"Reference: <code>{reference}</code>",
-                        parse_mode="HTML",
-                    )
-        except Exception:
-            logger.warning("Paystack payment notification failed for Noyra user %s", telegram_id, exc_info=True)
+        current = await pool().fetchrow("SELECT * FROM paystack_transactions WHERE reference=$1", reference)
+        notified = await self._notify_paid_transaction(current, bot)
         return {
-            "processed": True,
-            "telegram_id": telegram_id,
-            "credits": 0 if activated_subscription else credits,
-            "subscription": activated_subscription,
-            "amount_ngn": str(amount_ngn),
+            "processed": True, "duplicate": already_paid, "notification_sent": notified,
+            "telegram_id": telegram_id, "credits": 0 if activated_subscription else credits,
+            "subscription": activated_subscription, "amount_ngn": str(amount_ngn),
         }
 
 
