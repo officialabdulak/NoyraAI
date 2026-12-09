@@ -1796,9 +1796,9 @@ async def start_command(message: Message, command: CommandObject):
         _pending_feedback_drafts.pop(int(user.id), None)
         _pending_feedback_messages.pop(int(user.id), None)
         try:
-            await repository.postpone_feedback_prompt(int(user.id))
+            await repository.dismiss_feedback_prompt(int(user.id))
         except Exception:
-            logger.exception("[FEEDBACK] Could not cancel pending feedback for %s", user.id)
+            logger.exception("[FEEDBACK] Could not opt out while cancelling pending feedback for %s", user.id)
 
     # Check the permanent block fingerprint before writing a Telegram profile.
     # A deleted account must stay untouched until a Super Admin approves recovery.
