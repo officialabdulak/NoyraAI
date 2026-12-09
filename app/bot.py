@@ -65,6 +65,7 @@ from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .rss import RssError, rss_client
 from . import secure_config
+from .oaaketh.runtime import oaaketh_runtime
 
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
@@ -8582,6 +8583,7 @@ async def reply_admin_status(
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
+        f"<b>Noyra Engage:</b> {'Running' if oaaketh_runtime.running else ('Configured · stopped' if get_settings().OAAKETH_BOT_TOKEN else 'Not configured')}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
@@ -8591,6 +8593,7 @@ async def reply_admin_status(
     )
     rows = []
     if role == "super_admin":
+        rows.append([InlineKeyboardButton(style="success", text="Noyra Engage", callback_data="noyra_engage:open")])
         maintenance_button = InlineKeyboardButton(
             style="success",
             text="TOMM",
@@ -8658,6 +8661,98 @@ async def reply_admin_status(
 
 
 
+
+
+async def _show_noyra_engage_settings(target) -> None:
+    settings = get_settings()
+    configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
+    enabled = bool(settings.OAAKETH_BOT_ENABLED)
+    runtime_state = "RUNNING" if oaaketh_runtime.running else ("ENABLED · NOT RUNNING" if enabled else "STOPPED")
+    body = (
+        "<b>Noyra Engage · OaakethBot</b>\n\n"
+        f"<b>Bot token:</b> {'Saved securely' if configured else 'Not configured'}\n"
+        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
+        f"<b>Configured mode:</b> {'ENABLED' if enabled else 'DISABLED'}\n"
+        f"<b>Runtime:</b> {runtime_state}\n"
+        f"<b>Bot username:</b> @{html.escape(oaaketh_runtime.username or 'Unavailable')}\n\n"
+        "OaakethBot has its own Telegram session and dispatcher. Its failures are isolated from Noyra AI."
+    )
+    rows = [
+        [InlineKeyboardButton(style="success", text="Set / Replace Bot Token", callback_data="noyra_engage:token_set")],
+        [InlineKeyboardButton(style="success", text="Disable OaakethBot" if enabled else "Enable OaakethBot", callback_data="noyra_engage:toggle")],
+    ]
+    if configured:
+        rows.append([InlineKeyboardButton(style="success", text="Remove Bot Token", callback_data="noyra_engage:remove_token")])
+    rows.append([InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")])
+    await target.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data == "noyra_engage:open")
+async def noyra_engage_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await _show_noyra_engage_settings(call.message)
+    await call.answer()
+
+
+@router.callback_query(F.data == "noyra_engage:token_set")
+async def noyra_engage_token_set(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Send the bot token only in your private chat with Noyra.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "oaaketh_bot_token"
+    await call.message.answer(
+        "<b>Set OaakethBot Token</b>\n\n"
+        "Send the BotFather token in your next private message. It will be encrypted in Neon and never displayed again. The submitted message will be deleted after it is saved.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "noyra_engage:toggle")
+async def noyra_engage_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    settings = get_settings()
+    enabling = not bool(settings.OAAKETH_BOT_ENABLED)
+    if enabling and not str(settings.OAAKETH_BOT_TOKEN or "").strip():
+        await call.answer("Set the OaakethBot token first.", show_alert=True)
+        return
+    try:
+        await secure_config.set_encrypted_setting("OAAKETH_BOT_ENABLED", enabling)
+        if enabling:
+            await oaaketh_runtime.reload()
+        else:
+            await oaaketh_runtime.stop()
+    except Exception:
+        logger.exception("Noyra Engage toggle failed; Noyra AI remains independent")
+        await call.answer("OaakethBot could not be started. Check the token and try again.", show_alert=True)
+        return
+    await _show_noyra_engage_settings(call.message)
+    await call.answer("OaakethBot enabled." if enabling else "OaakethBot stopped.")
+
+
+@router.callback_query(F.data == "noyra_engage:remove_token")
+async def noyra_engage_remove_token(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        await secure_config.set_encrypted_setting("OAAKETH_BOT_ENABLED", False)
+        await secure_config.set_encrypted_setting("OAAKETH_BOT_TOKEN", "")
+        await oaaketh_runtime.stop()
+    except Exception:
+        logger.exception("Could not remove OaakethBot token from encrypted settings")
+        await call.answer("Could not remove the token securely.", show_alert=True)
+        return
+    await _show_noyra_engage_settings(call.message)
+    await call.answer("OaakethBot token removed.")
 
 
 async def _handle_pending_admin_action(
@@ -8736,6 +8831,45 @@ async def _handle_pending_admin_action(
             f"X Views bonus setting updated: <b>{html.escape(label)}</b>.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("xviews_admin:settings"),
+        )
+        return True
+
+    if action == "oaaketh_bot_token":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != "private":
+            await message.answer("Please send the OaakethBot token only in your private chat with Noyra.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("OaakethBot token setup cancelled.", reply_markup=_back_to_admin_keyboard("noyra_engage:open"))
+            return True
+        if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", raw):
+            await message.answer("That does not look like a Telegram bot token. Send the BotFather token again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("OAAKETH_BOT_TOKEN", raw)
+            try:
+                await message.delete()
+            except Exception:
+                logger.warning("Could not delete the OaakethBot token message after secure storage")
+            if get_settings().OAAKETH_BOT_ENABLED:
+                await oaaketh_runtime.reload()
+        except Exception:
+            logger.exception("Could not save or activate OaakethBot token; token value was not logged")
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer(
+                "The token could not be saved or validated. Noyra AI is unaffected. You can replace the token and try again.",
+                reply_markup=_back_to_admin_keyboard("noyra_engage:open"),
+            )
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        await message.answer(
+            "<b>OaakethBot token saved securely.</b>\n\n"
+            + ("OaakethBot has restarted with the new token." if get_settings().OAAKETH_BOT_ENABLED and oaaketh_runtime.running else "Enable OaakethBot from Noyra Engage when you're ready."),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("noyra_engage:open"),
         )
         return True
 

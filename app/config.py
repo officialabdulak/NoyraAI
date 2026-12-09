@@ -16,6 +16,9 @@ class Settings(BaseSettings):
 
     # Core service
     BOT_TOKEN: str = ""
+    # Independent Oaaketh engagement-group bot. Its token is stored only in encrypted Neon runtime config.
+    OAAKETH_BOT_TOKEN: str = ""
+    OAAKETH_BOT_ENABLED: bool = False
     DATABASE_URL: str
 
     SUPER_ADMIN_IDS: str = ""

@@ -1,0 +1,453 @@
+from __future__ import annotations
+
+import json
+import logging
+import random
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import httpx
+from aiogram.types import ChatPermissions
+
+from ..config import get_settings
+from ..db import pool
+from ..twitter import parse_tweet_url
+
+logger = logging.getLogger(__name__)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS oaaketh_groups (
+    chat_id BIGINT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    registered_by BIGINT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS oaaketh_members (
+    chat_id BIGINT NOT NULL REFERENCES oaaketh_groups(chat_id) ON DELETE CASCADE,
+    telegram_id BIGINT NOT NULL,
+    telegram_username TEXT,
+    display_name TEXT NOT NULL DEFAULT '',
+    x_username TEXT NOT NULL,
+    strikes INTEGER NOT NULL DEFAULT 0 CHECK (strikes >= 0),
+    muted_until TIMESTAMPTZ,
+    kicked_at TIMESTAMPTZ,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(chat_id, telegram_id),
+    UNIQUE(chat_id, x_username)
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_members_x_username
+    ON oaaketh_members(chat_id, lower(x_username));
+CREATE TABLE IF NOT EXISTS oaaketh_sessions (
+    id BIGSERIAL PRIMARY KEY,
+    chat_id BIGINT NOT NULL REFERENCES oaaketh_groups(chat_id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open','verifying','completed','verification_failed')),
+    started_by BIGINT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ended_by BIGINT,
+    ended_at TIMESTAMPTZ,
+    selected_tweet_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    verification_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_oaaketh_one_open_session
+    ON oaaketh_sessions(chat_id) WHERE status IN ('open','verifying');
+CREATE TABLE IF NOT EXISTS oaaketh_submissions (
+    id BIGSERIAL PRIMARY KEY,
+    session_id BIGINT NOT NULL REFERENCES oaaketh_sessions(id) ON DELETE CASCADE,
+    chat_id BIGINT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    tweet_id TEXT NOT NULL,
+    tweet_url TEXT NOT NULL,
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(session_id, tweet_id)
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_submissions_session
+    ON oaaketh_submissions(session_id, submitted_at);
+CREATE TABLE IF NOT EXISTS oaaketh_verification_results (
+    session_id BIGINT NOT NULL REFERENCES oaaketh_sessions(id) ON DELETE CASCADE,
+    chat_id BIGINT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    tweet_id TEXT NOT NULL,
+    x_username TEXT NOT NULL,
+    engaged BOOLEAN NOT NULL,
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(session_id, telegram_id, tweet_id)
+);
+CREATE TABLE IF NOT EXISTS oaaketh_offenses (
+    id BIGSERIAL PRIMARY KEY,
+    chat_id BIGINT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    session_id BIGINT NOT NULL REFERENCES oaaketh_sessions(id) ON DELETE CASCADE,
+    offense_number INTEGER NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('mute_7d','mute_14d','kick')),
+    missing_tweet_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(session_id, telegram_id)
+);
+"""
+
+USERNAME_RE = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
+
+
+async def ensure_schema() -> None:
+    async with pool().acquire() as conn:
+        await conn.execute(SCHEMA)
+
+
+def select_sample_tweets(submissions: list[Any], limit: int = 5) -> list[Any]:
+    """Choose up to five distinct submitted posts without predictable ordering."""
+    if limit < 1:
+        raise ValueError("Sample limit must be positive.")
+    items = list(submissions)
+    return random.SystemRandom().sample(items, min(limit, len(items)))
+
+
+def normalize_x_username(value: str) -> str:
+    match = USERNAME_RE.fullmatch(str(value or "").strip())
+    if not match:
+        raise ValueError("Send a valid X username, for example /setx @abdoul.")
+    return match.group(1).lower()
+
+
+async def register_group(chat_id: int, title: str, admin_id: int) -> None:
+    await pool().execute(
+        """INSERT INTO oaaketh_groups(chat_id,title,registered_by)
+           VALUES($1,$2,$3)
+           ON CONFLICT(chat_id) DO UPDATE
+           SET title=EXCLUDED.title,enabled=TRUE,updated_at=NOW()""",
+        int(chat_id), str(title or "")[:255], int(admin_id),
+    )
+
+
+async def group_is_enabled(chat_id: int) -> bool:
+    return bool(await pool().fetchval(
+        "SELECT enabled FROM oaaketh_groups WHERE chat_id=$1", int(chat_id)
+    ))
+
+
+async def set_member_x(
+    chat_id: int,
+    telegram_id: int,
+    x_username: str,
+    telegram_username: str | None,
+    display_name: str,
+) -> str:
+    clean = normalize_x_username(x_username)
+    await pool().execute(
+        """INSERT INTO oaaketh_members
+             (chat_id,telegram_id,telegram_username,display_name,x_username)
+           VALUES($1,$2,$3,$4,$5)
+           ON CONFLICT(chat_id,telegram_id) DO UPDATE SET
+             telegram_username=EXCLUDED.telegram_username,
+             display_name=EXCLUDED.display_name,
+             x_username=EXCLUDED.x_username,
+             updated_at=NOW()""",
+        int(chat_id), int(telegram_id), telegram_username, str(display_name or "")[:200], clean,
+    )
+    return clean
+
+
+async def start_session(chat_id: int, admin_id: int) -> int:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            group = await conn.fetchrow(
+                "SELECT enabled FROM oaaketh_groups WHERE chat_id=$1 FOR UPDATE", int(chat_id)
+            )
+            if not group or not group["enabled"]:
+                raise ValueError("This group is not registered. An admin must run /oaaketh_register first.")
+            existing = await conn.fetchval(
+                "SELECT id FROM oaaketh_sessions WHERE chat_id=$1 AND status IN ('open','verifying')",
+                int(chat_id),
+            )
+            if existing:
+                raise ValueError("A session is already open or being verified.")
+            session_id = await conn.fetchval(
+                """INSERT INTO oaaketh_sessions(chat_id,started_by)
+                   VALUES($1,$2) RETURNING id""",
+                int(chat_id), int(admin_id),
+            )
+            return int(session_id)
+
+
+async def add_submission(chat_id: int, telegram_id: int, url: str) -> tuple[bool, int]:
+    parsed = parse_tweet_url(url)
+    if not parsed:
+        raise ValueError("I couldn't recognize that X post link.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            session = await conn.fetchrow(
+                """SELECT id FROM oaaketh_sessions
+                   WHERE chat_id=$1 AND status='open' ORDER BY id DESC LIMIT 1
+                   FOR UPDATE""",
+                int(chat_id),
+            )
+            if not session:
+                raise ValueError("There is no open session. Wait for an admin to start one.")
+            member = await conn.fetchrow(
+                "SELECT x_username FROM oaaketh_members WHERE chat_id=$1 AND telegram_id=$2",
+                int(chat_id), int(telegram_id),
+            )
+            if not member or not member["x_username"]:
+                raise ValueError("Set your X username first with /setx @username, then submit your post.")
+            inserted = await conn.fetchval(
+                """INSERT INTO oaaketh_submissions(session_id,chat_id,telegram_id,tweet_id,tweet_url)
+                   VALUES($1,$2,$3,$4,$5)
+                   ON CONFLICT(session_id,tweet_id) DO NOTHING
+                   RETURNING id""",
+                int(session["id"]), int(chat_id), int(telegram_id), parsed.tweet_id, parsed.url,
+            )
+            count = await conn.fetchval(
+                "SELECT COUNT(*) FROM oaaketh_submissions WHERE session_id=$1",
+                int(session["id"]),
+            )
+            return inserted is not None, int(count or 0)
+
+
+def _reply_username(reply: dict[str, Any]) -> str:
+    author = reply.get("author") or reply.get("user") or {}
+    value = (
+        reply.get("username") or reply.get("userName") or reply.get("author_username")
+        or (author.get("userName") if isinstance(author, dict) else None)
+        or (author.get("username") if isinstance(author, dict) else None)
+        or (author.get("screen_name") if isinstance(author, dict) else None)
+        or ""
+    )
+    return str(value).strip().lstrip("@").lower()
+
+
+class TwitterRepliesClient:
+    def __init__(self) -> None:
+        settings = get_settings()
+        self.api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
+        self.base_url = str(settings.TWITTERAPI_IO_BASE_URL or "https://api.twitterapi.io").rstrip("/")
+
+    async def find_engagers(
+        self, tweet_id: str, usernames: set[str], since: datetime, until: datetime
+    ) -> set[str]:
+        if not self.api_key:
+            raise RuntimeError("TwitterAPI.io API key is not configured in Noyra's encrypted settings.")
+        found: set[str] = set()
+        cursor = ""
+        since_ts = int(since.timestamp())
+        until_ts = int(until.timestamp())
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10)) as client:
+            # The documented endpoint supports time bounds and cursor pagination.
+            # Stop as soon as every expected account is found to avoid unnecessary pages.
+            for _ in range(500):
+                response = await client.get(
+                    f"{self.base_url}/twitter/tweet/replies",
+                    headers={"X-API-Key": self.api_key},
+                    params={
+                        "tweetId": str(tweet_id),
+                        "sinceTime": since_ts,
+                        "untilTime": until_ts,
+                        "cursor": cursor,
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+                if str(data.get("status", "success")).lower() != "success":
+                    raise RuntimeError(str(data.get("msg") or "TwitterAPI.io reply lookup failed."))
+                replies = data.get("tweets") or []
+                for reply in replies:
+                    if isinstance(reply, dict):
+                        username = _reply_username(reply)
+                        if username in usernames:
+                            found.add(username)
+                if usernames.issubset(found):
+                    break
+                if not data.get("has_next_page"):
+                    break
+                next_cursor = str(data.get("next_cursor") or "")
+                if not next_cursor or next_cursor == cursor:
+                    break
+                cursor = next_cursor
+        return found
+
+
+async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            session = await conn.fetchrow(
+                """SELECT * FROM oaaketh_sessions
+                   WHERE chat_id=$1 AND status IN ('open','verification_failed')
+                   ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END,id DESC
+                   LIMIT 1 FOR UPDATE""",
+                int(chat_id),
+            )
+            if not session:
+                raise ValueError("There is no open session or failed verification to finish.")
+            submissions = await conn.fetch(
+                """SELECT s.tweet_id,s.tweet_url,s.telegram_id,m.x_username
+                   FROM oaaketh_submissions s
+                   JOIN oaaketh_members m
+                     ON m.chat_id=s.chat_id AND m.telegram_id=s.telegram_id
+                   WHERE s.session_id=$1 ORDER BY s.id""",
+                int(session["id"]),
+            )
+            participants = await conn.fetch(
+                """SELECT DISTINCT m.telegram_id,m.x_username,m.display_name
+                   FROM oaaketh_submissions s
+                   JOIN oaaketh_members m
+                     ON m.chat_id=s.chat_id AND m.telegram_id=s.telegram_id
+                   WHERE s.session_id=$1""",
+                int(session["id"]),
+            )
+            if not submissions or not participants:
+                raise ValueError("This session has no eligible submissions yet.")
+            session_id = int(session["id"])
+            started_at = session["started_at"]
+            if str(session["status"]) == "open":
+                ended_at = datetime.now(timezone.utc)
+                sample = select_sample_tweets(list(submissions), 5)
+                selected_ids = [str(row["tweet_id"]) for row in sample]
+                await conn.execute(
+                    """UPDATE oaaketh_sessions
+                       SET status='verifying',ended_by=$2,ended_at=$3,selected_tweet_ids=$4::jsonb
+                       WHERE id=$1""",
+                    session_id, int(admin_id), ended_at, json.dumps(selected_ids),
+                )
+            else:
+                raw_selected = session["selected_tweet_ids"]
+                if isinstance(raw_selected, str):
+                    raw_selected = json.loads(raw_selected)
+                selected_ids = [str(value) for value in (raw_selected or [])]
+                selected_set = set(selected_ids)
+                sample = [row for row in submissions if str(row["tweet_id"]) in selected_set]
+                if not sample or not session["ended_at"]:
+                    raise RuntimeError("The saved verification sample is incomplete; no punishment was applied.")
+                ended_at = session["ended_at"]
+                await conn.execute(
+                    "UPDATE oaaketh_sessions SET status='verifying',ended_by=$2 WHERE id=$1",
+                    session_id, int(admin_id),
+                )
+
+    expected = {str(row["x_username"]).lower() for row in participants if row["x_username"]}
+    if not expected:
+        raise RuntimeError("No participants have a registered X username.")
+    client = TwitterRepliesClient()
+    checks: dict[str, set[str]] = {}
+    try:
+        for row in sample:
+            checks[str(row["tweet_id"])] = await client.find_engagers(
+                str(row["tweet_id"]), expected, started_at, ended_at
+            )
+    except Exception as exc:
+        logger.exception("[OAAKETH] Verification failed for session %s", session_id)
+        await pool().execute(
+            """UPDATE oaaketh_sessions SET status='verification_failed',verification_error=$2
+               WHERE id=$1""",
+            session_id, str(exc)[:500],
+        )
+        raise RuntimeError(
+            "Verification could not be completed. Nobody was punished; an admin can retry after fixing the API issue."
+        ) from None
+
+    results: list[dict[str, Any]] = []
+    for member in participants:
+        username = str(member["x_username"]).lower()
+        missing = [tweet_id for tweet_id, engagers in checks.items() if username not in engagers]
+        results.append({
+            "telegram_id": int(member["telegram_id"]),
+            "username": username,
+            "display_name": str(member["display_name"] or ""),
+            "missing": missing,
+            "passed": not missing,
+        })
+
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            for tweet_id, engagers in checks.items():
+                for member in participants:
+                    username = str(member["x_username"]).lower()
+                    await conn.execute(
+                        """INSERT INTO oaaketh_verification_results
+                             (session_id,chat_id,telegram_id,tweet_id,x_username,engaged)
+                           VALUES($1,$2,$3,$4,$5,$6)
+                           ON CONFLICT(session_id,telegram_id,tweet_id) DO UPDATE
+                           SET engaged=EXCLUDED.engaged,checked_at=NOW()""",
+                        session_id, int(chat_id), int(member["telegram_id"]),
+                        tweet_id, username, username in engagers,
+                    )
+            for result in results:
+                if result["passed"]:
+                    continue
+                row = await conn.fetchrow(
+                    """UPDATE oaaketh_members SET strikes=strikes+1,updated_at=NOW()
+                       WHERE chat_id=$1 AND telegram_id=$2
+                       RETURNING strikes""",
+                    int(chat_id), result["telegram_id"],
+                )
+                offense = int(row["strikes"])
+                action = "mute_7d" if offense == 1 else "mute_14d" if offense == 2 else "kick"
+                await conn.execute(
+                    """INSERT INTO oaaketh_offenses
+                         (chat_id,telegram_id,session_id,offense_number,action,missing_tweet_ids)
+                       VALUES($1,$2,$3,$4,$5,$6::jsonb)
+                       ON CONFLICT(session_id,telegram_id) DO NOTHING""",
+                    int(chat_id), result["telegram_id"], session_id, offense,
+                    action, json.dumps(result["missing"]),
+                )
+            await conn.execute(
+                "UPDATE oaaketh_sessions SET status='completed' WHERE id=$1", session_id
+            )
+
+    for result in results:
+        if result["passed"]:
+            continue
+        offense = await pool().fetchval(
+            "SELECT offense_number FROM oaaketh_offenses WHERE session_id=$1 AND telegram_id=$2",
+            session_id, result["telegram_id"],
+        )
+        if offense is None:
+            continue
+        try:
+            if int(offense) == 1:
+                until = datetime.now(timezone.utc) + timedelta(days=7)
+                await bot.restrict_chat_member(
+                    chat_id=int(chat_id), user_id=result["telegram_id"],
+                    permissions=ChatPermissions(can_send_messages=False, can_send_audios=False, can_send_documents=False, can_send_photos=False, can_send_videos=False, can_send_video_notes=False, can_send_voice_notes=False, can_send_polls=False, can_send_other_messages=False, can_add_web_page_previews=False),
+                    until_date=until,
+                )
+                await pool().execute(
+                    """UPDATE oaaketh_members SET muted_until=$3,updated_at=NOW()
+                       WHERE chat_id=$1 AND telegram_id=$2""",
+                    int(chat_id), result["telegram_id"], until,
+                )
+            elif int(offense) == 2:
+                until = datetime.now(timezone.utc) + timedelta(days=14)
+                await bot.restrict_chat_member(
+                    chat_id=int(chat_id), user_id=result["telegram_id"],
+                    permissions=ChatPermissions(can_send_messages=False, can_send_audios=False, can_send_documents=False, can_send_photos=False, can_send_videos=False, can_send_video_notes=False, can_send_voice_notes=False, can_send_polls=False, can_send_other_messages=False, can_add_web_page_previews=False),
+                    until_date=until,
+                )
+                await pool().execute(
+                    """UPDATE oaaketh_members SET muted_until=$3,updated_at=NOW()
+                       WHERE chat_id=$1 AND telegram_id=$2""",
+                    int(chat_id), result["telegram_id"], until,
+                )
+            else:
+                await bot.ban_chat_member(chat_id=int(chat_id), user_id=result["telegram_id"])
+                await pool().execute(
+                    """UPDATE oaaketh_members SET kicked_at=NOW(),updated_at=NOW()
+                       WHERE chat_id=$1 AND telegram_id=$2""",
+                    int(chat_id), result["telegram_id"],
+                )
+        except Exception:
+            logger.exception(
+                "[OAAKETH] Could not apply offense %s to member %s in chat %s",
+                offense, result["telegram_id"], chat_id,
+            )
+
+    return {
+        "session_id": session_id,
+        "sampled": [{"tweet_id": str(row["tweet_id"]), "url": str(row["tweet_url"])} for row in sample],
+        "participants": results,
+        "passed": sum(1 for item in results if item["passed"]),
+        "failed": sum(1 for item in results if not item["passed"]),
+    }
