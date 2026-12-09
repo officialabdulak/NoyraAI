@@ -673,7 +673,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
         + account_value
         + f"<b>Today's activity:</b> {today} replies generated\n\n"
-        + "Send X post links to generate replies."
+        + "Send 𝕏 post links, .txt files, or forward links to generate replies."
     )
 
 @router.callback_query(F.data == "user_persona:open")
