@@ -3518,13 +3518,13 @@ async def claim_feedback_prompt(telegram_id: int) -> bool:
                (
                    CASE
                        WHEN (
-                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '10 hours'
                        ) AT TIME ZONE 'UTC' > NOW()
                        THEN (
-                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '10 hours'
                        ) AT TIME ZONE 'UTC'
                        ELSE (
-                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day' + TIME '10:00'
+                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day' + INTERVAL '10 hours'
                        ) AT TIME ZONE 'UTC'
                    END
                ),NOW()
@@ -3543,13 +3543,13 @@ async def claim_feedback_prompt(telegram_id: int) -> bool:
             remind_at=(
                 CASE
                     WHEN (
-                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '10 hours'
                     ) AT TIME ZONE 'UTC' > NOW()
                     THEN (
-                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '10 hours'
                     ) AT TIME ZONE 'UTC'
                     ELSE (
-                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day' + TIME '10:00'
+                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day' + INTERVAL '10 hours'
                     ) AT TIME ZONE 'UTC'
                 END
             ),
