@@ -1259,7 +1259,6 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n\n"
                 f"Orders {int(row['orders']):,} · Views {int(row['views']):,} · Credits {int(row['credits']):,}"
             )
-            lines.append("")
 
         navigation = []
         if analytics_page > 0:
