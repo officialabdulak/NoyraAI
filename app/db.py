@@ -1193,7 +1193,7 @@ ON user_feedback_submissions(created_at DESC);
 INSERT INTO x_views_bonus_campaigns(
     campaign_id,campaign_name,credits_per_user,duration_days,recipients_count
 )
-VALUES('feedback_reward_202612','Noyra Feedback Reward',50,36500,0)
+VALUES('feedback_reward_202612','Noyra Feedback Reward',50,90,0)
 ON CONFLICT(campaign_id) DO NOTHING;
 
 """
