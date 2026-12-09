@@ -79,8 +79,12 @@ async def paystack_webhook(request: Request):
     reference = str((event.get("data") or {}).get("reference") or "").strip()
     if not reference:
         return JSONResponse({"ok": False, "message": "Missing transaction reference."}, status_code=400)
+    active_bot = getattr(request.app.state, "bot", None)
     try:
-        result = await paystack_service.process_reference(reference, bot=getattr(request.app.state, 'bot', None))
+        result = await paystack_service.process_reference(reference, bot=active_bot)
+        if active_bot is not None and not result.get("notification_sent"):
+            logger.warning("Paystack payment is verified but Telegram confirmation is pending for %s", reference)
+            return JSONResponse({"ok": False, "message": "Payment verified; Telegram confirmation will be retried."}, status_code=500)
     except PaystackError as exc:
         if "not linked to a Noyra checkout" in str(exc):
             logger.warning("Ignoring signed Paystack event for unknown reference %s", reference)
