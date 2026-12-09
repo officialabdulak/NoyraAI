@@ -241,6 +241,10 @@ async def ensure_durable_batch_schema() -> None:
         ON durable_link_batches(status, updated_at)
     """)
     await pool().execute("""
+        ALTER TABLE durable_link_batches
+        ADD COLUMN IF NOT EXISTS resume_after_restart BOOLEAN NOT NULL DEFAULT FALSE
+    """)
+    await pool().execute("""
         CREATE TABLE IF NOT EXISTS durable_x_views_sessions (
             telegram_id BIGINT PRIMARY KEY,
             state JSONB NOT NULL,
@@ -261,7 +265,7 @@ def _json_list(value) -> list:
 async def _load_durable_link_batch(key: tuple[int, int]) -> dict | None:
     row = await pool().fetchrow(
         """SELECT chat_id,telegram_id,role,links,source_message_ids,status,
-                  prompt_message_id
+                  prompt_message_id,resume_after_restart
            FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2""",
         int(key[0]), int(key[1]),
     )
@@ -278,6 +282,7 @@ async def _load_durable_link_batch(key: tuple[int, int]) -> dict | None:
         "status": str(row["status"]),
         "prompt": None,
         "prompt_message_id": int(row["prompt_message_id"]) if row["prompt_message_id"] else None,
+        "resume_after_restart": bool(row["resume_after_restart"]),
     }
 
 
@@ -285,25 +290,27 @@ async def _save_durable_link_batch(key: tuple[int, int], entry: dict) -> None:
     await pool().execute(
         """INSERT INTO durable_link_batches(
                chat_id,telegram_id,role,links,source_message_ids,status,
-               prompt_message_id,updated_at
-           ) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,NOW())
+               prompt_message_id,resume_after_restart,updated_at
+           ) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,NOW())
            ON CONFLICT(chat_id,telegram_id) DO UPDATE SET
                role=EXCLUDED.role,links=EXCLUDED.links,
                source_message_ids=EXCLUDED.source_message_ids,
                status=EXCLUDED.status,prompt_message_id=EXCLUDED.prompt_message_id,
+               resume_after_restart=EXCLUDED.resume_after_restart,
                updated_at=NOW()""",
         int(key[0]), int(key[1]), str(entry["role"]),
         json.dumps(list(entry.get("links") or [])),
         json.dumps([int(x) for x in entry.get("source_message_ids", [])]),
         str(entry.get("status") or "collecting"),
         int(entry["prompt_message_id"]) if entry.get("prompt_message_id") else None,
+        bool(entry.get("resume_after_restart")),
     )
 
 
 async def restore_durable_link_batches(bot) -> int:
     rows = await pool().fetch(
         """SELECT chat_id,telegram_id,role,links,source_message_ids,status,
-                  prompt_message_id
+                  prompt_message_id,resume_after_restart
            FROM durable_link_batches
            ORDER BY updated_at"""
     )
@@ -318,8 +325,9 @@ async def restore_durable_link_batches(bot) -> int:
             )
             continue
         if entry["status"] == "processing":
-            # A process can disappear at any point during deployment. Keep
-            # the original links and make the same batch explicitly retryable.
+            # Reuse any accepted replies already committed to delivered_replies.
+            # This prevents a restart from silently discarding generated output.
+            entry["resume_after_restart"] = True
             entry["status"] = "collecting"
             if entry.get("prompt_message_id"):
                 try:
@@ -9753,6 +9761,7 @@ async def link_batch_action(call: CallbackQuery):
             telegram_id=int(entry["telegram_id"]),
             links=list(entry["links"]),
             batch_balances_before=balances_before,
+            resume_after_restart=bool(entry.get("resume_after_restart")),
         )
         if batch_completed == "paused":
             # Keep the batch retryable and preserve every original link message.
@@ -10707,6 +10716,7 @@ async def _handle_link_batch(
     links: list[str],
     batch_balances_before: dict | None = None,
     raid_reader_mode: bool = False,
+    resume_after_restart: bool = False,
 
 ) -> None:
 
@@ -10748,6 +10758,11 @@ async def _handle_link_batch(
             telegram_id,
             list(first_by_id),
         )
+        recovered_replies = (
+            await repository.get_user_delivered_replies(telegram_id, list(first_by_id))
+            if resume_after_restart else {}
+        )
+        previously_generated.difference_update(recovered_replies)
         for tweet_id in previously_generated:
             duplicate_reasons.setdefault(tweet_id, set()).add(
                 "A reply was already generated for your account"
@@ -11138,24 +11153,32 @@ async def _handle_link_batch(
 
             state["stage"] = "Generating replies"
             if valid:
+                recovered_by_tweet = recovered_replies if resume_after_restart else {}
+                pending_generation = []
+                for original_index, resolved in valid:
+                    recovered = recovered_by_tweet.get(str(resolved.tweet_id))
+                    if recovered and recovered.get("text"):
+                        generated_by_index[original_index] = GeneratedReply(
+                            text=str(recovered["text"]),
+                            request_id=str(recovered["request_id"]),
+                            provider=str(recovered.get("provider") or "recovered"),
+                            model="recovered",
+                            angle=str(recovered.get("angle") or ""),
+                        )
+                    else:
+                        pending_generation.append((original_index, resolved))
 
-                (
-
-                    generated_by_index,
-
-                    generation_not_processed,
-
-                ) = await _generate_batch_with_retries(
-
-                    telegram_id=telegram_id,
-
-                    valid=valid,
-
-                    role=role,
-
-                    on_done=on_generation_done,
-
-                )
+                if pending_generation:
+                    (
+                        newly_generated,
+                        generation_not_processed,
+                    ) = await _generate_batch_with_retries(
+                        telegram_id=telegram_id,
+                        valid=pending_generation,
+                        role=role,
+                        on_done=on_generation_done,
+                    )
+                    generated_by_index.update(newly_generated)
 
             if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or await repository.is_maintenance_mode():
                 state["paused"] = True
