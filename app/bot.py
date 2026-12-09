@@ -382,6 +382,16 @@ async def ensure_durable_batch_schema() -> None:
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS signup_admin_notification_deliveries (
+            telegram_id BIGINT NOT NULL,
+            admin_telegram_id BIGINT NOT NULL,
+            sent_at TIMESTAMPTZ,
+            last_error TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (telegram_id, admin_telegram_id)
+        )
+    """)
 
 
 def _json_list(value) -> list:
@@ -509,9 +519,11 @@ _user_generation_locks: dict[int, asyncio.Lock] = {}
 
 
 async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None:
+    """Deliver signup alerts idempotently to every configured Super Admin."""
     settings = get_settings()
     profile = await repository.get_user_profile(int(user.id))
     if not profile:
+        logger.warning("[SIGNUP] Cannot notify for Telegram ID %s: profile missing", user.id)
         return
     created_at = profile.get("created_at")
     if created_at and created_at.tzinfo is None:
@@ -551,10 +563,74 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
         f"<b>Referred by:</b> {html.escape(referrer_label)}"
     )
     for admin_id in settings.super_admin_ids:
+        admin_id = int(admin_id)
+        sent = await pool().fetchval(
+            "SELECT sent_at IS NOT NULL FROM signup_admin_notification_deliveries "
+            "WHERE telegram_id=$1 AND admin_telegram_id=$2",
+            int(user.id), admin_id,
+        )
+        if sent:
+            continue
         try:
             await bot.send_message(admin_id, body, parse_mode=ParseMode.HTML)
-        except Exception:
-            logger.warning("[SIGNUP] Could not notify Super Admin %s", admin_id, exc_info=True)
+            await pool().execute(
+                """INSERT INTO signup_admin_notification_deliveries(
+                       telegram_id,admin_telegram_id,sent_at,last_error,updated_at
+                   ) VALUES($1,$2,NOW(),NULL,NOW())
+                   ON CONFLICT(telegram_id,admin_telegram_id) DO UPDATE
+                   SET sent_at=NOW(),last_error=NULL,updated_at=NOW()""",
+                int(user.id), admin_id,
+            )
+            logger.info("[SIGNUP] New-user alert delivered for Telegram ID %s to Super Admin %s", user.id, admin_id)
+        except Exception as exc:
+            await pool().execute(
+                """INSERT INTO signup_admin_notification_deliveries(
+                       telegram_id,admin_telegram_id,last_error,updated_at
+                   ) VALUES($1,$2,$3,NOW())
+                   ON CONFLICT(telegram_id,admin_telegram_id) DO UPDATE
+                   SET last_error=EXCLUDED.last_error,updated_at=NOW()""",
+                int(user.id), admin_id, str(exc)[:1000],
+            )
+            logger.warning("[SIGNUP] Could not notify Super Admin %s for Telegram ID %s", admin_id, user.id, exc_info=True)
+
+
+async def recover_recent_signup_admin_alerts(bot, limit: int = 2) -> int:
+    """Recover the latest signups whose Super Admin alerts were missed before durable tracking."""
+    rows = await pool().fetch(
+        """SELECT ua.telegram_id, COALESCE(uo.signup_bonus,0) AS signup_bonus,
+                  uo.referred_by, tp.username, tp.display_name
+           FROM user_accounts ua
+           LEFT JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
+           LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
+           WHERE ua.role='user' AND ua.account_status='active'
+             AND ua.created_at >= NOW() - INTERVAL '24 hours'
+           ORDER BY ua.created_at DESC LIMIT $1""",
+        max(1, min(int(limit), 10)),
+    )
+    delivered = 0
+    for row in reversed(rows):
+        user = type("SignupUser", (), {
+            "id": int(row["telegram_id"]),
+            "username": row["username"],
+            "first_name": row["display_name"] or "Noyra User",
+            "last_name": None,
+        })()
+        onboarding = {
+            "signup_bonus": int(row["signup_bonus"] or 0),
+            "referrer_telegram_id": int(row["referred_by"]) if row["referred_by"] else None,
+        }
+        before = await pool().fetchval(
+            "SELECT COUNT(*) FROM signup_admin_notification_deliveries WHERE telegram_id=$1 AND sent_at IS NOT NULL",
+            int(row["telegram_id"]),
+        )
+        await _notify_super_admin_new_signup(bot=bot, user=user, onboarding=onboarding)
+        after = await pool().fetchval(
+            "SELECT COUNT(*) FROM signup_admin_notification_deliveries WHERE telegram_id=$1 AND sent_at IS NOT NULL",
+            int(row["telegram_id"]),
+        )
+        if int(after or 0) > int(before or 0):
+            delivered += 1
+    return delivered
 
 
 
@@ -2213,6 +2289,12 @@ async def start_command(message: Message, command: CommandObject):
                 user.id, onboarding.get("referrer_telegram_id"),
                 onboarding.get("signup_bonus", 0),
             )
+            try:
+                await _notify_super_admin_new_signup(
+                    bot=message.bot, user=user, onboarding=onboarding
+                )
+            except Exception:
+                logger.exception("[SIGNUP] New-user Super Admin alert failed for Telegram ID %s", user.id)
     except Exception:
         # A referral/onboarding write must never prevent a user from opening
         # their dashboard.
