@@ -3489,7 +3489,7 @@ async def list_feedback_prompt_recipients(limit: int = 500) -> list[int]:
             FROM bot_settings WHERE key='feedback_campaign_started_at'
         ) campaign
         LEFT JOIN feedback_prompt_state fps ON fps.telegram_id=ua.telegram_id
-        WHERE ua.account_status='active'
+        WHERE ua.account_status='active' AND ua.role='user'
           AND (ua.created_at < campaign.started_at
                OR ua.created_at <= NOW()-INTERVAL '10 days')
           AND fps.submitted_at IS NULL
@@ -3512,7 +3512,7 @@ async def claim_feedback_prompt(telegram_id: int) -> bool:
             SELECT value::timestamptz AS started_at
             FROM bot_settings WHERE key='feedback_campaign_started_at'
         ) campaign
-        WHERE ua.telegram_id=$1 AND ua.account_status='active'
+        WHERE ua.telegram_id=$1 AND ua.account_status='active' AND ua.role='user'
           AND (ua.created_at < campaign.started_at
                OR ua.created_at <= NOW()-INTERVAL '10 days')
         ON CONFLICT(telegram_id) DO UPDATE SET
