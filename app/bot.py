@@ -144,12 +144,15 @@ def _workflow_lock(telegram_id: int) -> asyncio.Lock:
 
 
 async def _restore_user_workflow_state(telegram_id: int) -> None:
-    # Restore the durable snapshot exactly. No process-local prompt should
-    # survive if the database says that workflow has already ended.
+    # Do not overwrite process-local state from a missing DB row. New and
+    # legacy accounts may not have been checkpointed yet; their live prompt
+    # should still be saved by middleware after the current update.
     raw = await pool().fetchval(
         "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
         int(telegram_id),
     )
+    if raw is None:
+        return
     if isinstance(raw, str):
         try:
             payload = json.loads(raw)
