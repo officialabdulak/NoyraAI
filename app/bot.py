@@ -4923,8 +4923,10 @@ async def x_views_confirm(call: CallbackQuery):
     await call.message.edit_text(
         status_text, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
-            [InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open")],
+            [
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
+            ],
         ]),
     )
 
