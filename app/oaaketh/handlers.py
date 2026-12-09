@@ -27,7 +27,8 @@ async def _is_group_admin(message: Message) -> bool:
         return True
     try:
         member = await message.bot.get_chat_member(message.chat.id, message.from_user.id)
-        return str(member.status) in {"creator", "administrator"}
+        status = getattr(member.status, "value", str(member.status))
+        return status in {"creator", "administrator"}
     except Exception:
         logger.exception("[OAAKETH] Could not verify group admin status")
         return False
@@ -66,7 +67,8 @@ async def cmd_register(message: Message) -> None:
     except Exception:
         await message.answer("I could not verify my group permissions. Please make me an admin and try again.")
         return
-    if str(bot_member.status) not in {"creator", "administrator"} or not bool(getattr(bot_member, "can_restrict_members", False)):
+    bot_status = getattr(bot_member.status, "value", str(bot_member.status))
+    if bot_status not in {"creator", "administrator"} or not bool(getattr(bot_member, "can_restrict_members", False)):
         await message.answer("Please make OaakethBot a group admin with the Restrict Members permission, then run /oaaketh_register again.")
         return
     await engagement.register_group(message.chat.id, message.chat.title or "", message.from_user.id)
