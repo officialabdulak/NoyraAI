@@ -4204,6 +4204,7 @@ async def x_views_open(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
         "<b>Choose your delivery needs</b>\n\nSelect how you want your X Views delivered.",
         parse_mode=ParseMode.HTML,
@@ -4378,6 +4379,7 @@ async def x_views_orders(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
         "Select the order you wanna check.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -4402,6 +4404,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
     orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
     valid_tweet_links = []
     if orders:
@@ -4523,6 +4526,7 @@ async def x_views_open_tweets(call: CallbackQuery):
 @router.callback_query(F.data == "xviews:cancel")
 async def x_views_cancel(call: CallbackQuery):
     _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
     await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
         "<b>X Views checkout cancelled.</b>",
