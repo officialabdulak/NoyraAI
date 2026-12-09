@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     RAID_READER_ENCRYPTION_KEY: str = ""
     PUBLIC_BASE_URL: str = ""
 
+    # Paystack hosted Naira checkout; credentials are stored encrypted via Noyra settings.
+    PAYSTACK_SECRET_KEY: str = ""
+    PAYSTACK_WEBHOOK_SECRET: str = ""
+    PAYSTACK_CUSTOMER_EMAIL: str = ""
+    PAYSTACK_NGN_PER_USD: str = ""
+    PAYSTACK_ENABLED: bool = False
+
     # AI routing
     REPLY_GENERATOR_PROVIDER: str = "deepseek"
     REPLY_JUDGE_PROVIDER: str = "deepseek"
