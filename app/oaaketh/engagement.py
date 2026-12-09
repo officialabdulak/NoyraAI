@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import logging
 import random
-import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
+from aiogram.types import ChatPermissions
 
 from ..config import get_settings
 from ..db import pool
@@ -302,7 +303,7 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
             selected_ids = [str(row["tweet_id"]) for row in sample]
             await conn.execute(
                 "UPDATE oaaketh_sessions SET selected_tweet_ids=$2::jsonb WHERE id=$1",
-                session_id, __import__("json").dumps(selected_ids),
+                session_id, json.dumps(selected_ids),
             )
 
     expected = {str(row["x_username"]).lower() for row in participants if row["x_username"]}
@@ -386,10 +387,10 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
             continue
         try:
             if int(offense) == 1:
-                until = datetime.now(timezone.utc) + __import__("datetime").timedelta(days=7)
+                until = datetime.now(timezone.utc) + timedelta(days=7)
                 await bot.restrict_chat_member(
                     chat_id=int(chat_id), user_id=result["telegram_id"],
-                    permissions=__import__("aiogram.types", fromlist=["ChatPermissions"]).ChatPermissions(can_send_messages=False),
+                    permissions=ChatPermissions(can_send_messages=False, can_send_audios=False, can_send_documents=False, can_send_photos=False, can_send_videos=False, can_send_video_notes=False, can_send_voice_notes=False, can_send_polls=False, can_send_other_messages=False, can_add_web_page_previews=False),
                     until_date=until,
                 )
                 await pool().execute(
