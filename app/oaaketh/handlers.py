@@ -71,7 +71,7 @@ async def cmd_register(message: Message) -> None:
         return
     await engagement.register_group(message.chat.id, message.chat.title or "", message.from_user.id)
     await message.answer(
-        "This group is now registered with OaakethBot.\\n\\n"
+        "This group is now registered with OaakethBot.\n\n"
         "Bot permissions verified. Members should set their X usernames with /setx @username before submitting links."
     )
 
@@ -127,7 +127,7 @@ async def cmd_end_session(message: Message) -> None:
     if not await _is_group_admin(message):
         await message.answer("Only group admins can end a session.")
         return
-    progress = await message.answer("Session closed. Selecting tweets and checking engagement. No penalties will be applied if verification fails.")
+    progress = await message.answer("Checking the session’s saved random sample. No penalties will be applied if verification fails.")
     try:
         report = await engagement.finish_session(message.chat.id, message.from_user.id, message.bot)
     except ValueError as exc:
@@ -161,16 +161,20 @@ async def collect_links(message: Message) -> None:
     links = extract_tweet_links(message.text)
     if not links:
         return
+    saved = 0
+    total = 0
     for link in links:
         try:
             inserted, total = await engagement.add_submission(
                 message.chat.id, message.from_user.id, link
             )
             if inserted:
-                await message.reply(f"Post saved for this session. Total submitted tweets: {total}.")
+                saved += 1
         except ValueError as exc:
             await message.reply(str(exc))
-            break
+            return
+    if saved:
+        await message.reply(f"Saved {saved} post(s) for this session. Total submitted tweets: {total}.")
 
 
 def register_handlers(dispatcher: Dispatcher) -> None:
