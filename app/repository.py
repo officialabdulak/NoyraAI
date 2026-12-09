@@ -29670,6 +29670,27 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
+                       GREATEST(0, COALESCE((
+                           SELECT SUM(CASE
+                               WHEN cl.entry_type='credit' AND cl.amount>0
+                                    AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase') THEN cl.amount
+                               WHEN cl.entry_type='credit' AND cl.amount>0
+                                    AND cl.metadata->>'source'='x_views_refund' THEN cl.amount
+                               WHEN cl.entry_type='credit' AND cl.amount>0
+                                    AND cl.reference LIKE 'gift-reverse:%'
+                                   THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                               WHEN cl.entry_type='debit' AND cl.amount<0 AND cl.metadata ? 'purchased_credits_used'
+                                   THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                               WHEN cl.entry_type='debit' AND cl.amount<0
+                                    AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                                         OR cl.reference LIKE 'admin-credit-deduct:%' OR cl.reference LIKE 'gift-send:%')
+                                   THEN cl.amount
+                               WHEN cl.entry_type='debit' AND cl.amount<0
+                                    AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
+                                   THEN LEAST(0,cl.amount
+                                       + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                                       + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                               ELSE 0 END),0)) AS purchase_eligible,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
@@ -29696,7 +29717,8 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
     daily_limit = int(row["daily_limit"]) if row else 5
     daily = min(max(0, int(row["daily"]) if row else 0), daily_limit)
     return {"daily": daily, "daily_limit": daily_limit,
-            "purchased": purchased, "total": daily + purchased, "unlimited": False}
+            "purchased": purchased, "purchase_eligible": int(row["purchase_eligible"]) if row else 0,
+            "total": daily + purchased, "unlimited": False}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
