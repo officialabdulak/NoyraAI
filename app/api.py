@@ -3,10 +3,11 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Header, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from .db import pool
 from .volboo import VolbooError, volboo_service
+from .paystack import PaystackError, paystack_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -58,3 +59,59 @@ async def volboo_webhook(
     if transaction_reference:
         background_tasks.add_task(_process_volboo_event, transaction_reference)
     return {"ok": True, **result}
+
+
+@router.post("/webhooks/paystack")
+async def paystack_webhook(request: Request):
+    raw_body = await request.body()
+    signature = (
+        request.headers.get("Paystack-Signature", "")
+        or request.headers.get("x-paystack-signature", "")
+    )
+    if not paystack_service.verify_webhook_signature(raw_body, signature):
+        return JSONResponse({"ok": False, "message": "Invalid webhook signature."}, status_code=401)
+    try:
+        event = __import__("json").loads(raw_body.decode("utf-8"))
+    except Exception:
+        return JSONResponse({"ok": False, "message": "Invalid webhook payload."}, status_code=400)
+    if str(event.get("event") or "") != "charge.success":
+        return {"ok": True, "ignored": True}
+    reference = str((event.get("data") or {}).get("reference") or "").strip()
+    if not reference:
+        return JSONResponse({"ok": False, "message": "Missing transaction reference."}, status_code=400)
+    try:
+        result = await paystack_service.process_reference(reference)
+    except PaystackError as exc:
+        if "not linked to a Noyra checkout" in str(exc):
+            logger.warning("Ignoring signed Paystack event for unknown reference %s", reference)
+            return {"ok": True, "ignored": True}
+        logger.warning("Paystack webhook processing will be retried for %s: %s", reference, exc)
+        return JSONResponse({"ok": False, "message": "Payment verification is pending."}, status_code=500)
+    except Exception:
+        logger.exception("Paystack webhook processing failed for reference %s", reference)
+        return JSONResponse({"ok": False}, status_code=500)
+    return {"ok": True, **result}
+
+
+@router.get("/payments/paystack/callback")
+async def paystack_callback(reference: str = ""):
+    try:
+        result = await paystack_service.process_reference(reference)
+        if result.get("processed"):
+            return HTMLResponse(
+                "<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head>"
+                "<body style='font-family:system-ui;padding:32px;text-align:center'>"
+                "<h2>Payment verified</h2><p>Your Noyra account has been updated. You can return to Telegram.</p>"
+                "</body></html>"
+            )
+    except PaystackError as exc:
+        logger.info("Paystack browser callback is awaiting webhook verification: %s", exc)
+    except Exception:
+        logger.exception("Paystack browser callback failed")
+    return HTMLResponse(
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head>"
+        "<body style='font-family:system-ui;padding:32px;text-align:center'>"
+        "<h2>Payment received for verification</h2><p>Keep Noyra open. Your account will update automatically after Paystack confirms the payment.</p>"
+        "</body></html>",
+        status_code=200,
+    )
