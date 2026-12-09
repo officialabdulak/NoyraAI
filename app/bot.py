@@ -4196,6 +4196,16 @@ async def admin_sweep_retry_button(call: CallbackQuery):
             completion_text = "Sweep reconciled, but the active subscription could not be loaded. Please inspect this payment."
     else:
         completion_text = f"Sweep completed. <b>{int(result['credits']):,} credits</b> credited."
+    # Manual recovery sweeps must send the same purchase alerts as a normal
+    # Crypto Pay completion. Each notification is independently idempotent.
+    try:
+        await payment_service.notify_user_for_payment(payment_id, call.bot)
+    except Exception:
+        logger.exception("[PAYMENT] User purchase alert failed after admin sweep for payment %s", payment_id)
+    try:
+        await payment_service.notify_admin_for_payment_id(payment_id, call.bot)
+    except Exception:
+        logger.exception("[PAYMENT] Super Admin purchase alert failed after admin sweep for payment %s", payment_id)
     await call.message.answer(
         completion_text + f"\nTransaction: <code>{html.escape(str(result['sweep_tx_hash']))}</code>",
         parse_mode=ParseMode.HTML,
