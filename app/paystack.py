@@ -81,7 +81,9 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS checkout_chat_id BIGINT,
               ADD COLUMN IF NOT EXISTS checkout_message_id BIGINT,
               ADD COLUMN IF NOT EXISTS notification_claimed_at TIMESTAMPTZ,
-              ADD COLUMN IF NOT EXISTS notification_sent_at TIMESTAMPTZ
+              ADD COLUMN IF NOT EXISTS notification_sent_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ
         """)
 
     def _settings(self):
@@ -396,33 +398,6 @@ class PaystackService:
             ]])
             await bot.send_message(telegram_id, message, parse_mode="HTML", reply_markup=keyboard)
 
-            # Alert all configured Super Admins after the payment is verified and applied.
-            try:
-                settings = self._settings()
-                if str(claimed["purpose"]) == "credits":
-                    admin_detail = (
-                        f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\\n"
-                        f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>"
-                    )
-                else:
-                    admin_detail = (
-                        f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\\n"
-                        f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>"
-                    )
-                admin_message = (
-                    "💳 <b>Naira Pay Purchase Confirmed</b>\\n\\n"
-                    f"Telegram ID: <code>{telegram_id}</code>\\n"
-                    f"{admin_detail}\\n"
-                    f"Reference: <code>{html.escape(reference)}</code>"
-                )
-                for admin_id in settings.super_admin_ids:
-                    try:
-                        await bot.send_message(int(admin_id), admin_message, parse_mode="HTML")
-                    except Exception:
-                        logger.warning("Could not notify Super Admin %s about Naira purchase %s", admin_id, reference, exc_info=True)
-            except Exception:
-                logger.exception("Naira purchase Super Admin notification failed for %s", reference)
-
             await pool().execute(
                 """UPDATE paystack_transactions
                    SET notification_sent_at=NOW(),notification_claimed_at=NULL,updated_at=NOW()
@@ -439,6 +414,61 @@ class PaystackService:
             )
             logger.warning("Paystack payment notification failed for Noyra user %s", telegram_id, exc_info=True)
             return False
+
+    async def _notify_super_admin_paid(self, row, bot) -> bool:
+        if bot is None:
+            return False
+        reference = str(row["reference"])
+        claimed = await pool().fetchrow(
+            """UPDATE paystack_transactions
+               SET admin_notification_claimed_at=NOW(),updated_at=NOW()
+               WHERE reference=$1 AND status='paid' AND admin_notification_sent_at IS NULL
+                 AND (admin_notification_claimed_at IS NULL OR admin_notification_claimed_at < NOW()-INTERVAL '5 minutes')
+               RETURNING *""", reference,
+        )
+        if not claimed:
+            return False
+        telegram_id = int(claimed["telegram_id"])
+        detail = (f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\\n"
+                  if str(claimed["purpose"]) == "credits"
+                  else f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\\n")
+        message = (
+            "💳 <b>Naira Pay Purchase Confirmed</b>\\n\\n"
+            f"Telegram ID: <code>{telegram_id}</code>\\n{detail}"
+            f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>\\n"
+            f"Reference: <code>{html.escape(reference)}</code>"
+        )
+        admin_ids = list(self._settings().super_admin_ids)
+        if not admin_ids:
+            await pool().execute("UPDATE paystack_transactions SET admin_notification_claimed_at=NULL WHERE reference=$1", reference)
+            return False
+        all_sent = True
+        for admin_id in admin_ids:
+            try:
+                await bot.send_message(int(admin_id), message, parse_mode="HTML")
+            except Exception:
+                all_sent = False
+                logger.warning("Could not notify Super Admin %s about Naira payment %s", admin_id, reference, exc_info=True)
+        if all_sent:
+            await pool().execute(
+                """UPDATE paystack_transactions SET admin_notification_sent_at=NOW(),
+                   admin_notification_claimed_at=NULL,updated_at=NOW()
+                   WHERE reference=$1 AND admin_notification_sent_at IS NULL""", reference,
+            )
+            return True
+        await pool().execute("UPDATE paystack_transactions SET admin_notification_claimed_at=NULL WHERE reference=$1", reference)
+        return False
+
+    async def notify_unalerted_paid_transactions(self, bot) -> int:
+        rows = await pool().fetch(
+            """SELECT * FROM paystack_transactions WHERE status='paid'
+               AND admin_notification_sent_at IS NULL ORDER BY paid_at ASC LIMIT 200"""
+        )
+        sent = 0
+        for row in rows:
+            if await self._notify_super_admin_paid(row, bot):
+                sent += 1
+        return sent
 
     async def notify_unnotified_paid_transactions(self, bot) -> int:
         rows = await pool().fetch(
@@ -461,8 +491,9 @@ class PaystackService:
             raise PaystackError("This Paystack reference is not linked to a Noyra checkout.")
         if str(row["status"]) == "paid":
             notified = await self._notify_paid_transaction(row, bot)
+            admin_notified = await self._notify_super_admin_paid(row, bot)
             return {"processed": True, "duplicate": True, "notification_sent": notified,
-                    "telegram_id": int(row["telegram_id"])}
+                    "admin_notification_sent": admin_notified, "telegram_id": int(row["telegram_id"])}
 
         verified = await self._verified_transaction(reference)
         expected_kobo = int(row["amount_kobo"])
@@ -514,8 +545,10 @@ class PaystackService:
                     )
         current = await pool().fetchrow("SELECT * FROM paystack_transactions WHERE reference=$1", reference)
         notified = await self._notify_paid_transaction(current, bot)
+        admin_notified = await self._notify_super_admin_paid(current, bot)
         return {
             "processed": True, "duplicate": already_paid, "notification_sent": notified,
+            "admin_notification_sent": admin_notified,
             "telegram_id": telegram_id, "credits": 0 if activated_subscription else credits,
             "subscription": activated_subscription, "amount_ngn": str(amount_ngn),
         }
