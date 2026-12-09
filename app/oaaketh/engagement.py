@@ -135,7 +135,7 @@ async def set_member_x(
     x_username: str,
     telegram_username: str | None,
     display_name: str,
-) -> None:
+) -> str:
     clean = normalize_x_username(x_username)
     await pool().execute(
         """INSERT INTO oaaketh_members
@@ -148,6 +148,7 @@ async def set_member_x(
              updated_at=NOW()""",
         int(chat_id), int(telegram_id), telegram_username, str(display_name or "")[:200], clean,
     )
+    return clean
 
 
 async def start_session(chat_id: int, admin_id: int) -> int:
