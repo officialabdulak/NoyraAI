@@ -54,6 +54,8 @@ class PaystackService:
         checkout_message_id BIGINT,
         notification_claimed_at TIMESTAMPTZ,
         notification_sent_at TIMESTAMPTZ,
+        checkout_delete_claimed_at TIMESTAMPTZ,
+        checkout_deleted_at TIMESTAMPTZ,
         paystack_transaction_id BIGINT UNIQUE,
         verified_payload JSONB,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -82,6 +84,8 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS checkout_message_id BIGINT,
               ADD COLUMN IF NOT EXISTS notification_claimed_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS notification_sent_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS checkout_delete_claimed_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS checkout_deleted_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ
         """)
@@ -345,6 +349,64 @@ class PaystackService:
             str(reference), int(chat_id), int(message_id),
         )
 
+    async def _delete_paid_checkout_message(self, row, bot) -> bool:
+        """Delete a paid checkout independently from the customer success notification."""
+        if bot is None:
+            return False
+        reference = str(row["reference"])
+        claimed = await pool().fetchrow(
+            """UPDATE paystack_transactions
+               SET checkout_delete_claimed_at=NOW(),updated_at=NOW()
+               WHERE reference=$1 AND status='paid'
+                 AND checkout_chat_id IS NOT NULL AND checkout_message_id IS NOT NULL
+                 AND checkout_deleted_at IS NULL
+                 AND (checkout_delete_claimed_at IS NULL
+                      OR checkout_delete_claimed_at < NOW()-INTERVAL '5 minutes')
+               RETURNING checkout_chat_id,checkout_message_id""",
+            reference,
+        )
+        if not claimed:
+            return False
+        try:
+            await bot.delete_message(
+                chat_id=int(claimed["checkout_chat_id"]),
+                message_id=int(claimed["checkout_message_id"]),
+            )
+        except Exception as exc:
+            # Telegram confirms the desired end state when the message is already gone.
+            error_text = str(exc).lower()
+            if "message to delete not found" not in error_text and "message_id_invalid" not in error_text:
+                await pool().execute(
+                    """UPDATE paystack_transactions
+                       SET checkout_delete_claimed_at=NULL,updated_at=NOW()
+                       WHERE reference=$1 AND checkout_deleted_at IS NULL""",
+                    reference,
+                )
+                logger.warning("Could not delete completed Naira checkout message for %s; will retry", reference, exc_info=True)
+                return False
+        await pool().execute(
+            """UPDATE paystack_transactions
+               SET checkout_deleted_at=NOW(),checkout_delete_claimed_at=NULL,updated_at=NOW()
+               WHERE reference=$1 AND checkout_deleted_at IS NULL""",
+            reference,
+        )
+        logger.info("Deleted completed Naira checkout message for %s", reference)
+        return True
+
+    async def delete_unremoved_paid_checkout_messages(self, bot) -> int:
+        """Retry deletion for every paid checkout whose original message is not confirmed deleted."""
+        rows = await pool().fetch(
+            """SELECT * FROM paystack_transactions
+               WHERE status='paid' AND checkout_chat_id IS NOT NULL
+                 AND checkout_message_id IS NOT NULL AND checkout_deleted_at IS NULL
+               ORDER BY paid_at ASC LIMIT 200"""
+        )
+        deleted = 0
+        for row in rows:
+            if await self._delete_paid_checkout_message(row, bot):
+                deleted += 1
+        return deleted
+
     async def _notify_paid_transaction(self, row, bot) -> bool:
         if bot is None:
             return False
@@ -365,12 +427,7 @@ class PaystackService:
             return bool(existing and existing["notification_sent_at"])
         telegram_id = int(claimed["telegram_id"])
         try:
-            chat_id, message_id = claimed["checkout_chat_id"], claimed["checkout_message_id"]
-            if chat_id and message_id:
-                try:
-                    await bot.delete_message(chat_id=int(chat_id), message_id=int(message_id))
-                except Exception:
-                    logger.warning("Could not delete completed Naira checkout message for %s", reference, exc_info=True)
+            await self._delete_paid_checkout_message(claimed, bot)
             if str(claimed["purpose"]) == "credits":
                 credits = int(claimed["credits"] or 0)
                 bonus_row = await pool().fetchrow(
