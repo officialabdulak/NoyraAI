@@ -579,7 +579,8 @@ REPLY_STYLE_META = {
 
 
 async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = False) -> InlineKeyboardMarkup:
-    has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
+    # Super Admin receives the subscribed dashboard experience without a paid plan.
+    has_active_subscription = is_super_admin or bool(await subscriptions.get_subscription(telegram_id))
     rows = [
         [
             InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
@@ -2011,30 +2012,40 @@ async def referral_open(call: CallbackQuery):
 @router.callback_query(F.data == "user_plans:open")
 async def user_plans_open(call: CallbackQuery):
     role = await role_for(call.from_user.id)
-    if role not in {"user", "admin"}:
+    if role not in {"user", "admin", "super_admin"}:
         await call.answer("Plans are available to user accounts.", show_alert=True)
         return
-    active = await subscriptions.get_subscription(call.from_user.id)
-    if active:
-        allowance = "Unlimited generation while active" if role == "admin" else f"{int(active.get('daily_allowance') or 0):,} daily credits"
+
+    if role == "super_admin":
         body = (
-            "<b>My Plans</b>\n\n"
-            f"<b>Current plan:</b> {html.escape(str(active['plan_name']))}\n"
-            "<b>Status:</b> Active\n"
-            f"<b>Daily allowance:</b> {allowance}\n"
-            f"<b>Started:</b> {active['starts_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
-            f"<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
+            "<b>My Plans</b>\\n\\n"
+            "<b>Current access:</b> Super Admin\\n"
+            "<b>Status:</b> Active\\n"
+            "<b>Subscription:</b> Not required"
         )
-        rows = [[
-            InlineKeyboardButton(style="success", text="Change Plan", callback_data="subscribe:open"),
-            InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
-        ]]
+        rows = [[InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open")]]
     else:
-        body = "<b>My Plans</b>\n\nYou don't have an active subscription right now.\nChoose a plan to unlock your subscription benefits."
-        rows = [[
-            InlineKeyboardButton(style="success", text="Browse Plans", callback_data="subscribe:open"),
-            InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
-        ]]
+        active = await subscriptions.get_subscription(call.from_user.id)
+        if active:
+            allowance = "Unlimited generation while active" if role == "admin" else f"{int(active.get('daily_allowance') or 0):,} daily credits"
+            body = (
+                "<b>My Plans</b>\\n\\n"
+                f"<b>Current plan:</b> {html.escape(str(active['plan_name']))}\\n"
+                "<b>Status:</b> Active\\n"
+                f"<b>Daily allowance:</b> {allowance}\\n"
+                f"<b>Started:</b> {active['starts_at'].strftime('%d %b %Y, %H:%M UTC')}\\n"
+                f"<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
+            )
+            rows = [[
+                InlineKeyboardButton(style="success", text="Change Plan", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
+            ]]
+        else:
+            body = "<b>My Plans</b>\\n\\nYou don't have an active subscription right now.\\nChoose a plan to unlock your subscription benefits."
+            rows = [[
+                InlineKeyboardButton(style="success", text="Browse Plans", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
+            ]]
     rows.append([InlineKeyboardButton(style="success", text="← Back to Dashboard", callback_data="user_dashboard:open")])
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
