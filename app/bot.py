@@ -1256,7 +1256,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             name = html.escape(str(row.get("display_name") or "Unknown"))
             handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
             lines.append(
-                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n\n"
+                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
                 f"Orders {int(row['orders']):,} · Views {int(row['views']):,} · Credits {int(row['credits']):,}"
             )
             lines.append("")
