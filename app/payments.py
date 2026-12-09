@@ -897,16 +897,18 @@ class PaymentService:
                         int(intent["telegram_id"]), bonus,
                         f"credit-bonus-7d:payment:{tx_hash}",
                         f"7-day campaign 25% purchased-credit bonus ({credits} purchased)",
-                        json.dumps({"campaign":"credit_bonus_7d","percent":25,
+                        json.dumps({"source":"credit_bonus_7d_admin_purchase","campaign":"credit_bonus_7d","percent":25,
                                     "purchase_credits":int(credits),"payment_tx_hash":tx_hash}),
                     )
                     if bonus_entry:
                         await conn.execute(
                             """
-                            INSERT INTO credit_accounts(telegram_id,balance)
-                            VALUES($1,$2)
+                            INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                            VALUES($1,$2,$2)
                             ON CONFLICT(telegram_id) DO UPDATE
-                            SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()
+                            SET balance=credit_accounts.balance+EXCLUDED.balance,
+                                giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                updated_at=NOW()
                             """,
                             int(intent["telegram_id"]), bonus,
                         )
