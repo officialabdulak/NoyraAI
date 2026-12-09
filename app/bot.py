@@ -240,6 +240,13 @@ async def ensure_durable_batch_schema() -> None:
         CREATE INDEX IF NOT EXISTS ix_durable_link_batches_status
         ON durable_link_batches(status, updated_at)
     """)
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS durable_x_views_sessions (
+            telegram_id BIGINT PRIMARY KEY,
+            state JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
 
 
 def _json_list(value) -> list:
@@ -4053,6 +4060,7 @@ async def _x_views_capture_input(message: Message) -> bool:
 
     if raw.lower() in {"/cancel", "cancel"}:
         _pending_x_views.pop(telegram_id, None)
+        await _delete_durable_x_views_state(telegram_id)
         await edit(
             "<b>X Views checkout cancelled.</b>",
             InlineKeyboardMarkup(inline_keyboard=[[
@@ -4089,6 +4097,7 @@ async def _x_views_capture_input(message: Message) -> bool:
             return True
         state["duration_seconds"] = duration_seconds
         state["stage"] = "choose_package"
+        await _save_durable_x_views_state(telegram_id, state)
         await edit(
             f"<b>Slow Drip · {html.escape(raw)}</b>\n\nChoose a views package or Custom quantity.",
             _x_views_package_keyboard("slow", int(state.get("rate") or 10)),
@@ -4124,6 +4133,7 @@ async def _x_views_capture_input(message: Message) -> bool:
                 pass
             return True
         state.update({"quantity": quantity, "credits": cost, "stage": "link"})
+        await _save_durable_x_views_state(telegram_id, state)
         await edit(
             f"<b>Custom Views</b>\n\nQuantity: <b>{quantity:,} views</b>\n"
             f"Cost: <b>{cost:,} credits</b>\n\nSend the X post link you want to promote.",
@@ -4161,6 +4171,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         quantity = int(state["quantity"])
         cost = int(state["credits"])
         state["stage"] = "confirm"
+        await _save_durable_x_views_state(telegram_id, state)
         delivery_label = "Slow Drip" if state.get("delivery") == "slow" else "Quick Drip"
         duration_hours = int(state.get("duration_seconds") or 0) // 3600
         delivery_text = f"{delivery_label} · {duration_hours} hours" if state.get("delivery") == "slow" else delivery_label
@@ -4225,6 +4236,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
             "stage": "duration", "delivery": delivery, "rate": rate,
             "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
         }
+        await _save_durable_x_views_state(int(call.from_user.id), _pending_x_views[int(call.from_user.id)])
         await call.message.edit_text(
             "<b>Slow Drip · Delivery Duration</b>\n\n"
             "Choose how long you want your views delivered.",
@@ -4246,6 +4258,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
             "delivery": delivery, "rate": rate,
             "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
         }
+        await _save_durable_x_views_state(int(call.from_user.id), _pending_x_views[int(call.from_user.id)])
         await call.message.edit_text(
             f"<b>Quick Drip</b> · {rate} Credits per 1,000 views · Choose a package.",
             parse_mode=ParseMode.HTML, reply_markup=_x_views_package_keyboard(delivery, rate),
@@ -4266,6 +4279,7 @@ async def x_views_choose_duration(call: CallbackQuery):
     if value == "custom":
         state["stage"] = "duration"
         _pending_x_views[int(call.from_user.id)] = state
+        await _save_durable_x_views_state(int(call.from_user.id), state)
         await call.message.edit_text(
             "<b>Slow Drip · Custom Duration</b>\n\n"
             "Send the duration you want, such as <code>5 hours</code>, <code>3 days</code>, or <code>12 hours</code>.\n"
@@ -4286,6 +4300,7 @@ async def x_views_choose_duration(call: CallbackQuery):
     state["duration_seconds"] = hours * 3600
     state["stage"] = "choose_package"
     _pending_x_views[int(call.from_user.id)] = state
+    await _save_durable_x_views_state(int(call.from_user.id), state)
     await call.message.edit_text(
         f"<b>Slow Drip · {hours} Hours</b>\n\nChoose a views package or Custom quantity.",
         parse_mode=ParseMode.HTML,
@@ -4317,6 +4332,7 @@ async def x_views_choose_package(call: CallbackQuery):
         "duration_seconds": int(previous_state.get("duration_seconds") or 0),
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
+    await _save_durable_x_views_state(int(call.from_user.id), _pending_x_views[int(call.from_user.id)])
     await call.message.edit_text(
         f"<b>{quantity:,} X Views</b>\n\nCost: <b>{cost:,} credits</b>\n\n"
         "Send the X post link you want to promote.",
@@ -4344,6 +4360,7 @@ async def x_views_custom(call: CallbackQuery):
         "chat_id": int(call.message.chat.id),
         "message_id": int(call.message.message_id),
     }
+    await _save_durable_x_views_state(int(call.from_user.id), _pending_x_views[int(call.from_user.id)])
     await call.message.edit_text(
         "<b>Custom X Views</b>\n\nEnter your quantity.\n"
         "Minimum: 100 · Maximum: 20,000,000\n"
@@ -4506,6 +4523,7 @@ async def x_views_open_tweets(call: CallbackQuery):
 @router.callback_query(F.data == "xviews:cancel")
 async def x_views_cancel(call: CallbackQuery):
     _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
         "<b>X Views checkout cancelled.</b>",
         parse_mode=ParseMode.HTML,
@@ -4527,6 +4545,8 @@ async def x_views_confirm(call: CallbackQuery):
     # Lock the UI against double taps while the provider request is running.
     state["stage"] = "submitting"
     order_id = str(uuid.uuid4())
+    state["order_id"] = order_id
+    await _save_durable_x_views_state(telegram_id, state)
     quantity = int(state["quantity"])
     credits = int(state["credits"])
     post_url = str(state["url"])
@@ -4541,11 +4561,15 @@ async def x_views_confirm(call: CallbackQuery):
     except Exception:
         logger.exception("[X_VIEWS] Could not reserve credits or create order")
         state["stage"] = "confirm"
+        state.pop("order_id", None)
+        await _save_durable_x_views_state(telegram_id, state)
         await call.answer("Could not start the order. Please try again.", show_alert=True)
         return
 
     if not order:
         state["stage"] = "confirm"
+        state.pop("order_id", None)
+        await _save_durable_x_views_state(telegram_id, state)
         await call.answer("Not enough X Views bonus and eligible P•C. Other credits cannot be used.", show_alert=True)
         return
 
@@ -4667,6 +4691,7 @@ async def x_views_confirm(call: CallbackQuery):
             )
 
     _pending_x_views.pop(telegram_id, None)
+    await _delete_durable_x_views_state(telegram_id)
     await call.message.edit_text(
         status_text, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -9418,6 +9443,94 @@ async def _show_link_batch_review(entry: dict, prompt: Message) -> None:
         reply_markup=keyboard,
         disable_web_page_preview=True,
     )
+
+
+
+async def _save_durable_x_views_state(telegram_id: int, state: dict) -> None:
+    await pool().execute(
+        """INSERT INTO durable_x_views_sessions(telegram_id,state,updated_at)
+           VALUES($1,$2::jsonb,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET state=EXCLUDED.state,updated_at=NOW()""",
+        int(telegram_id), json.dumps(state),
+    )
+
+
+async def _delete_durable_x_views_state(telegram_id: int) -> None:
+    await pool().execute(
+        "DELETE FROM durable_x_views_sessions WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
+async def restore_durable_x_views_sessions(bot) -> int:
+    rows = await pool().fetch(
+        "SELECT telegram_id,state FROM durable_x_views_sessions ORDER BY updated_at"
+    )
+    restored = 0
+    for row in rows:
+        telegram_id = int(row["telegram_id"])
+        raw = row["state"]
+        if isinstance(raw, str):
+            try:
+                state = json.loads(raw)
+            except (TypeError, ValueError):
+                state = {}
+        else:
+            state = dict(raw) if isinstance(raw, dict) else {}
+        if not isinstance(state, dict) or not state.get("stage"):
+            await _delete_durable_x_views_state(telegram_id)
+            continue
+        if state.get("stage") == "submitting":
+            order_id = str(state.get("order_id") or "")
+            order = None
+            if order_id:
+                order = await pool().fetchrow(
+                    "SELECT id,status FROM x_views_orders WHERE id=$1::uuid AND telegram_id=$2",
+                    order_id, telegram_id,
+                )
+            if order:
+                await repository.update_x_views_order(
+                    order_id, status="checking",
+                    provider_response={
+                        "uncertain": True,
+                        "message": "Deployment interrupted during provider submission; reconciliation required.",
+                    },
+                )
+                try:
+                    await bot.send_message(
+                        int(state.get("chat_id") or telegram_id),
+                        "<b>Your X Views order is being verified.</b>\n\n"
+                        f"Reference: <code>{html.escape(order_id[:8].upper())}</code>\n"
+                        "Noyra kept the reservation and will not submit a duplicate order.",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")
+                        ]]),
+                    )
+                except Exception:
+                    logger.warning("[X_VIEWS] Could not notify user %s about recovered order %s", telegram_id, order_id, exc_info=True)
+                await _delete_durable_x_views_state(telegram_id)
+                continue
+            state["stage"] = "confirm"
+            state.pop("order_id", None)
+            await _save_durable_x_views_state(telegram_id, state)
+            try:
+                await bot.edit_message_text(
+                    chat_id=int(state["chat_id"]),
+                    message_id=int(state["message_id"]),
+                    text="<b>Your X Views checkout was kept during the update.</b>\n\nNo order was reserved. Press Confirm to continue.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="Confirm", callback_data="xviews:confirm"),
+                        InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel"),
+                    ]]),
+                )
+            except Exception:
+                logger.warning("[X_VIEWS] Could not refresh recovered checkout prompt for %s", telegram_id, exc_info=True)
+        _pending_x_views[telegram_id] = state
+        restored += 1
+    return restored
 
 
 async def _queue_link_batch(
