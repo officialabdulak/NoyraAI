@@ -3703,16 +3703,16 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
         async with conn.transaction():
             existing = await conn.fetchrow("SELECT * FROM x_views_orders WHERE id=$1 FOR UPDATE", order_id)
             if existing:
-                return dict(existing) if int(existing["telegram_id"]) == telegram_id else None
+                # A reservation ID is single-use. Never let a retried callback submit the same provider order again.
+                return None if int(existing["telegram_id"]) == telegram_id else None
 
             await conn.execute(
                 """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
                    VALUES($1,0,0,0,NOW()) ON CONFLICT(telegram_id) DO NOTHING""",
                 telegram_id,
             )
-            # Repair the spendable P•C wallet without overwriting a valid account balance.
-            # Older Super Admin P•C grants may already be reflected in purchased_balance
-            # even when their legacy ledger entries are incomplete.
+            # Rebuild spendable P•C from its append-only ledger before reserving anything.
+            # giftable_balance is a transferability subset and is never added to P•C.
             await conn.execute(
                 """UPDATE credit_accounts ca
                    SET purchased_balance=GREATEST(0, COALESCE((
@@ -29675,7 +29675,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
-                       GREATEST(COALESCE(c.purchased_balance,0),0) AS purchase_eligible,
+                       LEAST(GREATEST(COALESCE(c.purchased_balance,0),0),GREATEST(COALESCE(c.balance,0),0)) AS purchase_eligible,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
