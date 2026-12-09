@@ -144,6 +144,8 @@ def _workflow_lock(telegram_id: int) -> asyncio.Lock:
 
 
 async def _restore_user_workflow_state(telegram_id: int) -> None:
+    # Restore the durable snapshot exactly. No process-local prompt should
+    # survive if the database says that workflow has already ended.
     raw = await pool().fetchval(
         "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
         int(telegram_id),
@@ -226,12 +228,9 @@ async def _save_user_workflow_state(telegram_id: int) -> None:
         if int(telegram_id) in globals()[name]:
             payload[name] = True
 
-    if not payload:
-        await pool().execute(
-            "DELETE FROM durable_user_workflows WHERE telegram_id=$1",
-            int(telegram_id),
-        )
-        return
+    # Always persist a row, even when the user has no active prompts. An empty
+    # snapshot is important: it clears stale state after a completed/cancelled
+    # flow and prevents an old session from being restored on a later update.
     await pool().execute(
         """INSERT INTO durable_user_workflows(telegram_id,state,updated_at)
            VALUES($1,$2::jsonb,NOW())
@@ -254,7 +253,10 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
             try:
                 return await handler(event, data)
             finally:
-                await _save_user_workflow_state(telegram_id)
+                try:
+                    await _save_user_workflow_state(telegram_id)
+                except Exception:
+                    logger.exception("[WORKFLOW] Could not checkpoint active session for Telegram ID %s", telegram_id)
 
 
 class CallbackButtonSelectionMiddleware(BaseMiddleware):
@@ -6215,6 +6217,7 @@ async def reply_admin_adjust_user(call: CallbackQuery):
         return
     _pending_admin_actions[call.from_user.id] = "adj_menu"
     _pending_credit_gifts[call.from_user.id] = {"target_id": target_id, "user": dict(user)}
+    await _save_user_workflow_state(int(call.from_user.id))
     await call.message.edit_text(
         "<b>Adjust Credit</b>\n\nChoose an adjustment for this user.",
         parse_mode=ParseMode.HTML,
@@ -6239,6 +6242,7 @@ async def reply_admin_adjust_choice(call: CallbackQuery):
     mode = "nt" if call.data.endswith("adj_nt") else "dd"
     pending["adjust_mode"] = mode
     _pending_admin_actions[call.from_user.id] = "adj_input"
+    await _save_user_workflow_state(int(call.from_user.id))
     name = html.escape(str(pending["user"].get("display_name") or pending["target_id"]))
     prompt = (
         "Enter an amount to lock, <code>All</code> to lock all transferable credits, "
@@ -8762,9 +8766,26 @@ async def _handle_pending_admin_action(
         if action == "adj_input":
             pending = _pending_credit_gifts.get(message.from_user.id)
             if not pending:
-                _pending_admin_actions.pop(message.from_user.id, None)
-                await message.answer("Adjustment session expired. Open the profile again.")
-                return True
+                # Rebuild this adjustment session from the persisted profile ID
+                # if a legacy/partial snapshot lost its payload.
+                durable = await pool().fetchrow(
+                    "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
+                    int(message.from_user.id),
+                )
+                saved = durable["state"] if durable else {}
+                if isinstance(saved, str):
+                    try:
+                        saved = json.loads(saved)
+                    except (TypeError, ValueError):
+                        saved = {}
+                pending = (saved or {}).get("_pending_credit_gifts") if isinstance(saved, dict) else None
+                if isinstance(pending, dict) and pending.get("target_id"):
+                    _pending_credit_gifts[int(message.from_user.id)] = pending
+                else:
+                    _pending_admin_actions.pop(message.from_user.id, None)
+                    await _save_user_workflow_state(int(message.from_user.id))
+                    await message.answer("This adjustment session could not be restored. Open the user profile and try again.")
+                    return True
             mode = pending.get("adjust_mode")
             target_id = int(pending["target_id"])
             command = raw.strip().lower()
