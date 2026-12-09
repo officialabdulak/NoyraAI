@@ -3173,39 +3173,9 @@ async def credits_check_payment(call: CallbackQuery):
                 except Exception:
                     logger.warning("[REFERRAL] Payment commission notification failed", exc_info=True)
             try:
-                purchaser_name = html.escape(_display_name_from_user(call.from_user))
-                purchaser_username = (
-                    f" (@{html.escape(call.from_user.username)})"
-                    if call.from_user.username
-                    else ""
-                )
-                purchase_amount = html.escape(str(result.get("amount", "")))
-                purchase_symbol = html.escape(str(result.get("symbol", "")))
-                payment_line = (
-                    f"\nPaid: <b>{purchase_amount} {purchase_symbol}</b>"
-                    if purchase_amount and purchase_symbol
-                    else ""
-                )
-                if str(result.get("purpose") or "credits") == "subscription":
-                    paid_sub = await subscriptions.get_subscription(call.from_user.id)
-                    purchase_detail = (
-                        f"subscribed to <b>{html.escape(str(paid_sub['plan_name']))}</b>"
-                        if paid_sub else "purchased a subscription"
-                    )
-                    purchase_title = "Subscription Purchase Confirmed"
-                else:
-                    purchase_detail = f"purchased <b>{credits:,} Noyra credits</b>"
-                    purchase_title = "Crypto Pay Purchase Confirmed"
-                notice = (
-                    f"💳 <b>{purchase_title}</b>\\n\\n"
-                    f"<b>{purchaser_name}</b>{purchaser_username} {purchase_detail}.{payment_line}\\n"
-                    f"Telegram ID: <code>{int(call.from_user.id)}</code>"
-                )
-                for admin_id in get_settings().super_admin_ids:
-                    try:
-                        await call.bot.send_message(admin_id, notice, parse_mode=ParseMode.HTML)
-                    except Exception:
-                        logger.warning("[PAYMENT] Could not notify Super Admin %s", admin_id, exc_info=True)
+                tx_hash = str(result.get("tx_hash") or "").strip()
+                if tx_hash:
+                    await payment_service.notify_admin_for_tx_hash(tx_hash, call.bot)
             except Exception:
                 logger.exception("[PAYMENT] Purchase notification failed for Telegram ID %s", call.from_user.id)
     elif result.get("pending_confirmations"):
