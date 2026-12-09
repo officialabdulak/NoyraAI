@@ -1161,6 +1161,21 @@ CREATE TABLE IF NOT EXISTS feedback_prompt_state (
 CREATE INDEX IF NOT EXISTS ix_feedback_prompt_due
 ON feedback_prompt_state(remind_at) WHERE submitted_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS feedback_campaign_existing_users (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO feedback_campaign_existing_users(telegram_id)
+SELECT ua.telegram_id
+FROM user_accounts ua
+CROSS JOIN (
+    SELECT value::timestamptz AS started_at
+    FROM bot_settings WHERE key='feedback_campaign_started_at'
+) campaign
+WHERE ua.role='user' AND ua.account_status='active'
+  AND ua.created_at < campaign.started_at
+ON CONFLICT(telegram_id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS user_feedback_submissions (
     id BIGSERIAL PRIMARY KEY,
     telegram_id BIGINT NOT NULL UNIQUE REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
