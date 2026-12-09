@@ -12,6 +12,7 @@ from typing import Any
 from cryptography.fernet import Fernet
 from eth_account import Account
 from web3 import Web3
+from web3.middleware import ExtraDataToPOAMiddleware
 from web3.logs import DISCARD
 
 from .config import get_settings
@@ -652,6 +653,11 @@ class PaymentService:
             str(method["rpc_url"]),
             request_kwargs={"timeout": 25},
         ))
+        # BNB Smart Chain uses PoA-style block headers with an extended
+        # extraData field. Normalize that field before any block reads
+        # (fee estimation, receipts, reconciliation, and sweep retries).
+        if int(method["chain_id"]) == 56:
+            w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
         connected = await asyncio.to_thread(w3.is_connected)
         if not connected:
             raise PaymentError(f"Could not connect to {method['network_name']} RPC.")
