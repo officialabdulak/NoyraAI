@@ -984,7 +984,78 @@ async def send_mode_discovery_broadcast(bot) -> dict[str, int]:
     return {"sent": sent, "failed": failed, "skipped": skipped}
 
 
+async def _send_subscriber_allowance_catchup(bot) -> dict[str, int]:
+    """Send today's missed allowance alert after a late deployment, without resetting credits."""
+    bot = BlockedUserCleanupBot(bot)
+    today = datetime.now(timezone.utc).date()
+    subscribers = await pool().fetch(
+        """SELECT us.telegram_id, us.daily_allowance,
+                  COALESCE(dca.remaining, us.daily_allowance) AS current_remaining
+           FROM user_subscriptions us
+           JOIN user_accounts ua ON ua.telegram_id=us.telegram_id
+           LEFT JOIN daily_credit_allowances dca
+             ON dca.telegram_id=us.telegram_id AND dca.allowance_date=$1
+           WHERE us.status='active' AND us.expires_at>NOW()
+             AND ua.account_status='active'
+             AND us.id=(SELECT MAX(s2.id) FROM user_subscriptions s2
+                        WHERE s2.telegram_id=us.telegram_id
+                          AND s2.status='active' AND s2.expires_at>NOW())
+           ORDER BY us.telegram_id""",
+        today,
+    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My persona", callback_data="user_persona:open"),
+    ]])
+    sent = failed = skipped = 0
+    for row in subscribers:
+        telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'subscriber_daily_allowance_catchup',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, today.isoformat(),
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        balance = max(0, int(row["current_remaining"] or 0))
+        message = (
+            "🎉 Your daily subscriber allowance has been credited!\\n\\n"
+            f"Your available allowance: <b>{balance:,} credits</b>\\n\\n"
+            "Enjoy your daily generations!"
+        )
+        try:
+            await bot.send_message(telegram_id, message, parse_mode=ParseMode.HTML,
+                                  reply_markup=keyboard)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='subscriber_daily_allowance_catchup'
+                     AND period_key=$2""",
+                telegram_id, today.isoformat(),
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[SUBSCRIBER_ALLOWANCE] Catch-up notice failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='subscriber_daily_allowance_catchup'
+                     AND period_key=$2""",
+                telegram_id, today.isoformat(),
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    logger.info("[SUBSCRIBER_ALLOWANCE] Catch-up date=%s sent=%s failed=%s skipped=%s",
+                today, sent, failed, skipped)
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
 async def subscriber_allowance_reset_worker(bot) -> None:
+    # Deployment may happen after today's UTC reset; send the missed notice once.
+    try:
+        await _send_subscriber_allowance_catchup(bot)
+    except Exception:
+        logger.exception("[SUBSCRIBER_ALLOWANCE] Catch-up broadcast failed")
     """At 00:00 UTC, refresh active subscriber daily credits and notify them once."""
     bot = BlockedUserCleanupBot(bot)
     logger.info("[SUBSCRIBER_ALLOWANCE] Midnight reset worker started")
