@@ -570,12 +570,22 @@ class PaystackService:
         if not claimed:
             return False
         telegram_id = int(claimed["telegram_id"])
+        username = None
+        try:
+            chat = await bot.get_chat(telegram_id)
+            username = str(getattr(chat, "username", "") or "").strip().lstrip("@") or None
+        except Exception:
+            logger.warning("Could not retrieve Telegram username for Naira payment user %s", telegram_id, exc_info=True)
+        telegram_label = (
+            f"@{html.escape(username)}" if username
+            else f"Not set (ID: <code>{telegram_id}</code>)"
+        )
         detail = (f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\n"
                   if str(claimed["purpose"]) == "credits"
                   else f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\n")
         message = (
             "💳 <b>Naira Pay Purchase Confirmed</b>\n\n"
-            f"Telegram ID: <code>{telegram_id}</code>\n{detail}"
+            f"Telegram: {telegram_label}\n{detail}"
             f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>\n"
             f"Reference: <code>{html.escape(reference)}</code>"
         )
