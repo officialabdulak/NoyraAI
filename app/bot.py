@@ -1161,7 +1161,14 @@ async def super_admin_x_views_panel(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    action = call.data.split(":", 1)[1]
+    action_parts = call.data.split(":")
+    action = action_parts[1] if len(action_parts) > 1 else "open"
+    analytics_page = 0
+    if action == "analytics_page":
+        try:
+            analytics_page = max(0, int(action_parts[2])) if len(action_parts) > 2 else 0
+        except (TypeError, ValueError):
+            analytics_page = 0
     if action == "open":
         stats = await repository.get_x_views_admin_analytics(limit=5, offset=0)
         summary = stats["summary"]
