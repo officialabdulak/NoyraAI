@@ -1067,7 +1067,7 @@ def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, h
             ],
             [InlineKeyboardButton(style="success", text="Set Milestone Bonus", callback_data="refcampaign:milestone")],
         ])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
