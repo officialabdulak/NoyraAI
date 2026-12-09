@@ -129,7 +129,7 @@ async def cmd_end_session(message: Message) -> None:
     if not await _is_group_admin(message):
         await message.answer("Only group admins can end a session.")
         return
-    progress = await message.answer("Checking the session’s saved random sample. No penalties will be applied if verification fails.")
+    progress = await message.answer("Closing the session and checking its random sample. Nobody is penalized if API verification fails.")
     try:
         report = await engagement.finish_session(message.chat.id, message.from_user.id, message.bot)
     except ValueError as exc:
@@ -156,11 +156,12 @@ async def cmd_end_session(message: Message) -> None:
 
 
 async def collect_links(message: Message) -> None:
-    if not _is_group(message) or not message.from_user or not message.text:
+    source_text = message.text or message.caption or ""
+    if not _is_group(message) or not message.from_user or not source_text:
         return
     if not await engagement.group_is_enabled(message.chat.id):
         return
-    links = extract_tweet_links(message.text)
+    links = extract_tweet_links(source_text)
     if not links:
         return
     saved = 0
@@ -186,4 +187,4 @@ def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(cmd_setx, Command("setx"))
     dispatcher.message.register(cmd_start_session, Command("oaaketh_start"))
     dispatcher.message.register(cmd_end_session, Command("oaaketh_end"))
-    dispatcher.message.register(collect_links, F.text)
+    dispatcher.message.register(collect_links, F.text | F.caption)
