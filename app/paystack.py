@@ -429,13 +429,13 @@ class PaystackService:
         if not claimed:
             return False
         telegram_id = int(claimed["telegram_id"])
-        detail = (f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\\n"
+        detail = (f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\n"
                   if str(claimed["purpose"]) == "credits"
-                  else f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\\n")
+                  else f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\n")
         message = (
-            "💳 <b>Naira Pay Purchase Confirmed</b>\\n\\n"
-            f"Telegram ID: <code>{telegram_id}</code>\\n{detail}"
-            f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>\\n"
+            "💳 <b>Naira Pay Purchase Confirmed</b>\n\n"
+            f"Telegram ID: <code>{telegram_id}</code>\n{detail}"
+            f"Amount: <b>₦{Decimal(str(claimed['amount_ngn'])):,.2f}</b>\n"
             f"Reference: <code>{html.escape(reference)}</code>"
         )
         admin_ids = list(self._settings().super_admin_ids)
