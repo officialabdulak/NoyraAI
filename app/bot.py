@@ -171,6 +171,25 @@ async def _restore_user_workflow_state(telegram_id: int) -> None:
             target.discard(int(telegram_id))
 
 
+async def _restore_pending_admin_action(telegram_id: int) -> str | None:
+    """Read an admin prompt directly from Postgres if the in-process snapshot is missing."""
+    telegram_id = int(telegram_id)
+    action = _pending_admin_actions.get(telegram_id)
+    if action:
+        return str(action)
+    raw = await pool().fetchval(
+        "SELECT state #>> ARRAY['_pending_admin_actions', $2] "
+        "FROM durable_user_workflows WHERE telegram_id=$1",
+        telegram_id, str(telegram_id),
+    )
+    if raw:
+        action = str(raw)
+        _pending_admin_actions[telegram_id] = action
+        logger.info("[WORKFLOW] Restored pending admin action %s for user %s from database", action, telegram_id)
+        return action
+    return None
+
+
 async def _save_user_workflow_state(telegram_id: int) -> None:
     payload = {}
     for name in _DURABLE_WORKFLOW_DICTS:
@@ -5723,6 +5742,7 @@ async def reply_admin_user_search(call: CallbackQuery):
         await call.answer("Admin access is required.", show_alert=True)
         return
     _pending_admin_actions[call.from_user.id] = "user_search"
+    await _save_user_workflow_state(int(call.from_user.id))
     await call.message.edit_text("<b>Search Users</b>\n\nSend a Noyra User ID, Telegram ID, or username.",
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:users"))
     await call.answer()
@@ -5734,6 +5754,7 @@ async def reply_admin_suspend_search(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_admin_actions[call.from_user.id] = "user_suspend_search"
+    await _save_user_workflow_state(int(call.from_user.id))
     await call.message.edit_text("<b>Suspend User</b>\n\nSearch by Noyra User ID, Telegram ID, or username. "
         "You will review the profile before changing its status.",
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:users"))
@@ -11699,17 +11720,18 @@ async def generate_from_text(
             await message.answer("I couldn't find the feedback message. Please tap Drop Feedback again.")
         return
 
+    # Admin prompts have priority over every general-purpose text collector.
+    # Restore directly from Postgres as a second line of defence if an in-memory
+    # snapshot was lost or stale during a deployment/restart.
+    if message.text or message.caption or message.photo or message.video or message.document:
+        pending_admin_action = await _restore_pending_admin_action(telegram_id)
+        if pending_admin_action and await _handle_pending_admin_action(message):
+            return
+
     if message.text and await _x_views_capture_input(message):
         return
 
-    # Handle an active admin text prompt before checking Raid Reader ownership.
-    # A connected reader account may also be used by an admin; reader routing
-    # must never swallow Search Users, credit gifts, or /cancel input.
-    if telegram_id in _pending_admin_actions and (
-        message.text or message.caption or message.photo or message.video or message.document
-    ):
-        if await _handle_pending_admin_action(message):
-            return
+    # Owner assignment/login prompts must run before Raid Reader sender routing.
 
     # Owner assignment/login prompts must run before Raid Reader sender routing.
     # Otherwise the admin's owner ID can be mistaken for an incoming reader DM.
