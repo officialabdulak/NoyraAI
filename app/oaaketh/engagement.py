@@ -98,6 +98,14 @@ async def ensure_schema() -> None:
         await conn.execute(SCHEMA)
 
 
+def select_sample_tweets(submissions: list[Any], limit: int = 5) -> list[Any]:
+    """Choose up to five distinct submitted posts without predictable ordering."""
+    if limit < 1:
+        raise ValueError("Sample limit must be positive.")
+    items = list(submissions)
+    return random.SystemRandom().sample(items, min(limit, len(items)))
+
+
 def normalize_x_username(value: str) -> str:
     match = USERNAME_RE.fullmatch(str(value or "").strip())
     if not match:
@@ -299,7 +307,7 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
             ended_at = datetime.now(timezone.utc)
             # A session can contain fewer than five links; check every available
             # link in that case. Otherwise select exactly five distinct links.
-            sample = random.SystemRandom().sample(list(submissions), min(5, len(submissions)))
+            sample = select_sample_tweets(list(submissions), 5)
             selected_ids = [str(row["tweet_id"]) for row in sample]
             await conn.execute(
                 "UPDATE oaaketh_sessions SET selected_tweet_ids=$2::jsonb WHERE id=$1",
