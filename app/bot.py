@@ -209,6 +209,7 @@ _pending_reader_logins: dict[int, dict] = {}
 _pending_x_views: dict[int, dict] = {}
 _pending_feedback: set[int] = set()
 _pending_feedback_drafts: dict[int, str] = {}
+_pending_feedback_messages: dict[int, tuple[int, int]] = {}
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -1793,6 +1794,7 @@ async def start_command(message: Message, command: CommandObject):
     if int(user.id) in _pending_feedback or int(user.id) in _pending_feedback_drafts:
         _pending_feedback.discard(int(user.id))
         _pending_feedback_drafts.pop(int(user.id), None)
+        _pending_feedback_messages.pop(int(user.id), None)
         try:
             await repository.postpone_feedback_prompt(int(user.id))
         except Exception:
@@ -1972,7 +1974,11 @@ async def feedback_drop(call: CallbackQuery):
     if await role_for(call.from_user.id) != "user":
         await call.answer("Feedback rewards are available to user accounts.", show_alert=True)
         return
-    _pending_feedback.add(int(call.from_user.id))
+    telegram_id = int(call.from_user.id)
+    _pending_feedback.add(telegram_id)
+    _pending_feedback_messages[telegram_id] = (
+        int(call.message.chat.id), int(call.message.message_id)
+    )
     await call.message.edit_text(
         "<b>Drop your feedback</b>\n\n"
         "Write your honest feedback about Noyra AI and send it here. "
@@ -2001,6 +2007,7 @@ async def feedback_send(call: CallbackQuery):
     )
     if submission_id is None:
         _pending_feedback_drafts.pop(telegram_id, None)
+        _pending_feedback_messages.pop(telegram_id, None)
         await call.answer("Feedback was already submitted and rewarded.", show_alert=True)
         return
     username = (
@@ -2043,6 +2050,7 @@ async def feedback_send(call: CallbackQuery):
         return
     _pending_feedback_drafts.pop(telegram_id, None)
     _pending_feedback.discard(telegram_id)
+    _pending_feedback_messages.pop(telegram_id, None)
     await call.message.edit_text(
         "🎉 <b>Your feedback reward is here.</b>\n\n"
         "250 Credits to generate replies.\n\n"
@@ -2058,6 +2066,7 @@ async def feedback_send(call: CallbackQuery):
 async def feedback_skip_or_cancel(call: CallbackQuery):
     _pending_feedback.discard(int(call.from_user.id))
     _pending_feedback_drafts.pop(int(call.from_user.id), None)
+    _pending_feedback_messages.pop(int(call.from_user.id), None)
     try:
         await repository.postpone_feedback_prompt(int(call.from_user.id))
     except Exception:
@@ -11113,13 +11122,38 @@ async def generate_from_text(
             return
         _pending_feedback.discard(telegram_id)
         _pending_feedback_drafts[telegram_id] = feedback_text
-        await message.answer(
-            "<b>Review your feedback</b>\n\n"
-            f"{html.escape(feedback_text)}\n\n"
-            "Send this feedback to the Noyra Super Admin?",
-            parse_mode=ParseMode.HTML,
-            reply_markup=_feedback_review_keyboard(),
-        )
+        prompt_message = _pending_feedback_messages.get(telegram_id)
+        if prompt_message:
+            prompt_chat_id, prompt_message_id = prompt_message
+            try:
+                await message.bot.edit_message_text(
+                    chat_id=prompt_chat_id,
+                    message_id=prompt_message_id,
+                    text=(
+                        "<b>Review your feedback</b>\\n\\n"
+                        f"{html.escape(feedback_text)}\\n\\n"
+                        "Send this feedback to the Noyra Super Admin?"
+                    ),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_feedback_review_keyboard(),
+                )
+            except Exception:
+                logger.exception("[FEEDBACK] Could not update feedback prompt for %s", telegram_id)
+                await message.answer(
+                    "<b>Review your feedback</b>\\n\\n"
+                    f"{html.escape(feedback_text)}\\n\\n"
+                    "Send this feedback to the Noyra Super Admin?",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_feedback_review_keyboard(),
+                )
+        else:
+            await message.answer(
+                "<b>Review your feedback</b>\\n\\n"
+                f"{html.escape(feedback_text)}\\n\\n"
+                "Send this feedback to the Noyra Super Admin?",
+                parse_mode=ParseMode.HTML,
+                reply_markup=_feedback_review_keyboard(),
+            )
         return
 
     if message.text and await _x_views_capture_input(message):
