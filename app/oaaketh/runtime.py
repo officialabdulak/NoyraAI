@@ -3,24 +3,19 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from aiogram import Bot, Dispatcher, Router
+from aiogram import Bot, Dispatcher
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
 from ..config import get_settings
 
 logger = logging.getLogger(__name__)
-router = Router(name="oaaketh")
-
-
-@router.message(CommandStart())
 async def oaaketh_start(message: Message) -> None:
     await message.answer(
         "OaakethBot is connected. Engagement group features are being prepared."
     )
 
 
-@router.message(Command("oaaketh_status"))
 async def oaaketh_status(message: Message) -> None:
     await message.answer("OaakethBot is online.")
 
@@ -73,7 +68,9 @@ class OaakethRuntime:
 
             await self._stop_unlocked()
             dispatcher = Dispatcher()
-            dispatcher.include_router(router)
+            # Register handlers on each fresh dispatcher; aiogram routers cannot be reused after attachment.
+            dispatcher.message.register(oaaketh_start, CommandStart())
+            dispatcher.message.register(oaaketh_status, Command("oaaketh_status"))
             self._bot = candidate
             self._dispatcher = dispatcher
             self._username = identity.username
