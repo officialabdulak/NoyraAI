@@ -80,7 +80,7 @@ async def paystack_webhook(request: Request):
     if not reference:
         return JSONResponse({"ok": False, "message": "Missing transaction reference."}, status_code=400)
     try:
-        result = await paystack_service.process_reference(reference)
+        result = await paystack_service.process_reference(reference, bot=getattr(request.app.state, 'bot', None))
     except PaystackError as exc:
         if "not linked to a Noyra checkout" in str(exc):
             logger.warning("Ignoring signed Paystack event for unknown reference %s", reference)
