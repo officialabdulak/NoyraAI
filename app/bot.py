@@ -2087,10 +2087,10 @@ async def _feedback_archive_content(page: int = 0):
             limit=page_size, offset=page * page_size
         )
     if not rows:
-        body = "<b>Noyra Feedback Archive</b>\n\nNo feedback submissions yet."
+        body = "Noyra Feedback Archive\n\nNo feedback submissions yet."
     else:
         row = rows[0]
-        username = "@" + html.escape(str(row.get("username") or "")) if row.get("username") else "Not set"
+        username = "@" + str(row.get("username") or "") if row.get("username") else "Not set"
         created_at = row.get("created_at")
         created_label = (
             created_at.strftime("%d %b %Y, %H:%M UTC")
@@ -2098,15 +2098,15 @@ async def _feedback_archive_content(page: int = 0):
         )
         rewarded = "Rewarded" if row.get("rewarded_at") else "Reward pending"
         body = (
-            "<b>Noyra Feedback Archive</b>\n\n"
-            f"<b>Submission:</b> <code>#{int(row['id'])}</code> ({page + 1}/{total})\n"
-            f"<b>Name:</b> {html.escape(str(row.get('display_name') or 'Unknown'))}\n"
-            f"<b>Username:</b> {username}\n"
-            f"<b>Telegram ID:</b> <code>{int(row['telegram_id'])}</code>\n"
-            f"<b>Date:</b> {created_label}\n"
-            f"<b>Status:</b> {rewarded}\n\n"
-            "<b>Feedback:</b>\n"
-            f"{html.escape(str(row.get('feedback_text') or ''))}"
+            "Noyra Feedback Archive\n\n"
+            f"Submission: #{int(row['id'])} ({page + 1}/{total})\n"
+            f"Name: {str(row.get('display_name') or 'Unknown')}\n"
+            f"Username: {username}\n"
+            f"Telegram ID: {int(row['telegram_id'])}\n"
+            f"Date: {created_label}\n"
+            f"Status: {rewarded}\n\n"
+            "Feedback:\n"
+            f"{str(row.get('feedback_text') or '')}"
         )
     buttons = []
     if page > 0:
@@ -2126,7 +2126,7 @@ async def view_feedbacks_command(message: Message):
         await message.answer("Use /viewfeedbacks in your private chat with Noyra.")
         return
     body, keyboard, _ = await _feedback_archive_content(0)
-    await message.answer(body, parse_mode=ParseMode.HTML, reply_markup=keyboard, disable_web_page_preview=True)
+    await message.answer(body, reply_markup=keyboard, disable_web_page_preview=True)
 
 
 @router.callback_query(F.data.startswith("feedback_admin:page:"))
