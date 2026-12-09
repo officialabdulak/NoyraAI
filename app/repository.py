@@ -3710,10 +3710,12 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                    VALUES($1,0,0,0,NOW()) ON CONFLICT(telegram_id) DO NOTHING""",
                 telegram_id,
             )
-            # Reconcile the spendable P•C wallet from its authoritative ledger before reserving.
+            # Repair the spendable P•C wallet without overwriting a valid account balance.
+            # Older Super Admin P•C grants may already be reflected in purchased_balance
+            # even when their legacy ledger entries are incomplete.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=GREATEST(0, COALESCE((
+                   SET purchased_balance=GREATEST(COALESCE(ca.purchased_balance,0),0, COALESCE((
                            SELECT SUM(CASE
                                WHEN cl.entry_type='credit' AND cl.amount>0
                                     AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase')
@@ -29671,33 +29673,34 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
-                       GREATEST(0,COALESCE((
-                           SELECT SUM(CASE
-                               WHEN cl.entry_type='credit' AND cl.amount>0
-                                    AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase')
-                                   THEN cl.amount
-                               WHEN cl.entry_type='credit' AND cl.amount>0
-                                    AND cl.metadata->>'source'='x_views_refund'
-                                   THEN cl.amount
-                               WHEN cl.entry_type='credit' AND cl.amount>0
-                                    AND cl.reference LIKE 'gift-reverse:%'
-                                   THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                               WHEN cl.entry_type='debit' AND cl.amount<0
-                                    AND cl.metadata ? 'purchased_credits_used'
-                                   THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                               WHEN cl.entry_type='debit' AND cl.amount<0
-                                    AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                         OR cl.reference LIKE 'admin-credit-deduct:%'
-                                         OR cl.reference LIKE 'gift-send:%')
-                                   THEN cl.amount
-                               WHEN cl.entry_type='debit' AND cl.amount<0
-                                    AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                                   THEN LEAST(0,cl.amount
-                                       + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                       + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                               ELSE 0 END)
-                           FROM credit_ledger cl WHERE cl.telegram_id=u.telegram_id
-                       ),0)) AS purchase_eligible,
+                       GREATEST(COALESCE(c.purchased_balance,0),0,
+                           COALESCE((
+                               SELECT SUM(CASE
+                                   WHEN cl.entry_type='credit' AND cl.amount>0
+                                        AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase')
+                                       THEN cl.amount
+                                   WHEN cl.entry_type='credit' AND cl.amount>0
+                                        AND cl.metadata->>'source'='x_views_refund'
+                                       THEN cl.amount
+                                   WHEN cl.entry_type='credit' AND cl.amount>0
+                                        AND cl.reference LIKE 'gift-reverse:%'
+                                       THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                                   WHEN cl.entry_type='debit' AND cl.amount<0
+                                        AND cl.metadata ? 'purchased_credits_used'
+                                       THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                                   WHEN cl.entry_type='debit' AND cl.amount<0
+                                        AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                                             OR cl.reference LIKE 'admin-credit-deduct:%'
+                                             OR cl.reference LIKE 'gift-send:%')
+                                       THEN cl.amount
+                                   WHEN cl.entry_type='debit' AND cl.amount<0
+                                        AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
+                                       THEN LEAST(0,cl.amount
+                                           + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                                           + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                                   ELSE 0 END)
+                               FROM credit_ledger cl WHERE cl.telegram_id=u.telegram_id
+                           ),0)) AS purchase_eligible,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
