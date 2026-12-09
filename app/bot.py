@@ -289,16 +289,37 @@ async def _clear_admin_user_search_session(telegram_id: int) -> None:
 
 
 async def _save_user_workflow_state(telegram_id: int) -> None:
-    """Checkpoint each active prompt independently, clearing only its own row."""
+    """Checkpoint independent workflow rows in one database round-trip."""
     telegram_id = int(telegram_id)
+    payload = {}
+    workflow_names = [*_DURABLE_WORKFLOW_DICTS, *_DURABLE_WORKFLOW_SETS]
     for name in _DURABLE_WORKFLOW_DICTS:
-        await _save_one_workflow_session(
-            telegram_id, name, globals()[name].get(telegram_id),
-        )
+        value = globals()[name].get(telegram_id)
+        if value is not None and value != {} and value != []:
+            payload[name] = value
     for name in _DURABLE_WORKFLOW_SETS:
-        await _save_one_workflow_session(
-            telegram_id, name, telegram_id in globals()[name],
-        )
+        if telegram_id in globals()[name]:
+            payload[name] = True
+
+    # Each key is still a separate database row. Upsert active sessions and
+    # delete only inactive rows belonging to this user's known workflows.
+    await pool().execute(
+        """WITH incoming AS (
+               SELECT key, value FROM jsonb_each($2::jsonb)
+           ), upserted AS (
+               INSERT INTO durable_user_workflow_sessions
+                   (telegram_id,workflow_key,state,updated_at)
+               SELECT $1,key,value,NOW() FROM incoming
+               ON CONFLICT(telegram_id,workflow_key) DO UPDATE
+               SET state=EXCLUDED.state,updated_at=NOW()
+               RETURNING workflow_key
+           )
+           DELETE FROM durable_user_workflow_sessions
+           WHERE telegram_id=$1
+             AND workflow_key=ANY($3::text[])
+             AND workflow_key NOT IN (SELECT workflow_key FROM upserted)""",
+        telegram_id, json.dumps(payload, default=str), workflow_names,
+    )
 
 
 class PersistentUserWorkflowMiddleware(BaseMiddleware):
