@@ -1705,14 +1705,14 @@ async def credits_choose_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        "<b>Paystack Checkout</b>\n\n"
+        "<b>Paystack Bank Transfer</b>\n\n"
         f"Purchase: <b>{credits:,} credits</b>\n"
         f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
-        "Complete your payment securely on Paystack. Your credits will be added automatically after confirmation."
+        "Complete the Bank Transfer on Paystack. Credits are added automatically after confirmation."
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Pay with Paystack", url=checkout["authorization_url"])],
+            [InlineKeyboardButton(style="success", text="Pay by Bank Transfer", url=checkout["authorization_url"])],
             [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
         ]),
@@ -2443,10 +2443,10 @@ async def subscribe_naira(call: CallbackQuery):
         f"<b>{html.escape(checkout['plan_name'])} subscription · Paystack</b>\n\n"
         f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n"
         f"Duration: <b>{int(checkout['duration_days'])} days</b>\n\n"
-        "Complete your payment securely on Paystack. Your subscription activates automatically after confirmation.",
+        "Complete the Bank Transfer on Paystack. Your subscription activates automatically after confirmation.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Pay with Paystack", url=checkout["authorization_url"])],
+            [InlineKeyboardButton(style="success", text="Pay by Bank Transfer", url=checkout["authorization_url"])],
             [InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}")],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="subscribe:open")],
         ]),
@@ -3406,12 +3406,13 @@ async def _show_paystack_admin(call: CallbackQuery) -> None:
     rate = str(settings.PAYSTACK_NGN_PER_USD or "").strip() or "Not migrated"
     webhook_url = (settings.PUBLIC_BASE_URL.strip().rstrip("/") + "/webhooks/paystack") if settings.PUBLIC_BASE_URL.strip() else "Set PUBLIC_BASE_URL in Railway"
     lines = [
-        "<b>Paystack Naira Payments</b>", "",
+        "<b>Paystack Bank Transfer</b>", "",
         f"<b>Status:</b> {'ENABLED' if enabled else 'DISABLED'}",
         f"<b>Secret Key:</b> {'Saved securely' if configured else 'Not configured'}",
         f"<b>Webhook signing secret:</b> {'Saved securely' if str(settings.PAYSTACK_WEBHOOK_SECRET or '').strip() else 'Uses Secret Key fallback'}",
         f"<b>Business email:</b> {'Migrated securely' if email_configured else 'Not configured'}",
         f"<b>NGN / USD:</b> {html.escape(rate)}",
+        "<b>Payment method:</b> Bank Transfer only (Card disabled)",
         "", f"<b>Webhook URL:</b> <code>{html.escape(webhook_url)}</code>",
         "<i>Register this exact HTTPS URL in your Paystack dashboard.</i>",
         "<i>Crypto Pay remains separate and unchanged.</i>",
