@@ -61,12 +61,11 @@ from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .volboo import VolbooError, volboo_service
+from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .rss import RssError, rss_client
 from . import secure_config
 
-VOLBOO_DEFAULT_FIRST_NAME = "Noyra"
-VOLBOO_DEFAULT_LAST_NAME = "AI"
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
 from . import subscriptions
@@ -1663,7 +1662,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
+                InlineKeyboardButton(style="success", text="Paystack", callback_data=f"credits:naira:{credits}"),
                 InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
             ],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
@@ -1701,29 +1700,27 @@ async def credits_choose_naira(call: CallbackQuery):
         await call.answer("Invalid credit amount.", show_alert=True)
         return
     try:
-        account = await volboo_service.get_or_create_account(call.from_user.id)
-        amount_ngn = await volboo_service.requested_amount_ngn(credits)
-    except VolbooError as exc:
+        checkout = await paystack_service.create_credit_checkout(call.from_user.id, credits)
+    except (PaystackError, ValueError) as exc:
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        "<b>Naira Pay · Bank Transfer</b>\n\n"
-        f"Transfer exactly <b>₦{amount_ngn:,}</b> to the account below.\n"
-        f"Credits on payment: <b>{credits:,}</b>\n\n"
-        f"<b>Bank:</b> {html.escape(str(account['bank_name']))}\n"
-        f"<b>Account name:</b> {html.escape(str(account['account_name']))}\n"
-        f"<b>Account number:</b> <code>{html.escape(str(account['account_number']))}</code>\n\n"
-        "This is your permanent Noyra account, so you can reuse it for future top-ups. "
-        "Credits are added automatically after Volboo confirms your transfer. "
-        "If you transfer a different amount, credits are calculated from the amount received."
+        "<b>Paystack Checkout</b>\n\n"
+        f"Purchase: <b>{credits:,} credits</b>\n"
+        f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
+        "Complete your payment securely on Paystack. Your credits will be added automatically after confirmation."
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Pay with Paystack", url=checkout["authorization_url"])],
             [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
         ]),
+        disable_web_page_preview=True,
     )
     await call.answer()
+
+
 
 
 def _feedback_prompt_keyboard() -> InlineKeyboardMarkup:
@@ -2422,7 +2419,7 @@ async def subscribe_plan(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"subscribe:naira:{plan_id}"),
+                InlineKeyboardButton(style="success", text="Paystack", callback_data=f"subscribe:naira:{plan_id}"),
                 InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"subscribe:crypto:{plan_id}"),
             ],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="subscribe:open")],
@@ -2438,28 +2435,26 @@ async def subscribe_naira(call: CallbackQuery):
         return
     plan_id = call.data.rsplit(":", 1)[-1]
     try:
-        checkout = await volboo_service.create_subscription_intent(call.from_user.id, plan_id)
-    except (VolbooError, ValueError) as exc:
+        checkout = await paystack_service.create_subscription_checkout(call.from_user.id, plan_id)
+    except (PaystackError, ValueError) as exc:
         await call.answer(str(exc)[:180], show_alert=True)
         return
-    account = checkout["account"]
-    intent = checkout["intent"]
     await call.message.edit_text(
-        f"<b>{html.escape(checkout['plan_name'])} subscription · Naira Pay</b>\n\n"
-        f"Transfer exactly <b>₦{int(checkout['amount_ngn']):,}</b> to the account below.\n"
+        f"<b>{html.escape(checkout['plan_name'])} subscription · Paystack</b>\n\n"
+        f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n"
         f"Duration: <b>{int(checkout['duration_days'])} days</b>\n\n"
-        f"<b>Bank:</b> {html.escape(str(account['bank_name']))}\n"
-        f"<b>Account name:</b> {html.escape(str(account['account_name']))}\n"
-        f"<b>Account number:</b> <code>{html.escape(str(account['account_number']))}</code>\n\n"
-        "Your subscription activates automatically after Volboo confirms the exact transfer. "
-        "This payment order expires in 30 minutes.",
+        "Complete your payment securely on Paystack. Your subscription activates automatically after confirmation.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Pay with Paystack", url=checkout["authorization_url"])],
             [InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}")],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="subscribe:open")],
         ]),
+        disable_web_page_preview=True,
     )
     await call.answer()
+
+
 
 
 @router.callback_query(F.data.startswith("subscribe:crypto:"))
@@ -3376,97 +3371,127 @@ async def admin_ai_usage_report(call: CallbackQuery):
     await call.answer()
 
 
-async def _show_volboo_admin(call: CallbackQuery) -> None:
+async def _migrate_paystack_legacy_settings() -> None:
+    """Carry forward the previous Volboo pricing rate and business email once."""
+    settings = get_settings()
+    if settings.PAYSTACK_NGN_PER_USD and settings.PAYSTACK_CUSTOMER_EMAIL:
+        return
+    try:
+        legacy = await volboo_service.get_config()
+    except Exception:
+        logger.warning("[PAYSTACK CONFIG] Legacy pricing/email migration could not be read.")
+        return
+    if not legacy:
+        return
+    if not settings.PAYSTACK_NGN_PER_USD and legacy.get("ngn_per_usd"):
+        await secure_config.set_encrypted_setting("PAYSTACK_NGN_PER_USD", str(legacy["ngn_per_usd"]))
+    if not settings.PAYSTACK_CUSTOMER_EMAIL and legacy.get("business_email"):
+        await secure_config.set_encrypted_setting("PAYSTACK_CUSTOMER_EMAIL", str(legacy["business_email"]))
+
+
+async def _show_paystack_admin(call: CallbackQuery) -> None:
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
+    migration_error = ""
     try:
-        config = await volboo_service.get_config()
-        enabled = await volboo_service.is_enabled()
-    except VolbooError as exc:
-        config = None
-        enabled = False
-        config_error = str(exc)
-    else:
-        config_error = ""
+        await _migrate_paystack_legacy_settings()
+    except Exception:
+        logger.exception("[PAYSTACK CONFIG] Could not migrate legacy settings.")
+        migration_error = "Legacy rate/email migration needs attention."
     settings = get_settings()
-    webhook_url = (settings.PUBLIC_BASE_URL.strip().rstrip("/") + "/webhooks/volboo") if settings.PUBLIC_BASE_URL.strip() else "Set PUBLIC_BASE_URL in Railway"
+    enabled = paystack_service.is_enabled()
+    configured = bool(str(settings.PAYSTACK_SECRET_KEY or "").strip())
+    email_configured = bool(str(settings.PAYSTACK_CUSTOMER_EMAIL or "").strip())
+    rate = str(settings.PAYSTACK_NGN_PER_USD or "").strip() or "Not migrated"
+    webhook_url = (settings.PUBLIC_BASE_URL.strip().rstrip("/") + "/webhooks/paystack") if settings.PUBLIC_BASE_URL.strip() else "Set PUBLIC_BASE_URL in Railway"
     lines = [
-        "<b>Volboo Naira Pay</b>", "",
+        "<b>Paystack Naira Payments</b>", "",
         f"<b>Status:</b> {'ENABLED' if enabled else 'DISABLED'}",
-        f"<b>Credentials:</b> {'Saved securely' if config else 'Not configured'}",
-        f"<b>Environment:</b> {'Sandbox' if config and 'sandbox' in str(config.get('base_url')) else 'Live' if config else 'Not set'}",
-        f"<b>NGN / USD:</b> {html.escape(str(config.get('ngn_per_usd')) if config else 'Not set')}",
-        "<b>Account strategy:</b> Permanent 9PSB account per Noyra user", "",
-        f"<b>Webhook URL:</b> <code>{html.escape(webhook_url)}</code>",
-        "<i>Register this HTTPS URL in Volboo Business Settings → Webhook.</i>",
+        f"<b>Secret Key:</b> {'Saved securely' if configured else 'Not configured'}",
+        f"<b>Webhook signing secret:</b> {'Saved securely' if str(settings.PAYSTACK_WEBHOOK_SECRET or '').strip() else 'Uses Secret Key fallback'}",
+        f"<b>Business email:</b> {'Migrated securely' if email_configured else 'Not configured'}",
+        f"<b>NGN / USD:</b> {html.escape(rate)}",
+        "", f"<b>Webhook URL:</b> <code>{html.escape(webhook_url)}</code>",
+        "<i>Register this exact HTTPS URL in your Paystack dashboard.</i>",
+        "<i>Crypto Pay remains separate and unchanged.</i>",
     ]
-    if config_error:
-        lines.extend(["", f"<b>Configuration error:</b> {html.escape(config_error)}"])
+    if migration_error:
+        lines.extend(["", f"<b>Notice:</b> {html.escape(migration_error)}"])
     rows = [
-        [InlineKeyboardButton(style="success", text="Configure / Update", callback_data="reply_admin:volboo_setup")],
-        [InlineKeyboardButton(style="success", text="Test Connection", callback_data="reply_admin:volboo_test")],
-        [InlineKeyboardButton(style="success", text="Enable", callback_data="reply_admin:volboo_toggle:on"),
-         InlineKeyboardButton(style="success", text="Disable", callback_data="reply_admin:volboo_toggle:off")],
+        [InlineKeyboardButton(style="success", text="Configure / Update", callback_data="reply_admin:paystack_setup")],
+        [InlineKeyboardButton(style="success", text="Test Connection", callback_data="reply_admin:paystack_test")],
+        [InlineKeyboardButton(style="success", text="Enable", callback_data="reply_admin:paystack_toggle:on"),
+         InlineKeyboardButton(style="success", text="Disable", callback_data="reply_admin:paystack_toggle:off")],
         [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
     ]
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), disable_web_page_preview=True)
+
+
+@router.callback_query(F.data == "reply_admin:paystack")
+async def admin_paystack_home(call: CallbackQuery):
+    await _show_paystack_admin(call)
     await call.answer()
 
 
-@router.callback_query(F.data == "reply_admin:volboo")
-async def admin_volboo_home(call: CallbackQuery):
-    await _show_volboo_admin(call)
-
-
-@router.callback_query(F.data == "reply_admin:volboo_setup")
-async def admin_volboo_setup(call: CallbackQuery):
+@router.callback_query(F.data == "reply_admin:paystack_setup")
+async def admin_paystack_setup(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     if call.message.chat.type != "private":
-        await call.answer("Open Noyra in a private chat before entering Volboo credentials.", show_alert=True)
+        await call.answer("Open Noyra in a private chat before entering Paystack credentials.", show_alert=True)
         return
-    _pending_admin_actions[call.from_user.id] = "volboo_setup"
+    try:
+        await _migrate_paystack_legacy_settings()
+    except Exception:
+        logger.exception("[PAYSTACK CONFIG] Legacy settings migration failed.")
+    _pending_admin_actions[call.from_user.id] = "paystack_setup"
     await call.message.answer(
-        "<b>Configure Volboo Naira Pay</b>\n\n"
-        "Send these 8 required values in ONE private message, separated by | in this exact order:\n"
-        "<code>API_KEY | SECRET_KEY | WEBHOOK_SECRET | BVN | PHONE | BUSINESS_EMAIL | NGN_PER_USD | BASE_URL</code>\n\n"
-        "Beneficiary name defaults: <code>Noyra</code> <code>AI</code> (VOLBOO/Noyra AI). "
-        "To override it, optionally add FIRST_NAME | LAST_NAME after BUSINESS_EMAIL and before NGN_PER_USD.\n\n"
-        "Use <code>https://api.volboo.com</code> for Live or <code>https://sandbox.volboo.com</code> for Sandbox.\n"
-        "Enter the Nigerian phone without its leading 0, or use the 234 country code.\n"
-        "Your approved business BVN and registered phone are reused for each unique permanent Noyra account.\n\n"
-        "Credentials and BVN are encrypted before database storage. Send /cancel to stop.",
+        "<b>Configure Paystack</b>\n\n"
+        "Send the following in ONE private message, separated by |:\n"
+        "<code>PAYSTACK_SECRET_KEY | WEBHOOK_SIGNING_SECRET</code>\n\n"
+        "Use <code>-</code> for the webhook signing secret if Paystack only provides your API Secret Key; Noyra will use the API key for legacy webhook signatures. "
+        "Your existing Volboo NGN/USD rate and business email are carried over automatically. "
+        "The credentials are encrypted in Noyra's database, and this message is deleted after submission.\n\n"
+        "Send /cancel to stop.",
         parse_mode=ParseMode.HTML)
     await call.answer()
 
 
-@router.callback_query(F.data == "reply_admin:volboo_test")
-async def admin_volboo_test(call: CallbackQuery):
+@router.callback_query(F.data == "reply_admin:paystack_test")
+async def admin_paystack_test(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    await call.answer("Testing Volboo…")
+    await call.answer("Testing Paystack…")
     try:
-        await call.message.answer(await volboo_service.test_connection())
-    except VolbooError as exc:
-        await call.message.answer(f"Volboo test failed: {html.escape(str(exc))}")
+        await call.message.answer(await paystack_service.test_connection())
+    except PaystackError as exc:
+        await call.message.answer(f"Paystack test failed: {html.escape(str(exc))}")
 
 
-@router.callback_query(F.data.startswith("reply_admin:volboo_toggle:"))
-async def admin_volboo_toggle(call: CallbackQuery):
+@router.callback_query(F.data.startswith("reply_admin:paystack_toggle:"))
+async def admin_paystack_toggle(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     enabled = call.data.endswith(":on")
     try:
-        await volboo_service.set_enabled(enabled)
-    except VolbooError as exc:
+        if enabled:
+            await _migrate_paystack_legacy_settings()
+            await paystack_service.test_connection()
+            if not get_settings().PAYSTACK_CUSTOMER_EMAIL or not get_settings().PAYSTACK_NGN_PER_USD:
+                raise PaystackError("The previous Naira business email or NGN/USD rate could not be migrated.")
+        await secure_config.set_encrypted_setting("PAYSTACK_ENABLED", enabled)
+    except (PaystackError, ValueError, RuntimeError) as exc:
         await call.answer(str(exc)[:180], show_alert=True)
         return
-    await _show_volboo_admin(call)
+    await _show_paystack_admin(call)
+    await call.answer()
+
+
 
 
 @router.callback_query(F.data == "reply_admin:payments")
@@ -8070,7 +8095,7 @@ async def reply_admin_status(
                 ],
             ])
     if role == "super_admin":
-        rows.append([InlineKeyboardButton(style="success", text="Volboo Naira Pay Settings", callback_data="reply_admin:volboo")])
+        rows.append([InlineKeyboardButton(style="success", text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
@@ -8240,50 +8265,62 @@ async def _handle_pending_admin_action(
         )
         return True
 
-    if action == "volboo_setup":
+    if action == "paystack_setup":
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
             return False
         if message.chat.type != "private":
-            await message.answer("Please send Volboo credentials only in your private chat with Noyra.")
+            await message.answer("Please send Paystack credentials only in your private chat with Noyra.")
             return True
         if raw.lower() == "/cancel":
             _pending_admin_actions.pop(message.from_user.id, None)
-            await message.answer("Volboo setup cancelled.")
+            await message.answer("Paystack setup cancelled.")
             return True
         parts = [part.strip() for part in raw.split("|")]
-        if len(parts) == 8:
-            keys = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
-                    "business_email", "ngn_per_usd", "base_url")
-            config = dict(zip(keys, parts))
-            config["first_name"] = VOLBOO_DEFAULT_FIRST_NAME
-            config["last_name"] = VOLBOO_DEFAULT_LAST_NAME
-        elif len(parts) == 10:
-            keys = ("api_key", "secret_key", "webhook_secret", "bvn", "phone",
-                    "business_email", "first_name", "last_name", "ngn_per_usd", "base_url")
-            config = dict(zip(keys, parts))
-        else:
-            await message.answer("I need exactly 8 required values, or 10 values when overriding the beneficiary name. Check the order shown above, or send /cancel.")
+        if len(parts) != 2:
+            await message.answer("Send exactly two values: PAYSTACK_SECRET_KEY | WEBHOOK_SIGNING_SECRET (or -).")
             return True
-        try:
-            await volboo_service.save_config(config)
-        except (VolbooError, ValueError) as exc:
-            await message.answer(html.escape(str(exc)))
+        secret_key, webhook_secret = parts
+        if not (secret_key.startswith("sk_test_") or secret_key.startswith("sk_live_")):
+            await message.answer("That does not look like a Paystack Secret Key. Use the sk_test_ or sk_live_ key, not a public key.")
             return True
-        _pending_admin_actions.pop(message.from_user.id, None)
+        if webhook_secret == "-":
+            webhook_secret = ""
         try:
             await message.delete()
         except Exception:
             pass
+        try:
+            await secure_config.set_encrypted_setting("PAYSTACK_SECRET_KEY", secret_key)
+            await secure_config.set_encrypted_setting("PAYSTACK_WEBHOOK_SECRET", webhook_secret)
+            await secure_config.set_encrypted_setting("PAYSTACK_ENABLED", False)
+            await _migrate_paystack_legacy_settings()
+        except Exception:
+            logger.exception("[PAYSTACK CONFIG] Could not save encrypted credentials; values were not logged.")
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer(
+                "I couldn't save Paystack credentials securely. Check that encrypted Noyra settings are enabled, then configure again.",
+                reply_markup=_back_to_admin_keyboard("reply_admin:paystack"),
+            )
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        settings = get_settings()
+        missing = []
+        if not settings.PAYSTACK_CUSTOMER_EMAIL:
+            missing.append("business email")
+        if not settings.PAYSTACK_NGN_PER_USD:
+            missing.append("NGN/USD rate")
+        suffix = ("\n\nStill missing: " + ", ".join(missing) + ".") if missing else ""
         await message.answer(
-            "<b>Volboo settings saved securely.</b>\n\n"
-            "Naira Pay remains disabled until you test the API connection. "
-            "Open System / Bot Status → Volboo Naira Pay Settings, run Test Connection, "
-            "then enable it. Register the displayed webhook URL in your Volboo dashboard.",
+            "<b>Paystack credentials saved securely.</b>\n\n"
+            "Naira payments remain disabled until you test the API connection and enable Paystack. "
+            "The existing NGN/USD rate is preserved. Register this webhook URL in Paystack:\n"
+            f"<code>{html.escape(settings.PUBLIC_BASE_URL.strip().rstrip('/') + '/webhooks/paystack')}</code>"
+            + suffix,
             parse_mode=ParseMode.HTML,
-            reply_markup=_back_to_admin_keyboard("reply_admin:volboo"))
+            reply_markup=_back_to_admin_keyboard("reply_admin:paystack"),
+        )
         return True
-
 
 
     if action in {"gift_target", "purchase_target", "gift_amount", "broadcast_content", "adj_input"}:
