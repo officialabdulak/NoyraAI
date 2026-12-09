@@ -4093,7 +4093,13 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                     "SELECT metadata FROM credit_ledger WHERE reference=$1",
                     f"xviews:{order_id}",
                 )
-                metadata = dict(debit["metadata"] or {}) if debit else {}
+                raw_metadata = debit["metadata"] if debit else {}
+                if isinstance(raw_metadata, str):
+                    try:
+                        raw_metadata = json.loads(raw_metadata)
+                    except (TypeError, ValueError):
+                        raw_metadata = {}
+                metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
                 giftable_used = int(metadata.get("giftable_credits_used", 0))
                 inserted = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
