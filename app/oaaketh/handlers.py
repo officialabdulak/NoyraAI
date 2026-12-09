@@ -61,7 +61,8 @@ async def cmd_register(message: Message) -> None:
         await message.answer("Only this group's admins can register it.")
         return
     try:
-        bot_member = await message.bot.get_chat_member(message.chat.id, message.bot.id)
+        bot_identity = await message.bot.get_me()
+        bot_member = await message.bot.get_chat_member(message.chat.id, bot_identity.id)
     except Exception:
         await message.answer("I could not verify my group permissions. Please make me an admin and try again.")
         return
