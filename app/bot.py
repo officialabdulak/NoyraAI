@@ -2079,17 +2079,15 @@ async def feedback_skip_or_cancel(call: CallbackQuery):
 
 async def _feedback_archive_content(page: int = 0):
     page_size = 1
-    rows, total = await repository.get_feedback_submissions_page(
-        limit=page_size, offset=max(0, int(page)) * page_size
-    )
+    rows, total = await repository.get_feedback_submissions_page(limit=page_size, offset=0)
     total_pages = max(1, (total + page_size - 1) // page_size)
     page = max(0, min(int(page), total_pages - 1))
-    if page != max(0, int(page)):
+    if page:
         rows, total = await repository.get_feedback_submissions_page(
             limit=page_size, offset=page * page_size
         )
     if not rows:
-        body = "<b>Noyra Feedback Archive</b>\\n\\nNo feedback submissions yet."
+        body = "<b>Noyra Feedback Archive</b>\n\nNo feedback submissions yet."
     else:
         row = rows[0]
         username = "@" + html.escape(str(row.get("username") or "")) if row.get("username") else "Not set"
@@ -2100,14 +2098,14 @@ async def _feedback_archive_content(page: int = 0):
         )
         rewarded = "Rewarded" if row.get("rewarded_at") else "Reward pending"
         body = (
-            "<b>Noyra Feedback Archive</b>\\n\\n"
-            f"<b>Submission:</b> <code>#{int(row['id'])}</code> ({page + 1}/{total})\\n"
-            f"<b>Name:</b> {html.escape(str(row.get('display_name') or 'Unknown'))}\\n"
-            f"<b>Username:</b> {username}\\n"
-            f"<b>Telegram ID:</b> <code>{int(row['telegram_id'])}</code>\\n"
-            f"<b>Date:</b> {created_label}\\n"
-            f"<b>Status:</b> {rewarded}\\n\\n"
-            "<b>Feedback:</b>\\n"
+            "<b>Noyra Feedback Archive</b>\n\n"
+            f"<b>Submission:</b> <code>#{int(row['id'])}</code> ({page + 1}/{total})\n"
+            f"<b>Name:</b> {html.escape(str(row.get('display_name') or 'Unknown'))}\n"
+            f"<b>Username:</b> {username}\n"
+            f"<b>Telegram ID:</b> <code>{int(row['telegram_id'])}</code>\n"
+            f"<b>Date:</b> {created_label}\n"
+            f"<b>Status:</b> {rewarded}\n\n"
+            "<b>Feedback:</b>\n"
             f"{html.escape(str(row.get('feedback_text') or ''))}"
         )
     buttons = []
