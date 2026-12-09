@@ -378,7 +378,7 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
                        VALUES($1,$2,$3,$4,$5,$6::jsonb)
                        ON CONFLICT(session_id,telegram_id) DO NOTHING""",
                     int(chat_id), result["telegram_id"], session_id, offense,
-                    action, __import__("json").dumps(result["missing"]),
+                    action, json.dumps(result["missing"]),
                 )
             await conn.execute(
                 "UPDATE oaaketh_sessions SET status='completed' WHERE id=$1", session_id
@@ -407,10 +407,10 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
                     int(chat_id), result["telegram_id"], until,
                 )
             elif int(offense) == 2:
-                until = datetime.now(timezone.utc) + __import__("datetime").timedelta(days=14)
+                until = datetime.now(timezone.utc) + timedelta(days=14)
                 await bot.restrict_chat_member(
                     chat_id=int(chat_id), user_id=result["telegram_id"],
-                    permissions=__import__("aiogram.types", fromlist=["ChatPermissions"]).ChatPermissions(can_send_messages=False),
+                    permissions=ChatPermissions(can_send_messages=False, can_send_audios=False, can_send_documents=False, can_send_photos=False, can_send_videos=False, can_send_video_notes=False, can_send_voice_notes=False, can_send_polls=False, can_send_other_messages=False, can_add_web_page_previews=False),
                     until_date=until,
                 )
                 await pool().execute(
