@@ -1429,7 +1429,7 @@ class PaymentService:
         message = (
             f"💳 <b>{title}</b>\n\nPayment method: <b>{html.escape(str(row['display_name'] or 'Crypto Pay'))}</b>\n"
             f"Telegram ID: <code>{int(row['telegram_id'])}</code>\n{detail}\n"
-            f"Paid: <b>{html.escape(str(row['amount']))}</b>\n"
+            f"Paid: <b>{html.escape(f"{Decimal(str(row['amount'])):,.2f}")}</b>\n"
             f"Payment Ref: <code>{html.escape(str(row['tx_hash'] or 'Unavailable'))}</code>"
         )
         admin_ids = list(get_settings().super_admin_ids)
