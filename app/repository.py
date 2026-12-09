@@ -2645,6 +2645,31 @@ async def get_user_delivered_tweet_ids(
     return {str(row["tweet_id"]) for row in rows}
 
 
+async def get_user_delivered_replies(
+    telegram_id: int,
+    tweet_ids: list[str],
+) -> dict[str, dict]:
+    ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not ids:
+        return {}
+    rows = await pool().fetch(
+        """SELECT request_id,tweet_id,reply_text,angle,provider
+           FROM delivered_replies
+           WHERE telegram_id=$1 AND tweet_id=ANY($2::text[])""",
+        int(telegram_id), ids,
+    )
+    return {
+        str(row["tweet_id"]): {
+            "request_id": str(row["request_id"]),
+            "tweet_id": str(row["tweet_id"]),
+            "text": str(row["reply_text"]),
+            "angle": str(row["angle"] or ""),
+            "provider": str(row["provider"] or "recovered"),
+        }
+        for row in rows
+    }
+
+
 async def get_link_review_timeout(telegram_id: int) -> int:
     # Keep duplicate/reused-link review actions available long enough for users
     # to inspect a batch and choose an action without rushing.
