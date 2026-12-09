@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from typing import Any
 
@@ -821,7 +821,6 @@ class PaymentService:
                 int(intent["telegram_id"]),
             )
             starts = current["expires_at"] if current else datetime.now(timezone.utc)
-            from datetime import timedelta
             expires = starts + timedelta(days=int(plan["duration_days"]))
             if current:
                 await conn.execute("UPDATE user_subscriptions SET status='expired' WHERE id=$1", int(current["id"]))
