@@ -9481,7 +9481,20 @@ async def _queue_link_batch(
         # Update the persisted prompt in place after a restart; otherwise use
         # the current in-memory Message object for the same behavior.
         prompt = None
-        if previous_prompt is not None:
+        if isinstance(previous_prompt, dict) and previous_prompt.get("message_id"):
+            try:
+                await message.bot.edit_message_text(
+                    chat_id=message.chat.id,
+                    message_id=int(previous_prompt["message_id"]),
+                    text=body,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_link_batch_collection_keyboard(),
+                    disable_web_page_preview=True,
+                )
+                prompt = previous_prompt
+            except Exception:
+                logger.info("[BATCH] Could not edit persisted collection prompt", exc_info=True)
+        elif previous_prompt is not None:
             try:
                 await previous_prompt.delete()
             except Exception:
