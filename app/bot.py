@@ -169,61 +169,66 @@ def _decode_workflow_session_state(raw):
     return raw
 
 
-async def _save_one_workflow_session(telegram_id: int, name: str, value) -> None:
-    """Persist exactly one workflow; unrelated sessions have separate rows."""
-    if name in _DURABLE_WORKFLOW_DICTS:
-        # The outer registry is a dict keyed by Telegram ID, but an individual
-        # workflow value may be a dict, string, tuple/list, or another JSON value.
-        active = value is not None and value != {} and value != []
-        saved_value = value if active else None
-    elif name in _DURABLE_WORKFLOW_SETS:
-        active = bool(value)
-        saved_value = True if active else None
-    else:
-        raise ValueError(f"Unknown durable workflow: {name}")
-
-    if active:
-        await pool().execute(
-            """INSERT INTO durable_user_workflow_sessions
-                 (telegram_id,workflow_key,state,updated_at)
-               VALUES($1,$2,$3::jsonb,NOW())
-               ON CONFLICT(telegram_id,workflow_key) DO UPDATE
-               SET state=EXCLUDED.state,updated_at=NOW()""",
-            int(telegram_id), name, json.dumps(saved_value, default=str),
-        )
-    else:
-        await pool().execute(
-            "DELETE FROM durable_user_workflow_sessions WHERE telegram_id=$1 AND workflow_key=$2",
-            int(telegram_id), name,
-        )
-
-
 async def _restore_user_workflow_state(telegram_id: int) -> None:
-    """Restore each workflow from its own row, migrating old combined snapshots."""
+    """Restore isolated workflow rows, migrating the old combined snapshot once."""
     telegram_id = int(telegram_id)
-    rows = await pool().fetch(
-        """SELECT workflow_key,state FROM durable_user_workflow_sessions
-           WHERE telegram_id=$1""",
-        telegram_id,
-    )
-    stored = {str(row["workflow_key"]): _decode_workflow_session_state(row["state"])
-              for row in rows}
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            rows = await conn.fetch(
+                """SELECT workflow_key,state FROM durable_user_workflow_sessions
+                   WHERE telegram_id=$1""",
+                telegram_id,
+            )
+            stored = {
+                str(row["workflow_key"]): _decode_workflow_session_state(row["state"])
+                for row in rows
+            }
 
-    # Backward-compatible migration source. It is read only; new writes never
-    # update this combined JSON record.
-    legacy = _decode_workflow_payload(await pool().fetchval(
-        "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
-        telegram_id,
-    ))
+            # The old combined row is a one-time migration source only. A
+            # permanent marker prevents deleted sessions being resurrected
+            # from that stale snapshot on later restarts.
+            if "__migration_complete__" not in stored:
+                legacy = _decode_workflow_payload(await conn.fetchval(
+                    "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
+                    telegram_id,
+                ))
+                for name in (*_DURABLE_WORKFLOW_DICTS, *_DURABLE_WORKFLOW_SETS):
+                    if name not in legacy:
+                        continue
+                    value = legacy[name]
+                    active = (
+                        value is not None and value != {} and value != []
+                        if name in _DURABLE_WORKFLOW_DICTS
+                        else bool(value)
+                    )
+                    if active:
+                        await conn.execute(
+                            """INSERT INTO durable_user_workflow_sessions
+                                 (telegram_id,workflow_key,state,updated_at)
+                               VALUES($1,$2,$3::jsonb,NOW())
+                               ON CONFLICT(telegram_id,workflow_key) DO NOTHING""",
+                            telegram_id, name, json.dumps(value, default=str),
+                        )
+                await conn.execute(
+                    """INSERT INTO durable_user_workflow_sessions
+                         (telegram_id,workflow_key,state,updated_at)
+                       VALUES($1,'__migration_complete__','true'::jsonb,NOW())
+                       ON CONFLICT(telegram_id,workflow_key) DO NOTHING""",
+                    telegram_id,
+                )
+                rows = await conn.fetch(
+                    """SELECT workflow_key,state FROM durable_user_workflow_sessions
+                       WHERE telegram_id=$1""",
+                    telegram_id,
+                )
+                stored = {
+                    str(row["workflow_key"]): _decode_workflow_session_state(row["state"])
+                    for row in rows
+                }
 
     for name in _DURABLE_WORKFLOW_DICTS:
         target = globals()[name]
-        if name in stored:
-            value = stored[name]
-        else:
-            value = legacy.get(name)
-            if name in legacy:
-                await _save_one_workflow_session(telegram_id, name, value)
+        value = stored.get(name)
         if value is not None and value != {} and value != []:
             target[telegram_id] = value
         else:
@@ -231,13 +236,7 @@ async def _restore_user_workflow_state(telegram_id: int) -> None:
 
     for name in _DURABLE_WORKFLOW_SETS:
         target = globals()[name]
-        if name in stored:
-            active = bool(stored[name])
-        else:
-            active = bool(legacy.get(name))
-            if name in legacy:
-                await _save_one_workflow_session(telegram_id, name, active)
-        if active:
+        if bool(stored.get(name)):
             target.add(telegram_id)
         else:
             target.discard(telegram_id)
