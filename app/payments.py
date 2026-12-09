@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
@@ -14,6 +16,8 @@ from web3.logs import DISCARD
 
 from .config import get_settings
 from .db import pool
+
+logger = logging.getLogger(__name__)
 
 
 # Shared ERC-20 ABI used by payment verification and sweep reconciliation.
@@ -1390,6 +1394,84 @@ class PaymentService:
                 int(payment_id),
             )
             raise
+
+    async def ensure_admin_notification_schema(self) -> None:
+        await pool().execute("""ALTER TABLE payments
+            ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
+            ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ""")
+
+    async def _notify_super_admin_payment(self, payment_id: int, bot) -> bool:
+        if bot is None:
+            return False
+        claimed = await pool().fetchrow(
+            """UPDATE payments SET admin_notification_claimed_at=NOW(),updated_at=NOW()
+               WHERE id=$1 AND status='swept' AND admin_notification_sent_at IS NULL
+               AND (admin_notification_claimed_at IS NULL OR admin_notification_claimed_at < NOW()-INTERVAL '5 minutes')
+               RETURNING id""", int(payment_id),
+        )
+        if not claimed:
+            return False
+        row = await pool().fetchrow(
+            """SELECT p.id,p.telegram_id,p.tx_hash,p.amount,p.credited_credits,
+                      pi.credits,pi.purpose,pi.plan_id,pm.display_name
+               FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+               JOIN payment_methods pm ON pm.id=p.payment_method_id
+               WHERE p.id=$1 AND p.status='swept'""", int(payment_id),
+        )
+        if not row:
+            await pool().execute("UPDATE payments SET admin_notification_claimed_at=NULL WHERE id=$1", int(payment_id))
+            return False
+        if str(row["purpose"] or "credits") == "subscription":
+            title, detail = "Subscription Purchase Confirmed", f"Plan: <b>{html.escape(str(row['plan_id'] or 'Subscription'))}</b>"
+        else:
+            credits = int(row["credited_credits"] or row["credits"] or 0)
+            title, detail = "Crypto Pay Purchase Confirmed", f"Purchased: <b>{credits:,} credits</b>"
+        message = (
+            f"💳 <b>{title}</b>\\n\\nPayment method: <b>{html.escape(str(row['display_name'] or 'Crypto Pay'))}</b>\\n"
+            f"Telegram ID: <code>{int(row['telegram_id'])}</code>\\n{detail}\\n"
+            f"Paid: <b>{html.escape(str(row['amount']))}</b>\\n"
+            f"Payment Ref: <code>{html.escape(str(row['tx_hash'] or 'Unavailable'))}</code>"
+        )
+        admin_ids = list(get_settings().super_admin_ids)
+        if not admin_ids:
+            await pool().execute("UPDATE payments SET admin_notification_claimed_at=NULL WHERE id=$1", int(payment_id))
+            return False
+        all_sent = True
+        for admin_id in admin_ids:
+            try:
+                await bot.send_message(int(admin_id), message, parse_mode="HTML")
+            except Exception:
+                all_sent = False
+                logger.warning("Could not notify Super Admin %s about Crypto Pay payment %s", admin_id, payment_id, exc_info=True)
+        if all_sent:
+            await pool().execute(
+                """UPDATE payments SET admin_notification_sent_at=NOW(),
+                   admin_notification_claimed_at=NULL,updated_at=NOW()
+                   WHERE id=$1 AND admin_notification_sent_at IS NULL""", int(payment_id),
+            )
+            return True
+        await pool().execute("UPDATE payments SET admin_notification_claimed_at=NULL WHERE id=$1", int(payment_id))
+        return False
+
+    async def notify_unalerted_swept_payments(self, bot) -> int:
+        await self.ensure_admin_notification_schema()
+        rows = await pool().fetch(
+            """SELECT id FROM payments WHERE status='swept'
+               AND admin_notification_sent_at IS NULL ORDER BY created_at ASC LIMIT 200"""
+        )
+        sent = 0
+        for row in rows:
+            if await self._notify_super_admin_payment(int(row["id"]), bot):
+                sent += 1
+        return sent
+
+    async def notify_admin_for_tx_hash(self, tx_hash: str, bot) -> bool:
+        await self.ensure_admin_notification_schema()
+        row = await pool().fetchrow(
+            "SELECT id FROM payments WHERE tx_hash=$1 AND status='swept' ORDER BY id DESC LIMIT 1",
+            str(tx_hash),
+        )
+        return bool(row and await self._notify_super_admin_payment(int(row["id"]), bot))
 
     async def list_payments(self, status: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         allowed = {"sweep_pending", "sweeping", "sweep_failed", "swept"}
