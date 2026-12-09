@@ -4026,7 +4026,7 @@ async def _x_views_capture_input(message: Message) -> bool:
             "<b>Confirm X Views</b>\n\n"
             f"<b>Package:</b> {quantity:,} views • <b>Cost:</b> {cost:,} credits\n\n"
             f"<b>Delivery:</b> {delivery_text}\n\n"
-            f"<b>Bonus:</b> {bonus_available:,} X Views credits • <b>Available P•C:</b> {available:,} credits\n"
+            f"<b>Bonus:</b> {bonus_available:,} X Views credits • <b>Available P•C:</b> {available:,} credits\n\n"
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
             "<i>Confirm to reserve credits and place your order.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
