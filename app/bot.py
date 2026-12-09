@@ -1662,7 +1662,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Paystack", callback_data=f"credits:naira:{credits}"),
+                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
                 InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
             ],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
@@ -1705,23 +1705,20 @@ async def credits_choose_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        "<b>Paystack Bank Transfer</b>\n\n"
-        f"Purchase: <b>{credits:,} credits</b>\n"
-        f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
-        "Transfer the exact amount to the account below. Noyra will verify the payment and add your credits automatically.\n\n"
+        "<b>Naira Pay</b>\n\n"
+        f"Purchase: <b>{credits:,} credits</b> · Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
         f"<b>Bank:</b> {html.escape(checkout['bank_name'])}\n"
         f"<b>Account name:</b> {html.escape(checkout['account_name'])}\n"
         f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n"
-        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n"
+        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
         f"<b>Expires:</b> {checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
-        f"<b>Reference:</b> <code>{html.escape(checkout['reference'])}</code>\n\n"
-        "Do not transfer after the account expires. Your credits arrive after Paystack confirms the transfer."
+        "Do not transfer after expiry."
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
-        ]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}"),
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open"),
+        ]]),
         disable_web_page_preview=True,
     )
     await call.answer()
@@ -2425,7 +2422,7 @@ async def subscribe_plan(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Paystack", callback_data=f"subscribe:naira:{plan_id}"),
+                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"subscribe:naira:{plan_id}"),
                 InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"subscribe:crypto:{plan_id}"),
             ],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="subscribe:open")],
@@ -2446,22 +2443,19 @@ async def subscribe_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        f"<b>{html.escape(checkout['plan_name'])} subscription · Paystack</b>\n\n"
-        f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n"
-        f"Duration: <b>{int(checkout['duration_days'])} days</b>\n\n"
-        "Transfer the exact amount to the account below. Your subscription activates automatically after Paystack confirms the transfer.\n\n"
+        f"<b>Naira Pay · {html.escape(checkout['plan_name'])}</b>\n\n"
+        f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b> · Duration: <b>{int(checkout['duration_days'])} days</b>\n\n"
         f"<b>Bank:</b> {html.escape(checkout['bank_name'])}\n"
         f"<b>Account name:</b> {html.escape(checkout['account_name'])}\n"
         f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n"
-        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n"
+        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
         f"<b>Expires:</b> {checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
-        f"<b>Reference:</b> <code>{html.escape(checkout['reference'])}</code>\n\n"
-        "Do not transfer after the account expires.",
+        "Do not transfer after expiry.",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}")],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data="subscribe:open")],
-        ]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}"),
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="subscribe:open"),
+        ]]),
         disable_web_page_preview=True,
     )
     await call.answer()
