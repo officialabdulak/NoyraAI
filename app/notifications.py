@@ -1021,8 +1021,8 @@ async def _send_subscriber_allowance_catchup(bot) -> dict[str, int]:
             continue
         balance = max(0, int(row["current_remaining"] or 0))
         message = (
-            "🎉 Your daily subscriber allowance has been credited!\\n\\n"
-            f"Your available allowance: <b>{balance:,} credits</b>\\n\\n"
+            "🎉 Your daily subscriber allowance has been credited!\n\n"
+            f"Your available allowance: <b>{balance:,} credits</b>\n\n"
             "Enjoy your daily generations!"
         )
         try:
