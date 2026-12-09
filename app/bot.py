@@ -245,6 +245,10 @@ async def ensure_durable_batch_schema() -> None:
         ADD COLUMN IF NOT EXISTS resume_after_restart BOOLEAN NOT NULL DEFAULT FALSE
     """)
     await pool().execute("""
+        ALTER TABLE durable_link_batches
+        ADD COLUMN IF NOT EXISTS delivered_chunk_count INTEGER NOT NULL DEFAULT 0
+    """)
+    await pool().execute("""
         CREATE TABLE IF NOT EXISTS durable_x_views_sessions (
             telegram_id BIGINT PRIMARY KEY,
             state JSONB NOT NULL,
@@ -265,7 +269,7 @@ def _json_list(value) -> list:
 async def _load_durable_link_batch(key: tuple[int, int]) -> dict | None:
     row = await pool().fetchrow(
         """SELECT chat_id,telegram_id,role,links,source_message_ids,status,
-                  prompt_message_id,resume_after_restart
+                  prompt_message_id,resume_after_restart,delivered_chunk_count
            FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2""",
         int(key[0]), int(key[1]),
     )
@@ -283,6 +287,7 @@ async def _load_durable_link_batch(key: tuple[int, int]) -> dict | None:
         "prompt": None,
         "prompt_message_id": int(row["prompt_message_id"]) if row["prompt_message_id"] else None,
         "resume_after_restart": bool(row["resume_after_restart"]),
+        "delivered_chunk_count": int(row["delivered_chunk_count"] or 0),
     }
 
 
@@ -290,13 +295,14 @@ async def _save_durable_link_batch(key: tuple[int, int], entry: dict) -> None:
     await pool().execute(
         """INSERT INTO durable_link_batches(
                chat_id,telegram_id,role,links,source_message_ids,status,
-               prompt_message_id,resume_after_restart,updated_at
-           ) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,NOW())
+               prompt_message_id,resume_after_restart,delivered_chunk_count,updated_at
+           ) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9,NOW())
            ON CONFLICT(chat_id,telegram_id) DO UPDATE SET
                role=EXCLUDED.role,links=EXCLUDED.links,
                source_message_ids=EXCLUDED.source_message_ids,
                status=EXCLUDED.status,prompt_message_id=EXCLUDED.prompt_message_id,
                resume_after_restart=EXCLUDED.resume_after_restart,
+               delivered_chunk_count=EXCLUDED.delivered_chunk_count,
                updated_at=NOW()""",
         int(key[0]), int(key[1]), str(entry["role"]),
         json.dumps(list(entry.get("links") or [])),
@@ -304,6 +310,7 @@ async def _save_durable_link_batch(key: tuple[int, int], entry: dict) -> None:
         str(entry.get("status") or "collecting"),
         int(entry["prompt_message_id"]) if entry.get("prompt_message_id") else None,
         bool(entry.get("resume_after_restart")),
+        int(entry.get("delivered_chunk_count") or 0),
     )
 
 
@@ -9762,6 +9769,8 @@ async def link_batch_action(call: CallbackQuery):
             links=list(entry["links"]),
             batch_balances_before=balances_before,
             resume_after_restart=bool(entry.get("resume_after_restart")),
+            durable_batch_key=key,
+            durable_batch_entry=entry,
         )
         if batch_completed == "paused":
             # Keep the batch retryable and preserve every original link message.
@@ -10717,6 +10726,8 @@ async def _handle_link_batch(
     batch_balances_before: dict | None = None,
     raid_reader_mode: bool = False,
     resume_after_restart: bool = False,
+    durable_batch_key: tuple[int, int] | None = None,
+    durable_batch_entry: dict | None = None,
 
 ) -> None:
 
@@ -11394,11 +11405,21 @@ async def _handle_link_batch(
                         parse_mode=ParseMode.HTML, disable_web_page_preview=True,
                     )
             else:
-                for chunk in _split_result_blocks(blocks):
+                chunks = _split_result_blocks(blocks)
+                already_sent = (
+                    int(durable_batch_entry.get("delivered_chunk_count") or 0)
+                    if resume_after_restart and durable_batch_entry else 0
+                )
+                for chunk_index, chunk in enumerate(chunks):
+                    if chunk_index < already_sent:
+                        continue
                     await message.bot.send_message(
                         chat_id=message.chat.id, text=chunk,
                         parse_mode=ParseMode.HTML, disable_web_page_preview=True,
                     )
+                    if durable_batch_key and durable_batch_entry is not None:
+                        durable_batch_entry["delivered_chunk_count"] = chunk_index + 1
+                        await _save_durable_link_batch(durable_batch_key, durable_batch_entry)
 
             # Only debit after Telegram confirms the reply chunks were sent.
             if payment_mode:
