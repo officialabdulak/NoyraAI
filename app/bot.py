@@ -4041,7 +4041,17 @@ async def admin_payment_method_action_start(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     enabled = call.data.rsplit(":", 1)[-1] == "1"
-    _pending_payment_method_action[call.from_user.id] = enabled
+    user_id = int(call.from_user.id)
+    # Starting a payment-method selection must take ownership of this prompt.
+    # Clear a leftover admin user lookup so its message handler cannot consume
+    # the numeric method ID (for example, "3") instead of this workflow.
+    _pending_admin_actions.pop(user_id, None)
+    await _clear_admin_user_search_session(user_id)
+    await pool().execute(
+        "DELETE FROM durable_user_workflow_sessions WHERE telegram_id=$1 AND workflow_key='_pending_admin_actions'",
+        user_id,
+    )
+    _pending_payment_method_action[user_id] = enabled
     await call.message.answer(
         "Send the payment method number to " + ("enable" if enabled else "disable") +
         ". For example, send 3. Send /cancel to stop."
