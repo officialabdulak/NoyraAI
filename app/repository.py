@@ -3490,8 +3490,13 @@ async def list_feedback_prompt_recipients(limit: int = 500) -> list[int]:
         ) campaign
         LEFT JOIN feedback_prompt_state fps ON fps.telegram_id=ua.telegram_id
         WHERE ua.account_status='active' AND ua.role='user'
-          AND (ua.created_at < campaign.started_at
-               OR ua.created_at <= NOW()-INTERVAL '10 days')
+          AND (
+              EXISTS(
+                  SELECT 1 FROM feedback_campaign_existing_users existing
+                  WHERE existing.telegram_id=ua.telegram_id
+              )
+              OR ua.created_at <= NOW()-INTERVAL '10 days'
+          )
           AND fps.submitted_at IS NULL
           AND (fps.remind_at IS NULL OR fps.remind_at<=NOW())
         ORDER BY COALESCE(fps.remind_at,ua.created_at),ua.telegram_id
@@ -3513,8 +3518,13 @@ async def claim_feedback_prompt(telegram_id: int) -> bool:
             FROM bot_settings WHERE key='feedback_campaign_started_at'
         ) campaign
         WHERE ua.telegram_id=$1 AND ua.account_status='active' AND ua.role='user'
-          AND (ua.created_at < campaign.started_at
-               OR ua.created_at <= NOW()-INTERVAL '10 days')
+          AND (
+              EXISTS(
+                  SELECT 1 FROM feedback_campaign_existing_users existing
+                  WHERE existing.telegram_id=ua.telegram_id
+              )
+              OR ua.created_at <= NOW()-INTERVAL '10 days'
+          )
         ON CONFLICT(telegram_id) DO UPDATE SET
             last_prompt_at=NOW(),
             remind_at=NOW()+INTERVAL '7 days',
