@@ -4447,61 +4447,102 @@ async def get_super_admin_credit_overview(limit: int = 10, offset: int = 0) -> d
     clean_offset = max(0, int(offset))
     async with pool().acquire() as conn:
         rows = await conn.fetch(
-            """SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
+            """WITH account_limits AS (
+                   SELECT ua.telegram_id,
+                          CASE
+                              WHEN ua.role='admin'
+                                OR EXISTS(SELECT 1 FROM reply_admins ra
+                                          WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                OR EXISTS(SELECT 1 FROM access_users au
+                                          WHERE au.telegram_id=ua.telegram_id
+                                            AND au.active=TRUE AND au.role='admin')
+                              THEN 200
+                              WHEN EXISTS(SELECT 1 FROM user_subscriptions s
+                                          WHERE s.telegram_id=ua.telegram_id
+                                            AND s.status='active' AND s.expires_at>NOW())
+                              THEN LEAST(1000, GREATEST(0, COALESCE((
+                                  SELECT s.daily_allowance
+                                  FROM user_subscriptions s
+                                  WHERE s.telegram_id=ua.telegram_id
+                                    AND s.status='active' AND s.expires_at>NOW()
+                                  ORDER BY s.expires_at DESC LIMIT 1
+                              ),500)))
+                              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w
+                                          WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
+                              THEN 500
+                              ELSE 5
+                          END AS daily_limit
+                   FROM user_accounts ua
+                   WHERE ua.role <> 'super_admin'
+               )
+               SELECT ua.telegram_id,ua.user_id,tp.display_name,tp.username,
                       COALESCE(c.balance,0) AS purchased,
-                      CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
-                                      = (NOW() AT TIME ZONE 'UTC')::date
-                           THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
-                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
-                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 5 END)
-                           ELSE CASE WHEN ua.role='admin'
-                                      OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
-                                      OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                 THEN 200 ELSE 5 END
-                      END AS daily,
-                      CASE WHEN ua.role='admin'
-                                 OR EXISTS(SELECT 1 FROM reply_admins ra
-                                           WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
-                                 OR EXISTS(SELECT 1 FROM access_users au
-                                           WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                           THEN 200 ELSE 5 END AS daily_limit
+                      LEAST(al.daily_limit, GREATEST(0,
+                          CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                           = (NOW() AT TIME ZONE 'UTC')::date
+                               THEN COALESCE(d.remaining,al.daily_limit)
+                               ELSE al.daily_limit
+                          END
+                      )) AS daily,
+                      al.daily_limit
                FROM user_accounts ua
+               JOIN account_limits al ON al.telegram_id=ua.telegram_id
                LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
                LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
                WHERE ua.role <> 'super_admin'
                ORDER BY (COALESCE(c.balance,0) +
-                         CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
-                                          = (NOW() AT TIME ZONE 'UTC')::date
-                              THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
-                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
-                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 5 END)
-                              ELSE CASE WHEN ua.role='admin'
-                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
-                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 5 END END) DESC,
+                         LEAST(al.daily_limit, GREATEST(0,
+                             CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                              = (NOW() AT TIME ZONE 'UTC')::date
+                                  THEN COALESCE(d.remaining,al.daily_limit)
+                                  ELSE al.daily_limit
+                             END
+                         ))) DESC,
                         ua.created_at DESC
                LIMIT $1 OFFSET $2""",
             clean_limit, clean_offset,
         )
         summary = await conn.fetchrow(
-            """SELECT COUNT(*) AS total,
+            """WITH account_limits AS (
+                   SELECT ua.telegram_id,
+                          CASE
+                              WHEN ua.role='admin'
+                                OR EXISTS(SELECT 1 FROM reply_admins ra
+                                          WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
+                                OR EXISTS(SELECT 1 FROM access_users au
+                                          WHERE au.telegram_id=ua.telegram_id
+                                            AND au.active=TRUE AND au.role='admin')
+                              THEN 200
+                              WHEN EXISTS(SELECT 1 FROM user_subscriptions s
+                                          WHERE s.telegram_id=ua.telegram_id
+                                            AND s.status='active' AND s.expires_at>NOW())
+                              THEN LEAST(1000, GREATEST(0, COALESCE((
+                                  SELECT s.daily_allowance
+                                  FROM user_subscriptions s
+                                  WHERE s.telegram_id=ua.telegram_id
+                                    AND s.status='active' AND s.expires_at>NOW()
+                                  ORDER BY s.expires_at DESC LIMIT 1
+                              ),500)))
+                              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w
+                                          WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
+                              THEN 500
+                              ELSE 5
+                          END AS daily_limit
+                   FROM user_accounts ua
+                   WHERE ua.role <> 'super_admin'
+               )
+               SELECT COUNT(*) AS total,
                       COALESCE(SUM(COALESCE(c.balance,0)),0) AS total_purchased,
-                      COALESCE(SUM(CASE
-                          WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
-                                    = (NOW() AT TIME ZONE 'UTC')::date
-                          THEN COALESCE(d.remaining,CASE WHEN ua.role='admin'
-                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
-                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 5 END)
-                          ELSE CASE WHEN ua.role='admin'
-                                          OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE)
-                                          OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=ua.telegram_id AND au.active=TRUE AND au.role='admin')
-                                     THEN 200 ELSE 5 END
-                      END),0) AS total_daily
+                      COALESCE(SUM(LEAST(al.daily_limit, GREATEST(0,
+                          CASE WHEN COALESCE(d.allowance_date,(NOW() AT TIME ZONE 'UTC')::date)
+                                           = (NOW() AT TIME ZONE 'UTC')::date
+                               THEN COALESCE(d.remaining,al.daily_limit)
+                               ELSE al.daily_limit
+                          END
+                      ))),0) AS total_daily
                FROM user_accounts ua
+               JOIN account_limits al ON al.telegram_id=ua.telegram_id
                LEFT JOIN credit_accounts c ON c.telegram_id=ua.telegram_id
                LEFT JOIN daily_credit_allowances d ON d.telegram_id=ua.telegram_id
                WHERE ua.role <> 'super_admin'"""
