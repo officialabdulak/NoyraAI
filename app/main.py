@@ -12,7 +12,7 @@ from aiogram.types import BotCommand
 from fastapi import FastAPI
 
 from .api import router as api_router
-from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions
+from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts
 from .config import get_settings
 from .secure_config import load_encrypted_settings
 from .db import close, connect
@@ -164,6 +164,11 @@ async def lifespan(app: FastAPI):
     payment_service.refresh_from_settings()
     await subscriptions.ensure_schema()
     await ensure_durable_batch_schema()
+    try:
+        recovered_signups = await recover_recent_signup_admin_alerts(bot, limit=2)
+        logger.info("Recovered missed recent Super Admin signup alerts: %s", recovered_signups)
+    except Exception:
+        logger.exception("Could not recover missed recent Super Admin signup alerts")
     restored_batches = await restore_durable_link_batches(bot)
     logger.info("Restored %s durable link batch(es) after startup", restored_batches)
     restored_x_views = await restore_durable_x_views_sessions(bot)
