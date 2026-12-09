@@ -1038,7 +1038,7 @@ async def _show_credits(target, telegram_id: int) -> None:
         f"{daily_label}: <b>{min(int(balances['daily']), int(balances['daily_limit']))}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n\n"
         f"Trial credits: <b>{balances.get('trial', 0):,}</b>\n\n"
         f"Purchased credits: <b>{balances['purchased']:,}</b>\n\n"
-        + bonus_line.replace("\\n", "\\n\\n")
+        + bonus_line.replace("\n", "\n\n")
         + f"Giftable: <b>{giftable_balance:,}</b>\n\n"
         + f"{cost} credit(s) per successful reply\n\n"
         + "Purchase credits or send transferable credits to another Noyra user.\n\n"
@@ -2008,12 +2008,12 @@ async def feedback_send(call: CallbackQuery):
         if getattr(call.from_user, "username", None) else "Not set"
     )
     admin_text = (
-        "<b>NEW NOYRA USER FEEDBACK</b>\\n\\n"
-        f"<b>Submission:</b> <code>#{submission_id}</code>\\n"
-        f"<b>Name:</b> {html.escape(_display_name_from_user(call.from_user))}\\n"
-        f"<b>Username:</b> {username}\\n"
-        f"<b>Telegram ID:</b> <code>{telegram_id}</code>\\n\\n"
-        "<b>Feedback:</b>\\n"
+        "<b>NEW NOYRA USER FEEDBACK</b>\n\n"
+        f"<b>Submission:</b> <code>#{submission_id}</code>\n"
+        f"<b>Name:</b> {html.escape(_display_name_from_user(call.from_user))}\n"
+        f"<b>Username:</b> {username}\n"
+        f"<b>Telegram ID:</b> <code>{telegram_id}</code>\n\n"
+        "<b>Feedback:</b>\n"
         f"{html.escape(feedback_text)}"
     )
     delivered_to_admin = False
@@ -2044,9 +2044,9 @@ async def feedback_send(call: CallbackQuery):
     _pending_feedback_drafts.pop(telegram_id, None)
     _pending_feedback.discard(telegram_id)
     await call.message.edit_text(
-        "🎉 <b>Your feedback reward is here.</b>\\n\\n"
-        "250 Credits to generate replies.\\n\\n"
-        "50 Credits to buy Views on your tweets.\\n\\n"
+        "🎉 <b>Your feedback reward is here.</b>\n\n"
+        "250 Credits to generate replies.\n\n"
+        "50 Credits to buy Views on your tweets.\n\n"
         "Thanks for your using Noyra AI.",
         parse_mode=ParseMode.HTML,
         reply_markup=_feedback_reward_keyboard(),
@@ -11114,8 +11114,8 @@ async def generate_from_text(
         _pending_feedback.discard(telegram_id)
         _pending_feedback_drafts[telegram_id] = feedback_text
         await message.answer(
-            "<b>Review your feedback</b>\\n\\n"
-            f"{html.escape(feedback_text)}\\n\\n"
+            "<b>Review your feedback</b>\n\n"
+            f"{html.escape(feedback_text)}\n\n"
             "Send this feedback to the Noyra Super Admin?",
             parse_mode=ParseMode.HTML,
             reply_markup=_feedback_review_keyboard(),
