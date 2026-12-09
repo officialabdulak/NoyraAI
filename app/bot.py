@@ -142,6 +142,10 @@ _DURABLE_WORKFLOW_SETS = (
     "_pending_feedback",
 )
 _workflow_locks: dict[int, asyncio.Lock] = {}
+# Restore persisted prompts only once per user per running process. Re-reading
+# Neon before every update can overwrite a newly-created prompt with an older
+# snapshot if a callback/message checkpoint is delayed or races.
+_workflow_restored_users: set[int] = set()
 
 
 def _workflow_lock(telegram_id: int) -> asyncio.Lock:
@@ -257,7 +261,17 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
         if telegram_id is None:
             return await handler(event, data)
         async with _workflow_lock(telegram_id):
-            await _restore_user_workflow_state(telegram_id)
+            # Restore once after process start, not on every message/callback.
+            # Thereafter this user's in-process state is authoritative and each
+            # update checkpoints it, preventing stale DB snapshots from erasing
+            # prompts set by the preceding callback or message.
+            if telegram_id not in _workflow_restored_users:
+                try:
+                    await _restore_user_workflow_state(telegram_id)
+                except Exception:
+                    logger.exception("[WORKFLOW] Could not restore state for Telegram ID %s; continuing", telegram_id)
+                finally:
+                    _workflow_restored_users.add(telegram_id)
             try:
                 return await handler(event, data)
             finally:
