@@ -4020,18 +4020,18 @@ async def _x_views_capture_input(message: Message) -> bool:
         cost = int(state["credits"])
         state["stage"] = "confirm"
         delivery_label = "Slow Drip" if state.get("delivery") == "slow" else "Quick Drip"
-        duration_line = f"<b>Duration:</b> {int(state.get('duration_seconds') or 0) // 3600} hours\n" if state.get("delivery") == "slow" else ""
+        duration_hours = int(state.get("duration_seconds") or 0) // 3600
+        delivery_text = f"{delivery_label} · {duration_hours} hours" if state.get("delivery") == "slow" else delivery_label
         await edit(
             "<b>Confirm X Views</b>\n\n"
             f"<b>Package:</b> {quantity:,} views\n"
             f"<b>Cost:</b> {cost:,} credits\n"
-            f"<b>Delivery:</b> {delivery_label}\n"
-            f"{duration_line}"
-            f"<b>X Views bonus:</b> {bonus_available:,} credits\n"
+            f"<b>Delivery:</b> {delivery_text}\n"
+            f"<b>Bonus:</b> {bonus_available:,} X Views credits\n"
             f"<b>Available P•C:</b> {available:,} credits\n"
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
-            "<i>Your X Views bonus is used first. Only bot-purchased credits and Super Admin P•C can cover the remaining cost. Other bonuses, gifts, daily and subscription credits are excluded.</i>\n\n"
-            "<i>Confirm below to place your order. Your credits are reserved when the order is submitted.</i>",
+            "<i>Bonus is used first. Only purchased credits can cover the remaining cost. Other credits are excluded.</i>\n\n"
+            "<i>Confirm to reserve credits and place your order.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
                 [
                     InlineKeyboardButton(style="success", text="Confirm", callback_data="xviews:confirm"),
