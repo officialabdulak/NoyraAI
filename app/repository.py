@@ -3484,10 +3484,6 @@ async def list_feedback_prompt_recipients(limit: int = 500) -> list[int]:
         """
         SELECT ua.telegram_id
         FROM user_accounts ua
-        CROSS JOIN (
-            SELECT value::timestamptz AS started_at
-            FROM bot_settings WHERE key='feedback_campaign_started_at'
-        ) campaign
         LEFT JOIN feedback_prompt_state fps ON fps.telegram_id=ua.telegram_id
         WHERE ua.account_status='active' AND ua.role='user'
           AND (
@@ -3498,7 +3494,14 @@ async def list_feedback_prompt_recipients(limit: int = 500) -> list[int]:
               OR ua.created_at <= NOW()-INTERVAL '10 days'
           )
           AND fps.submitted_at IS NULL
-          AND (fps.remind_at IS NULL OR fps.remind_at<=NOW())
+          AND fps.opted_out_at IS NULL
+          AND (
+              fps.remind_at <= NOW()
+              OR (
+                  fps.telegram_id IS NULL
+                  AND (NOW() AT TIME ZONE 'UTC')::time >= TIME '10:00'
+              )
+          )
         ORDER BY COALESCE(fps.remind_at,ua.created_at),ua.telegram_id
         LIMIT $1
         """,
@@ -3511,12 +3514,21 @@ async def claim_feedback_prompt(telegram_id: int) -> bool:
     row = await pool().fetchrow(
         """
         INSERT INTO feedback_prompt_state(telegram_id,last_prompt_at,remind_at,updated_at)
-        SELECT ua.telegram_id,NOW(),NOW()+INTERVAL '7 days',NOW()
+        SELECT ua.telegram_id,NOW(),
+               (
+                   CASE
+                       WHEN (
+                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                       ) AT TIME ZONE 'UTC' > NOW()
+                       THEN (
+                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                       ) AT TIME ZONE 'UTC'
+                       ELSE (
+                           date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day' + TIME '10:00'
+                       ) AT TIME ZONE 'UTC'
+                   END
+               ),NOW()
         FROM user_accounts ua
-        CROSS JOIN (
-            SELECT value::timestamptz AS started_at
-            FROM bot_settings WHERE key='feedback_campaign_started_at'
-        ) campaign
         WHERE ua.telegram_id=$1 AND ua.account_status='active' AND ua.role='user'
           AND (
               EXISTS(
@@ -3525,12 +3537,26 @@ async def claim_feedback_prompt(telegram_id: int) -> bool:
               )
               OR ua.created_at <= NOW()-INTERVAL '10 days'
           )
+          AND (NOW() AT TIME ZONE 'UTC')::time >= TIME '10:00'
         ON CONFLICT(telegram_id) DO UPDATE SET
             last_prompt_at=NOW(),
-            remind_at=NOW()+INTERVAL '7 days',
+            remind_at=(
+                CASE
+                    WHEN (
+                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                    ) AT TIME ZONE 'UTC' > NOW()
+                    THEN (
+                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + TIME '10:00'
+                    ) AT TIME ZONE 'UTC'
+                    ELSE (
+                        date_trunc('day',NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day' + TIME '10:00'
+                    ) AT TIME ZONE 'UTC'
+                END
+            ),
             updated_at=NOW()
         WHERE feedback_prompt_state.submitted_at IS NULL
-          AND (feedback_prompt_state.remind_at IS NULL OR feedback_prompt_state.remind_at<=NOW())
+          AND feedback_prompt_state.opted_out_at IS NULL
+          AND feedback_prompt_state.remind_at<=NOW()
         RETURNING telegram_id
         """,
         int(telegram_id),
@@ -3538,18 +3564,43 @@ async def claim_feedback_prompt(telegram_id: int) -> bool:
     return row is not None
 
 
-async def postpone_feedback_prompt(telegram_id: int) -> None:
+async def dismiss_feedback_prompt(telegram_id: int) -> None:
     await pool().execute(
         """
-        INSERT INTO feedback_prompt_state(telegram_id,last_prompt_at,remind_at,updated_at)
-        VALUES($1,NOW(),NOW()+INTERVAL '7 days',NOW())
+        INSERT INTO feedback_prompt_state(telegram_id,opted_out_at,updated_at)
+        VALUES($1,NOW(),NOW())
         ON CONFLICT(telegram_id) DO UPDATE SET
-            remind_at=NOW()+INTERVAL '7 days',
-            updated_at=NOW()
+            opted_out_at=NOW(),remind_at=NULL,updated_at=NOW()
         WHERE feedback_prompt_state.submitted_at IS NULL
         """,
         int(telegram_id),
     )
+
+
+async def release_feedback_prompt_claim(telegram_id: int) -> None:
+    await pool().execute(
+        """
+        UPDATE feedback_prompt_state
+        SET remind_at=NOW()+INTERVAL '5 minutes',updated_at=NOW()
+        WHERE telegram_id=$1 AND submitted_at IS NULL AND opted_out_at IS NULL
+        """,
+        int(telegram_id),
+    )
+
+
+async def get_feedback_submissions_page(limit: int = 1, offset: int = 0) -> tuple[list[dict], int]:
+    async with pool().acquire() as conn:
+        total = int(await conn.fetchval("SELECT COUNT(*) FROM user_feedback_submissions") or 0)
+        rows = await conn.fetch(
+            """
+            SELECT id,telegram_id,display_name,username,feedback_text,created_at,rewarded_at
+            FROM user_feedback_submissions
+            ORDER BY created_at DESC,id DESC
+            LIMIT $1 OFFSET $2
+            """,
+            max(1,min(int(limit),20)), max(0,int(offset)),
+        )
+    return [dict(row) for row in rows], total
 
 
 async def release_feedback_prompt_claim(telegram_id: int) -> None:
