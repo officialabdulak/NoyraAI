@@ -207,8 +207,8 @@ _pending_referral_campaign_time: set[int] = set()
 _pending_referral_campaign_milestone: set[int] = set()
 _pending_reader_logins: dict[int, dict] = {}
 _pending_x_views: dict[int, dict] = {}
-_pending_feedback: set[int] = {}
-_pending_feedback_drafts: dict[int, str] = set()
+_pending_feedback: set[int] = set()
+_pending_feedback_drafts: dict[int, str] = {}
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
