@@ -647,7 +647,10 @@ DECLARE
 BEGIN
     source_name := COALESCE(NEW.metadata->>'source','');
     IF NEW.entry_type = 'credit' AND NEW.amount > 0 THEN
-        IF NEW.reference LIKE 'payment:%' OR source_name = 'admin_purchase' THEN
+        IF NEW.reference LIKE 'payment:%' OR source_name = 'admin_purchase'
+           OR NEW.reference LIKE 'credit-bonus-7d:payment:%'
+           OR source_name = 'credit_bonus_7d_admin_purchase'
+           OR NEW.metadata->>'campaign' = 'credit_bonus_7d' THEN
             delta := NEW.amount;
         ELSIF source_name = 'x_views_refund' THEN
             delta := NEW.amount;
@@ -700,7 +703,10 @@ SET purchased_balance = GREATEST(0, COALESCE((
     SELECT SUM(
         CASE
             WHEN cl.entry_type='credit' AND cl.amount>0
-                 AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase')
+                 AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
+                      OR cl.reference LIKE 'credit-bonus-7d:payment:%'
+                      OR cl.metadata->>'source'='credit_bonus_7d_admin_purchase'
+                      OR cl.metadata->>'campaign'='credit_bonus_7d')
                 THEN cl.amount
             WHEN cl.entry_type='credit' AND cl.amount>0
                  AND cl.metadata->>'source'='x_views_refund'
@@ -746,7 +752,9 @@ SET giftable_balance = GREATEST(0, COALESCE((
         CASE
             WHEN cl.amount > 0 AND (
                 cl.reference LIKE 'payment:%'
-                OR cl.metadata->>'source' IN ('admin_purchase','user_gift')
+                OR cl.reference LIKE 'credit-bonus-7d:payment:%'
+                OR cl.metadata->>'campaign'='credit_bonus_7d'
+                OR cl.metadata->>'source' IN ('admin_purchase','user_gift','credit_bonus_7d_admin_purchase')
                 OR cl.reference LIKE 'gift-claim:%'
                 OR cl.reference LIKE 'gift-reverse:%'
             ) THEN cl.amount
