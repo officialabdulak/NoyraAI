@@ -59,10 +59,18 @@ async def cmd_register(message: Message) -> None:
     if not await _is_group_admin(message):
         await message.answer("Only this group's admins can register it.")
         return
+    try:
+        bot_member = await message.bot.get_chat_member(message.chat.id, message.bot.id)
+    except Exception:
+        await message.answer("I could not verify my group permissions. Please make me an admin and try again.")
+        return
+    if str(bot_member.status) not in {"creator", "administrator"} or not bool(getattr(bot_member, "can_restrict_members", False)):
+        await message.answer("Please make OaakethBot a group admin with the Restrict Members permission, then run /oaaketh_register again.")
+        return
     await engagement.register_group(message.chat.id, message.chat.title or "", message.from_user.id)
     await message.answer(
-        "This group is now registered with OaakethBot.\n\n"
-        "Members should set their X usernames with /setx @username before submitting links."
+        "This group is now registered with OaakethBot.\\n\\n"
+        "Bot permissions verified. Members should set their X usernames with /setx @username before submitting links."
     )
 
 
