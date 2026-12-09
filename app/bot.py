@@ -130,7 +130,6 @@ _DURABLE_WORKFLOW_DICTS = (
     # restore an empty workflow snapshot and lose the user's next typed value.
     "_pending_payment_method_add",
     "_pending_reader_logins",
-    "_pending_x_views",
 )
 _DURABLE_WORKFLOW_SETS = (
     "_pending_persona_prompts",
@@ -152,37 +151,85 @@ def _workflow_lock(telegram_id: int) -> asyncio.Lock:
     return _workflow_locks.setdefault(int(telegram_id), asyncio.Lock())
 
 
-async def _restore_user_workflow_state(telegram_id: int) -> None:
-    # Do not overwrite process-local state from a missing DB row. New and
-    # legacy accounts may not have been checkpointed yet; their live prompt
-    # should still be saved by middleware after the current update.
-    raw = await pool().fetchval(
-        "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
-        int(telegram_id),
-    )
-    if raw is None:
-        return
+def _decode_workflow_payload(raw) -> dict:
     if isinstance(raw, str):
         try:
-            payload = json.loads(raw)
+            raw = json.loads(raw)
         except (TypeError, ValueError):
-            payload = {}
+            return {}
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+async def _save_one_workflow_session(telegram_id: int, name: str, value) -> None:
+    """Persist exactly one workflow; unrelated sessions have separate rows."""
+    if name in _DURABLE_WORKFLOW_DICTS:
+        active = isinstance(value, dict) and bool(value)
+        saved_value = value if active else None
+    elif name in _DURABLE_WORKFLOW_SETS:
+        active = bool(value)
+        saved_value = True if active else None
     else:
-        payload = dict(raw) if isinstance(raw, dict) else {}
+        raise ValueError(f"Unknown durable workflow: {name}")
+
+    if active:
+        await pool().execute(
+            """INSERT INTO durable_user_workflow_sessions
+                 (telegram_id,workflow_key,state,updated_at)
+               VALUES($1,$2,$3::jsonb,NOW())
+               ON CONFLICT(telegram_id,workflow_key) DO UPDATE
+               SET state=EXCLUDED.state,updated_at=NOW()""",
+            int(telegram_id), name, json.dumps(saved_value, default=str),
+        )
+    else:
+        await pool().execute(
+            "DELETE FROM durable_user_workflow_sessions WHERE telegram_id=$1 AND workflow_key=$2",
+            int(telegram_id), name,
+        )
+
+
+async def _restore_user_workflow_state(telegram_id: int) -> None:
+    """Restore each workflow from its own row, migrating old combined snapshots."""
+    telegram_id = int(telegram_id)
+    rows = await pool().fetch(
+        """SELECT workflow_key,state FROM durable_user_workflow_sessions
+           WHERE telegram_id=$1""",
+        telegram_id,
+    )
+    stored = {str(row["workflow_key"]): _decode_workflow_payload(row["state"])
+              for row in rows}
+
+    # Backward-compatible migration source. It is read only; new writes never
+    # update this combined JSON record.
+    legacy = _decode_workflow_payload(await pool().fetchval(
+        "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
+        telegram_id,
+    ))
 
     for name in _DURABLE_WORKFLOW_DICTS:
         target = globals()[name]
-        value = payload.get(name)
-        if isinstance(value, dict) and value:
-            target[int(telegram_id)] = value
+        if name in stored:
+            value = stored[name]
         else:
-            target.pop(int(telegram_id), None)
+            value = legacy.get(name)
+            if name in legacy:
+                await _save_one_workflow_session(telegram_id, name, value)
+        if isinstance(value, dict) and value:
+            target[telegram_id] = value
+        else:
+            target.pop(telegram_id, None)
+
     for name in _DURABLE_WORKFLOW_SETS:
         target = globals()[name]
-        if bool(payload.get(name)):
-            target.add(int(telegram_id))
+        if name in stored:
+            active = bool(stored[name])
         else:
-            target.discard(int(telegram_id))
+            active = bool(legacy.get(name))
+            if name in legacy:
+                await _save_one_workflow_session(telegram_id, name, active)
+        if active:
+            target.add(telegram_id)
+        else:
+            target.discard(telegram_id)
 
 
 async def _restore_pending_admin_action(telegram_id: int) -> str | None:
@@ -231,25 +278,16 @@ async def _clear_admin_user_search_session(telegram_id: int) -> None:
 
 
 async def _save_user_workflow_state(telegram_id: int) -> None:
-    payload = {}
+    """Checkpoint each active prompt independently, clearing only its own row."""
+    telegram_id = int(telegram_id)
     for name in _DURABLE_WORKFLOW_DICTS:
-        value = globals()[name].get(int(telegram_id))
-        if value is not None:
-            payload[name] = value
+        await _save_one_workflow_session(
+            telegram_id, name, globals()[name].get(telegram_id),
+        )
     for name in _DURABLE_WORKFLOW_SETS:
-        if int(telegram_id) in globals()[name]:
-            payload[name] = True
-
-    # Always persist a row, even when the user has no active prompts. An empty
-    # snapshot is important: it clears stale state after a completed/cancelled
-    # flow and prevents an old session from being restored on a later update.
-    await pool().execute(
-        """INSERT INTO durable_user_workflows(telegram_id,state,updated_at)
-           VALUES($1,$2::jsonb,NOW())
-           ON CONFLICT(telegram_id) DO UPDATE
-           SET state=EXCLUDED.state,updated_at=NOW()""",
-        int(telegram_id), json.dumps(payload, default=str),
-    )
+        await _save_one_workflow_session(
+            telegram_id, name, telegram_id in globals()[name],
+        )
 
 
 class PersistentUserWorkflowMiddleware(BaseMiddleware):
@@ -431,6 +469,21 @@ async def ensure_durable_batch_schema() -> None:
             state JSONB NOT NULL DEFAULT '{}'::jsonb,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+    """)
+    # One row per user AND workflow. A prompt update can no longer replace
+    # another feature's session snapshot.
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS durable_user_workflow_sessions (
+            telegram_id BIGINT NOT NULL,
+            workflow_key TEXT NOT NULL,
+            state JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (telegram_id, workflow_key)
+        )
+    """)
+    await pool().execute("""
+        CREATE INDEX IF NOT EXISTS ix_durable_workflow_sessions_updated
+        ON durable_user_workflow_sessions(updated_at)
     """)
     await pool().execute("""
         CREATE TABLE IF NOT EXISTS signup_admin_notification_deliveries (
