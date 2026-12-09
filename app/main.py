@@ -27,6 +27,7 @@ from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker
 from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
+from .oaaketh.runtime import oaaketh_runtime
 from .x_views_delivery import x_views_delivery_worker
 
 
@@ -210,6 +211,11 @@ async def lifespan(app: FastAPI):
     )
 
     logger.info("Noyra AI polling started")
+    # Optional isolated bot: startup failure must never block Noyra AI.
+    try:
+        await oaaketh_runtime.start_if_configured()
+    except Exception:
+        logger.exception("OaakethBot could not start; Noyra AI will continue normally")
     raid_reader_task = asyncio.create_task(raid_reader_worker(bot), name="noyra-raid-reader")
     notification_task = asyncio.create_task(
         notification_worker(bot),
@@ -371,6 +377,11 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Paystack checkout cleanup task stopped with an error")
         paystack_checkout_cleanup_task = None
+
+        try:
+            await oaaketh_runtime.stop()
+        except Exception:
+            logger.exception("OaakethBot shutdown failed")
 
         try:
             if bot is not None:
