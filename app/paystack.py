@@ -202,10 +202,48 @@ class PaystackService:
                     headers=self._headers(),
                     json=body,
                 )
-            payload = response.json()
+            try:
+                payload = response.json()
+            except Exception:
+                payload = {}
             data = payload.get("data") or {}
-            if response.status_code >= 400 or not payload.get("status"):
-                raise PaystackError(str(payload.get("message") or "Paystack could not generate the transfer account.")[:240])
+            api_message = str(payload.get("message") or "").strip()
+            api_status = bool(payload.get("status"))
+            transfer_status = str(data.get("status") or "").strip()
+            account_number = str(data.get("account_number") or "").strip()
+            account_name = str(data.get("account_name") or "").strip()
+            bank_name = str((data.get("bank") or {}).get("name") or "").strip()
+
+            # Paystack's documented PwT success response says "Charge attempted"
+            # and returns a pending_bank_transfer status plus account details.
+            # Do not treat that message alone as an error or success: validate
+            # the response body and the generated transfer account.
+            account_ready = bool(
+                api_status
+                and transfer_status == "pending_bank_transfer"
+                and account_number
+                and account_name
+                and bank_name
+            )
+            if not account_ready:
+                logger.error(
+                    "[PAYSTACK_PWT] Charge creation rejected http_status=%s "
+                    "api_status=%s message=%r data_status=%r reference=%s",
+                    response.status_code,
+                    api_status,
+                    api_message[:180],
+                    transfer_status[:80],
+                    reference,
+                )
+                detail = api_message or "Paystack could not generate the transfer account."
+                if response.status_code >= 400 and detail.lower() == "charge attempted":
+                    detail = (
+                        "Paystack returned HTTP "
+                        f"{response.status_code} despite saying 'Charge attempted'. "
+                        "No transfer account was confirmed; check Pay with Transfer "
+                        "activation and Paystack's API response."
+                    )
+                raise PaystackError(detail[:240])
             account_number = str(data.get("account_number") or "").strip()
             account_name = str(data.get("account_name") or "").strip()
             bank_name = str((data.get("bank") or {}).get("name") or "").strip()
