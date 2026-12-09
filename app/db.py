@@ -1143,6 +1143,44 @@ CREATE INDEX IF NOT EXISTS ix_volboo_events_status_received
 ON volboo_payment_events(status,received_at);
 ALTER TABLE volboo_payment_events ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
 
+
+
+-- One-time Noyra feedback campaign. Existing accounts are eligible immediately;
+-- accounts created after rollout become eligible after ten days.
+INSERT INTO bot_settings(key,value,updated_at)
+VALUES('feedback_campaign_started_at',NOW()::text,NOW())
+ON CONFLICT(key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS feedback_prompt_state (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    last_prompt_at TIMESTAMPTZ,
+    remind_at TIMESTAMPTZ,
+    submitted_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_feedback_prompt_due
+ON feedback_prompt_state(remind_at) WHERE submitted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS user_feedback_submissions (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL UNIQUE REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    display_name TEXT,
+    username TEXT,
+    feedback_text TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    rewarded_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_feedback_submissions_created
+ON user_feedback_submissions(created_at DESC);
+
+-- Feedback rewards are non-expiring X Views-only credits.
+INSERT INTO x_views_bonus_campaigns(
+    campaign_id,campaign_name,credits_per_user,duration_days,recipients_count
+)
+VALUES('feedback_reward_202612','Noyra Feedback Reward',50,36500,0)
+ON CONFLICT(campaign_id) DO NOTHING;
+
 """
 
 
