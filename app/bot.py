@@ -9570,6 +9570,12 @@ async def _queue_link_batch(
         entry = _pending_link_batches.get(key)
         if entry is None:
             entry = await _load_durable_link_batch(key)
+        if entry is not None and entry.get("resume_after_restart"):
+            await message.bot.send_message(
+                chat_id=message.chat.id,
+                text="Your previous batch is saved and ready to resume. Press Confirm first; you can send more links after it finishes.",
+            )
+            return
         if entry is None or entry.get("status") == "processing":
             entry = {
                 "message": message,
