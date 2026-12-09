@@ -3479,6 +3479,178 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
     )
 
 
+async def list_feedback_prompt_recipients(limit: int = 500) -> list[int]:
+    rows = await pool().fetch(
+        """
+        SELECT ua.telegram_id
+        FROM user_accounts ua
+        CROSS JOIN (
+            SELECT value::timestamptz AS started_at
+            FROM bot_settings WHERE key='feedback_campaign_started_at'
+        ) campaign
+        LEFT JOIN feedback_prompt_state fps ON fps.telegram_id=ua.telegram_id
+        WHERE ua.account_status='active'
+          AND (ua.created_at < campaign.started_at
+               OR ua.created_at <= NOW()-INTERVAL '10 days')
+          AND fps.submitted_at IS NULL
+          AND (fps.remind_at IS NULL OR fps.remind_at<=NOW())
+        ORDER BY COALESCE(fps.remind_at,ua.created_at),ua.telegram_id
+        LIMIT $1
+        """,
+        max(1,min(int(limit),2000)),
+    )
+    return [int(row["telegram_id"]) for row in rows]
+
+
+async def claim_feedback_prompt(telegram_id: int) -> bool:
+    row = await pool().fetchrow(
+        """
+        INSERT INTO feedback_prompt_state(telegram_id,last_prompt_at,remind_at,updated_at)
+        SELECT ua.telegram_id,NOW(),NOW()+INTERVAL '7 days',NOW()
+        FROM user_accounts ua
+        CROSS JOIN (
+            SELECT value::timestamptz AS started_at
+            FROM bot_settings WHERE key='feedback_campaign_started_at'
+        ) campaign
+        WHERE ua.telegram_id=$1 AND ua.account_status='active'
+          AND (ua.created_at < campaign.started_at
+               OR ua.created_at <= NOW()-INTERVAL '10 days')
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            last_prompt_at=NOW(),
+            remind_at=NOW()+INTERVAL '7 days',
+            updated_at=NOW()
+        WHERE feedback_prompt_state.submitted_at IS NULL
+          AND (feedback_prompt_state.remind_at IS NULL OR feedback_prompt_state.remind_at<=NOW())
+        RETURNING telegram_id
+        """,
+        int(telegram_id),
+    )
+    return row is not None
+
+
+async def postpone_feedback_prompt(telegram_id: int) -> None:
+    await pool().execute(
+        """
+        INSERT INTO feedback_prompt_state(telegram_id,last_prompt_at,remind_at,updated_at)
+        VALUES($1,NOW(),NOW()+INTERVAL '7 days',NOW())
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            remind_at=NOW()+INTERVAL '7 days',
+            updated_at=NOW()
+        WHERE feedback_prompt_state.submitted_at IS NULL
+        """,
+        int(telegram_id),
+    )
+
+
+async def release_feedback_prompt_claim(telegram_id: int) -> None:
+    await pool().execute(
+        """
+        UPDATE feedback_prompt_state
+        SET remind_at=NOW()+INTERVAL '5 minutes',updated_at=NOW()
+        WHERE telegram_id=$1 AND submitted_at IS NULL
+        """,
+        int(telegram_id),
+    )
+
+
+async def create_feedback_submission(
+    telegram_id: int, *, display_name: str, username: str | None, feedback_text: str
+) -> int | None:
+    row = await pool().fetchrow(
+        """
+        INSERT INTO user_feedback_submissions(
+            telegram_id,display_name,username,feedback_text
+        )
+        VALUES($1,$2,$3,$4)
+        ON CONFLICT(telegram_id) DO UPDATE SET
+            display_name=EXCLUDED.display_name,
+            username=EXCLUDED.username,
+            feedback_text=EXCLUDED.feedback_text,
+            updated_at=NOW()
+        WHERE user_feedback_submissions.rewarded_at IS NULL
+        RETURNING id
+        """,
+        int(telegram_id),str(display_name or "")[:256],
+        str(username or "").strip().lstrip("@")[:64] or None,
+        str(feedback_text).strip()[:3000],
+    )
+    return int(row["id"]) if row else None
+
+
+async def reward_feedback_submission(submission_id: int) -> bool:
+    """Award both feedback rewards exactly once after an admin has received the submission."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            submission = await conn.fetchrow(
+                """
+                SELECT id,telegram_id,rewarded_at
+                FROM user_feedback_submissions WHERE id=$1 FOR UPDATE
+                """,
+                int(submission_id),
+            )
+            if not submission or submission["rewarded_at"] is not None:
+                return False
+            telegram_id = int(submission["telegram_id"])
+            credited = await conn.fetchrow(
+                """
+                INSERT INTO credit_ledger(
+                    telegram_id,amount,entry_type,reference,description,metadata
+                )
+                VALUES($1,250,'credit',$2,'Noyra feedback reward: reply credits',
+                       '{"source":"feedback_reward","reward_type":"reply_credits"}'::jsonb)
+                ON CONFLICT(reference) DO NOTHING
+                RETURNING id
+                """,
+                telegram_id,f"feedback-reward-replies:{telegram_id}",
+            )
+            if credited:
+                await conn.execute(
+                    """
+                    INSERT INTO credit_accounts(telegram_id,balance,updated_at)
+                    VALUES($1,250,NOW())
+                    ON CONFLICT(telegram_id) DO UPDATE SET
+                        balance=credit_accounts.balance+250,updated_at=NOW()
+                    """,
+                    telegram_id,
+                )
+            bonus = await conn.fetchrow(
+                """
+                INSERT INTO x_views_bonus_grants(
+                    campaign_id,telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at
+                )
+                VALUES('feedback_reward_202612',$1,50,50,NOW(),'infinity'::timestamptz)
+                ON CONFLICT(campaign_id,telegram_id) DO NOTHING
+                RETURNING telegram_id
+                """,
+                telegram_id,
+            )
+            if bonus:
+                await conn.execute(
+                    """
+                    UPDATE x_views_bonus_campaigns
+                    SET recipients_count=recipients_count+1
+                    WHERE campaign_id='feedback_reward_202612'
+                    """
+                )
+            await conn.execute(
+                """
+                UPDATE user_feedback_submissions SET rewarded_at=NOW(),updated_at=NOW()
+                WHERE id=$1
+                """,
+                int(submission_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO feedback_prompt_state(telegram_id,submitted_at,updated_at)
+                VALUES($1,NOW(),NOW())
+                ON CONFLICT(telegram_id) DO UPDATE SET
+                    submitted_at=NOW(),updated_at=NOW()
+                """,
+                telegram_id,
+            )
+    return True
+
+
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
     async with pool().acquire() as conn:
         async with conn.transaction():
