@@ -17,6 +17,7 @@ from .config import get_settings
 from .secure_config import load_encrypted_settings
 from .db import close, connect
 from .payments import payment_service
+from .paystack import paystack_service
 from .notifications import notification_worker, subscriber_allowance_reset_worker
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_admin_gifts, trial_expiry_worker)
@@ -133,6 +134,7 @@ async def lifespan(app: FastAPI):
 
     await connect(settings.DATABASE_URL)
     await load_encrypted_settings()
+    await paystack_service.ensure_schema()
     _configure_logging()
     if not settings.BOT_TOKEN.strip():
         raise RuntimeError("BOT_TOKEN is missing from encrypted Noyra configuration.")
