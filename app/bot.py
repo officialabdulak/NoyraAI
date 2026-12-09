@@ -1982,10 +1982,10 @@ async def feedback_drop(call: CallbackQuery):
     await call.message.edit_text(
         "<b>Drop your feedback</b>\n\n"
         "Write your honest feedback about Noyra AI and send it here. "
-        "Your reward is credited after your feedback reaches our Super Admin.\n\n"
-        "Send /cancel or tap Not now to return to your dashboard.",
+        "Your reward will be credited after your feedback is received by our team.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="feedback:cancel"),
             InlineKeyboardButton(style="success", text="Not now", callback_data="feedback:cancel")
         ]]),
     )
@@ -11132,7 +11132,7 @@ async def generate_from_text(
                     text=(
                         "<b>Review your feedback</b>\n\n"
                         f"{html.escape(feedback_text)}\n\n"
-                        "Send this feedback to the Noyra Super Admin?"
+                        "Send this feedback to the Noyra AI team?"
                     ),
                     parse_mode=ParseMode.HTML,
                     reply_markup=_feedback_review_keyboard(),
