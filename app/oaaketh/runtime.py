@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
 
 from ..config import get_settings
 from .engagement import ensure_schema
@@ -62,6 +63,17 @@ class OaakethRuntime:
                 ) from None
 
             await self._stop_unlocked()
+            try:
+                await candidate.set_my_commands([
+                    BotCommand(command="start", description="OaakethBot help"),
+                    BotCommand(command="oaaketh_status", description="Check group bot status"),
+                    BotCommand(command="oaaketh_register", description="Register this group (admins)"),
+                    BotCommand(command="oaaketh_start", description="Start an engagement session (admins)"),
+                    BotCommand(command="oaaketh_end", description="End and verify a session (admins)"),
+                    BotCommand(command="setx", description="Set your X username"),
+                ])
+            except Exception:
+                logger.warning("OaakethBot command menu registration failed; commands remain usable")
             dispatcher = Dispatcher()
             register_handlers(dispatcher)
             self._bot = candidate
