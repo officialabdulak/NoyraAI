@@ -274,12 +274,13 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
         async with conn.transaction():
             session = await conn.fetchrow(
                 """SELECT * FROM oaaketh_sessions
-                   WHERE chat_id=$1 AND status='open'
-                   ORDER BY id DESC LIMIT 1 FOR UPDATE""",
+                   WHERE chat_id=$1 AND status IN ('open','verification_failed')
+                   ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END,id DESC
+                   LIMIT 1 FOR UPDATE""",
                 int(chat_id),
             )
             if not session:
-                raise ValueError("There is no open session to end.")
+                raise ValueError("There is no open session or failed verification to finish.")
             submissions = await conn.fetch(
                 """SELECT s.tweet_id,s.tweet_url,s.telegram_id,m.x_username
                    FROM oaaketh_submissions s
@@ -298,22 +299,32 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
             )
             if not submissions or not participants:
                 raise ValueError("This session has no eligible submissions yet.")
-            await conn.execute(
-                """UPDATE oaaketh_sessions SET status='verifying',ended_by=$2,ended_at=NOW()
-                   WHERE id=$1""",
-                int(session["id"]), int(admin_id),
-            )
             session_id = int(session["id"])
             started_at = session["started_at"]
-            ended_at = datetime.now(timezone.utc)
-            # A session can contain fewer than five links; check every available
-            # link in that case. Otherwise select exactly five distinct links.
-            sample = select_sample_tweets(list(submissions), 5)
-            selected_ids = [str(row["tweet_id"]) for row in sample]
-            await conn.execute(
-                "UPDATE oaaketh_sessions SET selected_tweet_ids=$2::jsonb WHERE id=$1",
-                session_id, json.dumps(selected_ids),
-            )
+            if str(session["status"]) == "open":
+                ended_at = datetime.now(timezone.utc)
+                sample = select_sample_tweets(list(submissions), 5)
+                selected_ids = [str(row["tweet_id"]) for row in sample]
+                await conn.execute(
+                    """UPDATE oaaketh_sessions
+                       SET status='verifying',ended_by=$2,ended_at=$3,selected_tweet_ids=$4::jsonb
+                       WHERE id=$1""",
+                    session_id, int(admin_id), ended_at, json.dumps(selected_ids),
+                )
+            else:
+                raw_selected = session["selected_tweet_ids"]
+                if isinstance(raw_selected, str):
+                    raw_selected = json.loads(raw_selected)
+                selected_ids = [str(value) for value in (raw_selected or [])]
+                selected_set = set(selected_ids)
+                sample = [row for row in submissions if str(row["tweet_id"]) in selected_set]
+                if not sample or not session["ended_at"]:
+                    raise RuntimeError("The saved verification sample is incomplete; no punishment was applied.")
+                ended_at = session["ended_at"]
+                await conn.execute(
+                    "UPDATE oaaketh_sessions SET status='verifying',ended_by=$2 WHERE id=$1",
+                    session_id, int(admin_id),
+                )
 
     expected = {str(row["x_username"]).lower() for row in participants if row["x_username"]}
     if not expected:
