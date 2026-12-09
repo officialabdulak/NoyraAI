@@ -207,6 +207,7 @@ _pending_referral_campaign_time: set[int] = set()
 _pending_referral_campaign_milestone: set[int] = set()
 _pending_reader_logins: dict[int, dict] = {}
 _pending_x_views: dict[int, dict] = {}
+_pending_feedback: set[int] = set()
 
 _pending_link_reviews: dict[tuple[int, int], dict] = {}
 
@@ -1721,6 +1722,59 @@ async def credits_choose_naira(call: CallbackQuery):
     await call.answer()
 
 
+def _feedback_prompt_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Drop Feedback", callback_data="feedback:drop"),
+        InlineKeyboardButton(style="success", text="Skip", callback_data="feedback:skip"),
+    ]])
+
+
+def _feedback_reward_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+    ]])
+
+
+def _feedback_prompt_text() -> str:
+    return (
+        "<b>Help us improve Noyra AI!</b>\n\n"
+        "Share your honest feedback about your experience with Noyra. "
+        "Tell us what works, what needs improvement, or what you would like us to add.\n\n"
+        "<b>Your reward:</b>\n"
+        "250 Reply Credits\n"
+        "50 X Views Credits"
+    )
+
+
+async def feedback_prompt_worker(bot) -> None:
+    """Deliver the one-time existing-user prompt and scheduled seven-day reminders."""
+    while True:
+        try:
+            recipients = await repository.list_feedback_prompt_recipients(limit=500)
+            for telegram_id in recipients:
+                if not await repository.claim_feedback_prompt(telegram_id):
+                    continue
+                try:
+                    await bot.send_message(
+                        chat_id=telegram_id,
+                        text=_feedback_prompt_text(),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_feedback_prompt_keyboard(),
+                    )
+                except Exception:
+                    logger.info(
+                        "[FEEDBACK] Prompt delivery failed for Telegram ID %s",
+                        telegram_id, exc_info=True,
+                    )
+                    await repository.release_feedback_prompt_claim(telegram_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[FEEDBACK] Prompt worker iteration failed")
+        await asyncio.sleep(60)
+
+
 @router.message(CommandStart())
 async def start_command(message: Message, command: CommandObject):
     """Open the correct Noyra home screen and process first-time referral links."""
@@ -1869,6 +1923,18 @@ async def start_command(message: Message, command: CommandObject):
         # their dashboard.
         logger.exception("[START] Onboarding registration failed for Telegram ID %s", user.id)
 
+    if role == "user":
+        try:
+            if await repository.claim_feedback_prompt(int(user.id)):
+                await message.answer(
+                    _feedback_prompt_text(),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_feedback_prompt_keyboard(),
+                )
+                return
+        except Exception:
+            logger.exception("[FEEDBACK] Could not show prompt on /start for %s", user.id)
+
     display_name = _display_name_from_user(user)
     if role == "user":
         body = await _user_dashboard_text(user.id, display_name)
@@ -1883,6 +1949,50 @@ async def start_command(message: Message, command: CommandObject):
         reply_markup=keyboard,
         disable_web_page_preview=True,
     )
+
+
+@router.callback_query(F.data == "feedback:drop")
+async def feedback_drop(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "user":
+        await call.answer("Feedback rewards are available to user accounts.", show_alert=True)
+        return
+    _pending_feedback.add(int(call.from_user.id))
+    await call.message.edit_text(
+        "<b>Drop your feedback</b>\n\n"
+        "Write your honest feedback about Noyra AI and send it here. "
+        "Your reward is credited after your feedback reaches our Super Admin.\n\n"
+        "Send /cancel or tap Not now to return to your dashboard.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Not now", callback_data="feedback:cancel")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.in_({"feedback:skip", "feedback:cancel"}))
+async def feedback_skip_or_cancel(call: CallbackQuery):
+    _pending_feedback.discard(int(call.from_user.id))
+    try:
+        await repository.postpone_feedback_prompt(int(call.from_user.id))
+    except Exception:
+        logger.exception("[FEEDBACK] Could not postpone prompt for %s", call.from_user.id)
+    role = await role_for(call.from_user.id)
+    if role == "user":
+        await call.message.edit_text(
+            await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
+            parse_mode=ParseMode.HTML,
+            reply_markup=await _creator_home_keyboard(call.from_user.id),
+            disable_web_page_preview=True,
+        )
+    else:
+        await call.message.edit_text(
+            "Feedback cancelled. You can return to your dashboard.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")
+            ]]),
+        )
+    await call.answer("No credits were awarded.")
 
 
 @router.callback_query(F.data.startswith("blocked_recovery:"))
@@ -10896,6 +11006,91 @@ async def generate_from_text(
 ):
 
     telegram_id = int(message.from_user.id)
+
+    if telegram_id in _pending_feedback:
+        feedback_text = str(message.text or "").strip()
+        if feedback_text.lower() in {"/cancel", "/start"}:
+            _pending_feedback.discard(telegram_id)
+            await repository.postpone_feedback_prompt(telegram_id)
+            await message.answer(
+                await _user_dashboard_text(telegram_id, _display_name_from_user(message.from_user)),
+                parse_mode=ParseMode.HTML,
+                reply_markup=await _creator_home_keyboard(telegram_id),
+                disable_web_page_preview=True,
+            )
+            return
+        if not feedback_text:
+            await message.answer("Please send your feedback as a text message, or tap Not now.")
+            return
+        if len(feedback_text) > 3000:
+            await message.answer("Please keep your feedback under 3,000 characters.")
+            return
+        submission_id = await repository.create_feedback_submission(
+            telegram_id,
+            display_name=_display_name_from_user(message.from_user),
+            username=getattr(message.from_user, "username", None),
+            feedback_text=feedback_text,
+        )
+        if submission_id is None:
+            _pending_feedback.discard(telegram_id)
+            await message.answer(
+                "You've already submitted feedback and received your reward.",
+                reply_markup=_feedback_reward_keyboard(),
+            )
+            return
+        username = (
+            "@" + html.escape(str(message.from_user.username))
+            if getattr(message.from_user, "username", None) else "Not set"
+        )
+        admin_text = (
+            "<b>NEW NOYRA USER FEEDBACK</b>\n\n"
+            f"<b>Submission:</b> <code>#{submission_id}</code>\n"
+            f"<b>Name:</b> {html.escape(_display_name_from_user(message.from_user))}\n"
+            f"<b>Username:</b> {username}\n"
+            f"<b>Telegram ID:</b> <code>{telegram_id}</code>\n\n"
+            "<b>Feedback:</b>\n"
+            f"{html.escape(feedback_text)}"
+        )
+        delivered_to_admin = False
+        for admin_id in sorted(get_settings().super_admin_ids):
+            try:
+                await message.bot.send_message(
+                    chat_id=int(admin_id),
+                    text=admin_text,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+                delivered_to_admin = True
+            except Exception:
+                logger.exception(
+                    "[FEEDBACK] Could not deliver submission %s to Super Admin %s",
+                    submission_id, admin_id,
+                )
+        if not delivered_to_admin:
+            await message.answer(
+                "I couldn't deliver your feedback to the Super Admin right now. "
+                "Please try Send again shortly, or send /cancel to leave."
+            )
+            return
+        try:
+            rewarded = await repository.reward_feedback_submission(submission_id)
+        except Exception:
+            logger.exception("[FEEDBACK] Reward failed for submission %s", submission_id)
+            await message.answer(
+                "Your feedback reached the Super Admin, but the reward could not be confirmed yet. "
+                "Please contact Support before submitting again."
+            )
+            return
+        _pending_feedback.discard(telegram_id)
+        await message.answer(
+            "🎉 <b>Your feedback reward is here.</b>\n\n"
+            "250 Credits to generate replies.\n\n"
+            "50 Credits to buy Views on your tweets.\n\n"
+            "Thanks for your using Noyra AI.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_feedback_reward_keyboard(),
+        )
+        return
 
     if message.text and await _x_views_capture_input(message):
         return
