@@ -579,7 +579,7 @@ REPLY_STYLE_META = {
 
 
 async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = False) -> InlineKeyboardMarkup:
-    # Super Admin receives the subscribed dashboard experience without a paid plan.
+    # Super Admin receives subscriber dashboard access without a paid plan.
     has_active_subscription = is_super_admin or bool(await subscriptions.get_subscription(telegram_id))
     rows = [
         [
@@ -588,8 +588,14 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
         ],
     ]
     if is_super_admin:
-        rows.append([InlineKeyboardButton(style="success", text="System", callback_data="super_admin:system")])
-    if has_active_subscription:
+        rows.extend([
+            [InlineKeyboardButton(style="success", text="System", callback_data="super_admin:system")],
+            [
+                InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            ],
+        ])
+    elif has_active_subscription:
         rows.extend([
             [InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open")],
             [
@@ -2018,9 +2024,9 @@ async def user_plans_open(call: CallbackQuery):
 
     if role == "super_admin":
         body = (
-            "<b>My Plans</b>\\n\\n"
-            "<b>Current access:</b> Super Admin\\n"
-            "<b>Status:</b> Active\\n"
+            "<b>My Plans</b>\n\n"
+            "<b>Current access:</b> Super Admin\n"
+            "<b>Status:</b> Active\n"
             "<b>Subscription:</b> Not required"
         )
         rows = [[InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open")]]
@@ -2029,11 +2035,11 @@ async def user_plans_open(call: CallbackQuery):
         if active:
             allowance = "Unlimited generation while active" if role == "admin" else f"{int(active.get('daily_allowance') or 0):,} daily credits"
             body = (
-                "<b>My Plans</b>\\n\\n"
-                f"<b>Current plan:</b> {html.escape(str(active['plan_name']))}\\n"
-                "<b>Status:</b> Active\\n"
-                f"<b>Daily allowance:</b> {allowance}\\n"
-                f"<b>Started:</b> {active['starts_at'].strftime('%d %b %Y, %H:%M UTC')}\\n"
+                "<b>My Plans</b>\n\n"
+                f"<b>Current plan:</b> {html.escape(str(active['plan_name']))}\n"
+                "<b>Status:</b> Active\n"
+                f"<b>Daily allowance:</b> {allowance}\n"
+                f"<b>Started:</b> {active['starts_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
                 f"<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
             )
             rows = [[
@@ -2041,7 +2047,7 @@ async def user_plans_open(call: CallbackQuery):
                 InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
             ]]
         else:
-            body = "<b>My Plans</b>\\n\\nYou don't have an active subscription right now.\\nChoose a plan to unlock your subscription benefits."
+            body = "<b>My Plans</b>\n\nYou don't have an active subscription right now.\nChoose a plan to unlock your subscription benefits."
             rows = [[
                 InlineKeyboardButton(style="success", text="Browse Plans", callback_data="subscribe:open"),
                 InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
