@@ -21,7 +21,7 @@ def test_shared_navigation_stack_and_global_back_handler_are_removed():
 def test_each_reusable_screen_keyboard_declares_its_parent():
     assert _back_button(bot._back_to_admin_keyboard("reply_admin:status")) == "reply_admin:status"
     assert _back_button(bot._credits_purchase_keyboard()) == "user_dashboard:open"
-    assert _back_button(bot._super_admin_report_keyboard("credits", 0, False, False)) == "user_dashboard:open"
+    assert _back_button(bot._super_admin_report_keyboard("credits", 0, False, False)) == "super_admin:system"
     assert _back_button(bot._reply_mode_keyboard("ultra", "user")) == "user_persona:open"
     assert _back_button(bot._reply_style_keyboard("balanced")) == "reply_style:back"
     assert _back_button(bot._manage_admins_keyboard()) == "reply_admin:status"
