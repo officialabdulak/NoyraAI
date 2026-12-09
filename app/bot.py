@@ -10809,8 +10809,19 @@ async def _handle_link_batch(
         credit_balance = await repository.get_credit_balance(telegram_id) if payment_mode and not unlimited else None
         process_links = list(links)
         credit_cost = await repository.get_reply_credit_cost(telegram_id, role)
-        if credit_balance is not None and credit_balance < len(process_links) * credit_cost:
-            required = len(process_links) * credit_cost
+        if resume_after_restart and remaining is not None:
+            remaining += len(recovered_replies)
+        charged_resume_ids = (
+            await repository.get_charged_reply_request_ids(
+                telegram_id,
+                [str(item["request_id"]) for item in recovered_replies.values()],
+            )
+            if payment_mode and recovered_replies else set()
+        )
+        required_credit_replies = len(process_links) - len(charged_resume_ids)
+        required_credit_amount = required_credit_replies * credit_cost
+        if credit_balance is not None and credit_balance < required_credit_amount:
+            required = required_credit_amount
             shortfall = required - credit_balance
             await message.bot.send_message(
                 chat_id=message.chat.id,
