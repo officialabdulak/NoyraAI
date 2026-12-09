@@ -23,6 +23,39 @@ logger = logging.getLogger(__name__)
 PAYSTACK_API = "https://api.paystack.co"
 
 
+def _safe_paystack_log_value(value: Any, limit: int = 180) -> str:
+    """Keep useful provider diagnostics while stripping common customer secrets."""
+    if value is None:
+        return ""
+    if not isinstance(value, (str, int, float, bool)):
+        return ""
+    text = str(value)
+    text = re.sub(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", "[redacted-email]", text)
+    text = re.sub(r"(?<!\\d)\\d{8,}(?!\\d)", "[redacted-number]", text)
+    text = re.sub(r"(?i)(bearer\\s+)[^\\s,;]+", r"\\1[redacted]", text)
+    return text[:limit]
+
+
+def _paystack_failure_diagnostics(payload: Any) -> dict[str, Any]:
+    """Extract only allowlisted, sanitized fields from a failed Paystack response."""
+    if not isinstance(payload, dict):
+        return {}
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        data = {}
+    meta = payload.get("meta")
+    if not isinstance(meta, dict):
+        meta = {}
+    return {
+        "code": _safe_paystack_log_value(payload.get("code"), 80),
+        "type": _safe_paystack_log_value(payload.get("type"), 80),
+        "next_step": _safe_paystack_log_value(meta.get("nextStep"), 240),
+        "data_message": _safe_paystack_log_value(data.get("message"), 180),
+        "gateway_response": _safe_paystack_log_value(data.get("gateway_response"), 180),
+        "error_code_mapping_not_found": bool(payload.get("errorCodeMappingNotFound")),
+    }
+
+
 class PaystackError(RuntimeError):
     pass
 
@@ -206,7 +239,12 @@ class PaystackService:
                 payload = response.json()
             except Exception:
                 payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
             data = payload.get("data") or {}
+            if not isinstance(data, dict):
+                data = {}
+            diagnostics = _paystack_failure_diagnostics(payload)
             api_message = str(payload.get("message") or "").strip()
             api_status = bool(payload.get("status"))
             transfer_status = str(data.get("status") or "").strip()
@@ -228,12 +266,20 @@ class PaystackService:
             if not account_ready:
                 logger.error(
                     "[PAYSTACK_PWT] Charge creation rejected http_status=%s "
-                    "api_status=%s message=%r data_status=%r reference=%s",
+                    "api_status=%s message=%r data_status=%r reference=%s "
+                    "provider_code=%r provider_type=%r next_step=%r "
+                    "data_message=%r gateway_response=%r error_code_mapping_not_found=%s",
                     response.status_code,
                     api_status,
                     api_message[:180],
                     transfer_status[:80],
                     reference,
+                    diagnostics["code"],
+                    diagnostics["type"],
+                    diagnostics["next_step"],
+                    diagnostics["data_message"],
+                    diagnostics["gateway_response"],
+                    diagnostics["error_code_mapping_not_found"],
                 )
                 detail = api_message or "Paystack could not generate the transfer account."
                 if response.status_code >= 400 and detail.lower() == "charge attempted":
