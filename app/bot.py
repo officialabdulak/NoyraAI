@@ -4024,11 +4024,9 @@ async def _x_views_capture_input(message: Message) -> bool:
         delivery_text = f"{delivery_label} · {duration_hours} hours" if state.get("delivery") == "slow" else delivery_label
         await edit(
             "<b>Confirm X Views</b>\n\n"
-            f"<b>Package:</b> {quantity:,} views\n"
-            f"<b>Cost:</b> {cost:,} credits\n"
-            f"<b>Delivery:</b> {delivery_text}\n"
-            f"<b>Bonus:</b> {bonus_available:,} X Views credits\n"
-            f"<b>Available P•C:</b> {available:,} credits\n"
+            f"<b>Package:</b> {quantity:,} views • <b>Cost:</b> {cost:,} credits\n\n"
+            f"<b>Delivery:</b> {delivery_text}\n\n"
+            f"<b>Bonus:</b> {bonus_available:,} X Views credits • <b>Available P•C:</b> {available:,} credits\n"
             f"<b>Target:</b> <a href=\"{html.escape(canonical_url, quote=True)}\">Open X post</a>\n\n"
             "<i>Bonus is used first. Only purchased credits can cover the remaining cost. Other credits are excluded.</i>\n\n"
             "<i>Confirm to reserve credits and place your order.</i>",
