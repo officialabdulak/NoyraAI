@@ -2670,6 +2670,22 @@ async def get_user_delivered_replies(
     }
 
 
+async def get_charged_reply_request_ids(
+    telegram_id: int,
+    request_ids: list[str],
+) -> set[str]:
+    ids = list(dict.fromkeys(str(value).strip() for value in request_ids if str(value).strip()))
+    if not ids:
+        return set()
+    rows = await pool().fetch(
+        """SELECT REPLACE(reference,'reply:','') AS request_id
+           FROM credit_ledger
+           WHERE telegram_id=$1 AND reference=ANY($2::text[])""",
+        int(telegram_id), [f"reply:{value}" for value in ids],
+    )
+    return {str(row["request_id"]) for row in rows}
+
+
 async def get_link_review_timeout(telegram_id: int) -> int:
     # Keep duplicate/reused-link review actions available long enough for users
     # to inspect a batch and choose an action without rushing.
