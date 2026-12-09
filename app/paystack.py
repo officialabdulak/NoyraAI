@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING
 from typing import Any
 
@@ -25,7 +26,7 @@ class PaystackError(RuntimeError):
 
 
 class PaystackService:
-    """Hosted Naira checkout with server-side verification and idempotent crediting."""
+    """In-Telegram temporary bank-transfer checkout with verified, idempotent crediting."""
 
     SCHEMA = """
     CREATE TABLE IF NOT EXISTS paystack_transactions (
@@ -42,6 +43,11 @@ class PaystackService:
         currency TEXT NOT NULL DEFAULT 'NGN' CHECK (currency='NGN'),
         status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled')),
         authorization_url TEXT,
+        account_name TEXT,
+        account_number TEXT,
+        bank_name TEXT,
+        account_expires_at TIMESTAMPTZ,
+        display_text TEXT,
         paystack_transaction_id BIGINT UNIQUE,
         verified_payload JSONB,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -58,6 +64,15 @@ class PaystackService:
 
     async def ensure_schema(self) -> None:
         await pool().execute(self.SCHEMA)
+        # Safe additive migration for installations that already created the hosted-checkout table.
+        await pool().execute("""
+            ALTER TABLE paystack_transactions
+              ADD COLUMN IF NOT EXISTS account_name TEXT,
+              ADD COLUMN IF NOT EXISTS account_number TEXT,
+              ADD COLUMN IF NOT EXISTS bank_name TEXT,
+              ADD COLUMN IF NOT EXISTS account_expires_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS display_text TEXT
+        """)
 
     def _settings(self):
         return get_settings()
@@ -97,8 +112,6 @@ class PaystackService:
         if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
             raise PaystackError("The Paystack business email has not been configured.")
         self._rate()
-        if not str(settings.PUBLIC_BASE_URL or "").strip().startswith("https://"):
-            raise PaystackError("The public HTTPS API domain is not configured.")
 
     def _headers(self) -> dict[str, str]:
         secret = self._secret()
@@ -141,8 +154,8 @@ class PaystackService:
         reference = f"NOYRA-{payment_id.hex.upper()}"
         rate = self._rate()
         amount_kobo = int(amount_ngn) * 100
-        base_url = str(self._settings().PUBLIC_BASE_URL).strip().rstrip("/")
-        callback_url = f"{base_url}/payments/paystack/callback"
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=2)
+        expires_at_text = expires_at.isoformat().replace("+00:00", "Z")
         metadata = {
             "noyra_payment_id": str(payment_id),
             "telegram_id": int(telegram_id),
@@ -153,31 +166,43 @@ class PaystackService:
         await pool().execute(
             """INSERT INTO paystack_transactions(
                  id,reference,telegram_id,purpose,credits,plan_id,subscription_intent_id,
-                 amount_ngn,amount_kobo,ngn_per_usd,status
-               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending')""",
+                 amount_ngn,amount_kobo,ngn_per_usd,status,account_expires_at
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11)""",
             payment_id, reference, int(telegram_id), purpose, credits, plan_id,
-            subscription_intent_id, Decimal(amount_ngn), amount_kobo, rate,
+            subscription_intent_id, Decimal(amount_ngn), amount_kobo, rate, expires_at,
         )
         body = {
             "email": self._customer_email(telegram_id),
             "amount": amount_kobo,
             "currency": "NGN",
             "reference": reference,
-            "callback_url": callback_url,
-            "channels": ["bank_transfer"],
+            "bank_transfer": {"account_expires_at": expires_at_text},
             "metadata": metadata,
         }
         try:
             async with httpx.AsyncClient(timeout=25) as client:
                 response = await client.post(
-                    f"{PAYSTACK_API}/transaction/initialize",
+                    f"{PAYSTACK_API}/charge",
                     headers=self._headers(),
                     json=body,
                 )
             payload = response.json()
             data = payload.get("data") or {}
-            if response.status_code >= 400 or not payload.get("status") or not data.get("authorization_url"):
-                raise PaystackError(str(payload.get("message") or "Paystack could not create the checkout.")[:240])
+            if response.status_code >= 400 or not payload.get("status"):
+                raise PaystackError(str(payload.get("message") or "Paystack could not generate the transfer account.")[:240])
+            account_number = str(data.get("account_number") or "").strip()
+            account_name = str(data.get("account_name") or "").strip()
+            bank_name = str((data.get("bank") or {}).get("name") or "").strip()
+            if not account_number or not account_name or not bank_name:
+                raise PaystackError("Paystack did not return complete bank-transfer account details. Check that Pay with Transfer is enabled for your account.")
+            await pool().execute(
+                """UPDATE paystack_transactions
+                   SET account_name=$2,account_number=$3,bank_name=$4,
+                       display_text=$5,updated_at=NOW()
+                   WHERE id=$1 AND status='pending'""",
+                payment_id, account_name, account_number, bank_name,
+                str(data.get("display_text") or "Please transfer the exact amount to the account below."),
+            )
         except Exception as exc:
             await pool().execute(
                 "UPDATE paystack_transactions SET status='failed',updated_at=NOW() WHERE id=$1 AND status='pending'",
@@ -190,18 +215,16 @@ class PaystackService:
                 )
             if isinstance(exc, PaystackError):
                 raise
-            raise PaystackError("Paystack checkout could not be initialized. Please try again.") from exc
-        await pool().execute(
-            """UPDATE paystack_transactions
-               SET authorization_url=$2,updated_at=NOW()
-               WHERE id=$1 AND status='pending'""",
-            payment_id, str(data["authorization_url"]),
-        )
+            raise PaystackError("Paystack could not generate a bank-transfer account. Please try again.") from exc
         return {
             "reference": reference,
-            "authorization_url": str(data["authorization_url"]),
+            "account_name": account_name,
+            "account_number": account_number,
+            "bank_name": bank_name,
+            "account_expires_at": expires_at,
             "amount_ngn": int(amount_ngn),
             "amount_kobo": amount_kobo,
+            "display_text": str(data.get("display_text") or ""),
         }
 
     async def create_credit_checkout(self, telegram_id: int, credits: int) -> dict[str, Any]:
