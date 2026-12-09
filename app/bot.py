@@ -172,8 +172,15 @@ async def _restore_user_workflow_state(telegram_id: int) -> None:
 
 
 async def _restore_pending_admin_action(telegram_id: int) -> str | None:
-    """Read an admin prompt directly from Postgres if the in-process snapshot is missing."""
+    """Restore a dedicated user-search prompt before consulting legacy workflow state."""
     telegram_id = int(telegram_id)
+    dedicated = await pool().fetchval(
+        "SELECT action FROM admin_user_search_sessions WHERE telegram_id=$1",
+        telegram_id,
+    )
+    if dedicated in {"user_search", "user_suspend_search"}:
+        _pending_admin_actions[telegram_id] = str(dedicated)
+        return str(dedicated)
     action = _pending_admin_actions.get(telegram_id)
     if action:
         return str(action)
@@ -188,6 +195,25 @@ async def _restore_pending_admin_action(telegram_id: int) -> str | None:
         logger.info("[WORKFLOW] Restored pending admin action %s for user %s from database", action, telegram_id)
         return action
     return None
+
+
+async def _save_admin_user_search_session(telegram_id: int, action: str, prompt_message_id: int | None = None) -> None:
+    if action not in {"user_search", "user_suspend_search"}:
+        raise ValueError("Invalid admin user-search action.")
+    await pool().execute(
+        """INSERT INTO admin_user_search_sessions(telegram_id,action,prompt_message_id,updated_at)
+           VALUES($1,$2,$3,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET action=EXCLUDED.action,prompt_message_id=EXCLUDED.prompt_message_id,updated_at=NOW()""",
+        int(telegram_id), action, int(prompt_message_id) if prompt_message_id else None,
+    )
+
+
+async def _clear_admin_user_search_session(telegram_id: int) -> None:
+    await pool().execute(
+        "DELETE FROM admin_user_search_sessions WHERE telegram_id=$1",
+        int(telegram_id),
+    )
 
 
 async def _save_user_workflow_state(telegram_id: int) -> None:
@@ -390,6 +416,16 @@ async def ensure_durable_batch_schema() -> None:
             last_error TEXT,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY (telegram_id, admin_telegram_id)
+        )
+    """)
+    # Keep user-search prompts independent from the shared in-memory workflow
+    # dictionaries, which are used by many unrelated admin/user conversations.
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS admin_user_search_sessions (
+            telegram_id BIGINT PRIMARY KEY,
+            action TEXT NOT NULL CHECK (action IN ('user_search','user_suspend_search')),
+            prompt_message_id BIGINT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
 
@@ -5761,6 +5797,9 @@ async def _open_user_profile(target, identifier: str, *, viewer_role: str) -> No
 
 @router.callback_query(F.data == "reply_admin:users")
 async def reply_admin_users(call: CallbackQuery):
+    await _clear_admin_user_search_session(int(call.from_user.id))
+    _pending_admin_actions.pop(int(call.from_user.id), None)
+    await _save_user_workflow_state(int(call.from_user.id))
     role = await role_for(call.from_user.id)
     if role not in {"admin", "super_admin"}:
         await call.answer("Admin access is required.", show_alert=True)
@@ -5826,6 +5865,7 @@ async def reply_admin_user_search(call: CallbackQuery):
         await call.answer("Admin access is required.", show_alert=True)
         return
     _pending_admin_actions[call.from_user.id] = "user_search"
+    await _save_admin_user_search_session(int(call.from_user.id), "user_search", call.message.message_id)
     await _save_user_workflow_state(int(call.from_user.id))
     await call.message.edit_text("<b>Search Users</b>\n\nSend a Noyra User ID, Telegram ID, or username.",
         parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("reply_admin:users"))
@@ -5838,6 +5878,7 @@ async def reply_admin_suspend_search(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_admin_actions[call.from_user.id] = "user_suspend_search"
+    await _save_admin_user_search_session(int(call.from_user.id), "user_suspend_search", call.message.message_id)
     await _save_user_workflow_state(int(call.from_user.id))
     await call.message.edit_text("<b>Suspend User</b>\n\nSearch by Noyra User ID, Telegram ID, or username. "
         "You will review the profile before changing its status.",
@@ -8861,12 +8902,29 @@ async def _handle_pending_admin_action(
 
 
     if action in {"user_search", "user_suspend_search"}:
+        if raw.lower() in {"/cancel", "/start"}:
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await _clear_admin_user_search_session(int(message.from_user.id))
+            await _save_user_workflow_state(int(message.from_user.id))
+            await message.answer("User search cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:users"))
+            return True
         if not raw:
             await message.answer("Send a Noyra User ID, Telegram ID, or username.")
             return True
         viewer_role = await role_for(message.from_user.id)
+        try:
+            user = await repository.find_user_account(raw)
+        except Exception:
+            logger.exception("[USER SEARCH] Database lookup failed for identifier=%r viewer=%s", raw, viewer_role)
+            await message.answer("I couldn't search the database just now. Your search is still active; send the ID or username again.")
+            return True
+        if not user:
+            await message.answer("No matching user was found. Your search is still active; try the Noyra ID, Telegram ID, or @username again.")
+            return True
         _pending_admin_actions.pop(message.from_user.id, None)
-        await _open_user_profile(message, raw, viewer_role=viewer_role)
+        await _clear_admin_user_search_session(int(message.from_user.id))
+        await _save_user_workflow_state(int(message.from_user.id))
+        await _render_user_profile(message, dict(user), viewer_role=viewer_role)
         return True
 
     if action == "beta_limit":
