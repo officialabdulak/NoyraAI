@@ -2299,7 +2299,7 @@ async def credits_choose_naira(call: CallbackQuery):
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back", callback_data=f"paystack:close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success", text="Switch Method", callback_data=f"paystack:close:{checkout['reference']}"),
             InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
         ]]),
         disable_web_page_preview=True,
