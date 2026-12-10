@@ -3,6 +3,7 @@ from app.oaaketh.engagement import (
     normalize_x_username,
     select_sample_tweets,
     parse_profile_url,
+    _should_enforce_action_submission_gate,
 )
 
 
@@ -99,3 +100,18 @@ def test_oaaketh_admin_access_uses_shared_super_admin_ids(monkeypatch):
     assert handlers._is_super_admin(12345)
     assert handlers._is_super_admin(67890)
     assert not handlers._is_super_admin(11111)
+
+
+
+def test_like_submission_gate_stays_off_until_twenty_other_links_exist():
+    assert not _should_enforce_action_submission_gate(0, 20)
+    assert not _should_enforce_action_submission_gate(19, 20)
+    assert _should_enforce_action_submission_gate(20, 20)
+    assert _should_enforce_action_submission_gate(21, 20)
+
+
+def test_repost_submission_gate_stays_off_until_fifteen_other_links_exist():
+    assert not _should_enforce_action_submission_gate(0, 15)
+    assert not _should_enforce_action_submission_gate(14, 15)
+    assert _should_enforce_action_submission_gate(15, 15)
+    assert _should_enforce_action_submission_gate(16, 15)
