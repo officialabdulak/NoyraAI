@@ -2183,9 +2183,26 @@ async def credits_choose_crypto(call: CallbackQuery):
     if not 1 <= credits <= 100_000_000:
         await call.answer("Invalid credit amount.", show_alert=True)
         return
-    await _show_crypto_payment_methods(call, credits)
-    await call.answer()
 
+    # Acknowledge the callback before database work so Telegram never leaves
+    # the button spinning while the methods list is loaded.
+    await call.answer("Loading crypto networks…")
+    try:
+        await _show_crypto_payment_methods(call, credits)
+    except Exception:
+        logger.exception(
+            "[PAYMENT CHECKOUT] Could not load crypto networks for Telegram ID %s",
+            call.from_user.id,
+        )
+        await call.message.edit_text(
+            "<b>Couldn't load crypto networks.</b>\n\n"
+            "Please try again. Your credits and payment records were not changed.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Try Again", callback_data=f"credits:crypto:{credits}")],
+                [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+            ]),
+        )
 
 @router.callback_query(F.data.startswith("credits:naira:"))
 async def credits_choose_naira(call: CallbackQuery):
@@ -3371,104 +3388,106 @@ async def credits_method(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
 
+    # Acknowledge immediately; wallet generation and checkout setup may need
+    # several database operations before the checkout message can be rendered.
+    await call.answer("Preparing your checkout…")
+    credits = 0
     try:
-        _, credits_text, method_text = call.data.split(":")[1:]
-        credits, method_id = int(credits_text), int(method_text)
-    except (ValueError, TypeError):
-        await call.answer("Invalid payment method selection.", show_alert=True)
-        return
+        try:
+            _, credits_text, method_text = call.data.split(":")[1:]
+            credits, method_id = int(credits_text), int(method_text)
+        except (ValueError, TypeError):
+            raise PaymentError("Invalid payment method selection.")
 
-    methods = await payment_service.list_methods(enabled_only=True)
-    method = next((item for item in methods if int(item["id"]) == method_id), None)
-    if not method:
-        await call.answer("That payment method is unavailable.", show_alert=True)
-        return
+        if not 1 <= credits <= 100_000_000:
+            raise PaymentError("Choose a valid credit amount.")
 
-    active_intent = await payment_service.get_active_intent(call.from_user.id)
-    if active_intent:
-        active_method_id = int(active_intent.get("payment_method_id") or 0)
-        selected_label = _payment_method_button_label(method)
-        active_label = _payment_method_button_label({
-            "token_symbol": active_intent.get("token_symbol"),
-            "network_name": active_intent.get("network_name"),
-        })
-        if active_method_id != method_id:
-            original_intent_id = str(active_intent["id"])
-            try:
+        methods = await payment_service.list_methods(enabled_only=True)
+        method = next((item for item in methods if int(item["id"]) == method_id), None)
+        if not method:
+            raise PaymentError("That payment method is unavailable.")
+
+        active_intent = await payment_service.get_active_intent(call.from_user.id)
+        if active_intent:
+            active_method_id = int(active_intent.get("payment_method_id") or 0)
+            selected_label = _payment_method_button_label(method)
+            if active_method_id != method_id:
+                original_intent_id = str(active_intent["id"])
                 active_intent = await payment_service.change_intent_method(
                     call.from_user.id, original_intent_id, method_id
                 )
-            except (ValueError, PaymentError) as exc:
-                error_text = str(exc) or "Could not change payment method."
-                await call.answer(error_text, show_alert=True)
-                return
-            if str(active_intent["id"]) != original_intent_id:
-                if str(active_intent.get("status") or "") in {"verifying", "sweeping"}:
-                    status = (
-                        f"Switched to your existing <b>{html.escape(selected_label)}</b> order. "
-                        "Its payment is already processing; no new order was created."
-                    )
+                if str(active_intent["id"]) != original_intent_id:
+                    if str(active_intent.get("status") or "") in {"verifying", "sweeping"}:
+                        status = (
+                            f"Switched to your existing <b>{html.escape(selected_label)}</b> order. "
+                            "Its payment is already processing; no new order was created."
+                        )
+                    else:
+                        status = (
+                            f"You already had an active checkout for <b>{html.escape(selected_label)}</b>. "
+                            "That existing order has been reopened below. Please use its displayed amount."
+                        )
                 else:
                     status = (
-                        f"You already had an active checkout for <b>{html.escape(selected_label)}</b>. "
-                        "That existing order has been reopened below. Please use its displayed amount."
+                        f"Payment method changed to <b>{html.escape(selected_label)}</b>. "
+                        "Your existing order ID and credit amount are unchanged. "
+                        "Use the updated network and token amount below."
                     )
             else:
-                status = (
-                    f"Payment method changed to <b>{html.escape(selected_label)}</b>. "
-                    "Your existing order ID and credit amount are unchanged. "
-                    "Use the updated network and token amount below."
-                )
-        else:
-            status = "Your existing payment order is ready. No new order was created."
-        await _show_active_payment(call, active_intent, status=status)
-        await call.answer("Payment method updated." if active_method_id != method_id else "Existing order reopened.")
-        return
+                status = "Your existing payment order is ready. No new order was created."
+            await _show_active_payment(call, active_intent, status=status)
+            return
 
-    try:
         intent = await payment_service.create_intent(call.from_user.id, credits, method_id)
-    except (ValueError, PaymentError) as exc:
-        error_text = html.escape(str(exc) or "Could not create checkout.")
+        method = intent["method"]
+        checkout_intent = {
+            **intent,
+            "network_name": method["network_name"],
+            "token_symbol": method["token_symbol"],
+            "explorer_url": method["explorer_url"],
+        }
         await call.message.edit_text(
-            f"<b>Couldn't create this checkout.</b>\n{error_text}\n\n"
-            "You can cancel all safe, unpaid orders below. Orders with detected funds "
-            "or payments already processing will be protected.",
+            _payment_checkout_text(checkout_intent),
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
+                [InlineKeyboardButton(style="success", text="Cancel All Orders", callback_data=f"credits:cancel_all:{credits}")],
+                [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")],
+            ]),
+        )
+    except (ValueError, PaymentError) as exc:
+        logger.info(
+            "[PAYMENT CHECKOUT] Selection rejected for Telegram ID %s: %s",
+            call.from_user.id, str(exc),
+        )
+        await call.message.edit_text(
+            "<b>Couldn't create this checkout.</b>\n"
+            f"{html.escape(str(exc) or 'Please choose another payment method.')}\n\n"
+            "Your credits and existing payment records were not changed.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", 
-                    text="Cancel All Orders",
-                    callback_data=f"credits:cancel_all:{credits}",
-                )],
-                [InlineKeyboardButton(style="success", 
-                    text="Choose Payment Method",
-                    callback_data=f"credits:methods:{credits}",
-                )],
+                [InlineKeyboardButton(style="success", text="Choose Payment Method", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
                 [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
             ]),
             disable_web_page_preview=True,
         )
-        await call.answer()
-        return
-
-    method = intent["method"]
-    checkout_intent = {
-        **intent,
-        "network_name": method["network_name"],
-        "token_symbol": method["token_symbol"],
-        "explorer_url": method["explorer_url"],
-    }
-    await call.message.edit_text(
-        _payment_checkout_text(checkout_intent),
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-            [InlineKeyboardButton(style="success", text="Cancel All Orders", callback_data=f"credits:cancel_all:{credits}")],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data=f'credits:methods:{credits}')],
-        ]),
-    )
-    await call.answer("Payment request ready.")
-
+    except Exception:
+        logger.exception(
+            "[PAYMENT CHECKOUT] Unexpected method-selection failure for Telegram ID %s",
+            call.from_user.id,
+        )
+        await call.message.edit_text(
+            "<b>Checkout couldn't be prepared.</b>\n\n"
+            "A temporary system error interrupted this request. No credits were deducted. "
+            "Please try again shortly or contact Support if it continues.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Try Crypto Pay Again", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
+                [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+            ]),
+            disable_web_page_preview=True,
+        )
 
 def _payment_retry_keyboard(intent_id: str, credits: int | None = None) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent_id}")]]
