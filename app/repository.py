@@ -3858,7 +3858,7 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
@@ -4122,6 +4122,7 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                     f"xviews-refund:{order_id}",
                     json.dumps({"source":"x_views_refund","order_id":str(order_id),
                                 "purchased_credits_restored":purchased_used,
+                                "giftable_credits_restored":giftable_used,
                                 "reason":reason[:300]}),
                 )
                 if not inserted:
@@ -4665,6 +4666,7 @@ async def get_giftable_balance(telegram_id: int) -> int:
     # Never expose transferable credits that exceed the user's actual purchased balance.
     row = await pool().fetchrow(
         """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
+                        GREATEST(COALESCE(purchased_balance,0),0),
                         GREATEST(COALESCE(balance,0),0)) AS giftable_balance
            FROM credit_accounts WHERE telegram_id=$1""",
         int(telegram_id),
@@ -4706,7 +4708,8 @@ async def create_credit_gift(
                 sender,
             )
             balance = max(0, int(wallet["balance"])) if wallet else 0
-            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            paid_balance = min(balance, max(0, int(wallet["purchased_balance"]))) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), paid_balance) if wallet else 0
             if giftable < amount:
                 raise ValueError(
                     f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
