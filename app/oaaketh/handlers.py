@@ -122,6 +122,14 @@ async def _manual_moderation(message: Message, *, mute: bool) -> None:
     warning_topic = _topic(config, "warning_ban") if config else None
     if not warning_topic or int(message.message_thread_id or 0) != warning_topic:
         return
+    try:
+        actor = await message.bot.get_chat_member(message.chat.id, message.from_user.id)
+    except Exception:
+        logger.exception("[OAAKETH] Could not verify manual moderation permissions")
+        return
+    actor_status = getattr(actor.status, "value", actor.status)
+    if actor_status not in {"administrator", "creator"}:
+        return
     parts = (message.text or "").split()
     command = "mute" if mute else "unmute"
     if len(parts) != 2:
