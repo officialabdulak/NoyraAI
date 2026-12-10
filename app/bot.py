@@ -65,6 +65,7 @@ from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .rss import RssError, rss_client
 from . import secure_config
+from .oaaketh.runtime import oaaketh_runtime
 
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
@@ -8574,7 +8575,13 @@ async def reply_admin_status(
     maintenance_mode = await repository.is_maintenance_mode()
     raid_reader_accounts = await repository.list_raid_reader_accounts()
     raid_reader_credentials = reader_credentials_ready()
-    raid_reader_enabled = any(bool(item.get("enabled")) for item in raid_reader_accounts)
+    oaaketh_settings = get_settings()
+    oaaketh_token_saved = bool(str(oaaketh_settings.OAAKETH_BOT_TOKEN or "").strip())
+    oaaketh_runtime_status = (
+        f"RUNNING · @{oaaketh_runtime.username}"
+        if oaaketh_runtime.running and oaaketh_runtime.username
+        else "RUNNING" if oaaketh_runtime.running else "STOPPED"
+    )
     text = (
         "<b>System / Bot Status</b>\n\n"
         f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
@@ -8582,6 +8589,7 @@ async def reply_admin_status(
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
+        f"<b>Oaaketh System Bot:</b> {html.escape(oaaketh_runtime_status)} · Token {'saved' if oaaketh_token_saved else 'missing'}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
@@ -8605,6 +8613,9 @@ async def reply_admin_status(
         smm_config_button = InlineKeyboardButton(
             style="success", text="SMM API Settings", callback_data="smm:config"
         )
+        oaaketh_token_button = InlineKeyboardButton(
+            style="success", text="Oaaketh Bot Token", callback_data="reply_admin:oaaketh_token"
+        )
         if generation_paused:
             rows.extend([
                 [
@@ -8616,6 +8627,7 @@ async def reply_admin_status(
                     ),
                 ],
                 [reader_button],
+                [oaaketh_token_button],
                 [smm_button, smm_config_button],
                 [
                     InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
@@ -8631,6 +8643,7 @@ async def reply_admin_status(
         else:
             rows.extend([
                 [maintenance_button, reader_button],
+                [oaaketh_token_button],
                 [smm_button, smm_config_button],
                 [InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
                 [
@@ -8658,6 +8671,27 @@ async def reply_admin_status(
 
 
 
+
+
+@router.callback_query(F.data == "reply_admin:oaaketh_token")
+async def reply_admin_oaaketh_token(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Open the Super Admin panel in your private Noyra chat.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "oaaketh_bot_token"
+    await call.message.edit_text(
+        "<b>Replace Oaaketh System Bot Token</b>\n\n"
+        "Send the new Telegram bot token here. Noyra will validate it with Telegram "
+        "before saving it encrypted in Neon and switching Oaaketh over.\n\n"
+        "The existing token and running bot remain unchanged if validation or secure saving fails.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+    )
+    await call.answer()
 
 
 async def _handle_pending_admin_action(
@@ -8736,6 +8770,64 @@ async def _handle_pending_admin_action(
             f"X Views bonus setting updated: <b>{html.escape(label)}</b>.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("xviews_admin:settings"),
+        )
+        return True
+
+    if action == "oaaketh_bot_token":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != "private":
+            await message.answer("Send the Oaaketh bot token only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer(
+                "Oaaketh bot token replacement cancelled.",
+                reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+            )
+            return True
+        if len(raw) < 30 or len(raw) > 256:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("That token length looks invalid. Send the Telegram bot token again or /cancel.")
+            return True
+        try:
+            await oaaketh_runtime.replace_token(raw)
+        except ValueError:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(
+                "That doesn't look like a valid Telegram bot token. The saved token and running bot were not changed. Try again or /cancel."
+            )
+            return True
+        except Exception:
+            logger.exception("[OAAKETH CONFIG] Replacement token failed; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(
+                "Telegram could not validate or securely save that token. The existing running bot was left unchanged. Send another token or /cancel."
+            )
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        running = oaaketh_runtime.running
+        await message.answer(
+            "<b>Oaaketh bot token saved securely.</b>\n\n"
+            "The replacement was validated by Telegram and encrypted in Neon runtime config.\n"
+            f"Runtime: <b>{'RUNNING' if running else 'STOPPED · bot remains disabled'}</b>\n"
+            "No Railway variable or database reset is required.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:status"),
         )
         return True
 

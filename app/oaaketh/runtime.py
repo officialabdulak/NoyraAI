@@ -167,6 +167,45 @@ class OaakethRuntime:
         await self.reload()
         return self.running
 
+    async def _activate_candidate_unlocked(self, candidate: Bot, identity) -> bool:
+        """Swap to a Telegram-validated bot without interrupting the old one prematurely."""
+        await self._stop_unlocked()
+        try:
+            await candidate.set_my_name(name="𝗢𝗮𝗮𝗸.𝗲𝘁𝗵")
+        except Exception as exc:
+            logger.info("Oaak.eth display name unchanged or unavailable: %s", exc)
+        try:
+            # Remove legacy commands from every standard Bot API scope, then
+            # publish only /start as the supported menu command.
+            for scope in (
+                None,
+                BotCommandScopeAllPrivateChats(),
+                BotCommandScopeAllGroupChats(),
+                BotCommandScopeAllChatAdministrators(),
+            ):
+                if scope is None:
+                    await candidate.delete_my_commands()
+                else:
+                    await candidate.delete_my_commands(scope=scope)
+            await candidate.set_my_commands([
+                BotCommand(command="start", description="Open Oaak.eth control panel"),
+            ])
+        except Exception:
+            logger.exception("Oaak.eth Telegram command reset was incomplete")
+        dispatcher = Dispatcher()
+        register_handlers(dispatcher)
+        self._bot = candidate
+        self._dispatcher = dispatcher
+        self._username = identity.username
+        self._task = asyncio.create_task(
+            self._poll(candidate, dispatcher), name="oaaketh-telegram-polling",
+        )
+        self._scheduler_task = asyncio.create_task(
+            self._schedule(candidate), name="oaaketh-daily-scheduler",
+        )
+        logger.info("Oaak.eth polling and scheduler started for @%s", identity.username or "bot")
+        return True
+
     async def reload(self) -> bool:
         async with self._lock:
             settings = get_settings()
@@ -188,43 +227,43 @@ class OaakethRuntime:
                     "Oaak.eth could not validate its token or initialize its isolated database tables."
                 ) from None
 
-            await self._stop_unlocked()
+            return await self._activate_candidate_unlocked(candidate, identity)
+
+    async def replace_token(self, token: str) -> bool:
+        """Validate a replacement first, then encrypt it and swap the isolated bot."""
+        normalized = str(token or "").strip()
+        if not normalized or normalized == "0" or len(normalized) > 256:
+            raise ValueError("A valid Telegram bot token is required.")
+        async with self._lock:
+            candidate = Bot(token=normalized)
             try:
-                await candidate.set_my_name(name="𝗢𝗮𝗮𝗸.𝗲𝘁𝗵")
-            except Exception as exc:
-                # Telegram returns BOT_NAME_NOT_MODIFIED when the desired name is already set.
-                logger.info("Oaak.eth display name unchanged or unavailable: %s", exc)
-            try:
-                # Remove legacy commands from every standard Bot API scope, then
-                # publish only /start as the supported menu command.
-                for scope in (
-                    None,
-                    BotCommandScopeAllPrivateChats(),
-                    BotCommandScopeAllGroupChats(),
-                    BotCommandScopeAllChatAdministrators(),
-                ):
-                    if scope is None:
-                        await candidate.delete_my_commands()
-                    else:
-                        await candidate.delete_my_commands(scope=scope)
-                await candidate.set_my_commands([
-                    BotCommand(command="start", description="Open Oaak.eth control panel"),
-                ])
+                identity = await candidate.get_me(request_timeout=10)
+                await ensure_schema()
             except Exception:
-                logger.exception("Oaak.eth Telegram command reset was incomplete")
-            dispatcher = Dispatcher()
-            register_handlers(dispatcher)
-            self._bot = candidate
-            self._dispatcher = dispatcher
-            self._username = identity.username
-            self._task = asyncio.create_task(
-                self._poll(candidate, dispatcher), name="oaaketh-telegram-polling",
-            )
-            self._scheduler_task = asyncio.create_task(
-                self._schedule(candidate), name="oaaketh-daily-scheduler",
-            )
-            logger.info("Oaak.eth polling and scheduler started for @%s", identity.username or "bot")
-            return True
+                try:
+                    await candidate.session.close()
+                except Exception:
+                    logger.warning("Could not close rejected Oaak.eth replacement session")
+                raise RuntimeError(
+                    "Telegram could not validate the replacement token. The saved token and running bot were left unchanged."
+                ) from None
+
+            try:
+                from ..secure_config import set_encrypted_setting
+                await set_encrypted_setting("OAAKETH_BOT_TOKEN", normalized)
+            except Exception:
+                try:
+                    await candidate.session.close()
+                except Exception:
+                    logger.warning("Could not close Oaak.eth candidate after secure-save failure")
+                raise RuntimeError(
+                    "The replacement token was validated but could not be saved securely. The existing bot was left running."
+                ) from None
+
+            if not get_settings().OAAKETH_BOT_ENABLED:
+                await candidate.session.close()
+                return False
+            return await self._activate_candidate_unlocked(candidate, identity)
 
     async def _poll(self, bot: Bot, dispatcher: Dispatcher) -> None:
         try:
