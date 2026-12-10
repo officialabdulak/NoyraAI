@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
+import re
 
 from aiogram import Dispatcher, F
 from aiogram.enums import ChatType
@@ -51,6 +53,34 @@ def _display_name(user) -> str:
     return " ".join(part for part in [user.first_name, user.last_name] if part).strip() or user.username or "Member"
 
 
+def _looks_like_link_submission(text: str) -> bool:
+    return bool(re.search(r"(?:https?://|www\.|\b(?:x\.com|twitter\.com)\b)", text or "", re.IGNORECASE))
+
+
+async def _delete_feedback_later(bot, chat_id: int, message_id: int) -> None:
+    await asyncio.sleep(30)
+    try:
+        await bot.delete_message(chat_id, message_id)
+    except Exception:
+        logger.debug("[OAAKETH] Temporary rejection notice %s could not be deleted", message_id, exc_info=True)
+
+
+async def _reject_link(message: Message, reason: str) -> None:
+    try:
+        await message.delete()
+    except Exception:
+        logger.warning("[OAAKETH] Could not delete rejected link message %s", message.message_id, exc_info=True)
+    try:
+        notice = await message.bot.send_message(
+            message.chat.id,
+            f"Link not accepted: {reason}",
+            message_thread_id=int(message.message_thread_id or 0) or None,
+        )
+        asyncio.create_task(_delete_feedback_later(message.bot, message.chat.id, notice.message_id))
+    except Exception:
+        logger.exception("[OAAKETH] Could not send temporary link rejection notice")
+
+
 def _is_group(message: Message) -> bool:
     return message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}
 
@@ -97,6 +127,8 @@ async def collect_links(message: Message) -> None:
     if daily_topic and thread_id == daily_topic:
         links = extract_tweet_links(text)
         if not links:
+            if _looks_like_link_submission(text):
+                await _reject_link(message, "Send a valid X post link in the format x.com/username/status/ID.")
             return
         saved = 0
         for link in links:
@@ -106,7 +138,7 @@ async def collect_links(message: Message) -> None:
                 )
                 saved += int(inserted)
             except ValueError as exc:
-                await message.reply(str(exc))
+                await _reject_link(message, str(exc))
                 return
         if saved:
             await message.reply(f"Saved {saved} Daily Engage post(s). Submissions close five minutes after session opening.")
@@ -119,18 +151,20 @@ async def collect_links(message: Message) -> None:
         kind = "repost"
 
     if kind:
-        links = extract_tweet_links(text)
+        links = extract_tweet_links(text, include_duplicates=True)
         if not links:
+            if _looks_like_link_submission(text):
+                await _reject_link(message, "That doesn't look like a valid X post link. Use x.com/username/status/ID.")
             return
         if len(links) > 1:
-            await message.reply("Please send one X post link per message in this topic.")
+            await _reject_link(message, "Please send one X post link per message in this topic.")
             return
         try:
             action_id, _ = await engagement.add_link_action(
                 message.chat.id, thread_id, kind, user.id, user.username, links[0], display_name
             )
         except ValueError as exc:
-            await message.reply(str(exc))
+            await _reject_link(message, str(exc))
             return
         try:
             await message.delete()
@@ -169,6 +203,8 @@ async def collect_links(message: Message) -> None:
     if follow_topic and thread_id == follow_topic:
         profile = engagement.parse_profile_url(text.strip())
         if not profile:
+            if _looks_like_link_submission(text):
+                await _reject_link(message, "Send a valid X profile link, for example x.com/username.")
             return
         try:
             await engagement.add_follow_profile(
@@ -176,7 +212,7 @@ async def collect_links(message: Message) -> None:
                 display_name, text.strip(),
             )
         except ValueError as exc:
-            await message.reply(str(exc))
+            await _reject_link(message, str(exc))
             return
         await message.reply(
             f"@{profile} shared their X profile: https://x.com/{profile}\n"
