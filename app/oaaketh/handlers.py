@@ -133,18 +133,27 @@ async def approve_join_request(request: ChatJoinRequest) -> None:
         )
         return
 
-    welcome_topic = _topic(config, "welcome")
-    if not welcome_topic:
+    topics = config.get("topics") or {}
+    try:
+        welcome_target = int(topics.get("welcome") or 0)
+    except (TypeError, ValueError):
+        welcome_target = 0
+    if not welcome_target:
+        return
+    # Welcome may be configured to the group chat ID (main chat), or a forum topic ID.
+    welcome_thread_id = None if welcome_target == chat_id else welcome_target
+    if welcome_thread_id is not None and welcome_thread_id < 0:
+        logger.warning("[OAAKETH] Invalid Welcome destination %s for group %s", welcome_target, chat_id)
         return
     name = html.escape(_display_name(request.from_user))
     user_id = int(request.from_user.id)
     try:
         await request.bot.send_message(
             chat_id,
-            f'Welcome <a href="tg://user?id={user_id}">{name}</a> to Oaak.eth!\\n\\n'
-            "Please introduce yourself, check the group topics, and follow the guidelines.\\n"
+            f'Welcome <a href="tg://user?id={user_id}">{name}</a> to Noyra Engagement.\n\n'
+            "Please introduce yourself, check the group rules, and follow the guidelines.\n"
             "We’re glad to have you here.",
-            message_thread_id=welcome_topic,
+            message_thread_id=welcome_thread_id,
             parse_mode="HTML",
             disable_web_page_preview=True,
         )
@@ -754,11 +763,11 @@ async def admin_input(message: Message) -> None:
             chat_id = int(pending["chat_id"])
             key = str(pending["topic_key"])
             value = int(raw)
-            if value < 0:
-                raise ValueError("Topic ID must be 0 or positive.")
             group = _find_group(groups, chat_id)
             if not group:
                 raise ValueError("That group no longer exists.")
+            if value < 0 and not (key == "welcome" and value == chat_id):
+                raise ValueError("Use a positive topic ID, 0 to disable, or the group ID for Welcome in the main chat.")
             group.setdefault("topics", {})[key] = value
             await _save_groups(groups)
             _ADMIN_PENDING.pop(user_id, None)
@@ -770,7 +779,7 @@ async def admin_input(message: Message) -> None:
         if ui:
             if action == "topic":
                 chat_id, key = int(pending["chat_id"]), str(pending["topic_key"])
-                text = f"<b>{_TOPIC_LABELS.get(key, 'Topic')}</b>\n\n{html.escape(str(exc))}\nSend a valid topic ID, or 0 to remove it."
+                text = f"<b>{_TOPIC_LABELS.get(key, 'Topic')}</b>\n\n{html.escape(str(exc))}\nSend a positive topic ID, 0 to remove it, or the group ID for Welcome in the main chat."
                 keyboard = _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}")
             else:
                 text = f"<b>{'Add Group' if action == 'add' else 'Edit Group'}</b>\n\n{html.escape(str(exc))}\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>"
