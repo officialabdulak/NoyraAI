@@ -134,50 +134,70 @@ async def approve_join_request(request: ChatJoinRequest) -> None:
         )
         return
 
+
+
+
+async def welcome_new_members(message: Message) -> None:
+    """Welcome every newly joined member, then remove Telegram's join service message."""
+    if not _is_group(message) or not message.new_chat_members:
+        return
+    chat_id = int(message.chat.id)
+    config = _group_config(chat_id)
+    if not config:
+        return
+
     topics = config.get("topics") or {}
     try:
         welcome_target = int(topics.get("welcome") or 0)
     except (TypeError, ValueError):
         welcome_target = 0
-    if not welcome_target:
-        return
-    # Welcome may be configured to the group chat ID (main chat), or a forum topic ID.
-    welcome_thread_id = None if welcome_target == chat_id else welcome_target
-    if welcome_thread_id is not None and welcome_thread_id < 0:
-        logger.warning("[OAAKETH] Invalid Welcome destination %s for group %s", welcome_target, chat_id)
-        return
-    name = html.escape(_display_name(request.from_user))
-    user_id = int(request.from_user.id)
-    try:
-        await request.bot.send_message(
-            chat_id,
-            f'Welcome <a href="tg://user?id={user_id}">{name}</a> to Noyra Engagement.\n\n'
-            "Please introduce yourself, check the group rules, and follow the guidelines.\n"
-            "We’re glad to have you here.",
-            message_thread_id=welcome_thread_id,
-            parse_mode="HTML",
-            disable_web_page_preview=True,
-        )
-    except Exception:
-        logger.exception(
-            "[OAAKETH] Member %s was approved, but the welcome message failed in group %s",
-            user_id, chat_id,
-        )
 
+    welcome_thread_id = None
+    if welcome_target:
+        if welcome_target == chat_id:
+            # The group ID means send the welcome in the main chat.
+            welcome_thread_id = None
+        elif welcome_target > 0:
+            # A positive ID means send the welcome inside that forum topic.
+            welcome_thread_id = welcome_target
+        else:
+            logger.warning(
+                "[OAAKETH] Invalid Welcome destination %s for group %s",
+                welcome_target, chat_id,
+            )
 
+        if welcome_target == chat_id or welcome_target > 0:
+            for member in message.new_chat_members:
+                name = html.escape(_display_name(member))
+                member_id = int(member.id)
+                try:
+                    await message.bot.send_message(
+                        chat_id,
+                        f'Welcome <a href="tg://user?id={member_id}">{name}</a> to Noyra Engagement.\\n\\n'
+                        "Please introduce yourself, check the group rules, and follow the guidelines.\\n"
+                        "We’re glad to have you here.",
+                        message_thread_id=welcome_thread_id,
+                        parse_mode="HTML",
+                        disable_web_page_preview=True,
+                    )
+                    logger.info(
+                        "[OAAKETH] Welcomed new member %s in group %s (destination=%s)",
+                        member_id, chat_id, welcome_target,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[OAAKETH] Could not welcome new member %s in group %s (destination=%s)",
+                        member_id, chat_id, welcome_target,
+                    )
+    else:
+        logger.warning("[OAAKETH] Welcome destination is not configured for group %s", chat_id)
 
-async def delete_join_notice(message: Message) -> None:
-    """Remove Telegram's automatic new-member service message in configured groups."""
-    if not _is_group(message) or not message.new_chat_members:
-        return
-    if not _group_config(message.chat.id):
-        return
     try:
         await message.delete()
     except Exception:
         logger.warning(
             "[OAAKETH] Could not delete Telegram join service message %s in group %s",
-            message.message_id, message.chat.id, exc_info=True,
+            message.message_id, chat_id, exc_info=True,
         )
 
 
@@ -872,7 +892,7 @@ async def admin_input(message: Message) -> None:
 
 def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.chat_join_request.register(approve_join_request)
-    dispatcher.message.register(delete_join_notice, F.new_chat_members)
+    dispatcher.message.register(welcome_new_members, F.new_chat_members)
     dispatcher.message.register(auto_pin_announcement)
     dispatcher.message.register(cmd_start, CommandStart())
     dispatcher.message.register(manual_mute, Command("mute"))
