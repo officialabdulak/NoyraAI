@@ -226,9 +226,9 @@ class PaymentService:
             ).strip()
             if not previous_key:
                 raise PaymentError(
-                    "This deposit wallet was encrypted with a different key. "
-                    "Do not generate or replace WALLET_ENCRYPTION_KEY. "
-                    "Restore the exact previous key as WALLET_ENCRYPTION_KEY_PREVIOUS, then retry."
+                    "This wallet belongs to a legacy encryption key that is not configured. "
+                    "No sweep was sent. If its original key is recovered, set it as "
+                    "WALLET_ENCRYPTION_KEY_PREVIOUS and retry."
                 ) from None
             try:
                 previous_fernet = Fernet(previous_key.encode())
