@@ -2,6 +2,7 @@ from app.oaaketh.engagement import (
     _reply_username,
     normalize_x_username,
     select_sample_tweets,
+    parse_profile_url,
 )
 
 
@@ -38,3 +39,49 @@ def test_normalize_x_username_rejects_invalid_values():
 
 def test_reply_username_reads_twitterapi_author_shape():
     assert _reply_username({"author": {"userName": "Abdoul"}}) == "abdoul"
+
+
+def test_follow_profile_link_parser_accepts_x_and_twitter_profiles():
+    assert parse_profile_url("https://x.com/Abdoul_01") == "abdoul_01"
+    assert parse_profile_url("https://twitter.com/Abdoul_01/") == "abdoul_01"
+
+
+def test_follow_profile_link_parser_rejects_post_links_and_other_hosts():
+    assert parse_profile_url("https://x.com/Abdoul_01/status/123") is None
+    assert parse_profile_url("https://example.com/Abdoul_01") is None
+
+
+def test_daily_schedule_uses_five_minute_submission_window_and_fixed_utc_ends():
+    from datetime import datetime, timezone
+    from app.oaaketh.runtime import _daily_window
+
+    window = _daily_window(datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc))
+    assert window is not None
+    key, starts, closes, ends = window
+    assert key == "2026-12-10-morning"
+    assert (starts.hour, starts.minute) == (8, 0)
+    assert (closes.hour, closes.minute) == (8, 5)
+    assert (ends.hour, ends.minute) == (11, 30)
+
+
+def test_daily_night_schedule_crosses_midnight():
+    from datetime import datetime, timezone
+    from app.oaaketh.runtime import _daily_window
+
+    window = _daily_window(datetime(2026, 12, 11, 4, 59, tzinfo=timezone.utc))
+    assert window is not None
+    key, starts, closes, ends = window
+    assert key == "2026-12-10-night"
+    assert starts.day == 10 and starts.hour == 19
+    assert closes.day == 10 and closes.hour == 19 and closes.minute == 5
+    assert ends.day == 11 and ends.hour == 5
+
+
+def test_daily_schedule_boundaries_are_exact():
+    from datetime import datetime, timezone
+    from app.oaaketh.runtime import _daily_window
+
+    assert _daily_window(datetime(2026, 12, 10, 11, 30, tzinfo=timezone.utc)) is None
+    assert _daily_window(datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)) is None
+    afternoon = _daily_window(datetime(2026, 12, 10, 12, 30, tzinfo=timezone.utc))
+    assert afternoon is not None and afternoon[0] == "2026-12-10-afternoon"
