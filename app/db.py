@@ -695,50 +695,119 @@ CREATE TRIGGER trg_credit_ledger_purchased_balance
 AFTER INSERT ON credit_ledger
 FOR EACH ROW EXECUTE FUNCTION maintain_purchased_credit_balance();
 
--- Reconstruct existing eligible P•C from the append-only ledger. Campaign,
--- referral, signup, trial, admin-gift and user-gift credits are deliberately excluded.
-UPDATE credit_accounts ca
-SET purchased_balance = GREATEST(0, COALESCE((
-    SELECT SUM(
-        CASE
-            WHEN cl.entry_type='credit' AND cl.amount>0
-                 AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
-                      OR cl.reference LIKE 'gift-claim:%')
-                THEN cl.amount
-            WHEN cl.entry_type='credit' AND cl.amount>0
-                 AND cl.metadata->>'source'='x_views_refund'
-                THEN cl.amount
-            WHEN cl.entry_type='credit' AND cl.amount>0
-                 AND cl.reference LIKE 'gift-reverse:%'
-                THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-            WHEN cl.entry_type='debit' AND cl.amount<0
-                 AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
-                THEN 0
-            WHEN cl.entry_type='debit' AND cl.amount<0
-                 AND cl.metadata ? 'purchased_credits_used'
-                THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-            WHEN cl.entry_type='debit' AND cl.amount<0
-                 AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                      OR cl.reference LIKE 'admin-credit-deduct:%'
-                      OR cl.reference LIKE 'gift-send:%')
-                THEN cl.amount
-            WHEN cl.entry_type='debit' AND cl.amount<0
-                 AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                THEN -GREATEST(
-                    0,
-                    -cl.amount
-                    -COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                    -COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0)
-                )
-            WHEN cl.entry_type='debit' AND cl.amount<0
-                THEN cl.amount
-            ELSE 0
-        END
-    )
-    FROM credit_ledger cl
-    WHERE cl.telegram_id=ca.telegram_id
-),0));
+-- Record the one-time reclassification without changing total wallet balances.
+CREATE TABLE IF NOT EXISTS credit_pool_migration_audit (
+    telegram_id BIGINT PRIMARY KEY,
+    balance_before BIGINT NOT NULL,
+    paid_before BIGINT NOT NULL,
+    paid_after BIGINT NOT NULL,
+    bonus_after BIGINT NOT NULL,
+    migrated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
+WITH derived AS (
+    SELECT ca.telegram_id,
+           LEAST(
+               GREATEST(COALESCE(ca.balance,0),0),
+               GREATEST(0,COALESCE(SUM(
+                   CASE
+                       WHEN cl.entry_type='credit' AND cl.amount>0
+                            AND (cl.reference LIKE 'payment:%'
+                                 OR cl.metadata->>'source'='admin_purchase'
+                                 OR cl.reference LIKE 'gift-claim:%')
+                           THEN cl.amount
+                       WHEN cl.entry_type='credit' AND cl.amount>0
+                            AND cl.metadata->>'source'='x_views_refund'
+                           THEN cl.amount
+                       WHEN cl.entry_type='credit' AND cl.amount>0
+                            AND cl.reference LIKE 'gift-reverse:%'
+                           THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                       WHEN cl.entry_type='debit' AND cl.amount<0
+                            AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                           THEN 0
+                       WHEN cl.entry_type='debit' AND cl.amount<0
+                            AND cl.metadata ? 'purchased_credits_used'
+                           THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                       WHEN cl.entry_type='debit' AND cl.amount<0
+                            AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                                 OR cl.reference LIKE 'admin-credit-deduct:%'
+                                 OR cl.reference LIKE 'gift-send:%')
+                           THEN cl.amount
+                       WHEN cl.entry_type='debit' AND cl.amount<0
+                            AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
+                           THEN -GREATEST(
+                               0,
+                               -cl.amount
+                               -COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                               -COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0)
+                           )
+                       WHEN cl.entry_type='debit' AND cl.amount<0
+                           THEN cl.amount
+                       ELSE 0
+                   END
+               ),0))
+           ) AS paid_after
+    FROM credit_accounts ca
+    LEFT JOIN credit_ledger cl ON cl.telegram_id=ca.telegram_id
+    GROUP BY ca.telegram_id,ca.balance
+)
+INSERT INTO credit_pool_migration_audit(
+    telegram_id,balance_before,paid_before,paid_after,bonus_after
+)
+SELECT ca.telegram_id,COALESCE(ca.balance,0),COALESCE(ca.purchased_balance,0),
+       derived.paid_after,GREATEST(0,COALESCE(ca.balance,0)-derived.paid_after)
+FROM credit_accounts ca
+JOIN derived ON derived.telegram_id=ca.telegram_id
+ON CONFLICT(telegram_id) DO NOTHING;
+
+-- P•C is reconstructed from verified payment/admin-P•C credits, gift claims,
+-- refunds and the paid portion of debits. All other credit sources remain G•C.
+-- The total balance is deliberately not modified.
+UPDATE credit_accounts ca
+SET purchased_balance = LEAST(
+    GREATEST(COALESCE(ca.balance,0),0),
+    GREATEST(0, COALESCE((
+        SELECT SUM(
+            CASE
+                WHEN cl.entry_type='credit' AND cl.amount>0
+                     AND (cl.reference LIKE 'payment:%'
+                          OR cl.metadata->>'source'='admin_purchase'
+                          OR cl.reference LIKE 'gift-claim:%')
+                    THEN cl.amount
+                WHEN cl.entry_type='credit' AND cl.amount>0
+                     AND cl.metadata->>'source'='x_views_refund'
+                    THEN cl.amount
+                WHEN cl.entry_type='credit' AND cl.amount>0
+                     AND cl.reference LIKE 'gift-reverse:%'
+                    THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                WHEN cl.entry_type='debit' AND cl.amount<0
+                     AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                    THEN 0
+                WHEN cl.entry_type='debit' AND cl.amount<0
+                     AND cl.metadata ? 'purchased_credits_used'
+                    THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                WHEN cl.entry_type='debit' AND cl.amount<0
+                     AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                          OR cl.reference LIKE 'admin-credit-deduct:%'
+                          OR cl.reference LIKE 'gift-send:%')
+                    THEN cl.amount
+                WHEN cl.entry_type='debit' AND cl.amount<0
+                     AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
+                    THEN -GREATEST(
+                        0,
+                        -cl.amount
+                        -COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                        -COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0)
+                    )
+                WHEN cl.entry_type='debit' AND cl.amount<0
+                    THEN cl.amount
+                ELSE 0
+            END
+        )
+        FROM credit_ledger cl
+        WHERE cl.telegram_id=ca.telegram_id
+    ),0))
+);
 
 -- giftable_balance is a subset of P•C, never G•C. Rebuild it from the
 -- append-only ledger on every startup so historical campaign bonuses cannot
