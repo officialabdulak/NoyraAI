@@ -215,7 +215,7 @@ class OaakethRuntime:
                     group = next((g for g in _groups() if str(g.get("chat_id", "")) == str(chat_id)), None)
                     topic_id = _topic(group) if group else None
                     try:
-                        report = await finish_session(chat_id, 0, bot)
+                        report = await finish_session(chat_id, 0, bot, session_id=session_id)
                         text = _session_report(report)
                         if topic_id:
                             await bot.send_message(chat_id, text, message_thread_id=topic_id)
