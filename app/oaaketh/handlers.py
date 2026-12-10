@@ -163,7 +163,7 @@ async def action_done(call: CallbackQuery) -> None:
         return
     try:
         action_id = int(call.data.rsplit(":", 1)[1])
-        inserted, count = await engagement.mark_action_done(action_id, call.from_user.id)
+        inserted, count = await engagement.mark_action_done(action_id, call.from_user.id, call.message.chat.id)
     except (ValueError, TypeError) as exc:
         await call.answer(str(exc), show_alert=True)
         return
