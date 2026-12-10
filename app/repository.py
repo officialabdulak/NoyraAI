@@ -3963,13 +3963,11 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             # giftable_balance is a transferability subset and is never added to P•C.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=GREATEST(COALESCE(ca.purchased_balance,0), GREATEST(0, COALESCE((
+                   SET purchased_balance=GREATEST(0, COALESCE((
                            SELECT SUM(CASE
                                WHEN cl.entry_type='credit' AND cl.amount>0
                                     AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
-                                         OR cl.reference LIKE 'credit-bonus-7d:payment:%'
-                                         OR cl.metadata->>'source'='credit_bonus_7d_admin_purchase'
-                                         OR cl.metadata->>'campaign'='credit_bonus_7d')
+                                         OR cl.reference LIKE 'gift-claim:%')
                                    THEN cl.amount
                                WHEN cl.entry_type='credit' AND cl.amount>0
                                     AND cl.metadata->>'source'='x_views_refund'
@@ -3990,7 +3988,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                    THEN LEAST(0, cl.amount
                                        + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                        + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                               ELSE 0 END) FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
+                               ELSE 0 END) FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0)),
                        updated_at=NOW()
                    WHERE ca.telegram_id=$1""",
                 telegram_id,
@@ -29984,14 +29982,12 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             # purchased_balance, which made valid P•C invisible to X Views.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=GREATEST(COALESCE(ca.purchased_balance,0), GREATEST(0,COALESCE((
+                   SET purchased_balance=GREATEST(0,COALESCE((
                        SELECT SUM(CASE
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND (cl.reference LIKE 'payment:%'
                                      OR cl.metadata->>'source'='admin_purchase'
-                                     OR cl.reference LIKE 'credit-bonus-7d:payment:%'
-                                     OR cl.metadata->>'source'='credit_bonus_7d_admin_purchase'
-                                     OR cl.metadata->>'campaign'='credit_bonus_7d')
+                                     OR cl.reference LIKE 'gift-claim:%')
                                THEN cl.amount
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND cl.metadata->>'source'='x_views_refund'
@@ -30044,12 +30040,15 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                 """,
                 int(telegram_id),
             )
-    purchased = int(row["purchased"]) if row else 0
+    persistent = int(row["purchased"]) if row else 0
+    paid = int(row["purchase_eligible"]) if row else 0
     daily_limit = int(row["daily_limit"]) if row else 5
     daily = min(max(0, int(row["daily"]) if row else 0), daily_limit)
     return {"daily": daily, "daily_limit": daily_limit,
-            "purchased": purchased, "purchase_eligible": int(row["purchase_eligible"]) if row else 0,
-            "total": daily + purchased, "unlimited": False}
+            "purchased": persistent, "paid": paid,
+            "bonus": max(0, persistent - paid),
+            "purchase_eligible": paid,
+            "total": daily + persistent, "unlimited": False}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -30074,12 +30073,13 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                 return False
             source = str((metadata or {}).get("source") or "").lower()
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
-            transferable = (str(reference).startswith("payment:") or source in
-                             {"admin_purchase", "credit_bonus_7d_admin_purchase", "x_views_refund"}
-                             or str(reference).startswith("gift-reverse:"))
+            transferable = (
+                str(reference).startswith(("payment:", "gift-claim:", "gift-reverse:"))
+                or source in {"admin_purchase", "x_views_refund"}
+            )
             is_purchased_credit = (
-                str(reference).startswith(("payment:", "credit-bonus-7d:", "gift-reverse:"))
-                or source in {"admin_purchase", "credit_bonus_7d_admin_purchase", "x_views_refund"}
+                str(reference).startswith(("payment:", "gift-claim:", "gift-reverse:"))
+                or source in {"admin_purchase", "x_views_refund"}
             )
             await conn.execute(
                 """INSERT INTO credit_accounts(
@@ -30182,6 +30182,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
 
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                         description: str = "Successful reply generation") -> bool:
+    """Spend reply-only daily allowance, then G•C, then P•C; X Views credits are separate."""
     amount = int(amount)
     if amount <= 0 or not reference:
         raise ValueError("A positive credit amount and unique reference are required.")
@@ -30199,20 +30200,31 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
-            daily_available = int(daily["remaining"]) if daily else 0
-            daily_used = min(daily_available, amount)
-            purchased_needed = amount - daily_used
+            daily_used = min(max(0, int(daily["remaining"])) if daily else 0, amount)
+            persistent_needed = amount - daily_used
 
-            account = None
-            if purchased_needed:
-                account = await conn.fetchrow(
-                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
-                    int(telegram_id),
-                )
-                if not account or int(account["balance"]) < purchased_needed:
-                    return False
+            account = await conn.fetchrow(
+                """SELECT balance,purchased_balance,giftable_balance
+                   FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE""",
+                int(telegram_id),
+            )
+            balance = max(0, int(account["balance"])) if account else 0
+            paid_balance = min(balance, max(0, int(account["purchased_balance"]))) if account else 0
+            bonus_balance = max(0, balance - paid_balance)
+            if persistent_needed > balance:
+                return False
 
-            # Recheck the idempotency key after acquiring both balance locks.
+            bonus_used = min(bonus_balance, persistent_needed)
+            paid_used = persistent_needed - bonus_used
+            if paid_used > paid_balance:
+                return False
+
+            # G•C is consumed before P•C. Within P•C, spend non-giftable paid
+            # credits first so gifting rights remain attached to the same credits.
+            giftable = min(paid_balance, max(0, int(account["giftable_balance"]))) if account else 0
+            non_giftable_paid = max(0, paid_balance - giftable)
+            giftable_used = max(0, paid_used - non_giftable_paid)
+
             prior = await conn.fetchrow(
                 "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
                 str(reference),
@@ -30222,26 +30234,19 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
             if daily_used:
                 await conn.execute(
-                    "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    """UPDATE daily_credit_allowances
+                       SET remaining=remaining-$2,updated_at=NOW()
+                       WHERE telegram_id=$1""",
                     int(telegram_id), daily_used,
                 )
-            giftable_used = 0
-            if purchased_needed:
-                account = await conn.fetchrow(
-                    "SELECT giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
-                    int(telegram_id),
-                )
-                giftable_used = min(
-                    int(account["giftable_balance"]) if account else 0,
-                    purchased_needed,
-                )
+            if persistent_needed:
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
                            giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
-                    int(telegram_id), purchased_needed, giftable_used,
+                    int(telegram_id), persistent_needed, giftable_used,
                 )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -30249,8 +30254,10 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                    ON CONFLICT(reference) DO NOTHING""",
                 int(telegram_id), -amount, str(reference), description,
                 json.dumps({
+                    "source": "reply_generation",
                     "daily_credits_used": daily_used,
-                    "purchased_credits_used": purchased_needed,
+                    "bonus_credits_used": bonus_used,
+                    "purchased_credits_used": paid_used,
                     "giftable_credits_used": giftable_used,
                 }),
             )
