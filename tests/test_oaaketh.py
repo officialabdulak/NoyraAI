@@ -115,3 +115,23 @@ def test_repost_submission_gate_stays_off_until_fifteen_other_links_exist():
     assert not _should_enforce_action_submission_gate(14, 15)
     assert _should_enforce_action_submission_gate(15, 15)
     assert _should_enforce_action_submission_gate(16, 15)
+
+def test_action_keyboard_shows_per_link_done_count_in_green():
+    from app.oaaketh.handlers import _action_keyboard
+
+    keyboard = _action_keyboard("repost", 42, "https://x.com/example/status/123", 7)
+    repost_button, done_button = keyboard.inline_keyboard[0]
+
+    assert repost_button.text == "Repost"
+    assert repost_button.url == "https://x.com/example/status/123"
+    assert done_button.text == "Done 7"
+    assert done_button.callback_data == "oaaketh:done:42"
+    assert done_button.style == "success"
+
+
+def test_action_keyboard_starts_done_counter_at_zero():
+    from app.oaaketh.handlers import _action_keyboard
+
+    keyboard = _action_keyboard("like", 9, "https://x.com/example/status/456")
+    assert keyboard.inline_keyboard[0][1].text == "Done 0"
+
