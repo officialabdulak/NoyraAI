@@ -273,6 +273,17 @@ async def add_submission(
                     int(session["id"]),
                 )
                 raise ValueError("The five-minute Daily Engage submission window has closed.")
+            # The session row is locked above, so this check and the insert below
+            # are serialized per group. A member gets exactly one link per session.
+            already_submitted = await conn.fetchval(
+                """SELECT EXISTS(
+                     SELECT 1 FROM oaaketh_submissions
+                     WHERE session_id=$1 AND telegram_id=$2
+                   )""",
+                int(session["id"]), int(telegram_id),
+            )
+            if already_submitted:
+                raise ValueError("You have already submitted your link for this Daily Engage session. One link per session is allowed.")
             clean = await link_identity(
                 conn, chat_id, telegram_id, parsed.username,
                 telegram_username, display_name,
