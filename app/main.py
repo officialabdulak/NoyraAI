@@ -98,6 +98,7 @@ feature_announcement_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
+purchase_alert_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
