@@ -573,7 +573,8 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     if not call.from_user or not _is_super_admin(call.from_user.id):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    user_id = int(call.from_user.id)    data = call.data or ""
+    user_id = int(call.from_user.id)
+    data = call.data or ""
     if data == "oaaketh:admin:home":
         _ADMIN_PENDING.pop(user_id, None)
         settings = get_settings()
