@@ -151,7 +151,7 @@ async def collect_links(message: Message) -> None:
         kind = "repost"
 
     if kind:
-        links = extract_tweet_links(text)
+        links = extract_tweet_links(text, include_duplicates=True)
         if not links:
             if _looks_like_link_submission(text):
                 await _reject_link(message, "That doesn't look like a valid X post link. Use x.com/username/status/ID.")
