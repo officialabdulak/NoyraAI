@@ -520,7 +520,7 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
     }
 
 
-PROFILE_RE = re.compile(r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]{1,15})/?$", re.I)
+PROFILE_RE = re.compile(r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/?$", re.I)
 
 def parse_profile_url(value: str) -> str | None:
     match = PROFILE_RE.fullmatch(str(value or "").strip().rstrip("/"))
