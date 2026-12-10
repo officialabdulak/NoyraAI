@@ -932,6 +932,32 @@ SET giftable_balance=LEAST(
 )
 WHERE ca.telegram_id IS NOT NULL;
 
+-- P•C is giftable by default. Earlier reconciliation could recover a user's
+-- remaining P•C from verified Paystack/Volboo payment records even when the
+-- corresponding legacy purchase ledger rows were missing. In that case the
+-- purchased_balance was correct but giftable_balance stayed at zero.
+-- Reconcile the giftable subset from the already-classified remaining P•C,
+-- preserving explicit admin lock/unlock adjustments. This does not touch the
+-- total wallet balance, does not restore spent credits, and cannot make G•C
+-- giftable because purchased_balance is the upper bound.
+UPDATE credit_accounts ca
+SET giftable_balance = LEAST(
+    GREATEST(0,COALESCE(ca.purchased_balance,0)),
+    GREATEST(
+        GREATEST(0,COALESCE(ca.giftable_balance,0)),
+        GREATEST(
+            0,
+            COALESCE(ca.purchased_balance,0) + COALESCE((
+                SELECT SUM(cl.amount)
+                FROM credit_ledger cl
+                WHERE cl.telegram_id=ca.telegram_id
+                  AND cl.metadata->>'source'='admin_transferability_adjustment'
+            ),0)
+        )
+    )
+)
+WHERE ca.telegram_id IS NOT NULL;
+
 -- The wallet migration is balance-preserving: legacy signup/referral/admin
 -- bonuses remain as G•C instead of being expired during this deployment.
 INSERT INTO bot_settings(key,value,updated_at)
