@@ -451,6 +451,33 @@ CREATE TABLE IF NOT EXISTS user_payment_wallets (
     encrypted_private_key TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- New permanent wallet generations. The original table remains the legacy
+-- archive so old payment intents can always resolve their exact address.
+CREATE TABLE IF NOT EXISTS user_payment_wallet_generations (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    address TEXT NOT NULL UNIQUE,
+    encrypted_private_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(telegram_id,generation)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_payment_wallet_generation_active
+ON user_payment_wallet_generations(telegram_id)
+WHERE status='active';
+
+-- Idempotency marker for the one-time, transactional Fernet key rotation.
+CREATE TABLE IF NOT EXISTS wallet_encryption_rotation (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    completed_at TIMESTAMPTZ,
+    reencrypted_wallets INTEGER NOT NULL DEFAULT 0,
+    locked_wallets INTEGER NOT NULL DEFAULT 0,
+    key_fingerprint TEXT
+);
+ALTER TABLE wallet_encryption_rotation
+ADD COLUMN IF NOT EXISTS key_fingerprint TEXT;
 CREATE TABLE IF NOT EXISTS payment_intents (
     id UUID PRIMARY KEY,
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
@@ -462,15 +489,34 @@ CREATE TABLE IF NOT EXISTS payment_intents (
     token_decimals SMALLINT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
       CHECK (status IN ('pending','verifying','paid','sweeping','completed','expired','failed')),
+    checkout_active BOOLEAN NOT NULL DEFAULT TRUE,
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS ix_payment_intents_user_created
 ON payment_intents(telegram_id, created_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS uq_active_payment_intent_user_method
-ON payment_intents(telegram_id,payment_method_id)
-WHERE status IN ('pending','verifying','sweeping');
+ALTER TABLE payment_intents
+ADD COLUMN IF NOT EXISTS checkout_active BOOLEAN NOT NULL DEFAULT TRUE;
+-- Verified payments may finish sweeping while the user starts a fresh checkout.
+-- Serialize this one-time index migration across simultaneous app startups.
+DO $
+DECLARE current_index_definition TEXT;
+BEGIN
+    PERFORM pg_advisory_xact_lock(781204612);
+    IF to_regclass('uq_active_payment_intent_user_method') IS NOT NULL THEN
+        SELECT pg_get_indexdef(to_regclass('uq_active_payment_intent_user_method'))
+        INTO current_index_definition;
+        IF current_index_definition NOT ILIKE '%checkout_active%' THEN
+            DROP INDEX uq_active_payment_intent_user_method;
+        END IF;
+    END IF;
+    IF to_regclass('uq_active_payment_intent_user_method') IS NULL THEN
+        EXECUTE 'CREATE UNIQUE INDEX uq_active_payment_intent_user_method
+                 ON payment_intents(telegram_id,payment_method_id)
+                 WHERE status IN (''pending'',''verifying'') AND checkout_active=TRUE';
+    END IF;
+END $;
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
     intent_id UUID NOT NULL UNIQUE REFERENCES payment_intents(id),

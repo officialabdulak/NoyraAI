@@ -11,7 +11,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/tes
 
 import pytest
 
-from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due
+from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due, _reencrypt_wallet_ciphertexts
 from app.repository import launch_reward_for_position
 
 
@@ -183,3 +183,109 @@ def test_previous_wallet_encryption_key_is_not_persisted_in_runtime_config():
     from app.secure_config import _EXCLUDED_KEYS
 
     assert "WALLET_ENCRYPTION_KEY_PREVIOUS" in _EXCLUDED_KEYS
+
+
+
+def test_wallet_key_rotation_reencrypts_valid_wallets_and_preserves_locked_history():
+    old_key = Fernet.generate_key()
+    new_key = Fernet.generate_key()
+    old_fernet = Fernet(old_key)
+    new_fernet = Fernet(new_key)
+    wallets = []
+    expected = {}
+    for _ in range(6):
+        account = Account.create()
+        encrypted = old_fernet.encrypt(account.key.hex().encode()).decode()
+        wallets.append({"address": account.address, "encrypted_private_key": encrypted})
+        expected[account.address] = account.key.hex()
+
+    # This simulates the one historical wallet whose original encryption key
+    # is unavailable. Rotation must preserve its row/ciphertext untouched.
+    locked_address = Account.create().address
+    locked_ciphertext = Fernet(Fernet.generate_key()).encrypt(b"unavailable-legacy-private-key").decode()
+    wallets.append({
+        "address": locked_address,
+        "encrypted_private_key": locked_ciphertext,
+    })
+
+    updates, locked = _reencrypt_wallet_ciphertexts(wallets, old_fernet, new_fernet)
+
+    assert len(updates) == 6
+    assert locked == [locked_address]
+    for address, encrypted in updates:
+        private_key = new_fernet.decrypt(encrypted.encode()).decode()
+        assert private_key == expected[address]
+        assert Account.from_key(private_key).address == address
+    assert next(row["encrypted_private_key"] for row in wallets if row["address"] == locked_address) == locked_ciphertext
+
+
+def test_wallet_key_rotation_aborts_on_wallet_address_mismatch():
+    old_key = Fernet.generate_key()
+    new_key = Fernet.generate_key()
+    account = Account.create()
+    other_account = Account.create()
+    encrypted = Fernet(old_key).encrypt(account.key.hex().encode()).decode()
+
+    with pytest.raises(PaymentError, match="key/address mismatch"):
+        _reencrypt_wallet_ciphertexts(
+            [{"address": other_account.address, "encrypted_private_key": encrypted}],
+            Fernet(old_key),
+            Fernet(new_key),
+        )
+
+
+
+def test_expired_checkout_releases_only_after_zero_balance_check(monkeypatch):
+    import app.payments as payments_module
+
+    zero_id = "zero-intent"
+    funded_id = "funded-intent"
+    unresolved_id = "rpc-intent"
+    rows = [
+        {"id": zero_id, "deposit_address": "0x0000000000000000000000000000000000000001", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0x0000000000000000000000000000000000000004", "network_name": "BNB"},
+        {"id": funded_id, "deposit_address": "0x0000000000000000000000000000000000000002", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0x0000000000000000000000000000000000000004", "network_name": "BNB"},
+        {"id": unresolved_id, "deposit_address": "0x0000000000000000000000000000000000000003", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0x0000000000000000000000000000000000000004", "network_name": "BNB"},
+    ]
+
+    class FakePool:
+        def __init__(self):
+            self.released = []
+
+        async def fetch(self, *_args):
+            return rows
+
+        async def execute(self, _sql, intent_id):
+            self.released.append(intent_id)
+            return "UPDATE 1"
+
+    class FakeEth:
+        def __init__(self, balance):
+            self.balance = balance
+
+        def contract(self, **_kwargs):
+            return SimpleNamespace(
+                functions=SimpleNamespace(
+                    balanceOf=lambda _address: SimpleNamespace(
+                        call=lambda: self.balance
+                    )
+                )
+            )
+
+    fake_pool = FakePool()
+    monkeypatch.setattr(payments_module, "pool", lambda: fake_pool)
+    service = PaymentService.__new__(PaymentService)
+
+    async def fake_web3(method):
+        if method["id"] == unresolved_id:
+            raise RuntimeError("RPC unavailable")
+        balance = 0 if method["id"] == zero_id else 500
+        return SimpleNamespace(eth=FakeEth(balance))
+
+    service._web3_for_method = fake_web3
+    result = asyncio.run(service.release_expired_empty_checkouts(123))
+
+    assert result == {"released": 1, "funded": 1, "unresolved": 1}
+    assert fake_pool.released == [zero_id]
