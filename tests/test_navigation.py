@@ -69,3 +69,5 @@ def test_super_admin_dashboard_has_standalone_revenue_button_and_route():
     assert "<b>Crypto Revenue:</b>" in source
     assert 'text="My Dashboard", callback_data="user_dashboard:open"' in source
     assert 'text="← Back", callback_data="super_admin:system"' in source
+    assert 'f"{crypto_total:,.2f}"' in source
+    assert 'InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),\n            InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")' in source
