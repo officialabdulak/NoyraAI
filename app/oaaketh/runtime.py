@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, BufferedInputFile
 from ..config import get_settings
 from ..db import pool
 from .engagement import (
-    close_submission_window, create_scheduled_session, ensure_schema,
+    close_submission_window, create_scheduled_session, ensure_schema, sync_configured_group,
     finish_session, scheduled_sessions_due,
 )
 from .handlers import register_handlers
@@ -176,6 +176,7 @@ class OaakethRuntime:
                         if not topic_id:
                             logger.warning("[OAAKETH] Daily topic missing for group %s", group.get("chat_id"))
                             continue
+                        await sync_configured_group(chat_id, str(group.get("title") or ""))
                         session = await create_scheduled_session(
                             chat_id, schedule_key, starts, closes, ends,
                         )
@@ -211,7 +212,7 @@ class OaakethRuntime:
                     if session_id in self._verified_sessions:
                         continue
                     chat_id = int(session["chat_id"])
-                    group = next((g for g in _groups() if int(g.get("chat_id", 0)) == chat_id), None)
+                    group = next((g for g in _groups() if str(g.get("chat_id", "")) == str(chat_id)), None)
                     topic_id = _topic(group) if group else None
                     try:
                         report = await finish_session(chat_id, 0, bot)
