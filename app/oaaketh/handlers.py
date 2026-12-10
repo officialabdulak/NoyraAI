@@ -313,17 +313,18 @@ def _groups_keyboard(action: str = "group") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _admin_keyboard() -> InlineKeyboardMarkup:
+def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
+    def button(label: str, action: str) -> InlineKeyboardButton:
+        return InlineKeyboardButton(
+            text=label,
+            callback_data=f"oaaketh:admin:{action}",
+            style="primary" if active == action else "success",
+        )
+
     return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="Add Group", callback_data="oaaketh:admin:add", style="success"),
-            InlineKeyboardButton(text="Manage Groups", callback_data="oaaketh:admin:groups"),
-        ],
-        [InlineKeyboardButton(text="Remove Group", callback_data="oaaketh:admin:remove")],
-        [
-            InlineKeyboardButton(text="Refresh", callback_data="oaaketh:admin:home"),
-            InlineKeyboardButton(text="Close", callback_data="oaaketh:admin:close"),
-        ],
+        [button("Add Group", "add"), button("Manage Groups", "groups")],
+        [button("Remove Group", "remove")],
+        [button("Refresh", "home"), button("Close", "close")],
     ])
 
 
