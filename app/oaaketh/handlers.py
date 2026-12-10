@@ -55,11 +55,17 @@ def _is_group(message: Message) -> bool:
     return message.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}
 
 
-def _action_keyboard(kind: str, action_id: int, url: str) -> InlineKeyboardMarkup:
+def _action_keyboard(
+    kind: str, action_id: int, url: str, done_count: int = 0,
+) -> InlineKeyboardMarkup:
     label = "Like" if kind == "like" else "Repost"
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=label, url=url),
-        InlineKeyboardButton(text="Done", callback_data=f"oaaketh:done:{action_id}"),
+        InlineKeyboardButton(
+            text=f"Done {int(done_count)}",
+            callback_data=f"oaaketh:done:{action_id}",
+            style="success",
+        ),
     ]])
 
 
@@ -182,7 +188,9 @@ async def action_done(call: CallbackQuery) -> None:
         return
     try:
         action_id = int(call.data.rsplit(":", 1)[1])
-        inserted, count = await engagement.mark_action_done(action_id, call.from_user.id, call.message.chat.id)
+        inserted, count, kind, url = await engagement.mark_action_done(
+            action_id, call.from_user.id, call.message.chat.id
+        )
     except (ValueError, TypeError) as exc:
         await call.answer(str(exc), show_alert=True)
         return
@@ -190,10 +198,16 @@ async def action_done(call: CallbackQuery) -> None:
         logger.exception("[OAAKETH] Could not record action completion")
         await call.answer("Couldn't save your completion. Please try again.", show_alert=True)
         return
+    try:
+        await call.message.edit_reply_markup(
+            reply_markup=_action_keyboard(kind, action_id, url, count)
+        )
+    except Exception:
+        logger.exception("[OAAKETH] Could not refresh Done counter for action %s", action_id)
     if not inserted:
-        await call.answer("Already counted. Your progress has not increased again.")
+        await call.answer(f"Already counted. This tweet has {count} Done.")
         return
-    await call.answer(f"Done recorded. Your completed links: {count}.")
+    await call.answer(f"Done recorded. This tweet has {count} Done.")
 
 
 
