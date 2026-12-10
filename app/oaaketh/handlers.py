@@ -140,10 +140,14 @@ async def collect_links(message: Message) -> None:
         try:
             await message.bot.send_message(
                 message.chat.id,
-                f"@{parsed.username} shared a {kind} task:\n{parsed.url}",
+                (
+                    f"Repost @{parsed.username} tweet :\n{parsed.url}"
+                    if kind == "repost"
+                    else f"@{parsed.username} shared a like task:\n{parsed.url}"
+                ),
                 message_thread_id=thread_id,
                 reply_markup=_action_keyboard(kind, action_id, parsed.url),
-                disable_web_page_preview=False,
+                disable_web_page_preview=True,
             )
         except Exception:
             await engagement.remove_action_link(action_id)
