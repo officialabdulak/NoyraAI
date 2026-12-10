@@ -240,6 +240,7 @@ class OaakethRuntime:
 
     async def _stop_unlocked(self) -> None:
         tasks = (self._scheduler_task, self._task)
+        bot = self._bot
         self._scheduler_task = None
         self._task = None
         self._bot = None
@@ -257,10 +258,10 @@ class OaakethRuntime:
                     pass
                 except Exception:
                     logger.exception("Oaak.eth background task shutdown failed")
-        # The polling and scheduler share one bot session, closed only once.
-        # The candidate Bot is retained by the completed polling task's closure.
-        if tasks[1] is not None:
-            # Access the bot instance before clearing it through local reference below.
-            pass
+        if bot is not None:
+            try:
+                await bot.session.close()
+            except Exception:
+                logger.exception("Oaak.eth Telegram session could not be closed cleanly")
 
 oaaketh_runtime = OaakethRuntime()
