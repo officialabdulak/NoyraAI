@@ -744,31 +744,36 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
             )
             return dict(row) if row else {}
 
-async def record_session_done(session_id: int, chat_id: int, telegram_id: int) -> bool:
-    """Record an optional per-session DONE confirmation from a participant."""
-    inserted = await pool().fetchval(
-        """INSERT INTO oaaketh_session_done_confirmations(session_id,chat_id,telegram_id)
-           SELECT $1,$2,$3
-           WHERE EXISTS (
-               SELECT 1 FROM oaaketh_submissions
-               WHERE session_id=$1 AND chat_id=$2 AND telegram_id=$3
-           )
-           ON CONFLICT(session_id,telegram_id) DO NOTHING
-           RETURNING telegram_id""",
-        int(session_id), int(chat_id), int(telegram_id),
-    )
-    if inserted is None:
-        participant = await pool().fetchval(
-            """SELECT EXISTS(
-                 SELECT 1 FROM oaaketh_submissions
-                 WHERE session_id=$1 AND chat_id=$2 AND telegram_id=$3
-               )""",
-            int(session_id), int(chat_id), int(telegram_id),
-        )
-        if not participant:
-            raise ValueError("This DONE confirmation is not assigned to your account.")
-        return False
-    return True
+async def record_session_done(session_id: int, chat_id: int, telegram_id: int) -> tuple[bool, int]:
+    """Record one DONE confirmation per participant and return the session total."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            inserted = await conn.fetchval(
+                """INSERT INTO oaaketh_session_done_confirmations(session_id,chat_id,telegram_id)
+                   SELECT $1,$2,$3
+                   WHERE EXISTS (
+                       SELECT 1 FROM oaaketh_submissions
+                       WHERE session_id=$1 AND chat_id=$2 AND telegram_id=$3
+                   )
+                   ON CONFLICT(session_id,telegram_id) DO NOTHING
+                   RETURNING telegram_id""",
+                int(session_id), int(chat_id), int(telegram_id),
+            )
+            if inserted is None:
+                participant = await conn.fetchval(
+                    """SELECT EXISTS(
+                         SELECT 1 FROM oaaketh_submissions
+                         WHERE session_id=$1 AND chat_id=$2 AND telegram_id=$3
+                       )""",
+                    int(session_id), int(chat_id), int(telegram_id),
+                )
+                if not participant:
+                    raise ValueError("This DONE confirmation is not assigned to your account.")
+            count = await conn.fetchval(
+                "SELECT COUNT(*) FROM oaaketh_session_done_confirmations WHERE session_id=$1",
+                int(session_id),
+            )
+            return inserted is not None, int(count or 0)
 
 
 async def close_submission_window(session_id: int) -> bool:

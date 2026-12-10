@@ -280,8 +280,7 @@ async def collect_links(message: Message) -> None:
             except ValueError as exc:
                 await _reject_link(message, str(exc))
                 return
-        if saved:
-            await message.reply(f"Saved {saved} Daily Engage post(s). Submissions close five minutes after session opening.")
+        # Submissions are stored silently; no per-link confirmation is sent.
         return
 
     kind = None
@@ -364,7 +363,7 @@ async def session_done(call: CallbackQuery) -> None:
         return
     try:
         session_id = int(call.data.rsplit(":", 1)[1])
-        inserted = await engagement.record_session_done(
+        inserted, count = await engagement.record_session_done(
             session_id, call.message.chat.id, call.from_user.id
         )
     except ValueError as exc:
@@ -374,7 +373,19 @@ async def session_done(call: CallbackQuery) -> None:
         logger.exception("[OAAKETH] Could not record Daily Engage confirmation")
         await call.answer("Couldn't save your confirmation. Please try again.", show_alert=True)
         return
-    await call.answer("DONE confirmation recorded." if inserted else "Your DONE confirmation was already recorded.")
+    try:
+        await call.message.edit_reply_markup(
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text=f"DONE {count}",
+                    callback_data=f"oaaketh:sessiondone:{session_id}",
+                    style="success",
+                )
+            ]])
+        )
+    except Exception:
+        logger.exception("[OAAKETH] Could not refresh session DONE counter for %s", session_id)
+    await call.answer(f"DONE {count}" if inserted else f"Already counted · DONE {count}")
 
 
 async def action_done(call: CallbackQuery) -> None:
