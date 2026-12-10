@@ -165,7 +165,7 @@ def select_sample_tweets(submissions: list[Any], limit: int = 5) -> list[Any]:
 def normalize_x_username(value: str) -> str:
     match = USERNAME_RE.fullmatch(str(value or "").strip())
     if not match:
-        raise ValueError("Send a valid X username, for example /setx @abdoul.")
+        raise ValueError("Send a valid X username, for example abdoul.")
     return match.group(1).lower()
 
 
