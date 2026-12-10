@@ -15,7 +15,7 @@ from .api import router as api_router
 from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts
 from .config import get_settings
 from .secure_config import load_encrypted_settings
-from .db import close, connect
+from .db import close, connect, pool
 from .payments import payment_service
 from .paystack import paystack_service
 from .notifications import notification_worker, subscriber_allowance_reset_worker
