@@ -768,7 +768,7 @@ async def record_session_done(session_id: int, chat_id: int, telegram_id: int) -
                     int(session_id), int(chat_id), int(telegram_id),
                 )
                 if not participant:
-                    raise ValueError("This DONE confirmation is not assigned to your account.")
+                    raise ValueError("You haven't entered the S1 session. Please wait for the next session.")
             count = await conn.fetchval(
                 "SELECT COUNT(*) FROM oaaketh_session_done_confirmations WHERE session_id=$1",
                 int(session_id),
