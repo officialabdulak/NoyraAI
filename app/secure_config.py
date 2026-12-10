@@ -99,13 +99,9 @@ async def load_encrypted_settings() -> bool:
                 encrypted_value,
             )
 
-        # Once a real environment token is configured, retire the legacy
-        # encrypted copy. Until then, retain it as a one-time migration fallback
-        # so this release can deploy without interrupting the currently working bot.
-        if has_environment_bot_token:
-            await conn.execute(
-                "DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'"
-            )
+        # Keep the encrypted BOT_TOKEN row as a durable recovery copy.
+        # A newly supplied environment token is persisted only after Telegram
+        # confirms it with getMe (see persist_bot_token), never during loading.
         rows = await conn.fetch(
             "SELECT setting_key, encrypted_value FROM noyra_runtime_config"
         )
@@ -160,6 +156,25 @@ async def load_encrypted_settings() -> bool:
         len(rows),
     )
     return True
+
+
+async def persist_bot_token(token: str) -> None:
+    """Encrypt and persist a Telegram token after its validity has been verified."""
+    normalized = str(token or "").strip()
+    if not normalized or normalized == "0":
+        raise ValueError("A real Telegram bot token is required.")
+    cipher = _cipher()
+    encrypted_value = _encrypt(cipher, "BOT_TOKEN", normalized)
+    await pool().execute(
+        """
+        INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+        VALUES('BOT_TOKEN', $1, NOW())
+        ON CONFLICT(setting_key) DO UPDATE
+        SET encrypted_value=EXCLUDED.encrypted_value, updated_at=NOW()
+        """,
+        encrypted_value,
+    )
+    logger.info("Verified Telegram bot token encrypted backup updated; token was not logged.")
 
 
 async def set_encrypted_setting(setting_key: str, value: Any) -> None:
