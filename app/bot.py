@@ -8678,6 +8678,8 @@ async def _show_noyra_engage_settings(target) -> None:
         "OaakethBot has its own Telegram session and dispatcher. Its failures are isolated from Noyra AI."
     )
     rows = [
+        [InlineKeyboardButton(style="success", text="Add / Update Group", callback_data="noyra_engage:group_add")],
+        [InlineKeyboardButton(style="success", text="Remove Group", callback_data="noyra_engage:group_remove")],
         [InlineKeyboardButton(style="success", text="Set / Replace Bot Token", callback_data="noyra_engage:token_set")],
         [InlineKeyboardButton(style="success", text="Disable OaakethBot" if enabled else "Enable OaakethBot", callback_data="noyra_engage:toggle")],
     ]
