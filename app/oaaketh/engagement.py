@@ -227,26 +227,36 @@ async def start_session(chat_id: int, admin_id: int) -> int:
             return int(session_id)
 
 
-async def add_submission(chat_id: int, telegram_id: int, url: str) -> tuple[bool, int]:
+async def add_submission(
+    chat_id: int, telegram_id: int, url: str,
+    telegram_username: str | None = None, display_name: str = "",
+) -> tuple[bool, int]:
     parsed = parse_tweet_url(url)
     if not parsed:
         raise ValueError("I couldn't recognize that X post link.")
+    if not parsed.username:
+        raise ValueError("Use a post URL containing its author's X username (x.com/username/status/ID).")
     async with pool().acquire() as conn:
         async with conn.transaction():
             session = await conn.fetchrow(
-                """SELECT id FROM oaaketh_sessions
-                   WHERE chat_id=$1 AND status='open' ORDER BY id DESC LIMIT 1
-                   FOR UPDATE""",
+                """SELECT id,submission_open,submission_closes_at
+                   FROM oaaketh_sessions
+                   WHERE chat_id=$1 AND status='open'
+                   ORDER BY id DESC LIMIT 1 FOR UPDATE""",
                 int(chat_id),
             )
-            if not session:
-                raise ValueError("There is no open session. Wait for an admin to start one.")
-            member = await conn.fetchrow(
-                "SELECT x_username FROM oaaketh_members WHERE chat_id=$1 AND telegram_id=$2",
-                int(chat_id), int(telegram_id),
+            if not session or not session["submission_open"]:
+                raise ValueError("Daily Engage submissions are closed. Keep engaging in the Likes and Reposts topics until session end.")
+            if session["submission_closes_at"] and session["submission_closes_at"] <= datetime.now(timezone.utc):
+                await conn.execute(
+                    "UPDATE oaaketh_sessions SET submission_open=FALSE WHERE id=$1",
+                    int(session["id"]),
+                )
+                raise ValueError("The five-minute Daily Engage submission window has closed.")
+            clean = await link_identity(
+                conn, chat_id, telegram_id, parsed.username,
+                telegram_username, display_name,
             )
-            if not member or not member["x_username"]:
-                raise ValueError("Set your X username first with /setx @username, then submit your post.")
             inserted = await conn.fetchval(
                 """INSERT INTO oaaketh_submissions(session_id,chat_id,telegram_id,tweet_id,tweet_url)
                    VALUES($1,$2,$3,$4,$5)
@@ -254,11 +264,13 @@ async def add_submission(chat_id: int, telegram_id: int, url: str) -> tuple[bool
                    RETURNING id""",
                 int(session["id"]), int(chat_id), int(telegram_id), parsed.tweet_id, parsed.url,
             )
+            if not inserted:
+                raise ValueError("That X post has already been submitted for this session.")
             count = await conn.fetchval(
                 "SELECT COUNT(*) FROM oaaketh_submissions WHERE session_id=$1",
                 int(session["id"]),
             )
-            return inserted is not None, int(count or 0)
+            return True, int(count or 0)
 
 
 def _reply_username(reply: dict[str, Any]) -> str:
