@@ -723,6 +723,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(cmd_start, CommandStart())
     dispatcher.message.register(manual_mute, Command("mute"))
     dispatcher.message.register(manual_unmute, Command("unmute"))
+    dispatcher.message.register(admin_input, F.chat.type == ChatType.PRIVATE, F.text)
     dispatcher.message.register(collect_links, F.text | F.caption)
     dispatcher.callback_query.register(admin_callbacks, F.data.startswith("oaaketh:admin:"))
     dispatcher.callback_query.register(action_done, F.data.startswith("oaaketh:done:"))
