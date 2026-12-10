@@ -533,6 +533,17 @@ async def action_done(call: CallbackQuery) -> None:
 _ADMIN_PENDING: dict[int, dict] = {}
 _ADMIN_UI: dict[int, dict] = {}
 
+
+def _restore_admin_panel_state(user_id: int, message) -> bool:
+    """Rebuild ephemeral panel coordinates from a Telegram callback message."""
+    if message is None:
+        return False
+    _ADMIN_UI[int(user_id)] = {
+        "chat_id": int(message.chat.id),
+        "message_id": int(message.message_id),
+    }
+    return True
+
 _TOPIC_LABELS = {
     "daily": "Daily Engage",
     "likes": "Likes",
@@ -718,6 +729,10 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     user_id = int(call.from_user.id)
+    # Panel coordinates used to live only in process memory. After a Railway
+    # deployment, restore them from the callback's own message so old buttons
+    # remain fully usable without requiring the user to send /start.
+    _restore_admin_panel_state(user_id, call.message)
     data = call.data or ""
     if data == "oaaketh:admin:home":
         _ADMIN_PENDING.pop(user_id, None)

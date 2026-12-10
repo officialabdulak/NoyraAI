@@ -192,6 +192,12 @@ class OaakethRuntime:
             ])
         except Exception:
             logger.exception("Oaak.eth Telegram command reset was incomplete")
+        # A stale webhook prevents getUpdates polling. Clear it without
+        # discarding queued messages so /start and callback updates are retained.
+        try:
+            await candidate.delete_webhook(drop_pending_updates=False)
+        except Exception:
+            logger.exception("[OAAKETH] Could not clear a stale webhook before polling")
         dispatcher = Dispatcher()
         register_handlers(dispatcher)
         self._bot = candidate
@@ -266,12 +272,29 @@ class OaakethRuntime:
             return await self._activate_candidate_unlocked(candidate, identity)
 
     async def _poll(self, bot: Bot, dispatcher: Dispatcher) -> None:
-        try:
-            await dispatcher.start_polling(bot, handle_signals=False)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Oaak.eth polling stopped unexpectedly; Noyra AI remains independent")
+        """Keep Oaak.eth listening through transient Telegram/network failures."""
+        retry_delay = 2
+        while True:
+            try:
+                # Do not let a polling-cycle failure close the reusable Bot session.
+                await dispatcher.start_polling(
+                    bot,
+                    handle_signals=False,
+                    close_bot_session=False,
+                    allowed_updates=dispatcher.resolve_used_update_types(),
+                )
+                # start_polling normally runs until cancellation. If it returns
+                # unexpectedly, treat that as a recoverable interruption.
+                logger.warning("[OAAKETH] Polling returned; restarting in %s seconds", retry_delay)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "[OAAKETH] Polling failed; automatically retrying in %s seconds",
+                    retry_delay,
+                )
+            await asyncio.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 60)
 
     async def _schedule(self, bot: Bot) -> None:
         while True:

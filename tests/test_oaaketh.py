@@ -222,7 +222,7 @@ def test_daily_engage_done_confirmation_is_optional_and_session_scoped():
     keyboard = _done_keyboard(321)
     button = keyboard.inline_keyboard[0][0]
 
-    assert button.text == "DONE"
+    assert button.text == "DONE 0"
     assert button.callback_data == "oaaketh:sessiondone:321"
     assert button.style == "success"
 
@@ -262,3 +262,22 @@ def test_oaaketh_admin_form_places_back_and_cancel_side_by_side():
     assert len(keyboard.inline_keyboard) == 1
     assert [button.text for button in keyboard.inline_keyboard[0]] == ["Back", "Cancel"]
     assert keyboard.inline_keyboard[0][1].callback_data == "oaaketh:admin:cancel"
+
+
+def test_admin_panel_message_state_can_be_restored_from_existing_message():
+    from types import SimpleNamespace
+    from app.oaaketh import handlers
+
+    user_id = 123456
+    handlers._ADMIN_UI.pop(user_id, None)
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=987654),
+        message_id=456,
+    )
+    assert handlers._restore_admin_panel_state(user_id, message)
+    assert handlers._ADMIN_UI[user_id] == {
+        "chat_id": 987654,
+        "message_id": 456,
+    }
+    assert not handlers._restore_admin_panel_state(user_id, None)
+    handlers._ADMIN_UI.pop(user_id, None)
