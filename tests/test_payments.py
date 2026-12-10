@@ -1,6 +1,10 @@
 import asyncio
 import os
-from decimal import Decimal\nfrom types import SimpleNamespace\n\nfrom cryptography.fernet import Fernet
+from decimal import Decimal
+from types import SimpleNamespace
+
+from cryptography.fernet import Fernet
+from eth_account import Account
 
 os.environ.setdefault("BOT_TOKEN", "test-token")
 os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
@@ -125,7 +129,7 @@ def _wallet_service(current_key: bytes, previous_key: bytes = b""):
 def test_legacy_wallet_key_can_decrypt_only_with_matching_address():
     current_key = Fernet.generate_key()
     previous_key = Fernet.generate_key()
-    account = __import__("eth_account").Account.create()
+    account = Account.create()
     encrypted = Fernet(previous_key).encrypt(account.key.hex().encode()).decode()
 
     private_key, used_previous = _wallet_service(
