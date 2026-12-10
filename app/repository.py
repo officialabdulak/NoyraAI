@@ -30588,7 +30588,7 @@ async def get_giftable_balance(telegram_id: int) -> int:
     # Never expose transferable credits that exceed the user's actual purchased balance.
     row = await pool().fetchrow(
         """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
-                        GREATEST(COALESCE(balance,0),0)) AS giftable_balance
+                        GREATEST(COALESCE(purchased_balance,0),0)) AS giftable_balance
            FROM credit_accounts WHERE telegram_id=$1""",
         int(telegram_id),
     )
@@ -30625,11 +30625,12 @@ async def create_credit_gift(
             if not target:
                 raise ValueError("The recipient is not an active Noyra user.")
             wallet = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 sender,
             )
             balance = max(0, int(wallet["balance"])) if wallet else 0
-            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            paid_balance = min(balance, max(0, int(wallet["purchased_balance"]))) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), paid_balance) if wallet else 0
             if giftable < amount:
                 raise ValueError(
                     f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
