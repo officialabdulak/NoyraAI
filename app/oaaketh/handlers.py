@@ -7,6 +7,7 @@ import logging
 import re
 
 from aiogram import Dispatcher, F
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Command, CommandStart
 from aiogram.enums import ChatType
 from aiogram.types import (
@@ -183,16 +184,16 @@ async def delete_join_notice(message: Message) -> None:
 async def auto_pin_announcement(message: Message) -> None:
     """Automatically pin messages posted by group admins in the configured Announcement topic."""
     if not _is_group(message) or not message.from_user:
-        return
+        raise SkipHandler
     config = _group_config(message.chat.id)
     announcement_topic = _topic(config, "announcement") if config else None
     if not announcement_topic or int(message.message_thread_id or 0) != announcement_topic:
-        return
+        raise SkipHandler
     try:
         member = await message.bot.get_chat_member(message.chat.id, message.from_user.id)
         status = getattr(member.status, "value", member.status)
         if status not in {"administrator", "creator"}:
-            return
+            raise SkipHandler
         await message.bot.pin_chat_message(
             chat_id=message.chat.id,
             message_id=message.message_id,
