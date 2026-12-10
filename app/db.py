@@ -1467,6 +1467,29 @@ CREATE TABLE IF NOT EXISTS crypto_wallet_reset_admin_notices (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- One-time cleanup of the explicitly approved alt-account crypto test order.
+CREATE TABLE IF NOT EXISTS crypto_test_order_cleanup_state (
+    reset_key TEXT PRIMARY KEY,
+    order_id UUID NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    completed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS crypto_test_order_cleanup_user_notices (
+    telegram_id BIGINT PRIMARY KEY,
+    sent_at TIMESTAMPTZ,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS crypto_test_order_cleanup_admin_notices (
+    telegram_id BIGINT PRIMARY KEY,
+    sent_at TIMESTAMPTZ,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Feedback rewards are non-expiring X Views-only credits.
 INSERT INTO x_views_bonus_campaigns(
     campaign_id,campaign_name,credits_per_user,duration_days,recipients_count
