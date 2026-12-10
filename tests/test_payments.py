@@ -232,3 +232,60 @@ def test_wallet_key_rotation_aborts_on_wallet_address_mismatch():
             Fernet(old_key),
             Fernet(new_key),
         )
+
+
+
+def test_expired_checkout_releases_only_after_zero_balance_check(monkeypatch):
+    import app.payments as payments_module
+
+    zero_id = "zero-intent"
+    funded_id = "funded-intent"
+    unresolved_id = "rpc-intent"
+    rows = [
+        {"id": zero_id, "deposit_address": "0xzero", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0xtoken"},
+        {"id": funded_id, "deposit_address": "0xfunded", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0xtoken"},
+        {"id": unresolved_id, "deposit_address": "0xrpc", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0xtoken"},
+    ]
+
+    class FakePool:
+        def __init__(self):
+            self.released = []
+
+        async def fetch(self, *_args):
+            return rows
+
+        async def execute(self, _sql, intent_id):
+            self.released.append(intent_id)
+            return "UPDATE 1"
+
+    class FakeEth:
+        def __init__(self, balance):
+            self.balance = balance
+
+        def contract(self, **_kwargs):
+            return SimpleNamespace(
+                functions=SimpleNamespace(
+                    balanceOf=lambda _address: SimpleNamespace(
+                        call=lambda: self.balance
+                    )
+                )
+            )
+
+    fake_pool = FakePool()
+    monkeypatch.setattr(payments_module, "pool", lambda: fake_pool)
+    service = PaymentService.__new__(PaymentService)
+
+    async def fake_web3(method):
+        if method["id"] == unresolved_id:
+            raise RuntimeError("RPC unavailable")
+        balance = 0 if method["id"] == zero_id else 500
+        return SimpleNamespace(eth=FakeEth(balance))
+
+    service._web3_for_method = fake_web3
+    result = asyncio.run(service.release_expired_empty_checkouts(123))
+
+    assert result == {"released": 1, "funded": 1, "unresolved": 1}
+    assert fake_pool.released == [zero_id]
