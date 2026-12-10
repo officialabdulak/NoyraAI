@@ -7,7 +7,7 @@ import math
 from datetime import datetime, timedelta, timezone
 
 from aiogram.enums import ParseMode
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from . import repository
 from .owlet import OwletError, owlet_client
@@ -79,6 +79,7 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
     try:
         await bot.send_message(
             telegram_id, body, parse_mode=ParseMode.HTML,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
             reply_markup=_completion_keyboard(),
         )
         await repository.mark_x_views_completion_notified(order_id)
