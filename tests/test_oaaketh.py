@@ -264,20 +264,23 @@ def test_oaaketh_admin_form_places_back_and_cancel_side_by_side():
     assert keyboard.inline_keyboard[0][1].callback_data == "oaaketh:admin:cancel"
 
 
-def test_admin_panel_message_state_can_be_restored_from_existing_message():
+def test_admin_panel_state_is_isolated_per_message():
     from types import SimpleNamespace
     from app.oaaketh import handlers
 
     user_id = 123456
-    handlers._ADMIN_UI.pop(user_id, None)
-    message = SimpleNamespace(
-        chat=SimpleNamespace(id=987654),
-        message_id=456,
-    )
-    assert handlers._restore_admin_panel_state(user_id, message)
-    assert handlers._ADMIN_UI[user_id] == {
-        "chat_id": 987654,
-        "message_id": 456,
-    }
-    assert not handlers._restore_admin_panel_state(user_id, None)
-    handlers._ADMIN_UI.pop(user_id, None)
+    first = SimpleNamespace(chat=SimpleNamespace(id=987654), message_id=456)
+    second = SimpleNamespace(chat=SimpleNamespace(id=987654), message_id=789)
+
+    first_key = handlers._restore_admin_panel_state(user_id, first)
+    second_key = handlers._restore_admin_panel_state(user_id, second)
+
+    assert first_key == (user_id, 987654, 456)
+    assert second_key == (user_id, 987654, 789)
+    assert first_key != second_key
+    assert handlers._ADMIN_UI[first_key] == {"chat_id": 987654, "message_id": 456}
+    assert handlers._ADMIN_UI[second_key] == {"chat_id": 987654, "message_id": 789}
+    assert handlers._restore_admin_panel_state(user_id, None) is None
+
+    handlers._ADMIN_UI.pop(first_key, None)
+    handlers._ADMIN_UI.pop(second_key, None)
