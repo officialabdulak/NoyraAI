@@ -766,7 +766,7 @@ ON CONFLICT(telegram_id) DO NOTHING;
 UPDATE credit_accounts ca
 SET purchased_balance = LEAST(
     GREATEST(COALESCE(ca.balance,0),0),
-    GREATEST(0, COALESCE((
+    GREATEST(0, COALESCE(ca.purchased_balance,0), COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0), COALESCE((
         SELECT SUM(
             CASE
                 WHEN cl.entry_type='credit' AND cl.amount>0
@@ -847,6 +847,28 @@ SET giftable_balance = LEAST(
         FROM credit_ledger cl
         WHERE cl.telegram_id=ca.telegram_id
     ),0))
+)
+WHERE ca.telegram_id IS NOT NULL;
+
+-- Restore the pre-migration paid-credit snapshot when legacy ledger rows are
+-- incomplete. The audit snapshot was captured before the first reclassification
+-- and is a trusted source of existing P•C; current wallet balance remains the cap.
+UPDATE credit_accounts ca
+SET giftable_balance=LEAST(
+    GREATEST(0,COALESCE(ca.purchased_balance,0)),
+    GREATEST(
+        GREATEST(0,COALESCE(ca.giftable_balance,0)),
+        COALESCE((
+            SELECT GREATEST(0,a.paid_before + COALESCE((
+                SELECT SUM(cl.amount)
+                FROM credit_ledger cl
+                WHERE cl.telegram_id=ca.telegram_id
+                  AND cl.metadata->>'source'='admin_transferability_adjustment'
+            ),0))
+            FROM credit_pool_migration_audit a
+            WHERE a.telegram_id=ca.telegram_id
+        ),0)
+    )
 )
 WHERE ca.telegram_id IS NOT NULL;
 
