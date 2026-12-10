@@ -354,7 +354,8 @@ async def collect_links(message: Message) -> None:
             return
         await message.reply(
             f"@{profile} shared their X profile: https://x.com/{profile}\n"
-            "Following is voluntary. No follow checks or completion counts are used."
+            "Following is voluntary. No follow checks or completion counts are used.",
+            disable_web_page_preview=True,
         )
 
 
