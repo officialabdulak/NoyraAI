@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # On-chain credit payments. Secrets must only be set in Railway variables.
     PAYMENT_MODE_ENABLED: bool = False
     WALLET_ENCRYPTION_KEY: str = ""
+    # Optional legacy Fernet key used only to recover wallets encrypted before key rotation.
+    # Supplied directly by Railway and deliberately excluded from encrypted runtime config.
+    WALLET_ENCRYPTION_KEY_PREVIOUS: str = ""
     GAS_WALLET_PRIVATE_KEY: str = ""
     TREASURY_ADDRESS: str = ""
     CREDITS_PER_USD: int = 1000
