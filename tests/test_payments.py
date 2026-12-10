@@ -242,12 +242,12 @@ def test_expired_checkout_releases_only_after_zero_balance_check(monkeypatch):
     funded_id = "funded-intent"
     unresolved_id = "rpc-intent"
     rows = [
-        {"id": zero_id, "deposit_address": "0xzero", "chain_id": 56,
-         "rpc_url": "https://rpc.example", "token_address": "0xtoken"},
-        {"id": funded_id, "deposit_address": "0xfunded", "chain_id": 56,
-         "rpc_url": "https://rpc.example", "token_address": "0xtoken"},
-        {"id": unresolved_id, "deposit_address": "0xrpc", "chain_id": 56,
-         "rpc_url": "https://rpc.example", "token_address": "0xtoken"},
+        {"id": zero_id, "deposit_address": "0x0000000000000000000000000000000000000001", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0x0000000000000000000000000000000000000004", "network_name": "BNB"},
+        {"id": funded_id, "deposit_address": "0x0000000000000000000000000000000000000002", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0x0000000000000000000000000000000000000004", "network_name": "BNB"},
+        {"id": unresolved_id, "deposit_address": "0x0000000000000000000000000000000000000003", "chain_id": 56,
+         "rpc_url": "https://rpc.example", "token_address": "0x0000000000000000000000000000000000000004", "network_name": "BNB"},
     ]
 
     class FakePool:
