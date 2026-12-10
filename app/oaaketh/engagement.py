@@ -695,3 +695,7 @@ async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
         now,
     )
     return [dict(row) for row in rows]
+
+
+async def remove_action_link(action_id: int) -> None:
+    await pool().execute("DELETE FROM oaaketh_action_links WHERE id=$1", int(action_id))
