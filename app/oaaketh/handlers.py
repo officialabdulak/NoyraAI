@@ -141,8 +141,9 @@ async def approve_join_request(request: ChatJoinRequest) -> None:
     try:
         await request.bot.send_message(
             chat_id,
-            f'<a href="tg://user?id={user_id}">{name}</a>, welcome to the group! '
-            "Please check the topics and follow the group guidelines.",
+            f'Welcome <a href="tg://user?id={user_id}">{name}</a> to Oaak.eth!\\n\\n'
+            "Please introduce yourself, check the group topics, and follow the guidelines.\\n"
+            "We’re glad to have you here.",
             message_thread_id=welcome_topic,
             parse_mode="HTML",
             disable_web_page_preview=True,
@@ -151,6 +152,22 @@ async def approve_join_request(request: ChatJoinRequest) -> None:
         logger.exception(
             "[OAAKETH] Member %s was approved, but the welcome message failed in group %s",
             user_id, chat_id,
+        )
+
+
+
+async def delete_join_notice(message: Message) -> None:
+    """Remove Telegram's automatic new-member service message in configured groups."""
+    if not _is_group(message) or not message.new_chat_members:
+        return
+    if not _group_config(message.chat.id):
+        return
+    try:
+        await message.delete()
+    except Exception:
+        logger.warning(
+            "[OAAKETH] Could not delete Telegram join service message %s in group %s",
+            message.message_id, message.chat.id, exc_info=True,
         )
 
 
@@ -769,6 +786,7 @@ async def admin_input(message: Message) -> None:
 
 def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.chat_join_request.register(approve_join_request)
+    dispatcher.message.register(delete_join_notice, F.new_chat_members)
     dispatcher.message.register(cmd_start, CommandStart())
     dispatcher.message.register(manual_mute, Command("mute"))
     dispatcher.message.register(manual_unmute, Command("unmute"))
