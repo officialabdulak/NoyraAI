@@ -1693,8 +1693,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         await call.message.edit_text(
             "<b>X Views Panel</b>\n\n"
             f"Orders: <b>{int(summary['orders']):,}</b> · Buyers: <b>{int(summary['buyers']):,}</b>\n"
-            f"Views ordered: <b>{int(summary['views_ordered']):,}</b>\n"
-            f"Credits spent: <b>{int(summary['credits_charged']):,}</b>\n"
+            f"Views ordered: <b>{int(summary['views_ordered']):,}</b> · Credits spent: <b>{int(summary['credits_charged']):,}</b>\n"
             f"Bonus credits currently available: <b>{int(stats['bonus']['remaining']):,}</b>\n\n"
             f"Regift settings: <b>{settings['credits']:,} credits / {settings['days']} days</b>\n"
             f"Bonus reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>",
