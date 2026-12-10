@@ -513,7 +513,7 @@ class PaymentService:
             JOIN payment_methods pm ON pm.id=pi.payment_method_id
             WHERE pi.telegram_id=$1
               AND pi.status IN ('pending','verifying','sweeping')
-              AND pi.expires_at > NOW()
+              AND (pi.status='sweeping' OR pi.checkout_active=TRUE)
             ORDER BY pi.updated_at DESC, pi.created_at DESC
             LIMIT 1
             """,
@@ -582,7 +582,7 @@ class PaymentService:
 
                 cancelled = await conn.fetchrow(
                     """UPDATE payment_intents
-                       SET status='expired', updated_at=NOW()
+                       SET status='expired',checkout_active=FALSE,updated_at=NOW()
                        WHERE id=$1 AND telegram_id=$2 AND status='pending'
                        RETURNING id, credits, purpose""",
                     intent_uuid, int(telegram_id),
@@ -772,6 +772,63 @@ class PaymentService:
             "display_amount": format(Decimal(str(updated["expected_amount"])).normalize(), "f"),
         }
 
+    async def release_expired_empty_checkouts(self, telegram_id: int) -> dict[str, int]:
+        """Release expired checkout slots only after confirming their address is empty."""
+        rows = await pool().fetch(
+            """SELECT pi.id,pi.deposit_address,pm.chain_id,pm.rpc_url,pm.token_address
+               FROM payment_intents pi
+               JOIN payment_methods pm ON pm.id=pi.payment_method_id
+               WHERE pi.telegram_id=$1 AND pi.status='pending'
+                 AND pi.checkout_active=TRUE AND pi.expires_at<=NOW()
+                 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.intent_id=pi.id)
+               ORDER BY pi.created_at""",
+            int(telegram_id),
+        )
+        released = 0
+        funded = 0
+        unresolved = 0
+        for row in rows:
+            try:
+                method = dict(row)
+                w3 = await self._web3_for_method(method)
+                token = w3.eth.contract(
+                    address=Web3.to_checksum_address(str(row["token_address"])),
+                    abi=[{
+                        "inputs": [{"name": "account", "type": "address"}],
+                        "name": "balanceOf",
+                        "outputs": [{"type": "uint256"}],
+                        "stateMutability": "view",
+                        "type": "function",
+                    }],
+                )
+                balance = int(await asyncio.to_thread(
+                    token.functions.balanceOf(
+                        Web3.to_checksum_address(str(row["deposit_address"]))
+                    ).call
+                ))
+            except Exception:
+                unresolved += 1
+                logger.warning(
+                    "Could not verify an expired crypto checkout; it remains active for safety."
+                )
+                continue
+
+            if balance > 0:
+                funded += 1
+                continue
+
+            result = await pool().execute(
+                """UPDATE payment_intents SET checkout_active=FALSE,updated_at=NOW()
+                   WHERE id=$1 AND status='pending' AND checkout_active=TRUE
+                     AND expires_at<=NOW()
+                     AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.intent_id=$1)""",
+                row["id"],
+            )
+            if result.endswith("1"):
+                released += 1
+
+        return {"released": released, "funded": funded, "unresolved": unresolved}
+
     async def create_intent(self, telegram_id: int, credits: int, method_id: int) -> dict[str, Any]:
         credits = int(credits)
         if credits < 1 or credits > 100_000_000:
@@ -782,20 +839,22 @@ class PaymentService:
         )
         if not method:
             raise PaymentError("That payment method is unavailable.")
-        await pool().execute(
-            """UPDATE payment_intents SET status='expired',updated_at=NOW()
-               WHERE telegram_id=$1 AND status='pending' AND expires_at<=NOW()""",
-            int(telegram_id),
-        )
+
+        # An expired address is released only after an on-chain zero-balance check.
+        # Funded or RPC-unreachable checkouts stay verifiable and keep their slot.
+        await self.release_expired_empty_checkouts(telegram_id)
         active = await pool().fetchrow(
             """SELECT id FROM payment_intents
-               WHERE telegram_id=$1 AND payment_method_id=$2
-                 AND status IN ('pending','verifying')
+               WHERE telegram_id=$1 AND status IN ('pending','verifying')
+                 AND checkout_active=TRUE
                LIMIT 1""",
-            int(telegram_id), int(method_id),
+            int(telegram_id),
         )
         if active:
-            raise PaymentError("You already have an active purchase for this payment method. Verify it or wait for it to expire.")
+            raise PaymentError(
+                "You already have an active crypto checkout. Verify it or wait for it to expire."
+            )
+
         address = await self.ensure_deposit_wallet(telegram_id)
         amount_usd = Decimal(credits) / Decimal(self.credits_per_usd)
         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
@@ -803,17 +862,34 @@ class PaymentService:
         if amount <= 0:
             raise PaymentError("The amount is below this token's precision.")
         intent_id = uuid.uuid4()
-        row = await pool().fetchrow(
-            """
-            INSERT INTO payment_intents(
-                id,telegram_id,payment_method_id,deposit_address,credits,
-                expected_amount,token_symbol,token_decimals,credits_per_usd,expires_at
-            ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()+INTERVAL '30 minutes')
-            RETURNING *
-            """,
-            intent_id, int(telegram_id), int(method_id), address, credits,
-            amount, method["token_symbol"], method["token_decimals"], self.credits_per_usd,
-        )
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(7812, hashtext($1::text))",
+                    int(telegram_id),
+                )
+                active = await conn.fetchrow(
+                    """SELECT id FROM payment_intents
+                       WHERE telegram_id=$1 AND status IN ('pending','verifying')
+                         AND checkout_active=TRUE
+                       LIMIT 1""",
+                    int(telegram_id),
+                )
+                if active:
+                    raise PaymentError(
+                        "You already have an active crypto checkout. Verify it or wait for it to expire."
+                    )
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO payment_intents(
+                        id,telegram_id,payment_method_id,deposit_address,credits,
+                        expected_amount,token_symbol,token_decimals,credits_per_usd,expires_at
+                    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()+INTERVAL '30 minutes')
+                    RETURNING *
+                    """,
+                    intent_id, int(telegram_id), int(method_id), address, credits,
+                    amount, method["token_symbol"], method["token_decimals"], self.credits_per_usd,
+                )
         return {**dict(row), "method": dict(method), "display_amount": format(amount.normalize(), "f")}
 
     async def create_subscription_intent(self, telegram_id: int, plan_id: str, method_id: int) -> dict[str, Any]:
@@ -1340,7 +1416,7 @@ class PaymentService:
                     paid_amount, credited_credits,
                 )
                 await conn.execute(
-                    "UPDATE payment_intents SET status='sweeping',updated_at=NOW() WHERE id=$1",
+                    "UPDATE payment_intents SET status='sweeping',checkout_active=FALSE,updated_at=NOW() WHERE id=$1",
                     intent_uuid,
                 )
 
@@ -1355,7 +1431,7 @@ class PaymentService:
                         intent_uuid, sweep_hash,
                     )
                     await conn.execute(
-                        "UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
+                        "UPDATE payment_intents SET status='completed',checkout_active=FALSE,updated_at=NOW() WHERE id=$1",
                         intent_uuid,
                     )
                     commission_notice = await self._credit_verified_payment(
@@ -1489,7 +1565,7 @@ class PaymentService:
                         intent_uuid, sweep_hash,
                     )
                     await conn.execute(
-                        "UPDATE payment_intents SET status='completed',updated_at=NOW() WHERE id=$1",
+                        "UPDATE payment_intents SET status='completed',checkout_active=FALSE,updated_at=NOW() WHERE id=$1",
                         intent_uuid,
                     )
                     commission_notice = await self._credit_verified_payment(
