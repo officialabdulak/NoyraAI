@@ -2257,13 +2257,14 @@ async def paystack_close_checkout(call: CallbackQuery):
         )
     else:
         credits = int(checkout.get("credits") or 0)
-        buttons = [
-            [InlineKeyboardButton(style="success", text="Choose Payment Method", callback_data=f"credits:methods:{credits}")],
-            [InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open")],
-        ]
+        buttons = [[
+            InlineKeyboardButton(style="success", text="Switch Method", callback_data=f"credits:methods:{credits}"),
+            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+        ]]
         message = (
-            "<b>Naira checkout closed.</b>\n\n"
-            "The unpaid checkout is no longer active in Noyra. If you already transferred, the payment can still be verified against its original order."
+            "<b>Naira checkout closed.</b>\\n\\n"
+            "The unpaid Order is closed..\\n\\n"
+            "If you already transferred, the payment can still be verified against its original order."
         )
     await call.message.edit_text(message, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), disable_web_page_preview=True)
