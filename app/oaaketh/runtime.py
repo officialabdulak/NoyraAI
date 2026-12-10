@@ -86,10 +86,10 @@ def _configured_topic(group: dict | None, key: str) -> int | None:
         return None
 
 
-def _done_keyboard(session_id: int) -> InlineKeyboardMarkup:
+def _done_keyboard(session_id: int, done_count: int = 0) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(
-            text="DONE",
+            text=f"DONE {int(done_count)}",
             callback_data=f"oaaketh:sessiondone:{int(session_id)}",
             style="success",
         )
@@ -289,8 +289,7 @@ class OaakethRuntime:
                             try:
                                 await _reopen_topic(bot, chat_id, topic_id)
                                 await bot.send_message(
-                                    chat_id, "Daily Engage is open for link submissions for five minutes. "
-                                    "You have until the scheduled session end to complete the engagement.",
+                                    chat_id, "Daily Engage is now open. Submit your links within five minutes.",
                                     message_thread_id=topic_id,
                                 )
                                 self._opened_sessions.add(session_id)
