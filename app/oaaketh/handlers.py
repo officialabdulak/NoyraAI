@@ -101,11 +101,15 @@ def _action_keyboard(
 
 
 async def cmd_start(message: Message) -> None:
-    await message.answer(
-        "𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 is ready.\n\n"
-        "Daily Engage, Likes, Reposts and Follow are managed automatically. "
-        "Use the configured group topics to participate. Super admins can open /admin to manage groups."
-    )
+    # Oaak.eth's private /start is the control-panel entry point.
+    # Keep group invocations and non-admin DMs silent.
+    if (
+        message.chat.type != ChatType.PRIVATE
+        or not message.from_user
+        or not _is_super_admin(message.from_user.id)
+    ):
+        return
+    await _show_admin_panel(message)
 
 
 async def collect_links(message: Message) -> None:
