@@ -99,6 +99,7 @@ x_views_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
 purchase_alert_task: asyncio.Task | None = None
+signup_alert_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -339,6 +340,21 @@ async def _deliver_crypto_test_order_cleanup_notices(active_bot) -> None:
             )
 
 
+async def signup_alert_recovery_worker(active_bot) -> None:
+    """Retry signup alerts that failed during /start or while Telegram was unavailable."""
+    logger.info("Signup alert recovery worker started")
+    while True:
+        try:
+            recovered = await recover_recent_signup_admin_alerts(active_bot, limit=100)
+            if recovered:
+                logger.info("Signup alert recovery delivered alerts for %s user(s)", recovered)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Signup alert recovery pass failed; will retry")
+        await asyncio.sleep(30)
+
+
 async def purchase_alert_worker(active_bot) -> None:
     """Deliver purchase alerts and user receipts promptly, with DB-backed deduplication."""
     logger.info("Purchase notification worker started")
@@ -366,7 +382,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task
 
     logger.info("Starting Noyra AI...")
 
@@ -409,7 +425,7 @@ async def lifespan(app: FastAPI):
     await subscriptions.ensure_schema()
     await ensure_durable_batch_schema()
     try:
-        recovered_signups = await recover_recent_signup_admin_alerts(bot, limit=2)
+        recovered_signups = await recover_recent_signup_admin_alerts(bot, limit=100)
         logger.info("Recovered missed recent Super Admin signup alerts: %s", recovered_signups)
     except Exception:
         logger.exception("Could not recover missed recent Super Admin signup alerts")
@@ -458,6 +474,10 @@ async def lifespan(app: FastAPI):
     purchase_alert_task = asyncio.create_task(
         purchase_alert_worker(bot),
         name="noyra-purchase-alerts",
+    )
+    signup_alert_task = asyncio.create_task(
+        signup_alert_recovery_worker(bot),
+        name="noyra-signup-alert-recovery",
     )
     command_registration_task = asyncio.create_task(
         _register_bot_commands_until_success(),
@@ -649,6 +669,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Purchase alert task stopped with an error")
         purchase_alert_task = None
+
+        if signup_alert_task and not signup_alert_task.done():
+            signup_alert_task.cancel()
+            try:
+                await signup_alert_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Signup alert recovery task stopped with an error")
+        signup_alert_task = None
 
         try:
             await oaaketh_runtime.stop()
