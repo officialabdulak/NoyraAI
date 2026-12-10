@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from .config import get_settings
+from .credit_pools import allocate_reply_spend
 
 
 
@@ -30201,30 +30202,25 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
-            daily_used = min(max(0, int(daily["remaining"])) if daily else 0, amount)
-            persistent_needed = amount - daily_used
-
             account = await conn.fetchrow(
                 """SELECT balance,purchased_balance,giftable_balance
                    FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE""",
                 int(telegram_id),
             )
-            balance = max(0, int(account["balance"])) if account else 0
-            paid_balance = min(balance, max(0, int(account["purchased_balance"]))) if account else 0
-            bonus_balance = max(0, balance - paid_balance)
-            if persistent_needed > balance:
+            allocation = allocate_reply_spend(
+                amount=amount,
+                daily_remaining=int(daily["remaining"]) if daily else 0,
+                wallet_balance=int(account["balance"]) if account else 0,
+                paid_balance=int(account["purchased_balance"]) if account else 0,
+                giftable_balance=int(account["giftable_balance"]) if account else 0,
+            )
+            if allocation is None:
                 return False
-
-            bonus_used = min(bonus_balance, persistent_needed)
-            paid_used = persistent_needed - bonus_used
-            if paid_used > paid_balance:
-                return False
-
-            # G•C is consumed before P•C. Within P•C, spend non-giftable paid
-            # credits first so gifting rights remain attached to the same credits.
-            giftable = min(paid_balance, max(0, int(account["giftable_balance"]))) if account else 0
-            non_giftable_paid = max(0, paid_balance - giftable)
-            giftable_used = max(0, paid_used - non_giftable_paid)
+            daily_used = allocation["daily_credits_used"]
+            persistent_needed = allocation["wallet_credits_used"]
+            bonus_used = allocation["bonus_credits_used"]
+            paid_used = allocation["purchased_credits_used"]
+            giftable_used = allocation["giftable_credits_used"]
 
             prior = await conn.fetchrow(
                 "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
