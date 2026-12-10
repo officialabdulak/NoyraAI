@@ -740,35 +740,46 @@ SET purchased_balance = GREATEST(0, COALESCE((
 ),0));
 
 
--- Only verified purchases and user-to-user gifts are transferable.
--- Legacy admin gifts are now non-transferable; referral/campaign rewards are excluded.
--- Debit usage is subtracted, not added, when backfilling a zero giftable balance.
+-- giftable_balance is a subset of P•C, never G•C. Rebuild it from the
+-- append-only ledger on every startup so historical campaign bonuses cannot
+-- remain giftable after this migration. Existing manual lock/unlock entries
+-- are represented by admin_transferability_adjustment ledger rows.
 UPDATE credit_accounts ca
-SET giftable_balance = GREATEST(0, COALESCE((
-    SELECT SUM(
-        CASE
-            WHEN cl.amount > 0 AND (
-                cl.reference LIKE 'payment:%'
-                OR cl.metadata->>'source' IN ('admin_purchase','user_gift')
-                OR cl.reference LIKE 'gift-claim:%'
-                OR cl.reference LIKE 'gift-reverse:%'
-            ) THEN cl.amount
-            WHEN cl.metadata->>'source' = 'admin_transferability_adjustment'
-                THEN cl.amount
-            WHEN cl.amount < 0 THEN
-                -COALESCE(
-                    (cl.metadata->>'giftable_credits_used')::bigint,
-                    (cl.metadata->>'giftable_credits_removed')::bigint,
-                    (cl.metadata->>'purchased_credits_used')::bigint,
-                    0
-                )
-            ELSE 0
-        END
-    )
-    FROM credit_ledger cl
-    WHERE cl.telegram_id = ca.telegram_id
-), 0))
-WHERE ca.giftable_balance = 0;
+SET giftable_balance = LEAST(
+    GREATEST(0,COALESCE(ca.purchased_balance,0)),
+    GREATEST(0,COALESCE((
+        SELECT SUM(
+            CASE
+                WHEN cl.amount > 0 AND (
+                    cl.reference LIKE 'payment:%'
+                    OR cl.metadata->>'source' IN ('admin_purchase','user_gift')
+                    OR cl.reference LIKE 'gift-claim:%'
+                    OR cl.reference LIKE 'gift-reverse:%'
+                ) THEN cl.amount
+                WHEN cl.amount > 0 AND cl.metadata->>'source'='x_views_refund' THEN
+                    COALESCE(
+                        (cl.metadata->>'giftable_credits_restored')::BIGINT,
+                        (SELECT (debit.metadata->>'giftable_credits_used')::BIGINT
+                         FROM credit_ledger debit
+                         WHERE debit.reference='xviews:' || COALESCE(cl.metadata->>'order_id','')
+                         LIMIT 1),
+                        0
+                    )
+                WHEN cl.metadata->>'source'='admin_transferability_adjustment' THEN cl.amount
+                WHEN cl.amount < 0 THEN
+                    -COALESCE(
+                        (cl.metadata->>'giftable_credits_used')::BIGINT,
+                        (cl.metadata->>'giftable_credits_removed')::BIGINT,
+                        0
+                    )
+                ELSE 0
+            END
+        )
+        FROM credit_ledger cl
+        WHERE cl.telegram_id=ca.telegram_id
+    ),0))
+)
+WHERE ca.telegram_id IS NOT NULL;
 
 -- Provider incident controls persist across workers and Railway restarts.
 INSERT INTO bot_settings(key,value) VALUES('provider_generation_paused','false')
