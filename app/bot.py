@@ -1094,6 +1094,7 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
                 InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
                 InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
             ],
+            [InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open")],
         ])
     elif has_active_subscription:
         rows.extend([
@@ -5114,6 +5115,72 @@ async def super_admin_system_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=_admin_panel_keyboard(is_super_admin=True),
     )
+    await call.answer()
+
+
+async def _show_super_admin_revenue(target) -> None:
+    """Show verified Naira collections and successfully swept crypto receipts."""
+    naira = await pool().fetchrow(
+        """SELECT
+             COALESCE((SELECT SUM(amount_ngn) FROM paystack_transactions WHERE status='paid'),0)
+             + COALESCE((SELECT SUM(amount_ngn) FROM volboo_payment_events WHERE status='processed'),0)
+                 AS total_ngn,
+             (SELECT COUNT(*) FROM paystack_transactions WHERE status='paid')
+             + (SELECT COUNT(*) FROM volboo_payment_events WHERE status='processed') AS payments"""
+    )
+    crypto_rows = await pool().fetch(
+        """SELECT pi.token_symbol, SUM(p.amount) AS total_amount, COUNT(*) AS payments
+           FROM payments p
+           JOIN payment_intents pi ON pi.id=p.intent_id
+           WHERE p.status='swept'
+           GROUP BY pi.token_symbol
+           ORDER BY pi.token_symbol"""
+    )
+
+    naira_total = Decimal(str(naira["total_ngn"] or 0))
+    naira_count = int(naira["payments"] or 0)
+    lines = [
+        "<b>Noyra AI · Revenue</b>",
+        "",
+        f"<b>Total Naira revenue:</b> ₦{naira_total:,.2f}",
+        f"<b>Confirmed Naira payments:</b> {naira_count:,}",
+        "",
+        "<b>Total Crypto revenue</b>",
+    ]
+    if crypto_rows:
+        crypto_count = 0
+        for row in crypto_rows:
+            symbol = html.escape(str(row["token_symbol"] or "Crypto"))
+            amount = Decimal(str(row["total_amount"] or 0))
+            count = int(row["payments"] or 0)
+            crypto_count += count
+            amount_text = f"{amount:,.8f}".rstrip("0").rstrip(".")
+            lines.append(f"{symbol}: <b>{amount_text}</b> · {count:,} payment(s)")
+        lines.extend(["", f"Confirmed crypto payments: <b>{crypto_count:,}</b>"])
+    else:
+        lines.append("No successfully completed crypto payments yet.")
+
+    lines.extend([
+        "",
+        "<i>Only successful Naira payments and fully swept crypto payments are included.</i>",
+    ])
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(style="success", text="Refresh", callback_data="super_revenue:open")],
+        [InlineKeyboardButton(style="success", text="← Back to Dashboard", callback_data="user_dashboard:open")],
+    ])
+    body = "\n".join(lines)
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+    else:
+        await target.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+@router.callback_query(F.data == "super_revenue:open")
+async def super_admin_revenue_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await _show_super_admin_revenue(call)
     await call.answer()
 
 

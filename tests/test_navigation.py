@@ -51,3 +51,15 @@ def test_admin_gift_and_broadcast_cancel_buttons_have_separate_handlers():
     assert 'F.data.in_({"reply_admin:broadcast_cancel", "reply_admin:gift_cancel"})' not in source
     assert '"return_route": f"reply_admin:user:{target_id}"' in source
     assert '"return_route": f"reply_admin:credit_mode:{mode}"' in source
+
+
+
+def test_super_admin_dashboard_has_standalone_revenue_button_and_route():
+    source = inspect.getsource(bot)
+
+    assert 'text="Revenue", callback_data="super_revenue:open"' in source
+    assert 'F.data == "super_revenue:open"' in source
+    assert "role_for(call.from_user.id) != \"super_admin\"" in source
+    assert "status='paid'" in source
+    assert "status='processed'" in source
+    assert "p.status='swept'" in source
