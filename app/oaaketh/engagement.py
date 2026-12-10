@@ -94,9 +94,62 @@ CREATE TABLE IF NOT EXISTS oaaketh_offenses (
 USERNAME_RE = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
 
 
+EXTRA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS oaaketh_x_identities (
+    x_username TEXT PRIMARY KEY,
+    telegram_id BIGINT NOT NULL,
+    first_linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_x_identities_telegram
+    ON oaaketh_x_identities(telegram_id);
+CREATE TABLE IF NOT EXISTS oaaketh_action_links (
+    id BIGSERIAL PRIMARY KEY,
+    chat_id BIGINT NOT NULL,
+    topic_id BIGINT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('like','repost','follow')),
+    owner_telegram_id BIGINT NOT NULL,
+    x_username TEXT,
+    url TEXT NOT NULL,
+    tweet_id TEXT,
+    bot_message_id BIGINT,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(chat_id, kind, url)
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_action_links_progress
+    ON oaaketh_action_links(chat_id,kind,status,id);
+CREATE TABLE IF NOT EXISTS oaaketh_action_completions (
+    action_id BIGINT NOT NULL REFERENCES oaaketh_action_links(id) ON DELETE CASCADE,
+    telegram_id BIGINT NOT NULL,
+    completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(action_id,telegram_id)
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_action_completions_user
+    ON oaaketh_action_completions(telegram_id,completed_at);
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS submission_open BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS submission_closes_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS scheduled_end_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS schedule_key TEXT;
+"""
+
 async def ensure_schema() -> None:
     async with pool().acquire() as conn:
         await conn.execute(SCHEMA)
+        await conn.execute(EXTRA_SCHEMA)
+        # Backfill legacy per-group identity rows into the global identity map.
+        # Conflicting legacy rows are deliberately not overwritten.
+        await conn.execute(
+            """INSERT INTO oaaketh_x_identities(x_username,telegram_id,first_linked_at)
+               SELECT DISTINCT ON (lower(x_username)) lower(x_username),telegram_id,joined_at
+               FROM oaaketh_members
+               WHERE x_username IS NOT NULL AND x_username <> ''
+               ORDER BY lower(x_username),joined_at
+               ON CONFLICT(x_username) DO NOTHING"""
+        )
 
 
 def select_sample_tweets(submissions: list[Any], limit: int = 5) -> list[Any]:
@@ -451,3 +504,123 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
         "passed": sum(1 for item in results if item["passed"]),
         "failed": sum(1 for item in results if not item["passed"]),
     }
+
+
+PROFILE_RE = re.compile(r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]{1,15})/?$", re.I)
+
+def parse_profile_url(value: str) -> str | None:
+    match = PROFILE_RE.fullmatch(str(value or "").strip().rstrip("/"))
+    return match.group(1).lower() if match else None
+
+async def link_identity(conn, chat_id: int, telegram_id: int, x_username: str,
+                        telegram_username: str | None, display_name: str) -> str:
+    clean = normalize_x_username(x_username)
+    await conn.execute(
+        """INSERT INTO oaaketh_x_identities(x_username,telegram_id)
+           VALUES($1,$2) ON CONFLICT(x_username) DO NOTHING""",
+        clean, int(telegram_id),
+    )
+    owner = await conn.fetchval(
+        "SELECT telegram_id FROM oaaketh_x_identities WHERE x_username=$1 FOR UPDATE",
+        clean,
+    )
+    if int(owner) != int(telegram_id):
+        raise ValueError(f"@{clean} is already linked to another Telegram account.")
+    await conn.execute(
+        """INSERT INTO oaaketh_members
+             (chat_id,telegram_id,telegram_username,display_name,x_username)
+           VALUES($1,$2,$3,$4,$5)
+           ON CONFLICT(chat_id,telegram_id) DO UPDATE SET
+             telegram_username=EXCLUDED.telegram_username,
+             display_name=EXCLUDED.display_name,
+             x_username=EXCLUDED.x_username,updated_at=NOW()""",
+        int(chat_id), int(telegram_id), telegram_username,
+        str(display_name or "")[:200], clean,
+    )
+    return clean
+
+async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: int,
+                          username: str | None, url: str) -> tuple[int, int]:
+    if kind not in {"like","repost"}:
+        raise ValueError("Unsupported engagement action.")
+    parsed = parse_tweet_url(url)
+    if not parsed or not parsed.username:
+        raise ValueError("Use an X post URL containing its author's username (x.com/username/status/ID).")
+    clean = parsed.username.lower()
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await link_identity(conn, chat_id, telegram_id, clean, username, "")
+            required = 20 if kind == "like" else 15
+            completed = await conn.fetchval(
+                """SELECT COUNT(*) FROM oaaketh_action_completions c
+                   JOIN oaaketh_action_links a ON a.id=c.action_id
+                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.status='open'
+                     AND a.owner_telegram_id<>$1""",
+                int(telegram_id), kind,
+            )
+            if int(completed or 0) < required:
+                raise ValueError(
+                    f"Complete {required} other {kind} links first. "
+                    f"Your progress is {int(completed or 0)}/{required}."
+                )
+            row = await conn.fetchrow(
+                """INSERT INTO oaaketh_action_links
+                     (chat_id,topic_id,kind,owner_telegram_id,x_username,url,tweet_id)
+                   VALUES($1,$2,$3,$4,$5,$6,$7)
+                   ON CONFLICT(chat_id,kind,url) DO NOTHING
+                   RETURNING id""",
+                int(chat_id), int(topic_id), kind, int(telegram_id), clean,
+                parsed.url, parsed.tweet_id,
+            )
+            if not row:
+                raise ValueError("That post has already been submitted in this topic.")
+            count = await conn.fetchval(
+                "SELECT COUNT(*) FROM oaaketh_action_links WHERE chat_id=$1 AND kind=$2 AND status='open'",
+                int(chat_id), kind,
+            )
+            return int(row["id"]), int(count or 0)
+
+async def add_follow_profile(chat_id: int, topic_id: int, telegram_id: int,
+                             username: str | None, display_name: str, url: str) -> int:
+    x_username = parse_profile_url(url)
+    if not x_username:
+        raise ValueError("Send your X profile link, for example https://x.com/username.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await link_identity(conn, chat_id, telegram_id, x_username, username, display_name)
+            row = await conn.fetchrow(
+                """INSERT INTO oaaketh_action_links
+                     (chat_id,topic_id,kind,owner_telegram_id,x_username,url)
+                   VALUES($1,$2,'follow',$3,$4,$5)
+                   ON CONFLICT(chat_id,kind,url) DO NOTHING RETURNING id""",
+                int(chat_id), int(topic_id), int(telegram_id), x_username,
+                f"https://x.com/{x_username}",
+            )
+            if not row:
+                raise ValueError("Your X profile is already listed in this Follow topic.")
+            return int(row["id"])
+
+async def mark_action_done(action_id: int, telegram_id: int) -> tuple[bool, int]:
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            action = await conn.fetchrow(
+                "SELECT * FROM oaaketh_action_links WHERE id=$1 AND status='open' FOR UPDATE",
+                int(action_id),
+            )
+            if not action:
+                raise ValueError("This engagement link is no longer active.")
+            if int(action["owner_telegram_id"]) == int(telegram_id):
+                raise ValueError("You cannot complete your own link.")
+            inserted = await conn.fetchval(
+                """INSERT INTO oaaketh_action_completions(action_id,telegram_id)
+                   VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING action_id""",
+                int(action_id), int(telegram_id),
+            )
+            count = await conn.fetchval(
+                """SELECT COUNT(*) FROM oaaketh_action_completions c
+                   JOIN oaaketh_action_links a ON a.id=c.action_id
+                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.status='open'
+                     AND a.owner_telegram_id<>$1""",
+                int(telegram_id), str(action["kind"]),
+            )
+            return inserted is not None, int(count or 0)
