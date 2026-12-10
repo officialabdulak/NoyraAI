@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import math
 from datetime import datetime, timedelta, timezone
@@ -58,16 +59,21 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
     telegram_id = int(order.get("telegram_id") or 0)
     if not order_id or not telegram_id:
         return
+    post_url = str(order.get("post_url") or "").strip()
+    linked_views = (
+        f'<a href="{html.escape(post_url, quote=True)}">X Views</a>'
+        if post_url else "X Views"
+    )
     if delivery == "quick":
         body = (
             "<b>Quick Drip Order Completed.</b>\n\n"
-            "Your X Views order has been successfully completed.\n\n"
+            f"Your {linked_views} order has been successfully completed.\n\n"
             "Enjoy your boosted reach!"
         )
     else:
         body = (
             "<b>Slow Drip Order Completed.</b>\n\n"
-            "Your scheduled X Views delivery is now complete.\n\n"
+            f"Your scheduled {linked_views} delivery is now complete.\n\n"
             "Enjoy your boosted reach!"
         )
     try:
