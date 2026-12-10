@@ -7,7 +7,11 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import BotCommand, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    BotCommand, BotCommandScopeAllChatAdministrators,
+    BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats,
+    BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup,
+)
 
 from ..config import get_settings
 from ..db import pool
@@ -187,13 +191,27 @@ class OaakethRuntime:
             await self._stop_unlocked()
             try:
                 await candidate.set_my_name(name="𝗢𝗮𝗮𝗸.𝗲𝘁𝗵")
-                # Clear stale Bot API commands (including legacy /admin).
-                await candidate.delete_my_commands()
+            except Exception as exc:
+                # Telegram returns BOT_NAME_NOT_MODIFIED when the desired name is already set.
+                logger.info("Oaak.eth display name unchanged or unavailable: %s", exc)
+            try:
+                # Remove legacy commands from every standard Bot API scope, then
+                # publish only /start as the supported menu command.
+                for scope in (
+                    None,
+                    BotCommandScopeAllPrivateChats(),
+                    BotCommandScopeAllGroupChats(),
+                    BotCommandScopeAllChatAdministrators(),
+                ):
+                    if scope is None:
+                        await candidate.delete_my_commands()
+                    else:
+                        await candidate.delete_my_commands(scope=scope)
                 await candidate.set_my_commands([
                     BotCommand(command="start", description="Open Oaak.eth control panel"),
                 ])
             except Exception:
-                logger.warning("Oaak.eth profile or command setup was incomplete")
+                logger.exception("Oaak.eth Telegram command reset was incomplete")
             dispatcher = Dispatcher()
             register_handlers(dispatcher)
             self._bot = candidate
