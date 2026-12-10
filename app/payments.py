@@ -11,7 +11,7 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from eth_account import Account
 from web3 import Web3
 from web3.middleware import ExtraDataToPOAMiddleware
@@ -177,6 +177,55 @@ class PaymentService:
         if self.fernet is None:
             raise PaymentError("Wallet encryption is not configured.")
         return self.fernet
+
+    def _decrypt_deposit_wallet_key(
+        self, encrypted_value: str, expected_address: str
+    ) -> tuple[str, bool]:
+        """Decrypt a wallet key, optionally using the one-time legacy key during safe rotation.
+
+        Returns (private_key, used_previous_key). Never logs key material.
+        """
+        current_fernet = self._require_encryption()
+        used_previous_key = False
+        try:
+            private_key = current_fernet.decrypt(encrypted_value.encode()).decode()
+        except InvalidToken:
+            previous_key = str(
+                getattr(self.settings, "WALLET_ENCRYPTION_KEY_PREVIOUS", "") or ""
+            ).strip()
+            if not previous_key:
+                raise PaymentError(
+                    "This deposit wallet was encrypted with a different key. "
+                    "Do not generate or replace WALLET_ENCRYPTION_KEY. "
+                    "Restore the exact previous key as WALLET_ENCRYPTION_KEY_PREVIOUS, then retry."
+                ) from None
+            try:
+                previous_fernet = Fernet(previous_key.encode())
+            except Exception:
+                raise PaymentError(
+                    "WALLET_ENCRYPTION_KEY_PREVIOUS is not a valid Fernet key. "
+                    "The deposit wallet was left unchanged."
+                ) from None
+            try:
+                private_key = previous_fernet.decrypt(encrypted_value.encode()).decode()
+            except InvalidToken:
+                raise PaymentError(
+                    "Neither the current nor previous wallet encryption key can decrypt this deposit wallet. "
+                    "The wallet record and funds were left unchanged; manual key recovery is required."
+                ) from None
+            used_previous_key = True
+
+        try:
+            account = Account.from_key(private_key)
+        except Exception:
+            raise PaymentError(
+                "The decrypted deposit wallet key is invalid. The wallet record was left unchanged."
+            ) from None
+        if account.address.lower() != str(expected_address).lower():
+            raise PaymentError(
+                "Deposit wallet key/address mismatch; no key was changed and the sweep was aborted."
+            )
+        return private_key, used_previous_key
 
     async def seed_default_methods(self) -> None:
         async with pool().acquire() as conn:
@@ -739,15 +788,23 @@ class PaymentService:
         )
         if not encrypted:
             raise PaymentError("Encrypted deposit wallet key is missing.")
-        try:
-            private_key = self._require_encryption().decrypt(
-                str(encrypted["encrypted_private_key"]).encode()
-            ).decode()
-        except Exception as exc:
-            raise PaymentError("Could not decrypt deposit wallet key. Check WALLET_ENCRYPTION_KEY.") from exc
+        encrypted_value = str(encrypted["encrypted_private_key"])
+        private_key, used_previous_key = self._decrypt_deposit_wallet_key(
+            encrypted_value, deposit
+        )
         deposit_account = Account.from_key(private_key)
-        if deposit_account.address.lower() != deposit.lower():
-            raise PaymentError("Deposit wallet key/address mismatch; sweep aborted.")
+        if used_previous_key:
+            # Re-encrypt only after the legacy key decrypted successfully and the
+            # derived address matched the user's recorded deposit address.
+            rotated_value = self._require_encryption().encrypt(private_key.encode()).decode()
+            await pool().execute(
+                """UPDATE user_payment_wallets
+                   SET encrypted_private_key=$1
+                   WHERE telegram_id=$2 AND encrypted_private_key=$3""",
+                rotated_value,
+                int(intent["telegram_id"]),
+                encrypted_value,
+            )
 
         fee_fields = await self._fee_fields(w3)
         transfer = contract.functions.transfer(treasury, int(amount))

@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS noyra_runtime_config (
 )
 """
 
-_EXCLUDED_KEYS = {"DATABASE_URL", "BOT_TOKEN"}
+_EXCLUDED_KEYS = {"DATABASE_URL", "BOT_TOKEN", "WALLET_ENCRYPTION_KEY_PREVIOUS"}
 _AAD_PREFIX = b"noyra-runtime-config:v1:"
 
 
@@ -63,7 +63,7 @@ async def load_encrypted_settings() -> bool:
     Seed missing settings from the current environment/defaults, then load the
     encrypted database values into the shared Settings instance.
 
-    DATABASE_URL and BOT_TOKEN are deliberately excluded: DATABASE_URL bootstraps
+    DATABASE_URL, BOT_TOKEN, and the temporary legacy wallet key are deliberately excluded: DATABASE_URL bootstraps
     the database connection, while BOT_TOKEN must remain independently replaceable
     in the process environment even if the old Telegram token has been revoked.
     NOYRA_MASTER_KEY is never persisted.
