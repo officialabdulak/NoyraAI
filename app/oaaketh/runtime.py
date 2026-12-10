@@ -29,7 +29,7 @@ async def _reopen_topic(bot: Bot, chat_id: int, topic_id: int) -> None:
 
 async def _close_topic(bot: Bot, chat_id: int, topic_id: int) -> None:
     try:
-        await _close_topic(bot, chat_id, topic_id)
+        await bot.close_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
     except Exception as exc:
         if "TOPIC_ALREADY_CLOSED" in str(exc).upper() or "ALREADY CLOSED" in str(exc).upper():
             return
