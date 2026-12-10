@@ -619,12 +619,12 @@ async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: i
             # this member has enough OTHER open links available to complete.
             if _should_enforce_action_submission_gate(available_other_links, required):
                 completed = await conn.fetchval(
-                """SELECT COUNT(*) FROM oaaketh_action_completions c
-                   JOIN oaaketh_action_links a ON a.id=c.action_id
-                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.chat_id=$3
-                     AND a.owner_telegram_id<>$1""",
-                int(telegram_id), kind, int(chat_id),
-            )
+                    """SELECT COUNT(*) FROM oaaketh_action_completions c
+                       JOIN oaaketh_action_links a ON a.id=c.action_id
+                       WHERE c.telegram_id=$1 AND a.kind=$2 AND a.chat_id=$3
+                         AND a.owner_telegram_id<>$1""",
+                    int(telegram_id), kind, int(chat_id),
+                )
                 if int(completed or 0) < required:
                     raise ValueError(
                         f"Complete {required} other {kind} links first. "
