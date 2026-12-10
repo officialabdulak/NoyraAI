@@ -280,15 +280,8 @@ async def collect_links(message: Message) -> None:
             except ValueError as exc:
                 await _reject_link(message, str(exc))
                 return
-        # Submissions are stored silently; remove the user's original link message
-        # so Telegram does not display a web page preview in the Daily Engage topic.
-        try:
-            await message.delete()
-        except Exception:
-            logger.warning(
-                "[OAAKETH] Could not delete saved Daily Engage link message %s",
-                message.message_id, exc_info=True,
-            )
+        # Keep the member's original submission visible. The group permissions
+        # control Telegram link previews; Oaak.eth only records the link silently.
         return
 
     kind = None
