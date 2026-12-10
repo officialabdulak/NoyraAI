@@ -912,9 +912,9 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
             skipped += 1
             continue
         message = (
-            "<b>X Views Bonus Expiry Notice</b>\\n\\n"
+            "<b>X Views Bonus Expiry Notice</b>\n\n"
             f"Your <b>{amount:,} X Views bonus credits</b> will expire on "
-            "<b>12 Dec 2026 at 00:00 UTC</b>.\\n\\n"
+            "<b>12 Dec 2026 at 00:00 UTC</b>.\n\n"
             "Use them before they expire. Your purchased credits will not be affected."
         )
         try:
