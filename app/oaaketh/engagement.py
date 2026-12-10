@@ -536,12 +536,12 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
         if result["passed"]:
             continue
         offense_row = await pool().fetchrow(
-            "SELECT offense_number,action FROM oaaketh_offenses WHERE session_id=$1 AND telegram_id=$2",
+            "SELECT offense_number,action,applied_at FROM oaaketh_offenses WHERE session_id=$1 AND telegram_id=$2",
             session_id, result["telegram_id"],
         )
         if offense_row:
             result["offense_number"] = int(offense_row["offense_number"])
-            result["action"] = str(offense_row["action"])
+            result["action"] = str(offense_row["action"]) if offense_row["applied_at"] else f"{offense_row['action']} (pending Telegram action)"
 
     return {
         "session_id": session_id,
