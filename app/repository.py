@@ -3964,7 +3964,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             # giftable_balance is a transferability subset and is never added to P•C.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0, COALESCE((
+                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0,COALESCE(ca.purchased_balance,0),COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0),COALESCE((
                            SELECT SUM(CASE
                                WHEN cl.entry_type='credit' AND cl.amount>0
                                     AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
@@ -29990,7 +29990,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             # purchased_balance, which made valid P•C invisible to X Views.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0,COALESCE((
+                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0,COALESCE(ca.purchased_balance,0),COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0),COALESCE((
                        SELECT SUM(CASE
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND (cl.reference LIKE 'payment:%'
