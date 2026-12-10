@@ -303,12 +303,13 @@ def _groups_keyboard(action: str = "group") -> InlineKeyboardMarkup:
             row.append(InlineKeyboardButton(
                 text=title,
                 callback_data=f"oaaketh:admin:{action}:{chat_id}",
+                style="success",
             ))
         if row:
             rows.append(row)
     rows.append([
-        InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home"),
-        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel"),
+        InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success"),
+        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -336,6 +337,7 @@ def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
             row.append(InlineKeyboardButton(
                 text=_TOPIC_LABELS[key],
                 callback_data=f"oaaketh:admin:topic:{chat_id}:{key}",
+                style="success",
             ))
         rows.append(row)
     rows.extend([
@@ -344,8 +346,8 @@ def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="Remove Group", callback_data=f"oaaketh:admin:confirmremove:{chat_id}"),
         ],
         [
-            InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:groups"),
-            InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel"),
+            InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:groups", style="success"),
+            InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success"),
         ],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -353,8 +355,8 @@ def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
 
 def _back_cancel_keyboard(back_data: str = "oaaketh:admin:home") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Back", callback_data=back_data),
-        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel"),
+        InlineKeyboardButton(text="Back", callback_data=back_data, style="success"),
+        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success"),
     ]])
 
 
@@ -471,7 +473,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     elif data == "oaaketh:admin:close":
         _ADMIN_PENDING.pop(user_id, None)
         await _edit_panel(call.bot, user_id, "<b>Control panel closed.</b>\nSend /start to open it again.", InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Open Panel", callback_data="oaaketh:admin:home")
+            InlineKeyboardButton(text="Open Panel", callback_data="oaaketh:admin:home", style="success")
         ]]))
     elif data == "oaaketh:admin:add":
         await _prompt_input(
@@ -539,7 +541,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 f"Remove <b>{html.escape(str(group.get('title') or 'Group'))}</b>?\n<code>{chat_id}</code>",
                 InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}", style="danger")],
-                    [InlineKeyboardButton(text="Back", callback_data=f"oaaketh:admin:group:{chat_id}"), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel")],
+                    [InlineKeyboardButton(text="Back", callback_data=f"oaaketh:admin:group:{chat_id}", style="success"), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success")],
                 ]),
             )
     elif data.startswith("oaaketh:admin:removegroup:"):
@@ -553,7 +555,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 f"Remove <b>{html.escape(str(group.get('title') or 'Group'))}</b>?\n<code>{chat_id}</code>",
                 InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}", style="danger")],
-                    [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:remove"), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel")],
+                    [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:remove", style="success"), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success")],
                 ]),
             )
     elif data.startswith("oaaketh:admin:delete:"):
