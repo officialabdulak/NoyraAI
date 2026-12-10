@@ -24,7 +24,7 @@ from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
 from .raid_reader import raid_reader_worker
-from .volboo import volboo_event_worker
+from .volboo import volboo_event_worker, volboo_service
 from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
 from .oaaketh.runtime import oaaketh_runtime
@@ -98,6 +98,7 @@ feature_announcement_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
+purchase_alert_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -144,9 +145,32 @@ async def _paystack_checkout_cleanup_worker() -> None:
         await asyncio.sleep(60)
 
 
+async def purchase_alert_worker(active_bot) -> None:
+    """Deliver purchase alerts and user receipts promptly, with DB-backed deduplication."""
+    logger.info("Purchase notification worker started")
+    while True:
+        try:
+            paystack_admin = await paystack_service.notify_unalerted_paid_transactions(active_bot)
+            paystack_users = await paystack_service.notify_unnotified_paid_transactions(active_bot)
+            crypto_admin = await payment_service.notify_unalerted_swept_payments(active_bot)
+            crypto_users = await payment_service.notify_unnotified_swept_payments(active_bot)
+            volboo_admin = await volboo_service.notify_unalerted_processed_events(active_bot)
+            total = paystack_admin + paystack_users + crypto_admin + crypto_users + volboo_admin
+            if total:
+                logger.info(
+                    "Purchase notifications delivered: Paystack admin=%s user=%s; Crypto admin=%s user=%s; Volboo admin=%s",
+                    paystack_admin, paystack_users, crypto_admin, crypto_users, volboo_admin,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Purchase notification pass failed; will retry")
+        await asyncio.sleep(5)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task
 
     logger.info("Starting Noyra AI...")
 
@@ -213,6 +237,10 @@ async def lifespan(app: FastAPI):
         name="noyra-paystack-checkout-cleanup",
     )
     volboo_event_task = asyncio.create_task(volboo_event_worker(), name="noyra-volboo-payment-events")
+    purchase_alert_task = asyncio.create_task(
+        purchase_alert_worker(bot),
+        name="noyra-purchase-alerts",
+    )
     command_registration_task = asyncio.create_task(
         _register_bot_commands_until_success(),
         name="noyra-telegram-command-registration",
@@ -393,6 +421,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Paystack checkout cleanup task stopped with an error")
         paystack_checkout_cleanup_task = None
+
+        if purchase_alert_task and not purchase_alert_task.done():
+            purchase_alert_task.cancel()
+            try:
+                await purchase_alert_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Purchase alert task stopped with an error")
+        purchase_alert_task = None
 
         try:
             await oaaketh_runtime.stop()

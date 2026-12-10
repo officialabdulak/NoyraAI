@@ -613,7 +613,7 @@ class PaystackService:
     async def notify_unalerted_paid_transactions(self, bot) -> int:
         rows = await pool().fetch(
             """SELECT * FROM paystack_transactions WHERE status='paid'
-               AND admin_notification_sent_at IS NULL ORDER BY paid_at ASC LIMIT 200"""
+               AND admin_notification_sent_at IS NULL ORDER BY paid_at DESC, reference DESC LIMIT 50"""
         )
         sent = 0
         for row in rows:
@@ -625,7 +625,7 @@ class PaystackService:
         rows = await pool().fetch(
             """SELECT * FROM paystack_transactions
                WHERE status='paid' AND notification_sent_at IS NULL AND purpose='credits'
-               ORDER BY paid_at ASC LIMIT 100"""
+               ORDER BY paid_at DESC, reference DESC LIMIT 50"""
         )
         sent = 0
         for row in rows:

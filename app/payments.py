@@ -1547,11 +1547,25 @@ class PaymentService:
         await self.ensure_admin_notification_schema()
         rows = await pool().fetch(
             """SELECT id FROM payments WHERE status='swept'
-               AND admin_notification_sent_at IS NULL ORDER BY created_at ASC LIMIT 200"""
+               AND admin_notification_sent_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 50"""
         )
         sent = 0
         for row in rows:
             if await self._notify_super_admin_payment(int(row["id"]), bot):
+                sent += 1
+        return sent
+
+    async def notify_unnotified_swept_payments(self, bot) -> int:
+        """Retry user confirmations for completed Crypto Pay purchases, newest first."""
+        await self.ensure_admin_notification_schema()
+        rows = await pool().fetch(
+            """SELECT id FROM payments
+               WHERE status='swept' AND user_notification_sent_at IS NULL
+               ORDER BY created_at DESC, id DESC LIMIT 50"""
+        )
+        sent = 0
+        for row in rows:
+            if await self.notify_user_for_payment(int(row["id"]), bot):
                 sent += 1
         return sent
 
