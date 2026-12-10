@@ -510,10 +510,10 @@ def _panel_group_text(group: dict) -> str:
     return "\n".join(lines)
 
 
-async def _edit_panel(bot, user_id: int, text: str, keyboard: InlineKeyboardMarkup) -> None:
+async def _edit_panel(bot, user_id: int, text: str, keyboard: InlineKeyboardMarkup) -> bool:
     state = _ADMIN_UI.get(int(user_id))
     if not state:
-        return
+        return False
     try:
         await bot.edit_message_text(
             text,
@@ -523,9 +523,15 @@ async def _edit_panel(bot, user_id: int, text: str, keyboard: InlineKeyboardMark
             reply_markup=keyboard,
             disable_web_page_preview=True,
         )
+        return True
     except Exception as exc:
-        if "message is not modified" not in str(exc).lower():
-            logger.warning("[OAAKETH] Could not edit control-panel message", exc_info=True)
+        # Telegram returns this when the panel already shows the requested content.
+        if "message is not modified" in str(exc).lower():
+            return True
+        # The stored panel may have been deleted or become uneditable. Let /start
+        # recover by sending a fresh panel instead of silently doing nothing.
+        logger.warning("[OAAKETH] Stored control-panel message is unavailable; a new panel will be sent")
+        return False
 
 
 async def _show_admin_panel(target) -> None:
@@ -551,9 +557,11 @@ async def _show_admin_panel(target) -> None:
     user_id = int(target.from_user.id)
     existing = _ADMIN_UI.get(user_id)
     if existing and existing.get("chat_id") == target.chat.id:
-        await _edit_panel(target.bot, user_id, body, _admin_keyboard())
-        _ADMIN_PENDING.pop(user_id, None)
-        return
+        if await _edit_panel(target.bot, user_id, body, _admin_keyboard()):
+            _ADMIN_PENDING.pop(user_id, None)
+            return
+        # Clear stale in-memory message coordinates and recreate the panel.
+        _ADMIN_UI.pop(user_id, None)
     sent = await target.answer(body, parse_mode="HTML", reply_markup=_admin_keyboard())
     _ADMIN_UI[user_id] = {"chat_id": sent.chat.id, "message_id": sent.message_id}
     _ADMIN_PENDING.pop(user_id, None)
