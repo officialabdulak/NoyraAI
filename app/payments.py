@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
 import logging
@@ -378,10 +379,16 @@ class PaymentService:
             async with conn.transaction():
                 await conn.execute("SELECT pg_advisory_xact_lock(781204611)")
                 marker = await conn.fetchrow(
-                    "SELECT completed_at,reencrypted_wallets,locked_wallets "
+                    "SELECT completed_at,reencrypted_wallets,locked_wallets,key_fingerprint "
                     "FROM wallet_encryption_rotation WHERE id=TRUE FOR UPDATE"
                 )
                 if marker and marker["completed_at"] is not None:
+                    expected_fingerprint = hashlib.sha256(old_key.encode("utf-8")).hexdigest()
+                    if not marker["key_fingerprint"] or marker["key_fingerprint"] != expected_fingerprint:
+                        raise PaymentError(
+                            "Wallet encryption key does not match the recorded rotation fingerprint. "
+                            "Restore the current key before restarting; wallet data was not changed."
+                        )
                     rotation_result = {
                         "rotated": False,
                         "reencrypted": int(marker["reencrypted_wallets"]),
@@ -434,13 +441,15 @@ class PaymentService:
                     )
                     await conn.execute(
                         """INSERT INTO wallet_encryption_rotation(
-                               id,completed_at,reencrypted_wallets,locked_wallets
-                           ) VALUES(TRUE,NOW(),$1,$2)
+                               id,completed_at,reencrypted_wallets,locked_wallets,key_fingerprint
+                           ) VALUES(TRUE,NOW(),$1,$2,$3)
                            ON CONFLICT(id) DO UPDATE SET
                                completed_at=EXCLUDED.completed_at,
                                reencrypted_wallets=EXCLUDED.reencrypted_wallets,
-                               locked_wallets=EXCLUDED.locked_wallets""",
+                               locked_wallets=EXCLUDED.locked_wallets,
+                               key_fingerprint=EXCLUDED.key_fingerprint""",
                         len(updates), len(locked_addresses),
+                        hashlib.sha256(new_key).hexdigest(),
                     )
                     rotation_result = {
                         "rotated": True,
@@ -775,7 +784,7 @@ class PaymentService:
     async def release_expired_empty_checkouts(self, telegram_id: int) -> dict[str, int]:
         """Release expired checkout slots only after confirming their address is empty."""
         rows = await pool().fetch(
-            """SELECT pi.id,pi.deposit_address,pm.chain_id,pm.rpc_url,pm.token_address
+            """SELECT pi.id,pi.deposit_address,pm.chain_id,pm.rpc_url,pm.token_address,pm.network_name
                FROM payment_intents pi
                JOIN payment_methods pm ON pm.id=pi.payment_method_id
                WHERE pi.telegram_id=$1 AND pi.status='pending'
