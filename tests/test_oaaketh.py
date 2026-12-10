@@ -224,3 +224,21 @@ def test_daily_engage_report_uses_approved_and_defaulter_labels():
 
     assert "@verified — APPROVED" in output
     assert "@missing — DEFAULTER" in output
+
+
+
+def test_oaaketh_admin_panel_uses_two_one_two_button_layout():
+    from app.oaaketh.handlers import _admin_keyboard
+
+    keyboard = _admin_keyboard()
+    assert [len(row) for row in keyboard.inline_keyboard] == [2, 1, 2]
+    assert all(button.style == "success" for row in keyboard.inline_keyboard for button in row)
+
+
+def test_oaaketh_admin_form_places_back_and_cancel_side_by_side():
+    from app.oaaketh.handlers import _back_cancel_keyboard
+
+    keyboard = _back_cancel_keyboard()
+    assert len(keyboard.inline_keyboard) == 1
+    assert [button.text for button in keyboard.inline_keyboard[0]] == ["Back", "Cancel"]
+    assert keyboard.inline_keyboard[0][1].callback_data == "oaaketh:admin:cancel"
