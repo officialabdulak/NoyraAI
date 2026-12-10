@@ -2038,20 +2038,14 @@ async def _show_active_payment(
         ])
     if not processing and str(intent.get("status") or "") == "pending":
         keyboard_rows.append([
-            InlineKeyboardButton(style="success", text="Cancel Order", callback_data=f'credits:cancel:{intent["id"]}')
+            InlineKeyboardButton(style="success", text="Cancel", callback_data=f'credits:cancel:{intent["id"]}'),
+            InlineKeyboardButton(style="success", text="Switch method", callback_data=f'credits:switch_crypto:{int(intent["credits"])}'),
         ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", 
-            text="Cancel All Orders",
-            callback_data=f'credits:cancel_all:{int(intent["credits"])}',
-        )
-    ])
-    keyboard_rows.extend([
-        [InlineKeyboardButton(style="success", text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
-        [InlineKeyboardButton(
+        InlineKeyboardButton(
             style="success", text="← Back",
-            callback_data=(f'credits:cancel:{intent["id"]}' if not processing and str(intent.get("status") or "") == "pending" else "credits:open"),
-        )],
+            callback_data="credits:open",
+        )
     ])
     await call.message.edit_text(
         _payment_checkout_text(intent, status=status),
@@ -2161,10 +2155,6 @@ async def _show_crypto_payment_methods(
         await call.answer("No crypto payment networks are currently available.", show_alert=True)
         return
     rows = _payment_method_keyboard_rows(methods, credits)
-    rows.append([InlineKeyboardButton(style="success",
-        text="Cancel All Orders",
-        callback_data=f"credits:cancel_all:{credits}",
-    )])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")])
     await call.message.edit_text(
         f"<b>Crypto Pay — choose network</b>\n\nPurchase: {credits:,} credits"
@@ -2192,6 +2182,41 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
         ]),
     )
+
+
+@router.callback_query(F.data.startswith("credits:switch_crypto:"))
+async def credits_switch_crypto_method(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    try:
+        credits = int(call.data.rsplit(":", 1)[-1])
+    except ValueError:
+        await call.answer("Invalid credit amount.", show_alert=True)
+        return
+    if not 1 <= credits <= 100_000_000:
+        await call.answer("Invalid credit amount.", show_alert=True)
+        return
+    await call.answer("Loading crypto networks…")
+    try:
+        # Keep the current pending order visible to the method-switch handler.
+        # Selecting another network will safely check and close it before creating
+        # the replacement; funds-detected and processing orders remain protected.
+        await _show_crypto_payment_methods(call, credits, resume_active=False)
+    except Exception:
+        logger.exception(
+            "[PAYMENT CHECKOUT] Could not load switch-method networks for Telegram ID %s",
+            call.from_user.id,
+        )
+        await call.message.edit_text(
+            "<b>Couldn't load crypto networks.</b>\n\n"
+            "Please try again. Your credits and payment records were not changed.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Try Again", callback_data=f"credits:switch_crypto:{credits}")],
+                [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+            ]),
+        )
 
 
 @router.callback_query(F.data.startswith("credits:crypto:"))
@@ -3542,8 +3567,11 @@ async def credits_method(call: CallbackQuery):
             disable_web_page_preview=True,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-                [InlineKeyboardButton(style="success", text="Cancel All Orders", callback_data=f"credits:cancel_all:{credits}")],
-                [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:cancel:{intent['id']}")],
+                [
+                    InlineKeyboardButton(style="success", text="Cancel", callback_data=f"credits:cancel:{intent['id']}"),
+                    InlineKeyboardButton(style="success", text="Switch method", callback_data=f"credits:switch_crypto:{credits}"),
+                ],
+                [InlineKeyboardButton(style="success", text="← Back", callback_data="credits:open")],
             ]),
         )
     except (ValueError, PaymentError) as exc:
@@ -3582,10 +3610,10 @@ async def credits_method(call: CallbackQuery):
 def _payment_retry_keyboard(intent_id: str, credits: int | None = None) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent_id}")]]
     if credits is not None:
-        rows.append([InlineKeyboardButton(
-            style="success", text="Cancel All Orders",
-            callback_data=f"credits:cancel_all:{int(credits)}",
-        )])
+        rows.append([
+            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"credits:cancel:{intent_id}"),
+            InlineKeyboardButton(style="success", text="Switch method", callback_data=f"credits:switch_crypto:{int(credits)}"),
+        ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -3690,8 +3718,8 @@ async def credits_cancel_order(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f'credits:check:{cancelled["id"]}')],
             [InlineKeyboardButton(style="success", 
-                text="Choose Payment Method",
-                callback_data=f'credits:methods:{int(cancelled["credits"])}',
+                text="Switch method",
+                callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}',
             )],
             [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
         ]),
