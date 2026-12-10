@@ -135,3 +135,13 @@ def test_action_keyboard_starts_done_counter_at_zero():
     keyboard = _action_keyboard("like", 9, "https://x.com/example/status/456")
     assert keyboard.inline_keyboard[0][1].text == "Done 0"
 
+
+
+def test_oaaketh_link_rejection_detects_link_like_submissions():
+    from app.oaaketh.handlers import _looks_like_link_submission
+
+    assert _looks_like_link_submission("https://x.com/abc/status/123")
+    assert _looks_like_link_submission("www.x.com/abc/status/123")
+    assert _looks_like_link_submission("twitter.com/abc/status/123")
+    assert not _looks_like_link_submission("hello everyone")
+
