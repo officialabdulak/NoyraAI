@@ -1700,8 +1700,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
-                [InlineKeyboardButton(style="success", text="Regift Everyone", callback_data="xviews_admin:regift")],
-                [InlineKeyboardButton(style="success", text="Bonus Settings", callback_data="xviews_admin:settings")],
+                [
+                    InlineKeyboardButton(style="success", text="Regift Everyone", callback_data="xviews_admin:regift"),
+                    InlineKeyboardButton(style="success", text="Bonus Settings", callback_data="xviews_admin:settings"),
+                ],
                 [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
             ]),
         )
