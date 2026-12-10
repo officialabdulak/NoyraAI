@@ -173,8 +173,8 @@ async def welcome_new_members(message: Message) -> None:
                 try:
                     await message.bot.send_message(
                         chat_id,
-                        f'Welcome <a href="tg://user?id={member_id}">{name}</a> to Noyra Engagement.\\n\\n'
-                        "Please introduce yourself, check the group rules, and follow the guidelines.\\n"
+                        f'Welcome <a href="tg://user?id={member_id}">{name}</a> to Noyra Engagement.\n\n'
+                        "Please introduce yourself, check the group rules, and follow the guidelines.\n"
                         "We’re glad to have you here.",
                         message_thread_id=welcome_thread_id,
                         parse_mode="HTML",
