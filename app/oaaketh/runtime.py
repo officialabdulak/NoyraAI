@@ -253,7 +253,7 @@ class OaakethRuntime:
                         await sync_configured_group(chat_id, group_title)
                         self._synced_groups[chat_id] = group_title
                     topics = group.get("topics") or {}
-                    for topic_key in ("likes", "reposts", "follow", "warning_ban", "approved_done"):
+                    for topic_key in ("likes", "reposts", "follow", "warning_ban"):
                         try:
                             topic_id = int(topics.get(topic_key))
                         except (TypeError, ValueError):
@@ -265,6 +265,20 @@ class OaakethRuntime:
                             self._always_open_topics.add((chat_id, topic_id))
                         except Exception:
                             logger.exception("[OAAKETH] Could not keep %s topic %s open in group %s", topic_key, topic_id, chat_id)
+                    # Approved DONE is a read-only report topic for members.
+                    # Keep it closed to member messages; the bot/admin can still post reports.
+                    try:
+                        approved_topic = int(topics.get("approved_done") or 0)
+                    except (TypeError, ValueError):
+                        approved_topic = 0
+                    if approved_topic > 0:
+                        try:
+                            await _close_topic(bot, chat_id, approved_topic)
+                        except Exception:
+                            logger.exception(
+                                "[OAAKETH] Could not keep Approved DONE topic %s closed in group %s",
+                                approved_topic, chat_id,
+                            )
                 window = _daily_window(now)
                 if window:
                     schedule_key, starts, closes, ends = window
