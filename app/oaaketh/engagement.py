@@ -337,15 +337,16 @@ class TwitterRepliesClient:
         return found
 
 
-async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
+async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | None = None) -> dict[str, Any]:
     async with pool().acquire() as conn:
         async with conn.transaction():
             session = await conn.fetchrow(
                 """SELECT * FROM oaaketh_sessions
                    WHERE chat_id=$1 AND status IN ('open','verification_failed','verifying')
+                     AND ($2::bigint IS NULL OR id=$2)
                    ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END,id DESC
                    LIMIT 1 FOR UPDATE""",
-                int(chat_id),
+                int(chat_id), session_id,
             )
             if not session:
                 raise ValueError("There is no open session or failed verification to finish.")
