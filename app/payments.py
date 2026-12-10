@@ -459,7 +459,8 @@ class PaymentService:
 
         # Update the shared Settings object only after the database transaction commits.
         settings.__dict__["WALLET_ENCRYPTION_KEY"] = new_key.decode("ascii") if rotation_result["rotated"] else old_key
-        settings.__dict__["WALLET_ENCRYPTION_KEY_PREVIOUS"] = ""
+        if rotation_result["rotated"]:
+            settings.__dict__["WALLET_ENCRYPTION_KEY_PREVIOUS"] = ""
         self.refresh_from_settings()
         logger.info(
             "Wallet encryption rotation status: rotated=%s reencrypted=%s locked=%s; key material was not logged.",
