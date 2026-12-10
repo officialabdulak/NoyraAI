@@ -429,8 +429,10 @@ _TOPIC_LABELS = {
     "warning_ban": "Warning/Ban",
     "approved_done": "Approved Done",
     "welcome": "Welcome",
+    "announcement": "Announcement",
+    "rules": "RULES",
 }
-_TOPIC_ORDER = ("daily", "likes", "reposts", "follow", "warning_ban", "approved_done", "welcome")
+_TOPIC_ORDER = ("daily", "likes", "reposts", "follow", "warning_ban", "approved_done", "welcome", "announcement", "rules")
 
 
 def _is_super_admin(user_id: int) -> bool:
@@ -634,7 +636,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     elif data == "oaaketh:admin:add":
         await _prompt_input(
             call, "add",
-            "<b>Add Group</b>\n\nSend one line:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>\n\nExample:\n<code>-1001234567890 | Oaak | 12,15,18,21,24,27,30</code>\n\nUse 0 for any topic you want disabled.",
+            "<b>Add Group</b>\n\nSend one line:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME,ANNOUNCEMENT,RULES</code>\n\nExample:\n<code>-1001234567890 | Oaak | 12,15,18,21,24,27,30</code>\n\nUse 0 for any topic you want disabled.",
             _back_cancel_keyboard(),
         )
     elif data == "oaaketh:admin:groups":
@@ -681,7 +683,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             compact = ",".join(str(topics.get(key, 0) or 0) for key in _TOPIC_ORDER)
             await _prompt_input(
                 call, "edit_group",
-                "<b>Edit Group</b>\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>\n\nCurrent:\n"
+                "<b>Edit Group</b>\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME,ANNOUNCEMENT,RULES</code>\n\nCurrent:\n"
                 f"<code>{chat_id} | {html.escape(str(group.get('title') or 'Group'))} | {compact}</code>\n\nUse 0 to disable a topic.",
                 _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
                 chat_id=chat_id,
@@ -757,11 +759,10 @@ async def admin_input(message: Message) -> None:
                 raise ValueError("Group ID must be negative (usually starts with -100).")
             if not title:
                 raise ValueError("Add a short group title.")
-            if len(topic_parts) not in {6, 7}:
-                raise ValueError("Enter six or seven topic IDs. The seventh ID is Welcome.")
+            if len(topic_parts) not in {6, 7, 8, 9}:
+                raise ValueError("Enter six to nine topic IDs. Positions 7–9 are Welcome, Announcement, and RULES.")
             topic_values = [int(value or "0") for value in topic_parts]
-            if len(topic_values) == 6:
-                topic_values.append(0)
+            topic_values.extend([0] * (9 - len(topic_values)))
             if any(value < 0 for value in topic_values):
                 raise ValueError("Topic IDs must be 0 or positive.")
             if action == "edit_group":
