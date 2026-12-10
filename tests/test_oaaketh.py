@@ -222,7 +222,7 @@ def test_daily_engage_done_confirmation_is_optional_and_session_scoped():
     keyboard = _done_keyboard(321)
     button = keyboard.inline_keyboard[0][0]
 
-    assert button.text == "DONE"
+    assert button.text == "DONE 0"
     assert button.callback_data == "oaaketh:sessiondone:321"
     assert button.style == "success"
 
