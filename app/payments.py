@@ -635,18 +635,18 @@ class PaymentService:
                 cancelled = 0
                 processing = 0
                 for row in rows:
+                    if str(row["status"]) in {"verifying", "sweeping"}:
+                        processing += 1
+                        continue
                     updated = await conn.fetchrow(
                         """UPDATE payment_intents
                            SET checkout_active=FALSE,updated_at=NOW()
-                           WHERE id=$1 AND telegram_id=$2 AND checkout_active=TRUE
+                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                             AND checkout_active=TRUE
                            RETURNING id""",
                         row["id"], int(telegram_id),
                     )
-                    if not updated:
-                        continue
-                    if str(row["status"]) in {"verifying", "sweeping"}:
-                        processing += 1
-                    else:
+                    if updated:
                         cancelled += 1
         return {
             "cancelled": cancelled,
@@ -702,10 +702,13 @@ class PaymentService:
                 processing = 0
                 unlinked = 0
                 for row in rows:
+                    if str(row["status"]) in {"verifying", "sweeping"}:
+                        processing += 1
+                        continue
                     updated = await conn.fetchrow(
                         """UPDATE payment_intents
                            SET checkout_active=FALSE,updated_at=NOW()
-                           WHERE id=$1 AND checkout_active=TRUE
+                           WHERE id=$1 AND status='pending' AND checkout_active=TRUE
                            RETURNING id""",
                         row["id"],
                     )
@@ -713,8 +716,6 @@ class PaymentService:
                         continue
                     if row["telegram_id"] is None:
                         unlinked += 1
-                    elif str(row["status"]) in {"verifying", "sweeping"}:
-                        processing += 1
                     else:
                         deactivated += 1
 
