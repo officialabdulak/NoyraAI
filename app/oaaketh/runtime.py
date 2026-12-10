@@ -253,7 +253,7 @@ class OaakethRuntime:
                 due = await scheduled_sessions_due(now)
                 for session in due:
                     session_id = int(session["id"])
-                    if session_id in self._verified_sessions:
+                    if session_id in self._verified_sessions or now < self._retry_at.get(session_id, now):
                         continue
                     chat_id = int(session["chat_id"])
                     group = next((g for g in _groups() if str(g.get("chat_id", "")) == str(chat_id)), None)
