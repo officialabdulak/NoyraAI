@@ -5106,10 +5106,30 @@ async def x_views_confirm(call: CallbackQuery):
         return
 
     if not order:
-        state["stage"] = "confirm"
-        state.pop("order_id", None)
-        await _save_durable_x_views_state(telegram_id, state)
-        await call.answer("Not enough X Views bonus and eligible P•C. Other credits cannot be used.", show_alert=True)
+        # No eligible X Views balance: close this checkout silently and reuse
+        # the same Telegram message for the existing credit-purchase flow.
+        _pending_x_views.pop(telegram_id, None)
+        await _delete_durable_x_views_state(telegram_id)
+        await call.answer(
+            "Insufficient Credits!\n\nYou need credits to purchase X Views. Purchase credits to continue.",
+            show_alert=True,
+        )
+        await call.message.edit_text(
+            "<b>How many credits would you like to buy?</b>\\n\\n"
+            "Choose a suggested amount or select Custom.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [
+                    InlineKeyboardButton(style="success", text="100", callback_data="credits:package:100"),
+                    InlineKeyboardButton(style="success", text="500", callback_data="credits:package:500"),
+                ],
+                [
+                    InlineKeyboardButton(style="success", text="1,000", callback_data="credits:package:1000"),
+                    InlineKeyboardButton(style="success", text="Custom", callback_data="credits:custom"),
+                ],
+                [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")],
+            ]),
+        )
         return
 
     await call.message.edit_text(
