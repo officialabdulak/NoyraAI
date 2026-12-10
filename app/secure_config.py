@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS noyra_runtime_config (
 )
 """
 
-_EXCLUDED_KEYS = {"DATABASE_URL"}
+_EXCLUDED_KEYS = {"DATABASE_URL", "BOT_TOKEN"}
 _AAD_PREFIX = b"noyra-runtime-config:v1:"
 
 
@@ -63,8 +63,10 @@ async def load_encrypted_settings() -> bool:
     Seed missing settings from the current environment/defaults, then load the
     encrypted database values into the shared Settings instance.
 
-    DATABASE_URL is deliberately excluded: it is the bootstrap credential used
-    to establish the database connection. NOYRA_MASTER_KEY is never persisted.
+    DATABASE_URL and BOT_TOKEN are deliberately excluded: DATABASE_URL bootstraps
+    the database connection, while BOT_TOKEN must remain independently replaceable
+    in the process environment even if the old Telegram token has been revoked.
+    NOYRA_MASTER_KEY is never persisted.
     """
     settings = get_settings()
     master_key = os.environ.get("NOYRA_MASTER_KEY", "").strip()
@@ -74,6 +76,12 @@ async def load_encrypted_settings() -> bool:
             "legacy environment-variable mode. Set NOYRA_MASTER_KEY to migrate."
         )
         return False
+
+    if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
+        raise RuntimeError(
+            "BOT_TOKEN is missing or still set to the placeholder '0'. "
+            "Set the current Telegram bot token in the environment before startup."
+        )
 
     cipher = _cipher()
     db = pool()
@@ -95,6 +103,11 @@ async def load_encrypted_settings() -> bool:
                 encrypted_value,
             )
 
+        # BOT_TOKEN is now an environment-only bootstrap secret. Remove the
+        # legacy encrypted copy so a revoked token cannot remain authoritative.
+        await conn.execute(
+            "DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'"
+        )
         rows = await conn.fetch(
             "SELECT setting_key, encrypted_value FROM noyra_runtime_config"
         )
