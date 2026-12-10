@@ -4034,7 +4034,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             if remaining_bonus_to_spend:
                 return None
 
-            giftable = int(account["giftable_balance"] or 0) if account else 0
+            giftable = min(purchased_balance, int(account["giftable_balance"] or 0)) if account else 0
             giftable_used = min(giftable, purchased_used)
             if purchased_used:
                 await conn.execute(
@@ -30110,21 +30110,22 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
-            # Repair any legacy overstatement before applying transferability changes.
-            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            paid_balance = min(balance, max(0, int(row["purchased_balance"]))) if row else 0
+            # Transferability is a subset of P•C, never the full mixed wallet.
+            giftable = min(max(0, int(row["giftable_balance"])), paid_balance) if row else 0
             if action == "lock":
                 locked = giftable if amount is None else min(int(amount), giftable)
                 if amount is not None and int(amount) > giftable:
                     raise ValueError(f"Only {giftable:,} credits are currently transferable.")
                 new_giftable = giftable - locked
             else:
-                locked = balance - giftable if amount is None else min(int(amount), balance - giftable)
-                if amount is not None and int(amount) > balance - giftable:
-                    raise ValueError(f"Only {balance - giftable:,} credits are currently locked.")
+                locked = paid_balance - giftable if amount is None else min(int(amount), paid_balance - giftable)
+                if amount is not None and int(amount) > paid_balance - giftable:
+                    raise ValueError(f"Only {paid_balance - giftable:,} P•C credits are currently locked.")
                 new_giftable = giftable + locked
             if locked <= 0:
                 raise ValueError("There are no credits available for this adjustment.")
