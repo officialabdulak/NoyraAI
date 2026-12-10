@@ -380,6 +380,7 @@ class VolbooService:
             """SELECT transaction_reference,telegram_id,amount_ngn,credited_credits,received_at
                FROM volboo_payment_events
                WHERE status='processed' AND telegram_id IS NOT NULL
+                 AND COALESCE(credited_credits,0)>0
                  AND admin_notification_sent_at IS NULL
                ORDER BY processed_at DESC NULLS LAST, received_at DESC
                LIMIT 50"""
