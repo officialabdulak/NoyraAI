@@ -1535,9 +1535,10 @@ async def _show_credits(target, telegram_id: int) -> None:
         f"Available: <b>{balances['total']:,}</b> credits\n\n"
         f"{daily_label}: <b>{min(int(balances['daily']), int(balances['daily_limit']))}/{balances['daily_limit']}</b> (resets at 00:00 UTC)\n\n"
         f"Trial credits: <b>{balances.get('trial', 0):,}</b>\n\n"
-        f"Purchased credits: <b>{balances['purchased']:,}</b>\n\n"
+        f"P•C · Paid credits: <b>{balances.get('paid', balances['purchased']):,}</b> credits\n\n"
+        f"G•C · Bonus credits: <b>{balances.get('bonus', 0):,}</b> credits (reply generation only)\n\n"
         + bonus_line.replace("\n", "\n\n")
-        + f"Giftable: <b>{giftable_balance:,}</b>\n\n"
+        + f"Giftable P•C: <b>{giftable_balance:,}</b>\n\n"
         + f"{cost} credit(s) per successful reply\n\n"
         + "Purchase credits or send transferable credits to another Noyra user.\n\n"
         + "Rate: 1,000 credits = $1.00."
