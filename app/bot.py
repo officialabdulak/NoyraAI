@@ -743,23 +743,29 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
 
 
 async def recover_recent_signup_admin_alerts(bot, limit: int = 100) -> int:
-    """Retry recent signup alerts that are not yet delivered to every configured Super Admin."""
-    admin_count = len(get_settings().super_admin_ids)
-    if admin_count < 1:
+    """Retry signup alerts missing for any currently configured Super Admin."""
+    admin_ids = [int(admin_id) for admin_id in get_settings().super_admin_ids]
+    if not admin_ids:
         logger.warning("[SIGNUP] Recovery skipped because no Super Admin IDs are configured")
         return 0
     rows = await pool().fetch(
         """SELECT ua.telegram_id, COALESCE(uo.signup_bonus,0) AS signup_bonus,
                   uo.referred_by, tp.username, tp.display_name
            FROM user_accounts ua
-           LEFT JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
+           JOIN user_onboarding uo ON uo.telegram_id=ua.telegram_id
            LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
            WHERE ua.role='user' AND ua.account_status='active'
-             AND ua.created_at >= NOW() - INTERVAL '24 hours'
-             AND (SELECT COUNT(*) FROM signup_admin_notification_deliveries d
-                  WHERE d.telegram_id=ua.telegram_id AND d.sent_at IS NOT NULL) < $2
+             AND EXISTS (
+                 SELECT 1 FROM unnest($2::bigint[]) AS configured_admin(admin_id)
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM signup_admin_notification_deliveries d
+                     WHERE d.telegram_id=ua.telegram_id
+                       AND d.admin_telegram_id=configured_admin.admin_id
+                       AND d.sent_at IS NOT NULL
+                 )
+             )
            ORDER BY ua.created_at ASC LIMIT $1""",
-        max(1, min(int(limit), 100)), admin_count,
+        max(1, min(int(limit), 100)), admin_ids,
     )
     delivered = 0
     for row in rows:
@@ -774,20 +780,21 @@ async def recover_recent_signup_admin_alerts(bot, limit: int = 100) -> int:
             "referrer_telegram_id": int(row["referred_by"]) if row["referred_by"] else None,
         }
         before = await pool().fetchval(
-            "SELECT COUNT(*) FROM signup_admin_notification_deliveries WHERE telegram_id=$1 AND sent_at IS NOT NULL",
-            int(row["telegram_id"]),
+            """SELECT COUNT(*) FROM signup_admin_notification_deliveries
+               WHERE telegram_id=$1 AND admin_telegram_id=ANY($2::bigint[])
+                 AND sent_at IS NOT NULL""",
+            int(row["telegram_id"]), admin_ids,
         )
         await _notify_super_admin_new_signup(bot=bot, user=user, onboarding=onboarding)
         after = await pool().fetchval(
-            "SELECT COUNT(*) FROM signup_admin_notification_deliveries WHERE telegram_id=$1 AND sent_at IS NOT NULL",
-            int(row["telegram_id"]),
+            """SELECT COUNT(*) FROM signup_admin_notification_deliveries
+               WHERE telegram_id=$1 AND admin_telegram_id=ANY($2::bigint[])
+                 AND sent_at IS NOT NULL""",
+            int(row["telegram_id"]), admin_ids,
         )
         if int(after or 0) > int(before or 0):
             delivered += 1
     return delivered
-
-
-
 
 
 
