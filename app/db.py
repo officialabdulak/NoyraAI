@@ -451,6 +451,30 @@ CREATE TABLE IF NOT EXISTS user_payment_wallets (
     encrypted_private_key TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- New permanent wallet generations. The original table remains an immutable
+-- legacy archive so old payment intents can always resolve their exact address.
+CREATE TABLE IF NOT EXISTS user_payment_wallet_generations (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    address TEXT NOT NULL UNIQUE,
+    encrypted_private_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(telegram_id,generation)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_payment_wallet_generation_active
+ON user_payment_wallet_generations(telegram_id)
+WHERE status='active';
+
+-- Idempotency marker for the one-time, transactional Fernet key rotation.
+CREATE TABLE IF NOT EXISTS wallet_encryption_rotation (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    completed_at TIMESTAMPTZ,
+    reencrypted_wallets INTEGER NOT NULL DEFAULT 0,
+    locked_wallets INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS payment_intents (
     id UUID PRIMARY KEY,
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
@@ -471,6 +495,12 @@ ON payment_intents(telegram_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_payment_intent_user_method
 ON payment_intents(telegram_id,payment_method_id)
 WHERE status IN ('pending','verifying','sweeping');
+-- A verified payment may still be sweeping while the user starts a new checkout
+-- on a fresh wallet address. Only unpaid checkout states reserve a method.
+DROP INDEX IF EXISTS uq_active_payment_intent_user_method;
+CREATE UNIQUE INDEX uq_active_payment_intent_user_method
+ON payment_intents(telegram_id,payment_method_id)
+WHERE status IN ('pending','verifying');
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
     intent_id UUID NOT NULL UNIQUE REFERENCES payment_intents(id),
