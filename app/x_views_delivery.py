@@ -66,14 +66,14 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
     )
     if delivery == "quick":
         body = (
-            "<b>Quick Drip Order Completed.</b>\\n\\n"
-            f"Your {linked_views} order has been successfully completed.\\n\\n"
+            "<b>Quick Drip Order Completed.</b>\n\n"
+            f"Your {linked_views} order has been successfully completed.\n\n"
             "Enjoy your boosted reach!"
         )
     else:
         body = (
-            "<b>Slow Drip Order Completed.</b>\\n\\n"
-            f"Your scheduled {linked_views} delivery is now complete.\\n\\n"
+            "<b>Slow Drip Order Completed.</b>\n\n"
+            f"Your scheduled {linked_views} delivery is now complete.\n\n"
             "Enjoy your boosted reach!"
         )
     try:
