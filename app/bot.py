@@ -2009,9 +2009,9 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     if purpose == "subscription":
         plan_label = str(intent.get("plan_name") or intent.get("plan_id") or "Subscription")
         plan_label = html.escape(plan_label.replace("_", " ").title())
-        checkout_label = f"<b>{plan_label} subscription</b> · Expires in <b>{expiry_label}</b>"
+        checkout_label = f"<b>{plan_label} subscription</b> · Order Expires in <b>{expiry_label}</b>"
     else:
-        checkout_label = f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>"
+        checkout_label = f"<b>{int(intent['credits']):,} credits</b> · Order Expires in <b>{expiry_label}</b>"
     lines.extend([
         checkout_label,
         "",
