@@ -70,12 +70,11 @@ async def load_encrypted_settings() -> bool:
     """
     settings = get_settings()
     master_key = os.environ.get("NOYRA_MASTER_KEY", "").strip()
-    if not master_key:
-        logger.warning(
-            "Central encrypted configuration is not enabled; continuing in "
-            "legacy environment-variable mode. Set NOYRA_MASTER_KEY to migrate."
+    if not master_key or master_key == "0":
+        raise RuntimeError(
+            "NOYRA_MASTER_KEY is missing or still set to placeholder 0. "
+            "Set the existing Master Key in the environment before startup."
         )
-        return False
 
     if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
         raise RuntimeError(
