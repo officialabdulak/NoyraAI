@@ -203,7 +203,7 @@ class OaakethRuntime:
                         if topic_id <= 0 or (chat_id, topic_id) in self._always_open_topics:
                             continue
                         try:
-                            await bot.reopen_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
+                            await _reopen_topic(bot, chat_id, topic_id)
                             self._always_open_topics.add((chat_id, topic_id))
                         except Exception:
                             logger.exception("[OAAKETH] Could not keep %s topic %s open in group %s", topic_key, topic_id, chat_id)
@@ -229,7 +229,7 @@ class OaakethRuntime:
                             continue
                         if now < closes and bool(session.get("submission_open")) and session_id not in self._opened_sessions:
                             try:
-                                await bot.reopen_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
+                                await _reopen_topic(bot, chat_id, topic_id)
                                 await bot.send_message(
                                     chat_id, "Daily Engage is open for link submissions for five minutes. "
                                     "You have until the scheduled session end to complete the engagement.",
@@ -240,7 +240,7 @@ class OaakethRuntime:
                                 logger.exception("[OAAKETH] Could not open Daily Engage topic %s in %s", topic_id, chat_id)
                         elif now >= closes and session_id not in self._closed_sessions:
                             try:
-                                await bot.close_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
+                                await _close_topic(bot, chat_id, topic_id)
                                 await close_submission_window(session_id)
                                 self._closed_sessions.add(session_id)
                                 await bot.send_message(
