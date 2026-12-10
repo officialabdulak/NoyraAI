@@ -8866,6 +8866,52 @@ async def _handle_pending_admin_action(
         )
         return True
 
+    if action in {"oaaketh_group_add", "oaaketh_group_remove"}:
+        if role != "super_admin" or message.chat.type != "private":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Oaak.eth group configuration cancelled.", reply_markup=_back_to_admin_keyboard("noyra_engage:open"))
+            return True
+        try:
+            current = json.loads(str(get_settings().OAAKETH_GROUPS_JSON or "[]"))
+            if not isinstance(current, list):
+                current = []
+            if action == "oaaketh_group_add":
+                parts = [part.strip() for part in raw.split("|")]
+                if len(parts) != 6:
+                    raise ValueError("Send exactly six fields separated by |.")
+                chat_id = int(parts[0])
+                title = parts[1][:255]
+                daily, likes, reposts, follow = [int(value or "0") for value in parts[2:]]
+                if chat_id >= 0 or min(daily, likes, reposts, follow) < 0:
+                    raise ValueError("Group ID must be negative and topic IDs must be zero or positive.")
+                config = {"chat_id": chat_id, "title": title, "enabled": True,
+                          "topics": {"daily": daily, "likes": likes, "reposts": reposts, "follow": follow}}
+                current = [item for item in current if not (isinstance(item, dict) and int(item.get("chat_id", 0)) == chat_id)]
+                current.append(config)
+                notice = f"Group <code>{chat_id}</code> saved with its topic IDs."
+            else:
+                chat_id = int(raw)
+                before = len(current)
+                current = [item for item in current if not (isinstance(item, dict) and int(item.get("chat_id", 0)) == chat_id)]
+                if len(current) == before:
+                    raise ValueError("That group ID is not configured.")
+                notice = f"Group <code>{chat_id}</code> removed."
+            await secure_config.set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(current, separators=(",", ":")))
+        except (TypeError, ValueError) as exc:
+            await message.answer(f"Could not save group settings: {html.escape(str(exc))}. Try again or /cancel.", parse_mode=ParseMode.HTML)
+            return True
+        except Exception:
+            logger.exception("Could not save encrypted Oaak.eth group configuration")
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Could not save the encrypted group settings. Noyra AI is unaffected.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        await message.answer(notice, parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("noyra_engage:open"))
+        return True
+
     if action == "oaaketh_bot_token":
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
