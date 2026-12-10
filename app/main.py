@@ -177,6 +177,11 @@ async def lifespan(app: FastAPI):
     await connect(settings.DATABASE_URL)
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
+    wallet_rotation = await payment_service.rotate_wallet_encryption_key_once()
+    logger.info(
+        "Crypto wallet migration completed: rotated=%s, re-encrypted=%s, locked=%s",
+        wallet_rotation["rotated"], wallet_rotation["reencrypted"], wallet_rotation["locked"],
+    )
     await paystack_service.ensure_schema()
     _configure_logging()
     if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
