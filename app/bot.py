@@ -3790,7 +3790,7 @@ async def credits_check_payment(call: CallbackQuery):
         else:
             credits = int(result.get("credits", 0))
             success_text = (
-                "<b>Payment successful!</b>\n"
+                "<b>Payment successful!</b>\n\n"
                 f"<b>{credits:,} credits</b> added to your account.{amount_line}"
             )
         await call.message.edit_text(
