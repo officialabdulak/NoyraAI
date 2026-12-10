@@ -2258,8 +2258,8 @@ async def paystack_close_checkout(call: CallbackQuery):
     else:
         credits = int(checkout.get("credits") or 0)
         buttons = [[
-            InlineKeyboardButton(style="success", text="Switch Method", callback_data=f"credits:methods:{credits}"),
-            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
+            InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
         ]]
         message = (
             "<b>Naira checkout closed.</b>\n\n"
