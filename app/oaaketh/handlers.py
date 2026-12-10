@@ -209,7 +209,10 @@ def _admin_keyboard() -> InlineKeyboardMarkup:
 
 
 async def _show_admin_panel(target) -> None:
+    settings = get_settings()
     groups = _groups()
+    token_configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
+    enabled = bool(settings.OAAKETH_BOT_ENABLED)
     try:
         identity = await target.bot.get_me()
         username = identity.username or "Unavailable"
@@ -219,6 +222,10 @@ async def _show_admin_panel(target) -> None:
         "<b>𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 Control Panel</b>\n\n"
         f"<b>Bot:</b> @{html.escape(username)}\n"
         f"<b>Configured groups:</b> {len(groups)}\n"
+        f"<b>Bot token:</b> {'Saved securely' if token_configured else 'Not configured'}\n"
+        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
+        f"<b>Configured mode:</b> {'ENABLED' if enabled else 'DISABLED'}\n"
+        "<b>Runtime:</b> RUNNING\n"
         "<b>Daily UTC:</b> 08:00–11:30 · 12:30–18:00 · 19:00–05:00\n"
         "<b>Daily submission window:</b> First 5 minutes\n"
         "<b>Likes / Reposts / Follow:</b> Always open\n\n"
