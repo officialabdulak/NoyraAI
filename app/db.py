@@ -1443,6 +1443,30 @@ CREATE TABLE IF NOT EXISTS user_feedback_submissions (
 CREATE INDEX IF NOT EXISTS ix_feedback_submissions_created
 ON user_feedback_submissions(created_at DESC);
 
+-- One-time checkout reset is durable and notifications retry until delivered.
+-- Historical payment intents remain pending/checkable; only their active slot is closed.
+CREATE TABLE IF NOT EXISTS crypto_wallet_checkout_reset_state (
+    reset_key TEXT PRIMARY KEY,
+    completed_at TIMESTAMPTZ,
+    deactivated_orders INTEGER NOT NULL DEFAULT 0,
+    processing_orders INTEGER NOT NULL DEFAULT 0,
+    unlinked_orders INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS crypto_wallet_reset_user_notices (
+    telegram_id BIGINT PRIMARY KEY,
+    sent_at TIMESTAMPTZ,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS crypto_wallet_reset_admin_notices (
+    telegram_id BIGINT PRIMARY KEY,
+    sent_at TIMESTAMPTZ,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Feedback rewards are non-expiring X Views-only credits.
 INSERT INTO x_views_bonus_campaigns(
     campaign_id,campaign_name,credits_per_user,duration_days,recipients_count
