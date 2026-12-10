@@ -90,6 +90,7 @@ class OaakethRuntime:
         self._opened_sessions: set[int] = set()
         self._closed_sessions: set[int] = set()
         self._always_open_topics: set[tuple[int, int]] = set()
+        self._synced_groups: dict[int, str] = {}
         self._verified_sessions: set[int] = set()
         self._retry_at: dict[int, datetime] = {}
         self._next_offense_retry: datetime | None = None
@@ -174,7 +175,10 @@ class OaakethRuntime:
                         chat_id = int(group.get("chat_id"))
                     except (TypeError, ValueError):
                         continue
-                    await sync_configured_group(chat_id, str(group.get("title") or ""))
+                    group_title = str(group.get("title") or "")
+                    if self._synced_groups.get(chat_id) != group_title:
+                        await sync_configured_group(chat_id, group_title)
+                        self._synced_groups[chat_id] = group_title
                     topics = group.get("topics") or {}
                     for topic_key in ("likes", "reposts", "follow"):
                         try:
@@ -284,6 +288,7 @@ class OaakethRuntime:
         self._opened_sessions.clear()
         self._closed_sessions.clear()
         self._always_open_topics.clear()
+        self._synced_groups.clear()
         self._verified_sessions.clear()
         self._retry_at.clear()
         self._next_offense_retry = None
