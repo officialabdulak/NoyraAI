@@ -173,3 +173,23 @@ def test_submission_export_handles_empty_session():
     output = _submission_links_text("S3", [])
     assert "Submitted links: 0" in output
     assert "No links were submitted" in output
+
+
+
+def test_oaaketh_admin_keyboard_uses_green_default_and_blue_for_selected_action():
+    from app.oaaketh.handlers import _admin_keyboard
+
+    default = _admin_keyboard()
+    assert all(button.style == "success" for row in default.inline_keyboard for button in row)
+
+    selected = _admin_keyboard("add")
+    styles = [row[0].style for row in selected.inline_keyboard]
+    assert styles == ["primary", "success", "success"]
+
+
+def test_oaaketh_action_keyboard_turns_done_button_blue_after_click():
+    from app.oaaketh.handlers import _action_keyboard
+
+    keyboard = _action_keyboard("like", 9, "https://x.com/example/status/456", 1, done_clicked=True)
+    assert keyboard.inline_keyboard[0][0].style == "success"
+    assert keyboard.inline_keyboard[0][1].style == "primary"

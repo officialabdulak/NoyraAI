@@ -87,14 +87,15 @@ def _is_group(message: Message) -> bool:
 
 def _action_keyboard(
     kind: str, action_id: int, url: str, done_count: int = 0,
+    *, done_clicked: bool = False,
 ) -> InlineKeyboardMarkup:
     label = "Like" if kind == "like" else "Repost"
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=label, url=url),
+        InlineKeyboardButton(text=label, url=url, style="success"),
         InlineKeyboardButton(
             text=f"Done {int(done_count)}",
             callback_data=f"oaaketh:done:{action_id}",
-            style="success",
+            style="primary" if done_clicked else "success",
         ),
     ]])
 
@@ -237,7 +238,7 @@ async def action_done(call: CallbackQuery) -> None:
         return
     try:
         await call.message.edit_reply_markup(
-            reply_markup=_action_keyboard(kind, action_id, url, count)
+            reply_markup=_action_keyboard(kind, action_id, url, count, done_clicked=True)
         )
     except Exception:
         logger.exception("[OAAKETH] Could not refresh Done counter for action %s", action_id)
@@ -255,11 +256,19 @@ def _is_super_admin(user_id: int) -> bool:
     return int(user_id) in get_settings().super_admin_ids
 
 
-def _admin_keyboard() -> InlineKeyboardMarkup:
+def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
+    actions = [
+        ("add", "Add / Update Group"),
+        ("list", "View Configured Groups"),
+        ("remove", "Remove Group"),
+    ]
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Add / Update Group", callback_data="oaaketh:admin:add")],
-        [InlineKeyboardButton(text="View Configured Groups", callback_data="oaaketh:admin:list")],
-        [InlineKeyboardButton(text="Remove Group", callback_data="oaaketh:admin:remove")],
+        [InlineKeyboardButton(
+            text=label,
+            callback_data=f"oaaketh:admin:{action}",
+            style="primary" if active == action else "success",
+        )]
+        for action, label in actions
     ])
 
 
@@ -289,13 +298,6 @@ async def _show_admin_panel(target) -> None:
     await target.answer(body, parse_mode="HTML", reply_markup=_admin_keyboard())
 
 
-async def admin_command(message: Message) -> None:
-    if not message.from_user or not _is_super_admin(message.from_user.id):
-        await message.answer("This panel is available to Oaak.eth super admins only.")
-        return
-    await _show_admin_panel(message)
-
-
 async def admin_callbacks(call: CallbackQuery) -> None:
     if not call.from_user or not _is_super_admin(call.from_user.id):
         await call.answer("Super Admin access is required.", show_alert=True)
@@ -304,6 +306,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     if data == "oaaketh:admin:home":
         await _show_admin_panel(call.message)
     elif data == "oaaketh:admin:add":
+        await call.message.edit_reply_markup(reply_markup=_admin_keyboard("add"))
         _ADMIN_PENDING[call.from_user.id] = "add"
         await call.message.answer(
             "<b>Add / Update Oaak.eth Group</b>\n\n"
@@ -317,12 +320,14 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             parse_mode="HTML",
         )
     elif data == "oaaketh:admin:remove":
+        await call.message.edit_reply_markup(reply_markup=_admin_keyboard("remove"))
         _ADMIN_PENDING[call.from_user.id] = "remove"
         await call.message.answer("Send the numeric group ID to remove, or /cancel.")
     elif data == "oaaketh:admin:list":
+        await call.message.edit_reply_markup(reply_markup=_admin_keyboard("list"))
         groups = _groups()
         if not groups:
-            await call.message.answer("No groups configured yet.", reply_markup=_admin_keyboard())
+            await call.message.answer("No groups configured yet.", reply_markup=_admin_keyboard("list"))
         else:
             lines = ["<b>Configured Oaak.eth groups</b>"]
             for item in groups:
@@ -397,8 +402,7 @@ async def admin_input(message: Message) -> None:
 
 
 def register_handlers(dispatcher: Dispatcher) -> None:
-    dispatcher.message.register(cmd_start, F.text == "/start")
-    dispatcher.message.register(admin_command, F.text.in_({"/admin", "/panel"}))
+    dispatcher.message.register(cmd_start, F.text.regexp(r"^/start(?:@\w+)?(?:\s|$)"))
     dispatcher.message.register(admin_input, F.chat.type == ChatType.PRIVATE, F.text)
     dispatcher.message.register(collect_links, F.text | F.caption)
     dispatcher.callback_query.register(admin_callbacks, F.data.startswith("oaaketh:admin:"))
