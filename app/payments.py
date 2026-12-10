@@ -488,7 +488,7 @@ class PaymentService:
             async with conn.transaction():
                 await conn.execute(
                     "SELECT pg_advisory_xact_lock(7812, hashtext($1::text))",
-                    int(telegram_id),
+                    str(int(telegram_id)),
                 )
                 existing = await conn.fetchrow(
                     """SELECT address FROM user_payment_wallet_generations
@@ -992,7 +992,7 @@ class PaymentService:
             async with conn.transaction():
                 await conn.execute(
                     "SELECT pg_advisory_xact_lock(7812, hashtext($1::text))",
-                    int(telegram_id),
+                    str(int(telegram_id)),
                 )
                 active = await conn.fetchrow(
                     """SELECT id FROM payment_intents
