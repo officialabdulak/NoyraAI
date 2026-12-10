@@ -147,12 +147,14 @@ async def collect_links(message: Message) -> None:
             await message.bot.send_message(
                 message.chat.id,
                 (
-                    f"Repost @{parsed.username} tweet :\n{parsed.url}"
+                    f'Repost <a href="{html.escape(parsed.url, quote=True)}">'
+                    f'@{html.escape(parsed.username)}</a> tweet :'
                     if kind == "repost"
-                    else f"@{parsed.username} shared a like task:\n{parsed.url}"
+                    else f"@{parsed.username} shared a like task:\\n{parsed.url}"
                 ),
                 message_thread_id=thread_id,
                 reply_markup=_action_keyboard(kind, action_id, parsed.url),
+                parse_mode="HTML" if kind == "repost" else None,
                 disable_web_page_preview=True,
             )
         except Exception:
