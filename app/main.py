@@ -171,7 +171,9 @@ async def _deliver_crypto_wallet_reset_notices(active_bot) -> None:
     )
     users = await pool().fetch(
         """SELECT telegram_id FROM crypto_wallet_reset_user_notices
-           WHERE sent_at IS NULL ORDER BY telegram_id LIMIT 100"""
+           WHERE sent_at IS NULL
+             AND (attempts=0 OR updated_at<=NOW()-INTERVAL '1 minute')
+           ORDER BY telegram_id LIMIT 100"""
     )
     for row in users:
         telegram_id = int(row["telegram_id"])
@@ -203,16 +205,18 @@ async def _deliver_crypto_wallet_reset_notices(active_bot) -> None:
         )
     admins = await pool().fetch(
         """SELECT telegram_id FROM crypto_wallet_reset_admin_notices
-           WHERE sent_at IS NULL ORDER BY telegram_id"""
+           WHERE sent_at IS NULL
+             AND (attempts=0 OR updated_at<=NOW()-INTERVAL '1 minute')
+           ORDER BY telegram_id"""
     )
     admin_notice = (
         "<b>Crypto wallet reset completed</b>\n\n"
         f"Checkout sessions deactivated: <b>{int(state['deactivated_orders'])}</b>\n"
         f"Payment orders left processing: <b>{int(state['processing_orders'])}</b>\n"
         f"Unlinked historical orders retained: <b>{int(state['unlinked_orders'])}</b>\n\n"
-        "Legacy wallet records and payment history were preserved. Old addresses are no "
-        "longer assigned to new checkouts. New permanent wallets are generated lazily, "
-        "only when a user starts a new Crypto Pay checkout. No wallets were pre-created."
+        "Legacy wallet records and payment history were preserved for recovery only; no legacy "
+        "address will be issued for a new checkout. New permanent wallets are generated "
+        "lazily, only when a user starts a new Crypto Pay checkout. No wallets were pre-created."
     )
     for row in admins:
         telegram_id = int(row["telegram_id"])
