@@ -473,8 +473,11 @@ CREATE TABLE IF NOT EXISTS wallet_encryption_rotation (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
     completed_at TIMESTAMPTZ,
     reencrypted_wallets INTEGER NOT NULL DEFAULT 0,
-    locked_wallets INTEGER NOT NULL DEFAULT 0
+    locked_wallets INTEGER NOT NULL DEFAULT 0,
+    key_fingerprint TEXT
 );
+ALTER TABLE wallet_encryption_rotation
+ADD COLUMN IF NOT EXISTS key_fingerprint TEXT;
 CREATE TABLE IF NOT EXISTS payment_intents (
     id UUID PRIMARY KEY,
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
