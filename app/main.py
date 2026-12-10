@@ -151,6 +151,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
     await paystack_service.ensure_schema()
     _configure_logging()
@@ -160,6 +161,18 @@ async def lifespan(app: FastAPI):
             "Set the current Telegram bot token in Railway variables."
         )
     bot = Bot(token=settings.BOT_TOKEN)
+    # Only promote a Railway-supplied token to the encrypted recovery copy
+    # after Telegram validates it. If validation fails, the prior DB backup
+    # remains untouched and startup fails safely rather than replacing it.
+    if environment_bot_token and environment_bot_token != "0":
+        try:
+            await bot.get_me()
+        except Exception:
+            await bot.session.close()
+            logger.exception("Railway BOT_TOKEN could not be validated; encrypted backup was not changed")
+            raise RuntimeError("Railway BOT_TOKEN is invalid or Telegram is unavailable; encrypted backup was preserved.") from None
+        from .secure_config import persist_bot_token
+        await persist_bot_token(environment_bot_token)
     app.state.bot = bot
     try:
         recovered = await paystack_service.notify_unnotified_paid_transactions(bot)
