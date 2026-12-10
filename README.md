@@ -12,7 +12,7 @@ Noyra AI is a Telegram-based AI reply assistant. It helps users draft natural re
 
 ## Setup
 
-Noyra AI requires exactly three Railway environment variables:
+Noyra AI core startup requires these three Railway environment variables:
 
 - `BOT_TOKEN`: the current Telegram bot token. This is read directly from the environment at every startup and is never overridden by encrypted database configuration.
 - `NOYRA_MASTER_KEY`: the stable encryption key used to decrypt the remaining application settings stored in PostgreSQL. Keep it backed up securely and do not rotate it casually.
@@ -55,7 +55,7 @@ Raid Reader uses separately authorized personal Telegram accounts to watch group
 
 The Super Admin-only **System / Bot Status → Reader Management** screen supports up to 10 accounts. Accounts can run simultaneously and can be enabled, disabled, or removed independently.
 
-The server requires one Railway secret: `RAID_READER_ENCRYPTION_KEY`. It is a Fernet encryption key used to encrypt each account's API credentials, phone number, and Telethon session before database storage. Keep this key backed up securely; losing it makes saved sessions and credentials unreadable. Never put it in GitHub or send it in chat.
+Raid Reader has one additional optional feature-specific secret: `RAID_READER_ENCRYPTION_KEY`. It is a Fernet encryption key used to encrypt each account's API credentials, phone number, and Telethon session before database storage. This is separate from the three core startup variables; without it, Raid Reader remains disabled while the main Noyra bot continues working. Keep this key backed up securely; losing it makes saved sessions and credentials unreadable. Never put it in GitHub or send it in chat.
 
 To add an account, open the private Noyra bot chat as Super Admin and choose **Add Telegram Account**. Enter an account label, Telegram API ID, API Hash, and phone number. Complete the Telegram login code and, if requested, the account's two-step verification password in the private bot chat. Sensitive incoming messages are deleted on a best-effort basis after processing. Telegram login codes, 2FA passwords, API hashes, and session strings must never be logged or shared.
 
