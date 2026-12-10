@@ -7,7 +7,11 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import (\n    BotCommand, BotCommandScopeAllChatAdministrators,\n    BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats,\n    BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup,\n)
+from aiogram.types import (
+    BotCommand, BotCommandScopeAllChatAdministrators,
+    BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats,
+    BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup,
+)
 
 from ..config import get_settings
 from ..db import pool
