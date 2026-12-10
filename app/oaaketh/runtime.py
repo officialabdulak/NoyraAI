@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, BufferedInputFile
 from ..config import get_settings
 from ..db import pool
 from .engagement import (
-    close_submission_window, create_scheduled_session, ensure_schema, sync_configured_group,
+    apply_pending_offenses, close_submission_window, create_scheduled_session, ensure_schema, sync_configured_group,
     finish_session, scheduled_sessions_due,
 )
 from .handlers import register_handlers
@@ -91,6 +91,7 @@ class OaakethRuntime:
         self._closed_sessions: set[int] = set()
         self._verified_sessions: set[int] = set()
         self._retry_at: dict[int, datetime] = {}
+        self._next_offense_retry: datetime | None = None
 
     @property
     def running(self) -> bool:
@@ -162,6 +163,9 @@ class OaakethRuntime:
         while True:
             try:
                 now = datetime.now(timezone.utc)
+                if self._next_offense_retry is None or now >= self._next_offense_retry:
+                    await apply_pending_offenses(bot)
+                    self._next_offense_retry = now + timedelta(minutes=1)
                 window = _daily_window(now)
                 if window:
                     schedule_key, starts, closes, ends = window
@@ -259,6 +263,7 @@ class OaakethRuntime:
         self._closed_sessions.clear()
         self._verified_sessions.clear()
         self._retry_at.clear()
+        self._next_offense_retry = None
         for task in tasks:
             if task is not None and not task.done():
                 task.cancel()
