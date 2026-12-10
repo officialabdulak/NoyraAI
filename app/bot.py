@@ -2013,11 +2013,11 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     else:
         checkout_label = f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>"
     lines.extend([
+        checkout_label,
+        "",
         f"Send <b>{html.escape(amount_label)}</b> on <b>{html.escape(str(intent['network_name']))}</b> to",
         "",
         f"<code>{html.escape(str(intent['deposit_address']))}</code>",
-        checkout_label,
-        f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
     ])
     return "\n".join(lines)
 
