@@ -1991,11 +1991,18 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     lines = []
     if status:
         lines.extend([status, ""])
+    purpose = str(intent.get("purpose") or "credits")
+    if purpose == "subscription":
+        plan_label = str(intent.get("plan_name") or intent.get("plan_id") or "Subscription")
+        plan_label = html.escape(plan_label.replace("_", " ").title())
+        checkout_label = f"<b>{plan_label} subscription</b> · Expires in <b>{expiry_label}</b>"
+    else:
+        checkout_label = f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>"
     lines.extend([
         f"Send <b>{html.escape(amount_label)}</b> on <b>{html.escape(str(intent['network_name']))}</b> to",
         "",
         f"<code>{html.escape(str(intent['deposit_address']))}</code>",
-        f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>",
+        checkout_label,
         f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
     ])
     return "\n".join(lines)
@@ -3684,7 +3691,11 @@ async def credits_check_payment(call: CallbackQuery):
     if not intent:
         await call.answer("This payment request could not be found.", show_alert=True)
         return
-    retry_keyboard = _payment_retry_keyboard(intent_id, int(intent.get("credits") or 0))
+    retry_keyboard = _payment_retry_keyboard(
+        intent_id,
+        None if str(intent.get("purpose") or "credits") == "subscription"
+        else int(intent.get("credits") or 0),
+    )
 
     checkout_details = _payment_checkout_text(intent)
     await call.answer()
