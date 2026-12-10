@@ -193,3 +193,34 @@ def test_oaaketh_action_keyboard_turns_done_button_blue_after_click():
     keyboard = _action_keyboard("like", 9, "https://x.com/example/status/456", 1, done_clicked=True)
     assert keyboard.inline_keyboard[0][0].style == "success"
     assert keyboard.inline_keyboard[0][1].style == "primary"
+
+
+
+def test_daily_engage_done_confirmation_is_optional_and_session_scoped():
+    from app.oaaketh.runtime import _done_keyboard
+
+    keyboard = _done_keyboard(321)
+    button = keyboard.inline_keyboard[0][0]
+
+    assert button.text == "DONE"
+    assert button.callback_data == "oaaketh:sessiondone:321"
+    assert button.style == "success"
+
+
+def test_daily_engage_report_uses_approved_and_defaulter_labels():
+    from app.oaaketh.runtime import _session_report
+
+    report = {
+        "session_id": 321,
+        "sampled": [{"url": "https://x.com/user/status/1"}],
+        "passed": 1,
+        "failed": 1,
+        "participants": [
+            {"username": "verified", "passed": True, "missing": []},
+            {"username": "missing", "passed": False, "missing": ["1"], "action": "mute_7d"},
+        ],
+    }
+    output = _session_report(report)
+
+    assert "@verified — APPROVED" in output
+    assert "@missing — DEFAULTER" in output

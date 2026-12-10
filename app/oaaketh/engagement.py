@@ -141,6 +141,17 @@ ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS schedule_key TEXT;
 ALTER TABLE oaaketh_offenses
     ADD COLUMN IF NOT EXISTS applied_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS done_prompt_message_id BIGINT;
+CREATE TABLE IF NOT EXISTS oaaketh_session_done_confirmations (
+    session_id BIGINT NOT NULL REFERENCES oaaketh_sessions(id) ON DELETE CASCADE,
+    chat_id BIGINT NOT NULL,
+    telegram_id BIGINT NOT NULL,
+    confirmed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY(session_id, telegram_id)
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_session_done_confirmations_chat
+    ON oaaketh_session_done_confirmations(chat_id, session_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_oaaketh_scheduled_session
     ON oaaketh_sessions(chat_id,schedule_key) WHERE schedule_key IS NOT NULL;
 """
@@ -732,6 +743,33 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
                 int(chat_id), str(schedule_key),
             )
             return dict(row) if row else {}
+
+async def record_session_done(session_id: int, chat_id: int, telegram_id: int) -> bool:
+    """Record an optional per-session DONE confirmation from a participant."""
+    inserted = await pool().fetchval(
+        """INSERT INTO oaaketh_session_done_confirmations(session_id,chat_id,telegram_id)
+           SELECT $1,$2,$3
+           WHERE EXISTS (
+               SELECT 1 FROM oaaketh_submissions
+               WHERE session_id=$1 AND chat_id=$2 AND telegram_id=$3
+           )
+           ON CONFLICT(session_id,telegram_id) DO NOTHING
+           RETURNING telegram_id""",
+        int(session_id), int(chat_id), int(telegram_id),
+    )
+    if inserted is None:
+        participant = await pool().fetchval(
+            """SELECT EXISTS(
+                 SELECT 1 FROM oaaketh_submissions
+                 WHERE session_id=$1 AND chat_id=$2 AND telegram_id=$3
+               )""",
+            int(session_id), int(chat_id), int(telegram_id),
+        )
+        if not participant:
+            raise ValueError("This DONE confirmation is not assigned to your account.")
+        return False
+    return True
+
 
 async def close_submission_window(session_id: int) -> bool:
     result = await pool().execute(
