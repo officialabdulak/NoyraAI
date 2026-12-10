@@ -169,7 +169,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task
 
     logger.info("Starting Noyra AI...")
 
@@ -420,6 +420,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Paystack checkout cleanup task stopped with an error")
         paystack_checkout_cleanup_task = None
+
+        if purchase_alert_task and not purchase_alert_task.done():
+            purchase_alert_task.cancel()
+            try:
+                await purchase_alert_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Purchase alert task stopped with an error")
+        purchase_alert_task = None
 
         try:
             await oaaketh_runtime.stop()
