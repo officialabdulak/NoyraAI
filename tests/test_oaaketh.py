@@ -145,3 +145,31 @@ def test_oaaketh_link_rejection_detects_link_like_submissions():
     assert _looks_like_link_submission("twitter.com/abc/status/123")
     assert not _looks_like_link_submission("hello everyone")
 
+
+
+def test_daily_engage_session_codes():
+    from app.oaaketh.runtime import _session_code
+
+    assert _session_code("2026-12-10-morning") == "S1"
+    assert _session_code("2026-12-10-afternoon") == "S2"
+    assert _session_code("2026-12-10-night") == "S3"
+
+
+def test_submission_export_contains_every_link_in_order():
+    from app.oaaketh.runtime import _submission_links_text
+
+    links = [f"https://x.com/user/status/{index}" for index in range(1, 8)]
+    output = _submission_links_text("S1", links)
+
+    assert "Submitted links: 7" in output
+    for index, link in enumerate(links, 1):
+        assert f"{index}. {link}" in output
+    assert output.index(links[0]) < output.index(links[-1])
+
+
+def test_submission_export_handles_empty_session():
+    from app.oaaketh.runtime import _submission_links_text
+
+    output = _submission_links_text("S3", [])
+    assert "Submitted links: 0" in output
+    assert "No links were submitted" in output
