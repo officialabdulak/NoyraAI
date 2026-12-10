@@ -54,7 +54,7 @@ def _display_name(user) -> str:
 
 
 def _looks_like_link_submission(text: str) -> bool:
-    return bool(re.search(r"(?:https?://|www\\.|\\b(?:x\\.com|twitter\\.com)\\b)", text or "", re.IGNORECASE))
+    return bool(re.search(r"(?:https?://|www\.|\b(?:x\.com|twitter\.com)\b)", text or "", re.IGNORECASE))
 
 
 async def _delete_feedback_later(bot, chat_id: int, message_id: int) -> None:
