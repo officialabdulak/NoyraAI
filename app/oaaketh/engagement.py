@@ -365,9 +365,22 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
                    WHERE s.session_id=$1""",
                 int(session["id"]),
             )
-            if not submissions or not participants:
-                raise ValueError("This session has no eligible submissions yet.")
             session_id = int(session["id"])
+            if not submissions or not participants:
+                ended_at = session.get("scheduled_end_at") or datetime.now(timezone.utc)
+                await conn.execute(
+                    """UPDATE oaaketh_sessions
+                       SET status='completed',ended_by=$2,ended_at=$3,selected_tweet_ids='[]'::jsonb
+                       WHERE id=$1""",
+                    session_id, int(admin_id), ended_at,
+                )
+                return {
+                    "session_id": session_id,
+                    "sampled": [],
+                    "participants": [],
+                    "passed": 0,
+                    "failed": 0,
+                }
             started_at = session["started_at"]
             if str(session["status"]) == "open":
                 ended_at = session.get('scheduled_end_at') or datetime.now(timezone.utc)
