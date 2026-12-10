@@ -891,7 +891,7 @@ class PaymentService:
                 """,
                 int(intent["telegram_id"]), int(credits),
             )
-            # Seven-day campaign bonus: Purchased Credits only, never Gift Credits.
+            # Seven-day campaign bonus is G•C: reply-only, never P•C or giftable.
             campaign_start = datetime(2026, 12, 5, tzinfo=timezone.utc)
             campaign_end = campaign_start + timedelta(days=7)
             campaign_now = datetime.now(timezone.utc)
