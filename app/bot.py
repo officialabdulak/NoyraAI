@@ -762,7 +762,7 @@ async def recover_recent_signup_admin_alerts(bot, limit: int = 100) -> int:
         max(1, min(int(limit), 100)), admin_count,
     )
     delivered = 0
-    for row in reversed(rows):
+    for row in rows:
         user = type("SignupUser", (), {
             "id": int(row["telegram_id"]),
             "username": row["username"],
