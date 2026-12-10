@@ -373,6 +373,7 @@ class PaymentService:
 
         new_key = Fernet.generate_key()
         new_fernet = Fernet(new_key)
+        active_key = old_key
         rotation_result: dict[str, int | bool] = {"rotated": False, "reencrypted": 0, "locked": 0}
 
         async with pool().acquire() as conn:
@@ -383,11 +384,23 @@ class PaymentService:
                     "FROM wallet_encryption_rotation WHERE id=TRUE FOR UPDATE"
                 )
                 if marker and marker["completed_at"] is not None:
-                    expected_fingerprint = hashlib.sha256(old_key.encode("utf-8")).hexdigest()
+                    from .secure_config import _cipher, _decrypt
+                    stored_key_row = await conn.fetchrow(
+                        "SELECT encrypted_value FROM noyra_runtime_config "
+                        "WHERE setting_key='WALLET_ENCRYPTION_KEY'"
+                    )
+                    if not stored_key_row:
+                        raise PaymentError(
+                            "The encrypted wallet key is missing; wallet data was not changed."
+                        )
+                    active_key = str(_decrypt(
+                        _cipher(), "WALLET_ENCRYPTION_KEY", str(stored_key_row["encrypted_value"])
+                    )).strip()
+                    expected_fingerprint = hashlib.sha256(active_key.encode("utf-8")).hexdigest()
                     if not marker["key_fingerprint"] or marker["key_fingerprint"] != expected_fingerprint:
                         raise PaymentError(
-                            "Wallet encryption key does not match the recorded rotation fingerprint. "
-                            "Restore the current key before restarting; wallet data was not changed."
+                            "The encrypted wallet key does not match its rotation fingerprint. "
+                            "Restore a verified database backup before restarting; wallet data was not changed."
                         )
                     rotation_result = {
                         "rotated": False,
@@ -458,7 +471,7 @@ class PaymentService:
                     }
 
         # Update the shared Settings object only after the database transaction commits.
-        settings.__dict__["WALLET_ENCRYPTION_KEY"] = new_key.decode("ascii") if rotation_result["rotated"] else old_key
+        settings.__dict__["WALLET_ENCRYPTION_KEY"] = new_key.decode("ascii") if rotation_result["rotated"] else active_key
         if rotation_result["rotated"]:
             settings.__dict__["WALLET_ENCRYPTION_KEY_PREVIOUS"] = ""
         self.refresh_from_settings()
