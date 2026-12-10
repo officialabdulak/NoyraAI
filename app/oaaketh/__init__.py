@@ -1,1 +1,1 @@
-"""OaakethBot: independent engagement-group bot hosted by the Noyra AI runtime."""
+"""Oaak.eth: independent engagement-group bot hosted by the Noyra AI runtime."""

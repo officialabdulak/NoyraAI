@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     # Independent Oaaketh engagement-group bot. Its token is stored only in encrypted Neon runtime config.
     OAAKETH_BOT_TOKEN: str = ""
     OAAKETH_BOT_ENABLED: bool = False
+    # Encrypted JSON configuration for Oaak.eth groups and forum topic IDs.
+    OAAKETH_GROUPS_JSON: str = "[]"
     DATABASE_URL: str
 
     SUPER_ADMIN_IDS: str = ""
