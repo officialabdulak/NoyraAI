@@ -89,6 +89,7 @@ class OaakethRuntime:
         self._username: str | None = None
         self._opened_sessions: set[int] = set()
         self._closed_sessions: set[int] = set()
+        self._always_open_topics: set[tuple[int, int]] = set()
         self._verified_sessions: set[int] = set()
         self._retry_at: dict[int, datetime] = {}
         self._next_offense_retry: datetime | None = None
@@ -166,6 +167,27 @@ class OaakethRuntime:
                 if self._next_offense_retry is None or now >= self._next_offense_retry:
                     await apply_pending_offenses(bot)
                     self._next_offense_retry = now + timedelta(minutes=1)
+                for group in _groups():
+                    if not group.get("enabled", True):
+                        continue
+                    try:
+                        chat_id = int(group.get("chat_id"))
+                    except (TypeError, ValueError):
+                        continue
+                    await sync_configured_group(chat_id, str(group.get("title") or ""))
+                    topics = group.get("topics") or {}
+                    for topic_key in ("likes", "reposts", "follow"):
+                        try:
+                            topic_id = int(topics.get(topic_key))
+                        except (TypeError, ValueError):
+                            continue
+                        if topic_id <= 0 or (chat_id, topic_id) in self._always_open_topics:
+                            continue
+                        try:
+                            await bot.reopen_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
+                            self._always_open_topics.add((chat_id, topic_id))
+                        except Exception:
+                            logger.exception("[OAAKETH] Could not keep %s topic %s open in group %s", topic_key, topic_id, chat_id)
                 window = _daily_window(now)
                 if window:
                     schedule_key, starts, closes, ends = window
@@ -261,6 +283,7 @@ class OaakethRuntime:
         self._username = None
         self._opened_sessions.clear()
         self._closed_sessions.clear()
+        self._always_open_topics.clear()
         self._verified_sessions.clear()
         self._retry_at.clear()
         self._next_offense_retry = None
