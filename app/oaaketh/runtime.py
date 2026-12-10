@@ -328,47 +328,69 @@ class OaakethRuntime:
                         continue
                     chat_id = int(session["chat_id"])
                     group = next((g for g in _groups() if str(g.get("chat_id", "")) == str(chat_id)), None)
-                    warning_topic_id = _configured_topic(group, "warning_ban") or (_topic(group) if group else None)
+                    warning_topic_id = _configured_topic(group, "warning_ban")
                     approved_done_topic_id = _configured_topic(group, "approved_done")
+                    deadline = session["scheduled_end_at"] + timedelta(minutes=15)
+                    session_code = _session_code(str(session.get("schedule_key") or ""))
                     try:
-                        # DONE is optional; the API result alone decides approval.
-                        try:
-                            prompt_row = await pool().fetchrow(
-                                "SELECT done_prompt_message_id,schedule_key FROM oaaketh_sessions WHERE id=$1",
+                        if now >= deadline:
+                            retry_count = int(await pool().fetchval(
+                                "SELECT COUNT(DISTINCT telegram_id) FROM oaaketh_submissions WHERE session_id=$1",
+                                session_id,
+                            ) or 0)
+                            await pool().execute(
+                                "UPDATE oaaketh_sessions SET status='completed',verification_error=COALESCE(verification_error,'Verification window expired; no sanctions applied') WHERE id=$1",
                                 session_id,
                             )
-                            if approved_done_topic_id and prompt_row and not prompt_row["done_prompt_message_id"]:
-                                session_code = _session_code(str(prompt_row["schedule_key"] or ""))
-                                prompt = await bot.send_message(
+                            if warning_topic_id and retry_count:
+                                await bot.send_message(
                                     chat_id,
-                                    f"Do you complete {session_code} Engage?",
-                                    message_thread_id=approved_done_topic_id,
-                                    reply_markup=_done_keyboard(session_id),
+                                    f"{session_code} Engage · RETRY LATER\n"
+                                    f"Unverified participants: {retry_count}\n"
+                                    "The 15-minute verification window expired. No one was penalized.",
+                                    message_thread_id=warning_topic_id,
                                 )
-                                await pool().execute(
-                                    "UPDATE oaaketh_sessions SET done_prompt_message_id=$2 WHERE id=$1 AND done_prompt_message_id IS NULL",
-                                    session_id, prompt.message_id,
-                                )
-                        except Exception:
-                            logger.exception("[OAAKETH] Could not send the optional DONE confirmation prompt for session %s", session_id)
-                        report = await finish_session(chat_id, 0, bot, session_id=session_id)
-                        report_text = _session_report(report)
-                        if warning_topic_id:
-                            await bot.send_message(chat_id, report_text, message_thread_id=warning_topic_id)
-                            await bot.send_document(
+                            self._verified_sessions.add(session_id)
+                            self._retry_at.pop(session_id, None)
+                            continue
+
+                        remaining = max(1.0, (deadline - now).total_seconds())
+                        report = await asyncio.wait_for(
+                            finish_session(chat_id, 0, bot, session_id=session_id),
+                            timeout=remaining,
+                        )
+                        if approved_done_topic_id:
+                            await bot.send_message(
                                 chat_id,
-                                BufferedInputFile(report_text.encode("utf-8"), filename=f"oaaketh-daily-{report['session_id']}.txt"),
-                                message_thread_id=warning_topic_id,
-                                caption="Daily Engage verification and defaulter report",
+                                f"{session_code} Engage completed: {report['passed']}",
+                                message_thread_id=approved_done_topic_id,
+                            )
+                        defaulters = [item for item in report["participants"] if not item["passed"]]
+                        if warning_topic_id and defaulters:
+                            lines = [
+                                f"{session_code} Engage · DEFAULTERS: {len(defaulters)}",
+                                "Sanctions are applied under the existing offense policy.",
+                            ]
+                            for item in defaulters:
+                                offense = item.get("offense_number", 0)
+                                action = item.get("action", "sanction pending")
+                                lines.append(f"@{item['username']} — offense {offense} · {action}")
+                            await bot.send_message(
+                                chat_id, "\n".join(lines), message_thread_id=warning_topic_id
                             )
                         self._verified_sessions.add(session_id)
                         self._retry_at.pop(session_id, None)
+                    except asyncio.TimeoutError:
+                        self._retry_at[session_id] = deadline
                     except RuntimeError as exc:
-                        # Verification failures keep the exact saved sample and never punish anyone.
-                        logger.warning("[OAAKETH] Session %s verification will retry: %s", session_id, exc)
-                        self._retry_at[session_id] = now + timedelta(minutes=5)
+                        logger.warning("[OAAKETH] Session %s verification will retry within its 15-minute window: %s", session_id, exc)
+                        self._retry_at[session_id] = min(now + timedelta(minutes=5), deadline)
                         try:
-                            await bot.send_message(chat_id, "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried automatically in five minutes.", message_thread_id=warning_topic_id)
+                            await bot.send_message(
+                                chat_id,
+                                "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried within the 15-minute verification window.",
+                                message_thread_id=warning_topic_id,
+                            )
                         except Exception:
                             logger.warning("[OAAKETH] Could not send verification retry notice", exc_info=True)
                     except Exception:
