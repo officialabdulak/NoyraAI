@@ -38,7 +38,7 @@ def test_encrypted_setting_rejects_tampering() -> None:
         _decrypt(cipher, "BOT_TOKEN", tampered)
 
 
-def test_bot_token_is_environment_only() -> None:
+def test_bot_token_is_reserved_from_generic_settings_but_has_dedicated_backup() -> None:
     from app.secure_config import _EXCLUDED_KEYS
 
     assert "BOT_TOKEN" in _EXCLUDED_KEYS
@@ -82,7 +82,7 @@ def test_environment_bot_token_wins_over_legacy_encrypted_value(monkeypatch) -> 
     asyncio.run(secure_config.load_encrypted_settings())
 
     assert settings.BOT_TOKEN == "replacement-token"
-    assert any("DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'" in q for q in connection.statements)
+    assert not any("DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'" in q for q in connection.statements)
 
 
 def test_placeholder_bot_token_uses_legacy_value_during_migration(monkeypatch) -> None:
@@ -123,3 +123,35 @@ def test_placeholder_bot_token_uses_legacy_value_during_migration(monkeypatch) -
 
     assert settings.BOT_TOKEN == "still-valid-legacy-token"
     assert not any("DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'" in q for q in connection.statements)
+
+
+def test_persist_bot_token_encrypts_and_upserts_backup(monkeypatch) -> None:
+    import app.secure_config as secure_config
+
+    monkeypatch.setenv("NOYRA_MASTER_KEY", "test-master-key-" + "x" * 40)
+
+    class FakeDatabase:
+        query = ""
+        args = ()
+
+        async def execute(self, query, *args):
+            self.query = query
+            self.args = args
+
+    database = FakeDatabase()
+    monkeypatch.setattr(secure_config, "pool", lambda: database)
+
+    asyncio.run(secure_config.persist_bot_token("new-valid-token"))
+
+    assert "ON CONFLICT(setting_key) DO UPDATE" in database.query
+    encrypted = database.args[0]
+    assert encrypted != "new-valid-token"
+    assert secure_config._decrypt(secure_config._cipher(), "BOT_TOKEN", encrypted) == "new-valid-token"
+
+
+def test_persist_bot_token_rejects_placeholder(monkeypatch) -> None:
+    import app.secure_config as secure_config
+
+    monkeypatch.setenv("NOYRA_MASTER_KEY", "test-master-key-" + "x" * 40)
+    with pytest.raises(ValueError):
+        asyncio.run(secure_config.persist_bot_token("0"))
