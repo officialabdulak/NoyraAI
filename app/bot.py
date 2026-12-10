@@ -2228,11 +2228,12 @@ async def credits_choose_crypto(call: CallbackQuery):
             ]),
         )
 
-@router.callback_query(F.data.startswith("paystack:close:"))
+@router.callback_query(F.data.startswith("paystack:close:") | F.data.startswith("paystack:switch:"))
 async def paystack_close_checkout(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
+    switch_method = call.data.startswith("paystack:switch:")
     reference = call.data.rsplit(":", 1)[-1]
     try:
         checkout = await paystack_service.close_checkout(call.from_user.id, reference)
@@ -2247,6 +2248,9 @@ async def paystack_close_checkout(call: CallbackQuery):
         await call.answer("This payment has already been completed.", show_alert=True)
         return
     await call.answer("Checkout closed.")
+    if switch_method and str(checkout.get("purpose") or "credits") != "subscription":
+        await _show_payment_methods(call, int(checkout.get("credits") or 0), resume_active=False)
+        return
     if str(checkout.get("purpose") or "credits") == "subscription":
         plan_id = str(checkout.get("plan_id") or "")
         buttons = [[InlineKeyboardButton(style="success", text="Choose Subscription Plan", callback_data=f"subscribe:plan:{plan_id}")]] if plan_id else [[InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open")]]
@@ -2258,8 +2262,8 @@ async def paystack_close_checkout(call: CallbackQuery):
     else:
         credits = int(checkout.get("credits") or 0)
         buttons = [[
-            InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
-            InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
+            InlineKeyboardButton(style="success", text="Switch Method", callback_data=f"credits:methods:{credits}"),
+            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
         ]]
         message = (
             "<b>Naira checkout closed.</b>\n\n"
@@ -2299,7 +2303,7 @@ async def credits_choose_naira(call: CallbackQuery):
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Switch Method", callback_data=f"paystack:close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success", text="Switch Method", callback_data=f"paystack:switch:{checkout['reference']}"),
             InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
         ]]),
         disable_web_page_preview=True,
