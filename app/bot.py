@@ -3117,10 +3117,13 @@ async def subscribe_cancel_checkout(call: CallbackQuery):
         "<b>Subscription checkout closed.</b>\n\n"
         "No subscription payment was detected. You can choose a plan again whenever you're ready.",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open"),
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-        ]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f"credits:check:{intent_id}")],
+            [
+                InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            ],
+        ]),
     )
 
 
@@ -3659,6 +3662,7 @@ async def credits_cancel_order(call: CallbackQuery):
         "Choose Crypto Pay again for a fresh checkout address.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f'credits:check:{cancelled["id"]}')],
             [InlineKeyboardButton(style="success", 
                 text="Choose Payment Method",
                 callback_data=f'credits:methods:{int(cancelled["credits"])}',
