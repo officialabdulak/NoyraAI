@@ -370,7 +370,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
             )
             session_id = int(session["id"])
             if not submissions or not participants:
-                ended_at = session.get("scheduled_end_at") or datetime.now(timezone.utc)
+                ended_at = session["scheduled_end_at"] or datetime.now(timezone.utc)
                 await conn.execute(
                     """UPDATE oaaketh_sessions
                        SET status='completed',ended_by=$2,ended_at=$3,selected_tweet_ids='[]'::jsonb
@@ -386,7 +386,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                 }
             started_at = session["started_at"]
             if str(session["status"]) == "open":
-                ended_at = session.get('scheduled_end_at') or datetime.now(timezone.utc)
+                ended_at = session["scheduled_end_at"] or datetime.now(timezone.utc)
                 sample = select_sample_tweets(list(submissions), 5)
                 selected_ids = [str(row["tweet_id"]) for row in sample]
                 await conn.execute(
