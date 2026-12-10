@@ -71,7 +71,8 @@ def _session_report(report: dict) -> str:
     lines.extend(f"{i}. {item['url']}" for i, item in enumerate(report["sampled"], 1))
     lines.extend(["", "Participant results:"])
     for item in report["participants"]:
-        status = "PASSED" if item["passed"] else f"FAILED · missing {len(item['missing'])}"
+        action = item.get("action", "action pending")
+        status = "PASSED" if item["passed"] else f"FAILED · missing {len(item['missing'])} · {action}"
         lines.append(f"@{item['username']} — {status}")
     return "\n".join(lines) + "\n"
 
