@@ -187,6 +187,8 @@ class OaakethRuntime:
             await self._stop_unlocked()
             try:
                 await candidate.set_my_name(name="𝗢𝗮𝗮𝗸.𝗲𝘁𝗵")
+                # Clear stale Bot API commands (including legacy /admin).
+                await candidate.delete_my_commands()
                 await candidate.set_my_commands([
                     BotCommand(command="start", description="Open Oaak.eth control panel"),
                 ])
@@ -295,9 +297,26 @@ class OaakethRuntime:
                                 )
                                 await bot.send_message(
                                     chat_id,
-                                    f"{session_code} submissions are closed. Engage with all {len(links)} submitted links until session end. Verification starts when the session ends.",
+                                    f"{session_code} submissions are closed. Engage with all {len(links)} submitted links until session end.",
                                     message_thread_id=topic_id,
                                 )
+                                approved_topic = _configured_topic(group, "approved_done")
+                                if approved_topic:
+                                    prompt_row = await pool().fetchrow(
+                                        "SELECT done_prompt_message_id FROM oaaketh_sessions WHERE id=$1",
+                                        session_id,
+                                    )
+                                    if prompt_row and not prompt_row["done_prompt_message_id"]:
+                                        prompt = await bot.send_message(
+                                            chat_id,
+                                            f"Do you complete {session_code} Engage?",
+                                            message_thread_id=approved_topic,
+                                            reply_markup=_done_keyboard(session_id),
+                                        )
+                                        await pool().execute(
+                                            "UPDATE oaaketh_sessions SET done_prompt_message_id=$2 WHERE id=$1 AND done_prompt_message_id IS NULL",
+                                            session_id, prompt.message_id,
+                                        )
                                 self._closed_sessions.add(session_id)
                             except Exception:
                                 logger.exception("[OAAKETH] Could not close Daily Engage topic %s in %s", topic_id, chat_id)
