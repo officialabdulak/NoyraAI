@@ -127,7 +127,8 @@ async def _manual_moderation(message: Message, *, mute: bool) -> None:
     except Exception:
         logger.exception("[OAAKETH] Could not verify manual moderation permissions")
         return
-    if str(actor.status) not in {"administrator", "creator"}:
+    actor_status = getattr(actor.status, "value", actor.status)
+    if actor_status not in {"administrator", "creator"}:
         return
     parts = (message.text or "").split()
     command = "mute" if mute else "unmute"
