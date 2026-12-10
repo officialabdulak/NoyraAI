@@ -241,12 +241,102 @@ async def _deliver_crypto_wallet_reset_notices(active_bot) -> None:
             )
 
 
+async def _deliver_crypto_test_order_cleanup_notices(active_bot) -> None:
+    """Notify the alt test account and Super Admins after its old order is closed."""
+    state = await pool().fetchrow(
+        """SELECT order_id,telegram_id,completed_at FROM crypto_test_order_cleanup_state
+           WHERE reset_key='alt_test_usdt_05_v1' AND completed_at IS NOT NULL"""
+    )
+    if not state:
+        return
+
+    for admin_id in settings.super_admin_ids:
+        await pool().execute(
+            """INSERT INTO crypto_test_order_cleanup_admin_notices(telegram_id)
+               VALUES($1) ON CONFLICT(telegram_id) DO NOTHING""",
+            int(admin_id),
+        )
+
+    user_rows = await pool().fetch(
+        """SELECT telegram_id FROM crypto_test_order_cleanup_user_notices
+           WHERE sent_at IS NULL AND (attempts=0 OR updated_at<=NOW()-INTERVAL '1 minute')
+           ORDER BY telegram_id"""
+    )
+    user_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+    ]])
+    user_text = (
+        "<b>Crypto test checkout cleared</b>\n\n"
+        "Your old 0.5 USDT test checkout has been cancelled and closed. "
+        "Please do not send funds to its old deposit address.\n\n"
+        "To test Crypto Pay again, open <b>My Credits</b> and start a new Crypto Pay checkout. "
+        "Noyra will issue a fresh permanent deposit address."
+    )
+    for row in user_rows:
+        telegram_id = int(row["telegram_id"])
+        try:
+            await active_bot.send_message(
+                telegram_id, user_text, parse_mode="HTML",
+                reply_markup=user_keyboard, disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            await pool().execute(
+                """UPDATE crypto_test_order_cleanup_user_notices
+                   SET attempts=attempts+1,last_error=$2,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id, str(exc)[:500],
+            )
+        else:
+            await pool().execute(
+                """UPDATE crypto_test_order_cleanup_user_notices
+                   SET sent_at=NOW(),last_error=NULL,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id,
+            )
+
+    admins = await pool().fetch(
+        """SELECT telegram_id FROM crypto_test_order_cleanup_admin_notices
+           WHERE sent_at IS NULL AND (attempts=0 OR updated_at<=NOW()-INTERVAL '1 minute')
+           ORDER BY telegram_id"""
+    )
+    admin_text = (
+        "<b>Alt-account crypto test order cleared</b>\n\n"
+        "The explicitly approved 0.5 USDT USDT test order was marked expired and its checkout slot closed. "
+        "No sweep, refund, or credit was issued; the 0.5 USDT test amount is being sacrificed. "
+        "The historical order row remains for audit, and other payment records and user credits were untouched.\n\n"
+        "The alt account can now start a fresh Crypto Pay checkout to verify its new permanent deposit address."
+    )
+    for row in admins:
+        telegram_id = int(row["telegram_id"])
+        try:
+            await active_bot.send_message(
+                telegram_id, admin_text, parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            await pool().execute(
+                """UPDATE crypto_test_order_cleanup_admin_notices
+                   SET attempts=attempts+1,last_error=$2,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id, str(exc)[:500],
+            )
+        else:
+            await pool().execute(
+                """UPDATE crypto_test_order_cleanup_admin_notices
+                   SET sent_at=NOW(),last_error=NULL,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id,
+            )
+
+
 async def purchase_alert_worker(active_bot) -> None:
     """Deliver purchase alerts and user receipts promptly, with DB-backed deduplication."""
     logger.info("Purchase notification worker started")
     while True:
         try:
             await _deliver_crypto_wallet_reset_notices(active_bot)
+            await _deliver_crypto_test_order_cleanup_notices(active_bot)
             paystack_admin = await paystack_service.notify_unalerted_paid_transactions(active_bot)
             paystack_users = await paystack_service.notify_unnotified_paid_transactions(active_bot)
             crypto_admin = await payment_service.notify_unalerted_swept_payments(active_bot)
@@ -323,6 +413,11 @@ async def lifespan(app: FastAPI):
     await expire_legacy_referral_admin_gifts(bot)
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
+    try:
+        test_order_cleanup = await payment_service.clear_alt_test_order_once()
+        logger.info("Alt-account crypto test order cleanup: %s", test_order_cleanup)
+    except Exception:
+        logger.exception("Alt-account crypto test order cleanup failed; target order was not intentionally changed")
     try:
         checkout_reset = await payment_service.reset_legacy_checkout_sessions()
         logger.info(
