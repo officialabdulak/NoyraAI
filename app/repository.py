@@ -30013,7 +30013,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                                    + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                    + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
                            ELSE 0 END)
-                       FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
+                       FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0)),
                        updated_at=NOW()
                    WHERE ca.telegram_id=$1""",
                 int(telegram_id),
