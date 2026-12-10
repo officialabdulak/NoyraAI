@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import hashlib
 import hmac
 import json
@@ -365,6 +366,74 @@ class VolbooService:
             transaction_ref,
         )
         return {"accepted": True, "duplicate": True, "transaction_reference": transaction_ref, "status": str(row["status"]) if row else "unknown"}
+
+    async def ensure_purchase_alert_schema(self) -> None:
+        await pool().execute("""ALTER TABLE volboo_payment_events
+            ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
+            ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ""")
+
+    async def notify_unalerted_processed_events(self, bot) -> int:
+        if bot is None:
+            return 0
+        await self.ensure_purchase_alert_schema()
+        rows = await pool().fetch(
+            """SELECT transaction_reference,telegram_id,amount_ngn,credited_credits,received_at
+               FROM volboo_payment_events
+               WHERE status='processed' AND telegram_id IS NOT NULL
+                 AND admin_notification_sent_at IS NULL
+               ORDER BY processed_at DESC NULLS LAST, received_at DESC
+               LIMIT 50"""
+        )
+        sent = 0
+        admin_ids = list(get_settings().super_admin_ids)
+        if not admin_ids:
+            return 0
+        for row in rows:
+            reference = str(row["transaction_reference"])
+            claimed = await pool().fetchrow(
+                """UPDATE volboo_payment_events
+                   SET admin_notification_claimed_at=NOW(),updated_at=NOW()
+                   WHERE transaction_reference=$1 AND status='processed'
+                     AND admin_notification_sent_at IS NULL
+                     AND (admin_notification_claimed_at IS NULL
+                          OR admin_notification_claimed_at < NOW()-INTERVAL '5 minutes')
+                   RETURNING transaction_reference""",
+                reference,
+            )
+            if not claimed:
+                continue
+            user_id = int(row["telegram_id"])
+            credits = int(row["credited_credits"] or 0)
+            amount = Decimal(str(row["amount_ngn"] or 0))
+            message = (
+                "<b>Naira Pay Purchase Confirmed</b>\\n\\n"
+                f"Telegram ID: <code>{user_id}</code>\\n"
+                f"Purchased: <b>{credits:,} credits</b>\\n"
+                f"Amount: <b>₦{amount:,.2f}</b>\\n"
+                f"Reference: <code>{html.escape(reference)}</code>"
+            )
+            all_sent = True
+            for admin_id in admin_ids:
+                try:
+                    await bot.send_message(int(admin_id), message, parse_mode="HTML")
+                except Exception:
+                    all_sent = False
+                    logger.warning("[VOLBOO] Could not notify Super Admin %s for payment %s", admin_id, reference, exc_info=True)
+            if all_sent:
+                await pool().execute(
+                    """UPDATE volboo_payment_events
+                       SET admin_notification_sent_at=NOW(),admin_notification_claimed_at=NULL,updated_at=NOW()
+                       WHERE transaction_reference=$1 AND admin_notification_sent_at IS NULL""",
+                    reference,
+                )
+                sent += 1
+            else:
+                await pool().execute(
+                    """UPDATE volboo_payment_events SET admin_notification_claimed_at=NULL,updated_at=NOW()
+                       WHERE transaction_reference=$1 AND admin_notification_sent_at IS NULL""",
+                    reference,
+                )
+        return sent
 
     async def process_event(self, transaction_ref: str) -> dict[str, Any]:
         config = await self.get_config()
