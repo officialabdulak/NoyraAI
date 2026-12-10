@@ -35,3 +35,10 @@ def test_encrypted_setting_rejects_tampering() -> None:
     tampered = base64.urlsafe_b64encode(raw).decode("ascii")
     with pytest.raises(Exception):
         _decrypt(cipher, "BOT_TOKEN", tampered)
+
+
+def test_bot_token_is_environment_only() -> None:
+    from app.secure_config import _EXCLUDED_KEYS
+
+    assert "BOT_TOKEN" in _EXCLUDED_KEYS
+    assert "DATABASE_URL" in _EXCLUDED_KEYS
