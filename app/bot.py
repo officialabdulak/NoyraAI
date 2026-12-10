@@ -8719,7 +8719,8 @@ async def noyra_engage_group_add(call: CallbackQuery):
         "<b>Add / Update Oaak.eth Group</b>\n\n"
         "Send one line in this exact format:\n"
         "<code>GROUP_ID | GROUP_TITLE | DAILY_TOPIC_ID | LIKES_TOPIC_ID | REPOSTS_TOPIC_ID | FOLLOW_TOPIC_ID</code>\n\n"
-        "Use numeric IDs. Topic IDs are forum topic IDs; use 0 if not configured yet. Settings are encrypted.\n        "Add Oaak.eth as a group admin with Manage Topics, Delete Messages, Restrict Members and Ban Members permissions.\n\n""
+        "Use numeric IDs. Topic IDs are forum topic IDs; use 0 if not configured yet. Settings are encrypted.\n"
+        "Add Oaak.eth as a group admin with Manage Topics, Delete Messages, Restrict Members and Ban Members permissions.\n\n"
         "Send /cancel to stop.", parse_mode=ParseMode.HTML,
     )
     await call.answer()
