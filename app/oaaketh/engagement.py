@@ -684,13 +684,16 @@ async def mark_action_done(action_id: int, telegram_id: int, chat_id: int) -> tu
                 int(action_id), int(telegram_id),
             )
             count = await conn.fetchval(
-                """SELECT COUNT(*) FROM oaaketh_action_completions c
-                   JOIN oaaketh_action_links a ON a.id=c.action_id
-                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.chat_id=$3
-                     AND a.owner_telegram_id<>$1""",
-                int(telegram_id), str(action["kind"]), int(action["chat_id"]),
+                """SELECT COUNT(*) FROM oaaketh_action_completions
+                   WHERE action_id=$1""",
+                int(action_id),
             )
-            return inserted is not None, int(count or 0)
+            return (
+                inserted is not None,
+                int(count or 0),
+                str(action["kind"]),
+                str(action["url"]),
+            )
 
 
 async def create_scheduled_session(chat_id: int, schedule_key: str,
