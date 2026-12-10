@@ -3463,16 +3463,21 @@ async def credits_method(call: CallbackQuery):
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(style="success", text="Cancel All Orders", callback_data=f"credits:cancel_all:{credits}")],
             [InlineKeyboardButton(style="success", text="← Back", callback_data=f'credits:methods:{credits}')],
         ]),
     )
     await call.answer("Payment request ready.")
 
 
-def _payment_retry_keyboard(intent_id: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent_id}")],
-    ])
+def _payment_retry_keyboard(intent_id: str, credits: int | None = None) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent_id}")]]
+    if credits is not None:
+        rows.append([InlineKeyboardButton(
+            style="success", text="Cancel All Orders",
+            callback_data=f"credits:cancel_all:{int(credits)}",
+        )])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _payment_success_keyboard() -> InlineKeyboardMarkup:
@@ -3516,8 +3521,9 @@ async def credits_cancel_all_orders(call: CallbackQuery):
         return
 
     summary = (
-        "<b>Order cleanup complete.</b>\n"
-        f"Cancelled: <b>{counts['cancelled']}</b> pending order(s)."
+        "<b>Checkout sessions closed.</b>\n"
+        f"Closed for new payments: <b>{counts['cancelled']}</b> order(s).\n"
+        "Your old order records remain available for payment verification if funds were already sent."
     )
     protected = []
     if counts["funds_detected"]:
@@ -3529,9 +3535,10 @@ async def credits_cancel_all_orders(call: CallbackQuery):
     if protected:
         summary += "\n\n<b>Protected orders were left untouched:</b>\n• " + "\n• ".join(protected)
     summary += (
-        "\n\nDo not send funds to any cancelled order's deposit address."
+        "\n\nFor a new purchase, choose Crypto Pay again to receive your current deposit address. "
+        "If you already sent funds to an earlier address, use that order's I Paid button."
         if counts["cancelled"] else
-        "\n\nNo pending order was safe to cancel."
+        "\n\nNo active checkout slot needed closing."
     )
     await call.message.edit_text(
         summary,
@@ -3566,9 +3573,10 @@ async def credits_cancel_order(call: CallbackQuery):
 
     await call.answer("Order cancelled.")
     await call.message.edit_text(
-        "<b>Order cancelled successfully.</b>\n"
-        "This checkout is no longer active. Do not send funds to its deposit address.\n\n"
-        "You can choose another payment method whenever you're ready.",
+        "<b>Checkout closed.</b>\n"
+        "This order is no longer active for new payments, but its history remains available "
+        "for verification if you already sent funds.\n\n"
+        "Choose Crypto Pay again for a fresh checkout address.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", 
@@ -3588,7 +3596,7 @@ async def credits_check_payment(call: CallbackQuery):
         return
 
     intent_id = call.data.rsplit(":", 1)[-1]
-    retry_keyboard = _payment_retry_keyboard(intent_id)
+    retry_keyboard = _payment_retry_keyboard(intent_id, int(intent.get("credits") or 0))
     intent = await payment_service.get_intent(call.from_user.id, intent_id)
     if not intent:
         await call.answer("This payment request could not be found.", show_alert=True)
