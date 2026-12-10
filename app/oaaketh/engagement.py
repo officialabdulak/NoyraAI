@@ -554,7 +554,7 @@ async def link_identity(conn, chat_id: int, telegram_id: int, x_username: str,
     return clean
 
 async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: int,
-                          username: str | None, url: str) -> tuple[int, int]:
+                          username: str | None, url: str, display_name: str = "") -> tuple[int, int]:
     if kind not in {"like","repost"}:
         raise ValueError("Unsupported engagement action.")
     parsed = parse_tweet_url(url)
@@ -563,7 +563,7 @@ async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: i
     clean = parsed.username.lower()
     async with pool().acquire() as conn:
         async with conn.transaction():
-            await link_identity(conn, chat_id, telegram_id, clean, username, "")
+            await link_identity(conn, chat_id, telegram_id, clean, username, display_name)
             required = 20 if kind == "like" else 15
             completed = await conn.fetchval(
                 """SELECT COUNT(*) FROM oaaketh_action_completions c
