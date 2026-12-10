@@ -854,10 +854,10 @@ WHERE ca.telegram_id IS NOT NULL;
 -- bonuses remain as G•C instead of being expired during this deployment.
 INSERT INTO bot_settings(key,value,updated_at)
 VALUES('signup_trial_legacy_expiry_v1','done',NOW())
-ON CONFLICT(key) DO NOTHING;
+ON CONFLICT(key) DO UPDATE SET value='done',updated_at=NOW();
 INSERT INTO bot_settings(key,value,updated_at)
 VALUES('legacy_referral_admin_gift_expiry_v1','done',NOW())
-ON CONFLICT(key) DO NOTHING;
+ON CONFLICT(key) DO UPDATE SET value='done',updated_at=NOW();
 
 -- Provider incident controls persist across workers and Railway restarts.
 INSERT INTO bot_settings(key,value) VALUES('provider_generation_paused','false')
