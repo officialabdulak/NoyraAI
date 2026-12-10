@@ -655,6 +655,59 @@ class PaymentService:
             "payment_records": 0,
         }
 
+    async def clear_alt_test_order_once(self) -> dict[str, Any]:
+        """Sacrifice the explicitly approved legacy 0.5 USDT alt-account test order."""
+        order_id = uuid.UUID("5089b0b3-4a81-4bf8-9a71-b700b172b522")
+        telegram_id = 8312794716
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                inserted = await conn.fetchrow(
+                    """INSERT INTO crypto_test_order_cleanup_state(
+                           reset_key,order_id,telegram_id
+                       ) VALUES('alt_test_usdt_05_v1',$1,$2)
+                       ON CONFLICT(reset_key) DO NOTHING
+                       RETURNING reset_key""",
+                    order_id, telegram_id,
+                )
+                if not inserted:
+                    state = await conn.fetchrow(
+                        """SELECT completed_at FROM crypto_test_order_cleanup_state
+                           WHERE reset_key='alt_test_usdt_05_v1'"""
+                    )
+                    return {"already_done": True, "completed": bool(state and state["completed_at"])}
+                row = await conn.fetchrow(
+                    """SELECT id,telegram_id,expected_amount,token_symbol,status
+                       FROM payment_intents
+                       WHERE id=$1 FOR UPDATE""",
+                    order_id,
+                )
+                if (
+                    not row
+                    or int(row["telegram_id"] or 0) != telegram_id
+                    or Decimal(str(row["expected_amount"])) != Decimal("0.5")
+                    or str(row["token_symbol"]).upper() != "USDT"
+                    or str(row["status"]) != "sweeping"
+                ):
+                    raise PaymentError(
+                        "The identified alt-account 0.5 USDT test order no longer matches the approved cleanup target; no order was changed."
+                    )
+                await conn.execute(
+                    """UPDATE payment_intents
+                       SET status='expired',checkout_active=FALSE,updated_at=NOW()
+                       WHERE id=$1 AND telegram_id=$2""",
+                    order_id, telegram_id,
+                )
+                await conn.execute(
+                    """INSERT INTO crypto_test_order_cleanup_user_notices(telegram_id)
+                       VALUES($1) ON CONFLICT(telegram_id) DO NOTHING""",
+                    telegram_id,
+                )
+                await conn.execute(
+                    """UPDATE crypto_test_order_cleanup_state
+                       SET completed_at=NOW() WHERE reset_key='alt_test_usdt_05_v1'"""
+                )
+                return {"already_done": False, "completed": True, "cancelled": 1}
+
     async def reset_legacy_checkout_sessions(self) -> dict[str, int | bool]:
         """One-time global reset: hide old checkout sessions without expiring orders."""
         async with pool().acquire() as conn:
