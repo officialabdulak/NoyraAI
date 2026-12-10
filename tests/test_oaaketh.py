@@ -85,3 +85,17 @@ def test_daily_schedule_boundaries_are_exact():
     assert _daily_window(datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)) is None
     afternoon = _daily_window(datetime(2026, 12, 10, 12, 30, tzinfo=timezone.utc))
     assert afternoon is not None and afternoon[0] == "2026-12-10-afternoon"
+
+
+
+def test_oaaketh_admin_access_uses_shared_super_admin_ids(monkeypatch):
+    from app.oaaketh import handlers
+
+    class Settings:
+        super_admin_ids = {12345, 67890}
+
+    monkeypatch.setattr(handlers, "get_settings", lambda: Settings())
+
+    assert handlers._is_super_admin(12345)
+    assert handlers._is_super_admin(67890)
+    assert not handlers._is_super_admin(11111)

@@ -151,6 +151,7 @@ class OaakethRuntime:
                 await candidate.set_my_name(name="𝗢𝗮𝗮𝗸.𝗲𝘁𝗵")
                 await candidate.set_my_commands([
                     BotCommand(command="start", description="Oaak.eth help"),
+                    BotCommand(command="admin", description="Open Oaak.eth admin panel"),
                 ])
             except Exception:
                 logger.warning("Oaak.eth profile or command setup was incomplete")

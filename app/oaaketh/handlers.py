@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import logging
 
@@ -10,6 +11,7 @@ from aiogram.types import (
 )
 
 from ..config import get_settings
+from ..secure_config import set_encrypted_setting
 from ..twitter import extract_tweet_links
 from . import engagement
 
@@ -65,7 +67,7 @@ async def cmd_start(message: Message) -> None:
     await message.answer(
         "𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 is ready.\n\n"
         "Daily Engage, Likes, Reposts and Follow are managed automatically. "
-        "Use the configured group topics to participate."
+        "Use the configured group topics to participate. Super admins can open /admin to manage groups."
     )
 
 
@@ -190,7 +192,159 @@ async def action_done(call: CallbackQuery) -> None:
     await call.answer(f"Done recorded. Your completed links: {count}.")
 
 
+
+_ADMIN_PENDING: dict[int, str] = {}
+
+
+def _is_super_admin(user_id: int) -> bool:
+    return int(user_id) in get_settings().super_admin_ids
+
+
+def _admin_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Add / Update Group", callback_data="oaaketh:admin:add")],
+        [InlineKeyboardButton(text="View Configured Groups", callback_data="oaaketh:admin:list")],
+        [InlineKeyboardButton(text="Remove Group", callback_data="oaaketh:admin:remove")],
+    ])
+
+
+async def _show_admin_panel(target) -> None:
+    settings = get_settings()
+    groups = _groups()
+    token_configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
+    enabled = bool(settings.OAAKETH_BOT_ENABLED)
+    try:
+        identity = await target.bot.get_me()
+        username = identity.username or "Unavailable"
+    except Exception:
+        username = "Unavailable"
+    body = (
+        "<b>𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 Control Panel</b>\n\n"
+        f"<b>Bot:</b> @{html.escape(username)}\n"
+        f"<b>Configured groups:</b> {len(groups)}\n"
+        f"<b>Bot token:</b> {'Saved securely' if token_configured else 'Not configured'}\n"
+        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
+        f"<b>Configured mode:</b> {'ENABLED' if enabled else 'DISABLED'}\n"
+        "<b>Runtime:</b> RUNNING\n"
+        "<b>Daily UTC:</b> 08:00–11:30 · 12:30–18:00 · 19:00–05:00\n"
+        "<b>Daily submission window:</b> First 5 minutes\n"
+        "<b>Likes / Reposts / Follow:</b> Always open\n\n"
+        "Manage Oaak.eth groups and forum topics here. Settings are encrypted."
+    )
+    await target.answer(body, parse_mode="HTML", reply_markup=_admin_keyboard())
+
+
+async def admin_command(message: Message) -> None:
+    if not message.from_user or not _is_super_admin(message.from_user.id):
+        await message.answer("This panel is available to Oaak.eth super admins only.")
+        return
+    await _show_admin_panel(message)
+
+
+async def admin_callbacks(call: CallbackQuery) -> None:
+    if not call.from_user or not _is_super_admin(call.from_user.id):
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    data = call.data or ""
+    if data == "oaaketh:admin:home":
+        await _show_admin_panel(call.message)
+    elif data == "oaaketh:admin:add":
+        _ADMIN_PENDING[call.from_user.id] = "add"
+        await call.message.answer(
+            "<b>Add / Update Oaak.eth Group</b>\n\n"
+            "Send one line in this exact format:\n"
+            "<code>GROUP_ID | GROUP_TITLE | DAILY_TOPIC_ID | LIKES_TOPIC_ID | REPOSTS_TOPIC_ID | FOLLOW_TOPIC_ID</code>\n\n"
+            "Example (fictional IDs):\n"
+            "<code>-1001234567890 | Oaak Community | 12 | 15 | 18 | 21</code>\n\n"
+            "Group ID must be negative. Topic IDs must be positive; use 0 for a topic not configured yet.\n"
+            "Make sure Oaak.eth is an admin with Manage Topics, Delete Messages, Restrict Members and Ban Members permissions.\n\n"
+            "Send /cancel to stop.",
+            parse_mode="HTML",
+        )
+    elif data == "oaaketh:admin:remove":
+        _ADMIN_PENDING[call.from_user.id] = "remove"
+        await call.message.answer("Send the numeric group ID to remove, or /cancel.")
+    elif data == "oaaketh:admin:list":
+        groups = _groups()
+        if not groups:
+            await call.message.answer("No groups configured yet.", reply_markup=_admin_keyboard())
+        else:
+            lines = ["<b>Configured Oaak.eth groups</b>"]
+            for item in groups:
+                topics = item.get("topics") or {}
+                lines.append(
+                    f"\n<b>{html.escape(str(item.get('title') or 'Group'))}</b> "
+                    f"<code>{html.escape(str(item.get('chat_id', '')))}</code>\n"
+                    f"Daily: <code>{topics.get('daily', 0)}</code> · "
+                    f"Likes: <code>{topics.get('likes', 0)}</code> · "
+                    f"Reposts: <code>{topics.get('reposts', 0)}</code> · "
+                    f"Follow: <code>{topics.get('follow', 0)}</code>"
+                )
+            await call.message.answer("\n".join(lines), parse_mode="HTML", reply_markup=_admin_keyboard())
+    await call.answer()
+
+
+async def admin_input(message: Message) -> None:
+    if not message.from_user or message.chat.type != ChatType.PRIVATE:
+        return
+    user_id = message.from_user.id
+    action = _ADMIN_PENDING.get(user_id)
+    if not action:
+        return
+    if not _is_super_admin(user_id):
+        _ADMIN_PENDING.pop(user_id, None)
+        return
+    raw = (message.text or "").strip()
+    if raw.lower() == "/cancel":
+        _ADMIN_PENDING.pop(user_id, None)
+        await message.answer("Cancelled.", reply_markup=_admin_keyboard())
+        return
+    try:
+        current = _groups()
+        if action == "add":
+            parts = [part.strip() for part in raw.split("|")]
+            if len(parts) != 6:
+                raise ValueError("Send exactly six fields separated by |.")
+            chat_id = int(parts[0])
+            title = parts[1][:255]
+            daily, likes, reposts, follow = [int(value or "0") for value in parts[2:]]
+            if chat_id >= 0:
+                raise ValueError("The group ID must be negative (usually starts with -100).")
+            if min(daily, likes, reposts, follow) < 0:
+                raise ValueError("Topic IDs must be zero or positive.")
+            if not title:
+                raise ValueError("Please include a group title.")
+            config = {
+                "chat_id": chat_id, "title": title, "enabled": True,
+                "topics": {"daily": daily, "likes": likes, "reposts": reposts, "follow": follow},
+            }
+            current = [item for item in current if int(item.get("chat_id", 0)) != chat_id]
+            current.append(config)
+            notice = f"Group <code>{chat_id}</code> saved with all four topic settings."
+        else:
+            chat_id = int(raw)
+            before = len(current)
+            current = [item for item in current if int(item.get("chat_id", 0)) != chat_id]
+            if len(current) == before:
+                raise ValueError("That group ID is not configured.")
+            notice = f"Group <code>{chat_id}</code> removed."
+        await set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(current, separators=(",", ":")))
+    except (TypeError, ValueError) as exc:
+        await message.answer(f"Could not save group settings: {html.escape(str(exc))}. Try again or /cancel.")
+        return
+    except Exception:
+        logger.exception("[OAAKETH] Could not save encrypted group configuration")
+        _ADMIN_PENDING.pop(user_id, None)
+        await message.answer("Could not save the encrypted settings. Please try again later.")
+        return
+    _ADMIN_PENDING.pop(user_id, None)
+    await message.answer(notice, parse_mode="HTML", reply_markup=_admin_keyboard())
+
+
 def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(cmd_start, F.text == "/start")
+    dispatcher.message.register(admin_command, F.text.in_({"/admin", "/panel"}))
+    dispatcher.message.register(admin_input, F.chat.type == ChatType.PRIVATE, F.text)
     dispatcher.message.register(collect_links, F.text | F.caption)
+    dispatcher.callback_query.register(admin_callbacks, F.data.startswith("oaaketh:admin:"))
     dispatcher.callback_query.register(action_done, F.data.startswith("oaaketh:done:"))

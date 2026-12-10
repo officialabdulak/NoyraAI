@@ -65,7 +65,6 @@ from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .rss import RssError, rss_client
 from . import secure_config
-from .oaaketh.runtime import oaaketh_runtime
 
 from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
@@ -8583,7 +8582,6 @@ async def reply_admin_status(
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
-        f"<b>Noyra Engage:</b> {'Running' if oaaketh_runtime.running else ('Configured · stopped' if get_settings().OAAKETH_BOT_TOKEN else 'Not configured')}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
@@ -8593,7 +8591,6 @@ async def reply_admin_status(
     )
     rows = []
     if role == "super_admin":
-        rows.append([InlineKeyboardButton(style="success", text="Noyra Engage", callback_data="noyra_engage:open")])
         maintenance_button = InlineKeyboardButton(
             style="success",
             text="TOMM",
@@ -8661,139 +8658,6 @@ async def reply_admin_status(
 
 
 
-
-
-async def _show_noyra_engage_settings(target) -> None:
-    settings = get_settings()
-    configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
-    enabled = bool(settings.OAAKETH_BOT_ENABLED)
-    runtime_state = "RUNNING" if oaaketh_runtime.running else ("ENABLED · NOT RUNNING" if enabled else "STOPPED")
-    try:
-        group_count = len(json.loads(str(settings.OAAKETH_GROUPS_JSON or "[]")))
-    except (TypeError, ValueError):
-        group_count = 0
-    body = (
-        "<b>Oaak.eth Control Panel</b>\n\n"
-        f"<b>Configured groups:</b> {group_count}\n"
-        "<b>Daily UTC:</b> 08:00–11:30 · 12:30–18:00 · 19:00–05:00\n"
-        "<b>Daily opening window:</b> 5 minutes\n"
-        "<b>Likes / Reposts / Follow:</b> Always open\n"
-        f"<b>Bot token:</b> {'Saved securely' if configured else 'Not configured'}\n"
-        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
-        f"<b>Configured mode:</b> {'ENABLED' if enabled else 'DISABLED'}\n"
-        f"<b>Runtime:</b> {runtime_state}\n"
-        f"<b>Bot username:</b> @{html.escape(oaaketh_runtime.username or 'Unavailable')}\n\n"
-        "Oaak.eth has its own Telegram session and dispatcher. Its failures are isolated from Noyra AI."
-    )
-    rows = [
-        [InlineKeyboardButton(style="success", text="Add / Update Group", callback_data="noyra_engage:group_add")],
-        [InlineKeyboardButton(style="success", text="Remove Group", callback_data="noyra_engage:group_remove")],
-        [InlineKeyboardButton(style="success", text="Set / Replace Bot Token", callback_data="noyra_engage:token_set")],
-        [InlineKeyboardButton(style="success", text="Disable Oaak.eth" if enabled else "Enable Oaak.eth", callback_data="noyra_engage:toggle")],
-    ]
-    if configured:
-        rows.append([InlineKeyboardButton(style="success", text="Remove Bot Token", callback_data="noyra_engage:remove_token")])
-    rows.append([InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")])
-    await target.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
-
-
-@router.callback_query(F.data == "noyra_engage:open")
-async def noyra_engage_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    await _show_noyra_engage_settings(call.message)
-    await call.answer()
-
-
-@router.callback_query(F.data == "noyra_engage:group_add")
-async def noyra_engage_group_add(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    if call.message.chat.type != "private":
-        await call.answer("Manage Oaak.eth groups only in your private chat.", show_alert=True)
-        return
-    _pending_admin_actions[int(call.from_user.id)] = "oaaketh_group_add"
-    await call.message.answer(
-        "<b>Add / Update Oaak.eth Group</b>\n\n"
-        "Send one line in this exact format:\n"
-        "<code>GROUP_ID | GROUP_TITLE | DAILY_TOPIC_ID | LIKES_TOPIC_ID | REPOSTS_TOPIC_ID | FOLLOW_TOPIC_ID</code>\n\n"
-        "Use numeric IDs. Topic IDs are forum topic IDs; use 0 if not configured yet. Settings are encrypted.\n"
-        "Add Oaak.eth as a group admin with Manage Topics, Delete Messages, Restrict Members and Ban Members permissions.\n\n"
-        "Send /cancel to stop.", parse_mode=ParseMode.HTML,
-    )
-    await call.answer()
-
-@router.callback_query(F.data == "noyra_engage:group_remove")
-async def noyra_engage_group_remove(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    if call.message.chat.type != "private":
-        await call.answer("Manage Oaak.eth groups only in your private chat.", show_alert=True)
-        return
-    _pending_admin_actions[int(call.from_user.id)] = "oaaketh_group_remove"
-    await call.message.answer("Send the numeric group ID to remove, or /cancel.")
-    await call.answer()
-
-@router.callback_query(F.data == "noyra_engage:token_set")
-async def noyra_engage_token_set(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    if call.message.chat.type != "private":
-        await call.answer("Send the bot token only in your private chat with Noyra.", show_alert=True)
-        return
-    _pending_admin_actions[int(call.from_user.id)] = "oaaketh_bot_token"
-    await call.message.answer(
-        "<b>Set Oaak.eth Token</b>\n\n"
-        "Send the BotFather token in your next private message. It will be encrypted in Neon and never displayed again. The submitted message will be deleted after it is saved.\n\n"
-        "Send /cancel to stop.",
-        parse_mode=ParseMode.HTML,
-    )
-    await call.answer()
-
-
-@router.callback_query(F.data == "noyra_engage:toggle")
-async def noyra_engage_toggle(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    settings = get_settings()
-    enabling = not bool(settings.OAAKETH_BOT_ENABLED)
-    if enabling and not str(settings.OAAKETH_BOT_TOKEN or "").strip():
-        await call.answer("Set the Oaak.eth token first.", show_alert=True)
-        return
-    try:
-        await secure_config.set_encrypted_setting("OAAKETH_BOT_ENABLED", enabling)
-        if enabling:
-            await oaaketh_runtime.reload()
-        else:
-            await oaaketh_runtime.stop()
-    except Exception:
-        logger.exception("Noyra Engage toggle failed; Noyra AI remains independent")
-        await call.answer("Oaak.eth could not be started. Check the token and try again.", show_alert=True)
-        return
-    await _show_noyra_engage_settings(call.message)
-    await call.answer("Oaak.eth enabled." if enabling else "Oaak.eth stopped.")
-
-
-@router.callback_query(F.data == "noyra_engage:remove_token")
-async def noyra_engage_remove_token(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    try:
-        await secure_config.set_encrypted_setting("OAAKETH_BOT_ENABLED", False)
-        await secure_config.set_encrypted_setting("OAAKETH_BOT_TOKEN", "")
-        await oaaketh_runtime.stop()
-    except Exception:
-        logger.exception("Could not remove Oaak.eth token from encrypted settings")
-        await call.answer("Could not remove the token securely.", show_alert=True)
-        return
-    await _show_noyra_engage_settings(call.message)
-    await call.answer("Oaak.eth token removed.")
 
 
 async def _handle_pending_admin_action(
@@ -8872,91 +8736,6 @@ async def _handle_pending_admin_action(
             f"X Views bonus setting updated: <b>{html.escape(label)}</b>.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("xviews_admin:settings"),
-        )
-        return True
-
-    if action in {"oaaketh_group_add", "oaaketh_group_remove"}:
-        if role != "super_admin" or message.chat.type != "private":
-            _pending_admin_actions.pop(message.from_user.id, None)
-            return False
-        if raw.lower() == "/cancel":
-            _pending_admin_actions.pop(message.from_user.id, None)
-            await message.answer("Oaak.eth group configuration cancelled.", reply_markup=_back_to_admin_keyboard("noyra_engage:open"))
-            return True
-        try:
-            current = json.loads(str(get_settings().OAAKETH_GROUPS_JSON or "[]"))
-            if not isinstance(current, list):
-                current = []
-            if action == "oaaketh_group_add":
-                parts = [part.strip() for part in raw.split("|")]
-                if len(parts) != 6:
-                    raise ValueError("Send exactly six fields separated by |.")
-                chat_id = int(parts[0])
-                title = parts[1][:255]
-                daily, likes, reposts, follow = [int(value or "0") for value in parts[2:]]
-                if chat_id >= 0 or min(daily, likes, reposts, follow) < 0:
-                    raise ValueError("Group ID must be negative and topic IDs must be zero or positive.")
-                config = {"chat_id": chat_id, "title": title, "enabled": True,
-                          "topics": {"daily": daily, "likes": likes, "reposts": reposts, "follow": follow}}
-                current = [item for item in current if not (isinstance(item, dict) and int(item.get("chat_id", 0)) == chat_id)]
-                current.append(config)
-                notice = f"Group <code>{chat_id}</code> saved with its topic IDs."
-            else:
-                chat_id = int(raw)
-                before = len(current)
-                current = [item for item in current if not (isinstance(item, dict) and int(item.get("chat_id", 0)) == chat_id)]
-                if len(current) == before:
-                    raise ValueError("That group ID is not configured.")
-                notice = f"Group <code>{chat_id}</code> removed."
-            await secure_config.set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(current, separators=(",", ":")))
-        except (TypeError, ValueError) as exc:
-            await message.answer(f"Could not save group settings: {html.escape(str(exc))}. Try again or /cancel.", parse_mode=ParseMode.HTML)
-            return True
-        except Exception:
-            logger.exception("Could not save encrypted Oaak.eth group configuration")
-            _pending_admin_actions.pop(message.from_user.id, None)
-            await message.answer("Could not save the encrypted group settings. Noyra AI is unaffected.")
-            return True
-        _pending_admin_actions.pop(message.from_user.id, None)
-        await message.answer(notice, parse_mode=ParseMode.HTML, reply_markup=_back_to_admin_keyboard("noyra_engage:open"))
-        return True
-
-    if action == "oaaketh_bot_token":
-        if role != "super_admin":
-            _pending_admin_actions.pop(message.from_user.id, None)
-            return False
-        if message.chat.type != "private":
-            await message.answer("Please send the Oaak.eth token only in your private chat with Noyra.")
-            return True
-        if raw.lower() == "/cancel":
-            _pending_admin_actions.pop(message.from_user.id, None)
-            await message.answer("Oaak.eth token setup cancelled.", reply_markup=_back_to_admin_keyboard("noyra_engage:open"))
-            return True
-        if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", raw):
-            await message.answer("That does not look like a Telegram bot token. Send the BotFather token again or /cancel.")
-            return True
-        try:
-            await secure_config.set_encrypted_setting("OAAKETH_BOT_TOKEN", raw)
-            try:
-                await message.delete()
-            except Exception:
-                logger.warning("Could not delete the Oaak.eth token message after secure storage")
-            if get_settings().OAAKETH_BOT_ENABLED:
-                await oaaketh_runtime.reload()
-        except Exception:
-            logger.exception("Could not save or activate Oaak.eth token; token value was not logged")
-            _pending_admin_actions.pop(message.from_user.id, None)
-            await message.answer(
-                "The token could not be saved or validated. Noyra AI is unaffected. You can replace the token and try again.",
-                reply_markup=_back_to_admin_keyboard("noyra_engage:open"),
-            )
-            return True
-        _pending_admin_actions.pop(message.from_user.id, None)
-        await message.answer(
-            "<b>Oaak.eth token saved securely.</b>\n\n"
-            + ("Oaak.eth has restarted with the new token." if get_settings().OAAKETH_BOT_ENABLED and oaaketh_runtime.running else "Enable Oaak.eth from Noyra Engage when you're ready."),
-            parse_mode=ParseMode.HTML,
-            reply_markup=_back_to_admin_keyboard("noyra_engage:open"),
         )
         return True
 
