@@ -568,9 +568,9 @@ async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: i
             completed = await conn.fetchval(
                 """SELECT COUNT(*) FROM oaaketh_action_completions c
                    JOIN oaaketh_action_links a ON a.id=c.action_id
-                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.status='open'
+                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.chat_id=$3
                      AND a.owner_telegram_id<>$1""",
-                int(telegram_id), kind,
+                int(telegram_id), kind, int(chat_id),
             )
             if int(completed or 0) < required:
                 raise ValueError(
@@ -633,9 +633,9 @@ async def mark_action_done(action_id: int, telegram_id: int) -> tuple[bool, int]
             count = await conn.fetchval(
                 """SELECT COUNT(*) FROM oaaketh_action_completions c
                    JOIN oaaketh_action_links a ON a.id=c.action_id
-                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.status='open'
+                   WHERE c.telegram_id=$1 AND a.kind=$2 AND a.chat_id=$3
                      AND a.owner_telegram_id<>$1""",
-                int(telegram_id), str(action["kind"]),
+                int(telegram_id), str(action["kind"]), int(action["chat_id"]),
             )
             return inserted is not None, int(count or 0)
 
