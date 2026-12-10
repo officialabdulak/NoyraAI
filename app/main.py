@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from aiogram import Bot
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import FastAPI
 
 from .api import router as api_router
@@ -145,11 +145,104 @@ async def _paystack_checkout_cleanup_worker() -> None:
         await asyncio.sleep(60)
 
 
+async def _deliver_crypto_wallet_reset_notices(active_bot) -> None:
+    """Deliver one-time crypto checkout reset notices with durable retries."""
+    state = await pool().fetchrow(
+        """SELECT deactivated_orders,processing_orders,unlinked_orders
+           FROM crypto_wallet_checkout_reset_state
+           WHERE reset_key='wallet_generation_reset_v1' AND completed_at IS NOT NULL"""
+    )
+    if not state:
+        return
+
+    user_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
+    ]])
+    user_notice = (
+        "<b>Crypto checkout update</b>\n\n"
+        "Your previous checkout has been closed for new payments. Your payment history "
+        "and credits have not been changed.\n\n"
+        "If you already sent funds to an earlier deposit address, use that order's "
+        "<b>I Paid</b> button so Noyra can still verify it. Please do not send another "
+        "payment to an old address.\n\n"
+        "For a new purchase, open <b>My Credits</b> and choose <b>Crypto Pay</b>. "
+        "Noyra will create your new permanent deposit address when you start that checkout."
+    )
+    users = await pool().fetch(
+        """SELECT telegram_id FROM crypto_wallet_reset_user_notices
+           WHERE sent_at IS NULL ORDER BY telegram_id LIMIT 100"""
+    )
+    for row in users:
+        telegram_id = int(row["telegram_id"])
+        try:
+            await active_bot.send_message(
+                telegram_id, user_notice, parse_mode="HTML",
+                reply_markup=user_keyboard, disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            await pool().execute(
+                """UPDATE crypto_wallet_reset_user_notices
+                   SET attempts=attempts+1,last_error=$2,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id, str(exc)[:500],
+            )
+        else:
+            await pool().execute(
+                """UPDATE crypto_wallet_reset_user_notices
+                   SET sent_at=NOW(),last_error=NULL,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id,
+            )
+
+    for admin_id in settings.super_admin_ids:
+        await pool().execute(
+            """INSERT INTO crypto_wallet_reset_admin_notices(telegram_id)
+               VALUES($1) ON CONFLICT(telegram_id) DO NOTHING""",
+            int(admin_id),
+        )
+    admins = await pool().fetch(
+        """SELECT telegram_id FROM crypto_wallet_reset_admin_notices
+           WHERE sent_at IS NULL ORDER BY telegram_id"""
+    )
+    admin_notice = (
+        "<b>Crypto wallet reset completed</b>\n\n"
+        f"Checkout sessions deactivated: <b>{int(state['deactivated_orders'])}</b>\n"
+        f"Payment orders left processing: <b>{int(state['processing_orders'])}</b>\n"
+        f"Unlinked historical orders retained: <b>{int(state['unlinked_orders'])}</b>\n\n"
+        "Legacy wallet records and payment history were preserved. Old addresses are no "
+        "longer assigned to new checkouts. New permanent wallets are generated lazily, "
+        "only when a user starts a new Crypto Pay checkout. No wallets were pre-created."
+    )
+    for row in admins:
+        telegram_id = int(row["telegram_id"])
+        try:
+            await active_bot.send_message(
+                telegram_id, admin_notice, parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            await pool().execute(
+                """UPDATE crypto_wallet_reset_admin_notices
+                   SET attempts=attempts+1,last_error=$2,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id, str(exc)[:500],
+            )
+        else:
+            await pool().execute(
+                """UPDATE crypto_wallet_reset_admin_notices
+                   SET sent_at=NOW(),last_error=NULL,updated_at=NOW()
+                   WHERE telegram_id=$1 AND sent_at IS NULL""",
+                telegram_id,
+            )
+
+
 async def purchase_alert_worker(active_bot) -> None:
     """Deliver purchase alerts and user receipts promptly, with DB-backed deduplication."""
     logger.info("Purchase notification worker started")
     while True:
         try:
+            await _deliver_crypto_wallet_reset_notices(active_bot)
             paystack_admin = await paystack_service.notify_unalerted_paid_transactions(active_bot)
             paystack_users = await paystack_service.notify_unnotified_paid_transactions(active_bot)
             crypto_admin = await payment_service.notify_unalerted_swept_payments(active_bot)
@@ -226,6 +319,18 @@ async def lifespan(app: FastAPI):
     await expire_legacy_referral_admin_gifts(bot)
     await cleanup_historical_blocked_users(bot)
     await payment_service.seed_default_methods()
+    try:
+        checkout_reset = await payment_service.reset_legacy_checkout_sessions()
+        logger.info(
+            "Crypto checkout reset: already_done=%s deactivated=%s processing=%s unlinked=%s users=%s",
+            checkout_reset.get("already_done", False),
+            checkout_reset.get("deactivated", 0),
+            checkout_reset.get("processing", 0),
+            checkout_reset.get("unlinked", 0),
+            checkout_reset.get("users", 0),
+        )
+    except Exception:
+        logger.exception("Crypto checkout reset failed; old checkout sessions were not intentionally changed")
     try:
         naira_alerts = await paystack_service.notify_unalerted_paid_transactions(bot)
         crypto_alerts = await payment_service.notify_unalerted_swept_payments(bot)
