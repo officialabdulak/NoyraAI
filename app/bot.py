@@ -3669,7 +3669,7 @@ async def credits_cancel_all_orders(call: CallbackQuery):
     await call.answer("Checkout cancelled.")
     await call.message.edit_text(
         "<b>Checkout closed.</b>\n\n"
-        "This order is inactive. If you already paid, tap <b>I PAID</b> to verify it.",
+        "This order is closed. If you already paid, tap <b>I PAID</b> to verify it.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
@@ -3703,7 +3703,7 @@ async def credits_cancel_order(call: CallbackQuery):
     await call.answer("Order cancelled.")
     await call.message.edit_text(
         "<b>Checkout closed.</b>\n\n"
-        "This order is inactive. If you already paid, tap <b>I PAID</b> to verify it.",
+        "This order is closed. If you already paid, tap <b>I PAID</b> to verify it.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
