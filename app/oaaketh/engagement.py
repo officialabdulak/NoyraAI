@@ -717,3 +717,12 @@ async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
 
 async def remove_action_link(action_id: int) -> None:
     await pool().execute("DELETE FROM oaaketh_action_links WHERE id=$1", int(action_id))
+
+
+async def sync_configured_group(chat_id: int, title: str) -> None:
+    await pool().execute(
+        """INSERT INTO oaaketh_groups(chat_id,title,registered_by,enabled)
+           VALUES($1,$2,0,TRUE)
+           ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title,enabled=TRUE,updated_at=NOW()""",
+        int(chat_id), str(title or "")[:255],
+    )
