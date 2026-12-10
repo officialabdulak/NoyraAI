@@ -97,10 +97,10 @@ USERNAME_RE = re.compile(r"^@?([A-Za-z0-9_]{1,15})$")
 EXTRA_SCHEMA = """
 CREATE TABLE IF NOT EXISTS oaaketh_x_identities (
     x_username TEXT PRIMARY KEY,
-    telegram_id BIGINT NOT NULL,
+    telegram_id BIGINT NOT NULL UNIQUE,
     first_linked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS ix_oaaketh_x_identities_telegram
+CREATE UNIQUE INDEX IF NOT EXISTS uq_oaaketh_x_identity_telegram
     ON oaaketh_x_identities(telegram_id);
 CREATE TABLE IF NOT EXISTS oaaketh_action_links (
     id BIGSERIAL PRIMARY KEY,
@@ -146,10 +146,10 @@ async def ensure_schema() -> None:
         # Conflicting legacy rows are deliberately not overwritten.
         await conn.execute(
             """INSERT INTO oaaketh_x_identities(x_username,telegram_id,first_linked_at)
-               SELECT DISTINCT ON (lower(x_username)) lower(x_username),telegram_id,joined_at
+               SELECT DISTINCT ON (telegram_id) lower(x_username),telegram_id,joined_at
                FROM oaaketh_members
                WHERE x_username IS NOT NULL AND x_username <> ''
-               ORDER BY lower(x_username),joined_at
+               ORDER BY telegram_id,joined_at
                ON CONFLICT(x_username) DO NOTHING"""
         )
 
@@ -529,6 +529,12 @@ def parse_profile_url(value: str) -> str | None:
 async def link_identity(conn, chat_id: int, telegram_id: int, x_username: str,
                         telegram_username: str | None, display_name: str) -> str:
     clean = normalize_x_username(x_username)
+    linked = await conn.fetchrow(
+        "SELECT x_username FROM oaaketh_x_identities WHERE telegram_id=$1 FOR UPDATE",
+        int(telegram_id),
+    )
+    if linked and str(linked["x_username"]).lower() != clean:
+        raise ValueError(f"Your Telegram account is already linked to @{linked['x_username']}.")
     await conn.execute(
         """INSERT INTO oaaketh_x_identities(x_username,telegram_id)
            VALUES($1,$2) ON CONFLICT(x_username) DO NOTHING""",
