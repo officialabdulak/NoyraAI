@@ -511,6 +511,17 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
                 offense, result["telegram_id"], chat_id,
             )
 
+    for result in results:
+        if result["passed"]:
+            continue
+        offense_row = await pool().fetchrow(
+            "SELECT offense_number,action FROM oaaketh_offenses WHERE session_id=$1 AND telegram_id=$2",
+            session_id, result["telegram_id"],
+        )
+        if offense_row:
+            result["offense_number"] = int(offense_row["offense_number"])
+            result["action"] = str(offense_row["action"])
+
     return {
         "session_id": session_id,
         "sampled": [{"tweet_id": str(row["tweet_id"]), "url": str(row["tweet_url"])} for row in sample],
