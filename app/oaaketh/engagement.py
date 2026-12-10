@@ -781,7 +781,7 @@ async def close_submission_window(session_id: int) -> bool:
 
 async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
     rows = await pool().fetch(
-        """SELECT id,chat_id,scheduled_end_at,status
+        """SELECT id,chat_id,scheduled_end_at,status,schedule_key
            FROM oaaketh_sessions
            WHERE schedule_key IS NOT NULL AND status IN ('open','verification_failed','verifying')
              AND scheduled_end_at <= $1
