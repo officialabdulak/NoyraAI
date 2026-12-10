@@ -5243,7 +5243,7 @@ async def _show_super_admin_revenue(target) -> None:
     if not crypto_text:
         crypto_text = "0"
 
-    body = "\\n".join([
+    body = "\n".join([
         "<b>Noyra AI · Revenue</b>",
         "",
         "<i>Summary of successfully received payments.</i>",
