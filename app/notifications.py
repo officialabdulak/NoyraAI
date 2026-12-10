@@ -839,6 +839,111 @@ async def _deliver_pending_admin_regift_notices(bot, now: datetime) -> None:
     )
 
 
+X_VIEWS_BONUS_EXPIRY_AT = datetime(2026, 12, 12, 0, 0, tzinfo=timezone.utc)
+
+
+async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
+    """Move all remaining X Views bonus grants to the fixed expiry and notify recipients once."""
+    deadline = X_VIEWS_BONUS_EXPIRY_AT
+
+    if now < deadline:
+        await pool().execute(
+            """UPDATE x_views_bonus_grants
+               SET expires_at=$1
+               WHERE remaining_credits>0 AND expires_at>$2 AND expires_at IS DISTINCT FROM $1""",
+            deadline, now,
+        )
+        await pool().execute(
+            """UPDATE x_views_bonus_accounts
+               SET expires_at=$1,updated_at=NOW()
+               WHERE remaining_credits>0 AND expires_at>$2 AND expires_at IS DISTINCT FROM $1""",
+            deadline, now,
+        )
+    else:
+        await pool().execute(
+            """UPDATE x_views_bonus_grants
+               SET remaining_credits=0
+               WHERE remaining_credits>0 AND expires_at<=$1""",
+            now,
+        )
+        await pool().execute(
+            """UPDATE x_views_bonus_accounts
+               SET remaining_credits=0,updated_at=NOW()
+               WHERE remaining_credits>0 AND expires_at<=$1""",
+            now,
+        )
+        return
+
+    period_key = deadline.isoformat()
+    await pool().execute(
+        """DELETE FROM notification_deliveries
+           WHERE notification_type='x_views_bonus_expiry'
+             AND sent_at IS NULL AND created_at<$1""",
+        now - timedelta(minutes=10),
+    )
+    recipients = await pool().fetch(
+        """SELECT g.telegram_id,SUM(g.remaining_credits)::bigint AS bonus_credits
+           FROM x_views_bonus_grants g
+           JOIN user_accounts u ON u.telegram_id=g.telegram_id
+           WHERE u.account_status='active'
+             AND g.remaining_credits>0 AND g.expires_at=$1
+           GROUP BY g.telegram_id
+           ORDER BY g.telegram_id""",
+        deadline,
+    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+    ]])
+    bot = BlockedUserCleanupBot(bot)
+    sent = failed = skipped = 0
+    for row in recipients:
+        telegram_id = int(row["telegram_id"])
+        amount = int(row["bonus_credits"] or 0)
+        if amount <= 0:
+            continue
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'x_views_bonus_expiry',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, period_key,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        message = (
+            "<b>X Views Bonus Expiry Notice</b>\\n\\n"
+            f"Your <b>{amount:,} X Views bonus credits</b> will expire on "
+            "<b>12 Dec 2026 at 00:00 UTC</b>.\\n\\n"
+            "Use them before they expire. Your purchased credits will not be affected."
+        )
+        try:
+            await bot.send_message(
+                telegram_id, message, parse_mode=ParseMode.HTML, reply_markup=keyboard
+            )
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_expiry'
+                     AND period_key=$2""",
+                telegram_id, period_key,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[X_VIEWS_BONUS] Expiry notice failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='x_views_bonus_expiry'
+                     AND period_key=$2""",
+                telegram_id, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    logger.info(
+        "[X_VIEWS_BONUS] Expiry notice deadline=%s sent=%s failed=%s skipped=%s",
+        deadline.isoformat(), sent, failed, skipped,
+    )
+
+
 async def notification_worker(bot) -> None:
     bot = BlockedUserCleanupBot(bot)
     logger.info("[NOTIFICATIONS] Randomized notification worker started")
@@ -861,6 +966,7 @@ async def notification_worker(bot) -> None:
             await _send_missed_50_credit_regift_notices(bot, now)
             await _deliver_pending_admin_regift_notices(bot, now)
             await _run_x_views_bonus_campaign(bot, now)
+            await _run_x_views_bonus_expiry_notice(bot, now)
             await _run_credit_bonus_campaign(bot, now)
             await _prepare_schedules(now)
             await _deliver_due(bot, now)
