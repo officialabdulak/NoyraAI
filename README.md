@@ -12,21 +12,27 @@ Noyra AI is a Telegram-based AI reply assistant. It helps users draft natural re
 
 ## Setup
 
-1. Create a Telegram bot with BotFather.
-2. Create a PostgreSQL database.
-3. Copy `.env.example` to `.env`.
-4. Add the Telegram bot token, database URL, AI provider key, TwitterAPI.io key, and Super Admin Telegram IDs.
-5. Install dependencies:
+Noyra AI requires exactly three Railway environment variables:
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+- `BOT_TOKEN`: the current Telegram bot token. This is read directly from the environment at every startup and is never overridden by encrypted database configuration.
+- `NOYRA_MASTER_KEY`: the stable encryption key used to decrypt the remaining application settings stored in PostgreSQL. Keep it backed up securely and do not rotate it casually.
+- `DATABASE_URL`: the PostgreSQL connection URL.
 
-6. Start the service:
+Copy `.env.example` as a template, replace all three `0` placeholders with the real values, and configure the same three variables in Railway. Never commit real values.
 
-   ```bash
-   python -m app.main
-   ```
+If the Telegram bot token is revoked or replaced, obtain a new token from BotFather, update only `BOT_TOKEN` in Railway, and restart/redeploy the service. Noyra checks the environment token before loading encrypted settings. The old encrypted `BOT_TOKEN` row is removed during startup migration; all other encrypted settings remain untouched. Do not change `NOYRA_MASTER_KEY` or `DATABASE_URL` when rotating the Telegram token.
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Start the service:
+
+```bash
+python -m app.main
+```
 
 The service exposes `GET /health`. The Telegram bot runs in polling mode in the same service.
 
