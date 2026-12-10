@@ -202,7 +202,7 @@ def test_wallet_key_rotation_reencrypts_valid_wallets_and_preserves_locked_histo
     # This simulates the one historical wallet whose original encryption key
     # is unavailable. Rotation must preserve its row/ciphertext untouched.
     locked_address = Account.create().address
-    locked_ciphertext = Fernet.generate_key().decode()
+    locked_ciphertext = Fernet(Fernet.generate_key()).encrypt(b\"unavailable-legacy-private-key\").decode()
     wallets.append({
         "address": locked_address,
         "encrypted_private_key": locked_ciphertext,
