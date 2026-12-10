@@ -696,7 +696,7 @@ async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
     rows = await pool().fetch(
         """SELECT id,chat_id,scheduled_end_at,status
            FROM oaaketh_sessions
-           WHERE schedule_key IS NOT NULL AND status IN ('open','verification_failed')
+           WHERE schedule_key IS NOT NULL AND status IN ('open','verification_failed','verifying')
              AND scheduled_end_at <= $1
            ORDER BY scheduled_end_at""",
         now,
