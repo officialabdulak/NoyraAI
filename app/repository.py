@@ -3989,6 +3989,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                    THEN LEAST(0, cl.amount
                                        + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                        + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                               WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
                                ELSE 0 END) FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
                        updated_at=NOW()
                    WHERE ca.telegram_id=$1""",
@@ -30012,6 +30013,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                                THEN LEAST(0,cl.amount
                                    + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                    + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                           WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
                            ELSE 0 END)
                        FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
                        updated_at=NOW()
