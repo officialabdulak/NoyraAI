@@ -7,12 +7,14 @@ import logging
 import re
 
 from aiogram import Dispatcher, F
+from aiogram.filters import Command, CommandStart
 from aiogram.enums import ChatType
 from aiogram.types import (
-    CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message,
+    CallbackQuery, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Message,
 )
 
 from ..config import get_settings
+from ..db import pool
 from ..secure_config import set_encrypted_setting
 from ..twitter import extract_tweet_links
 from . import engagement
@@ -110,6 +112,66 @@ async def cmd_start(message: Message) -> None:
     ):
         return
     await _show_admin_panel(message)
+
+
+
+async def _manual_moderation(message: Message, *, mute: bool) -> None:
+    if not message.from_user or not _is_group(message):
+        return
+    config = _group_config(message.chat.id)
+    warning_topic = _topic(config, "warning_ban") if config else None
+    if not warning_topic or int(message.message_thread_id or 0) != warning_topic:
+        return
+    parts = (message.text or "").split()
+    command = "mute" if mute else "unmute"
+    if len(parts) != 2:
+        await message.reply(f"Usage: /{command} @username")
+        return
+    username = parts[1].strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,32}", username):
+        await message.reply("Send a valid Telegram or linked X username.")
+        return
+    member = await pool().fetchrow(
+        """SELECT telegram_id,telegram_username,x_username
+           FROM oaaketh_members
+           WHERE chat_id=$1 AND (
+             lower(COALESCE(telegram_username,''))=lower($2)
+             OR lower(x_username)=lower($2)
+           )
+           LIMIT 1""",
+        int(message.chat.id), username,
+    )
+    if not member:
+        await message.reply("I couldn't find that member's Telegram or linked X username.")
+        return
+    telegram_id = int(member["telegram_id"])
+    try:
+        permissions = ChatPermissions(
+            can_send_messages=not mute, can_send_audios=not mute,
+            can_send_documents=not mute, can_send_photos=not mute,
+            can_send_videos=not mute, can_send_video_notes=not mute,
+            can_send_voice_notes=not mute, can_send_polls=not mute,
+            can_send_other_messages=not mute, can_add_web_page_previews=not mute,
+        )
+        await message.bot.restrict_chat_member(
+            chat_id=message.chat.id, user_id=telegram_id, permissions=permissions,
+        )
+        await pool().execute(
+            "UPDATE oaaketh_members SET muted_until=NULL,updated_at=NOW() WHERE chat_id=$1 AND telegram_id=$2",
+            int(message.chat.id), telegram_id,
+        )
+        await message.reply(f"@{username} has been {'muted' if mute else 'unmuted'}.")
+    except Exception:
+        logger.exception("[OAAKETH] Manual %s failed for member %s", command, telegram_id)
+        await message.reply("Telegram couldn't apply that moderation action. Check the bot's permissions.")
+
+
+async def manual_mute(message: Message) -> None:
+    await _manual_moderation(message, mute=True)
+
+
+async def manual_unmute(message: Message) -> None:
+    await _manual_moderation(message, mute=False)
 
 
 async def collect_links(message: Message) -> None:
@@ -658,8 +720,9 @@ async def admin_input(message: Message) -> None:
 
 
 def register_handlers(dispatcher: Dispatcher) -> None:
-    dispatcher.message.register(cmd_start, F.text.regexp(r"^/start(?:@\w+)?(?:\s|$)"))
-    dispatcher.message.register(admin_input, F.chat.type == ChatType.PRIVATE, F.text)
+    dispatcher.message.register(cmd_start, CommandStart())
+    dispatcher.message.register(manual_mute, Command("mute"))
+    dispatcher.message.register(manual_unmute, Command("unmute"))
     dispatcher.message.register(collect_links, F.text | F.caption)
     dispatcher.callback_query.register(admin_callbacks, F.data.startswith("oaaketh:admin:"))
     dispatcher.callback_query.register(action_done, F.data.startswith("oaaketh:done:"))
