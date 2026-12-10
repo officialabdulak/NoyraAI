@@ -30142,7 +30142,7 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
 
 async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                                admin_telegram_id: int) -> dict[str, int]:
-    """Deduct purchased credits, preserving daily allowance and keeping giftable balance valid."""
+    """Deduct P•C only; G•C and subscription allowances are not admin-deduction targets."""
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
@@ -30150,34 +30150,32 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
-            purchased_balance = max(0, int(row["purchased_balance"])) if row else 0
-            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
-            deducted = balance if amount is None else int(amount)
-            purchased_used = min(purchased_balance, deducted)
+            paid_balance = min(balance, max(0, int(row["purchased_balance"]))) if row else 0
+            giftable = min(paid_balance, max(0, int(row["giftable_balance"]))) if row else 0
+            deducted = paid_balance if amount is None else int(amount)
             if deducted <= 0:
-                raise ValueError("There are no purchased credits to deduct.")
-            if deducted > balance:
-                raise ValueError(f"User has only {balance:,} purchased credits.")
+                raise ValueError("There are no P•C credits to deduct.")
+            if deducted > paid_balance:
+                raise ValueError(f"User has only {paid_balance:,} P•C credits.")
+            non_giftable_paid = max(0, paid_balance - giftable)
+            giftable_removed = max(0, deducted - non_giftable_paid)
             new_balance = balance - deducted
-            # Keep the transferable portion within the remaining purchased balance,
-            # including accounts whose legacy giftable value was already inconsistent.
-            new_giftable = min(max(0, giftable - deducted), new_balance)
+            new_giftable = max(0, giftable - giftable_removed)
             await conn.execute(
                 """UPDATE credit_accounts
-                   SET balance=$2,
-                       giftable_balance=$3,updated_at=NOW()
+                   SET balance=$2,giftable_balance=$3,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
-                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
+                   VALUES($1,$2,'debit',$3,'Admin P•C deduction',$4::jsonb)""",
                 int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
-                json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
-                            "purchased_credits_used": purchased_used,
-                            "giftable_credits_removed": min(giftable, deducted)}),
+                json.dumps({"source":"admin_adjustment","admin_telegram_id":int(admin_telegram_id),
+                            "purchased_credits_used":deducted,
+                            "giftable_credits_removed":giftable_removed}),
             )
-    return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
+    return {"amount":deducted,"balance":new_balance,"giftable_balance":new_giftable}
 
 
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
