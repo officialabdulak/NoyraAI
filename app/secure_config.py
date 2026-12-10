@@ -76,11 +76,8 @@ async def load_encrypted_settings() -> bool:
             "Set the existing Master Key in the environment before startup."
         )
 
-    if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
-        raise RuntimeError(
-            "BOT_TOKEN is missing or still set to the placeholder '0'. "
-            "Set the current Telegram bot token in the environment before startup."
-        )
+    environment_bot_token = settings.BOT_TOKEN.strip()
+    has_environment_bot_token = bool(environment_bot_token) and environment_bot_token != "0"
 
     cipher = _cipher()
     db = pool()
@@ -102,11 +99,13 @@ async def load_encrypted_settings() -> bool:
                 encrypted_value,
             )
 
-        # BOT_TOKEN is now an environment-only bootstrap secret. Remove the
-        # legacy encrypted copy so a revoked token cannot remain authoritative.
-        await conn.execute(
-            "DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'"
-        )
+        # Once a real environment token is configured, retire the legacy
+        # encrypted copy. Until then, retain it as a one-time migration fallback
+        # so this release can deploy without interrupting the currently working bot.
+        if has_environment_bot_token:
+            await conn.execute(
+                "DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'"
+            )
         rows = await conn.fetch(
             "SELECT setting_key, encrypted_value FROM noyra_runtime_config"
         )
@@ -114,6 +113,17 @@ async def load_encrypted_settings() -> bool:
     merged = settings.model_dump()
     for row in rows:
         setting_key = str(row["setting_key"])
+        if setting_key == "BOT_TOKEN":
+            if not has_environment_bot_token:
+                try:
+                    merged["BOT_TOKEN"] = _decrypt(
+                        cipher, setting_key, str(row["encrypted_value"])
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        "Could not authenticate the legacy encrypted Telegram bot token."
+                    ) from exc
+            continue
         if setting_key in _EXCLUDED_KEYS or setting_key not in Settings.model_fields:
             continue
         try:
@@ -128,6 +138,11 @@ async def load_encrypted_settings() -> bool:
             raise RuntimeError(
                 f"Could not authenticate encrypted configuration setting: {setting_key}"
             ) from exc
+
+    if not str(merged.get("BOT_TOKEN", "")).strip() or str(merged.get("BOT_TOKEN", "")).strip() == "0":
+        raise RuntimeError(
+            "BOT_TOKEN is missing. Set BOT_TOKEN in Railway or restore the legacy encrypted token."
+        )
 
     try:
         validated = Settings.model_validate(merged)
