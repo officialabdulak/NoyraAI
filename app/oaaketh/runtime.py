@@ -227,7 +227,8 @@ class OaakethRuntime:
                         self._retry_at.pop(session_id, None)
                     except RuntimeError as exc:
                         # Verification failures keep the exact saved sample and never punish anyone.
-                        logger.warning("[OAAKETH] Session %s verification will retry: %s", session_id, exc)\n                        self._retry_at[session_id] = now + timedelta(minutes=5)
+                        logger.warning("[OAAKETH] Session %s verification will retry: %s", session_id, exc)
+                        self._retry_at[session_id] = now + timedelta(minutes=5)
                         try:
                             await bot.send_message(chat_id, "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried automatically in five minutes.", message_thread_id=topic_id)
                         except Exception:
