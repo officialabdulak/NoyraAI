@@ -605,8 +605,9 @@ class PaymentService:
 
                 cancelled = await conn.fetchrow(
                     """UPDATE payment_intents
-                       SET status='expired',checkout_active=FALSE,updated_at=NOW()
+                       SET checkout_active=FALSE,updated_at=NOW()
                        WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                         AND checkout_active=TRUE
                        RETURNING id, credits, purpose""",
                     intent_uuid, int(telegram_id),
                 )
@@ -619,70 +620,118 @@ class PaymentService:
                 }
 
     async def cancel_all_pending_intents(self, telegram_id: int) -> dict[str, int]:
-        """Expire every safe, unpaid pending checkout while preserving funded or processing orders."""
-        counts = {"cancelled": 0, "funds_detected": 0, "processing": 0, "payment_records": 0}
-
+        """Close all active checkout slots while keeping every old order verifiable."""
         async with pool().acquire() as conn:
             async with conn.transaction():
                 rows = await conn.fetch(
-                    """SELECT pi.*, pm.chain_id, pm.rpc_url, pm.token_address,
-                              pm.token_symbol AS method_symbol
-                       FROM payment_intents pi
-                       JOIN payment_methods pm ON pm.id=pi.payment_method_id
-                       WHERE pi.telegram_id=$1
-                         AND pi.status IN ('pending','verifying','sweeping')
-                       ORDER BY pi.created_at
-                       FOR UPDATE OF pi""",
+                    """SELECT id,status FROM payment_intents
+                       WHERE telegram_id=$1
+                         AND status IN ('pending','verifying','sweeping')
+                         AND checkout_active=TRUE
+                       ORDER BY created_at
+                       FOR UPDATE""",
                     int(telegram_id),
                 )
-
+                cancelled = 0
+                processing = 0
                 for row in rows:
-                    status = str(row["status"])
-                    if status in {"verifying", "sweeping"}:
-                        counts["processing"] += 1
-                        continue
-
-                    intent_uuid = row["id"]
-                    existing_payment = await conn.fetchrow(
-                        "SELECT id FROM payments WHERE intent_id=$1",
-                        intent_uuid,
-                    )
-                    if existing_payment:
-                        counts["payment_records"] += 1
-                        continue
-
-                    method = dict(row)
-                    w3 = await self._web3_for_method(method)
-                    recipient = Web3.to_checksum_address(str(row["deposit_address"]))
-                    token_address = Web3.to_checksum_address(str(row["token_address"]))
-                    token = w3.eth.contract(
-                        address=token_address,
-                        abi=[{
-                            "inputs": [{"name": "account", "type": "address"}],
-                            "name": "balanceOf",
-                            "outputs": [{"name": "", "type": "uint256"}],
-                            "stateMutability": "view",
-                            "type": "function",
-                        }],
-                    )
-                    balance_raw = int(await asyncio.to_thread(
-                        token.functions.balanceOf(recipient).call
-                    ))
-                    if balance_raw > 0:
-                        counts["funds_detected"] += 1
-                        continue
-
-                    cancelled = await conn.fetchrow(
+                    updated = await conn.fetchrow(
                         """UPDATE payment_intents
-                           SET status='expired', updated_at=NOW()
-                           WHERE id=$1 AND telegram_id=$2 AND status='pending'
+                           SET checkout_active=FALSE,updated_at=NOW()
+                           WHERE id=$1 AND telegram_id=$2 AND checkout_active=TRUE
                            RETURNING id""",
-                        intent_uuid, int(telegram_id),
+                        row["id"], int(telegram_id),
                     )
-                    if cancelled:
-                        counts["cancelled"] += 1
+                    if not updated:
+                        continue
+                    if str(row["status"]) in {"verifying", "sweeping"}:
+                        processing += 1
+                    else:
+                        cancelled += 1
+        return {
+            "cancelled": cancelled,
+            "funds_detected": 0,
+            "processing": processing,
+            "payment_records": 0,
+        }
 
-        return counts
+    async def reset_legacy_checkout_sessions(self) -> dict[str, int | bool]:
+        """One-time global reset: hide old checkout sessions without expiring orders."""
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                inserted = await conn.fetchrow(
+                    """INSERT INTO crypto_wallet_checkout_reset_state(
+                           reset_key,completed_at,deactivated_orders,processing_orders,unlinked_orders
+                       ) VALUES('wallet_generation_reset_v1',NOW(),0,0,0)
+                       ON CONFLICT(reset_key) DO NOTHING
+                       RETURNING reset_key"""
+                )
+                if not inserted:
+                    state = await conn.fetchrow(
+                        """SELECT deactivated_orders,processing_orders,unlinked_orders
+                           FROM crypto_wallet_checkout_reset_state
+                           WHERE reset_key='wallet_generation_reset_v1'"""
+                    )
+                    return {
+                        "already_done": True,
+                        "deactivated": int(state["deactivated_orders"]) if state else 0,
+                        "processing": int(state["processing_orders"]) if state else 0,
+                        "unlinked": int(state["unlinked_orders"]) if state else 0,
+                    }
+
+                rows = await conn.fetch(
+                    """SELECT id,telegram_id,status
+                       FROM payment_intents
+                       WHERE checkout_active=TRUE
+                         AND status IN ('pending','verifying','sweeping')
+                       ORDER BY created_at
+                       FOR UPDATE"""
+                )
+                user_ids = sorted({
+                    int(row["telegram_id"]) for row in rows
+                    if row["telegram_id"] is not None
+                })
+                if user_ids:
+                    await conn.executemany(
+                        """INSERT INTO crypto_wallet_reset_user_notices(telegram_id)
+                           VALUES($1) ON CONFLICT(telegram_id) DO NOTHING""",
+                        [(user_id,) for user_id in user_ids],
+                    )
+
+                deactivated = 0
+                processing = 0
+                unlinked = 0
+                for row in rows:
+                    updated = await conn.fetchrow(
+                        """UPDATE payment_intents
+                           SET checkout_active=FALSE,updated_at=NOW()
+                           WHERE id=$1 AND checkout_active=TRUE
+                           RETURNING id""",
+                        row["id"],
+                    )
+                    if not updated:
+                        continue
+                    if row["telegram_id"] is None:
+                        unlinked += 1
+                    elif str(row["status"]) in {"verifying", "sweeping"}:
+                        processing += 1
+                    else:
+                        deactivated += 1
+
+                await conn.execute(
+                    """UPDATE crypto_wallet_checkout_reset_state
+                       SET completed_at=NOW(),deactivated_orders=$1,
+                           processing_orders=$2,unlinked_orders=$3
+                       WHERE reset_key='wallet_generation_reset_v1'""",
+                    deactivated, processing, unlinked,
+                )
+                return {
+                    "already_done": False,
+                    "deactivated": deactivated,
+                    "processing": processing,
+                    "unlinked": unlinked,
+                    "users": len(user_ids),
+                }
 
     async def change_intent_method(
         self, telegram_id: int, intent_id: str, method_id: int
