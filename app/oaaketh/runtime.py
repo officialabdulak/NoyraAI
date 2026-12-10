@@ -206,7 +206,6 @@ class OaakethRuntime:
                         if not topic_id:
                             logger.warning("[OAAKETH] Daily topic missing for group %s", group.get("chat_id"))
                             continue
-                        await sync_configured_group(chat_id, str(group.get("title") or ""))
                         session = await create_scheduled_session(
                             chat_id, schedule_key, starts, closes, ends,
                         )
