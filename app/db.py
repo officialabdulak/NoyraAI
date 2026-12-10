@@ -486,21 +486,23 @@ CREATE TABLE IF NOT EXISTS payment_intents (
     token_decimals SMALLINT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
       CHECK (status IN ('pending','verifying','paid','sweeping','completed','expired','failed')),
+    checkout_active BOOLEAN NOT NULL DEFAULT TRUE,
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS ix_payment_intents_user_created
 ON payment_intents(telegram_id, created_at DESC);
+ALTER TABLE payment_intents
+ADD COLUMN IF NOT EXISTS checkout_active BOOLEAN NOT NULL DEFAULT TRUE;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_active_payment_intent_user_method
 ON payment_intents(telegram_id,payment_method_id)
-WHERE status IN ('pending','verifying','sweeping');
--- A verified payment may still be sweeping while the user starts a new checkout
--- on a fresh wallet address. Only unpaid checkout states reserve a method.
+WHERE status IN ('pending','verifying') AND checkout_active=TRUE;
+-- Verified payments may finish sweeping while the user starts a fresh checkout.
 DROP INDEX IF EXISTS uq_active_payment_intent_user_method;
 CREATE UNIQUE INDEX uq_active_payment_intent_user_method
 ON payment_intents(telegram_id,payment_method_id)
-WHERE status IN ('pending','verifying');
+WHERE status IN ('pending','verifying') AND checkout_active=TRUE;
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
     intent_id UUID NOT NULL UNIQUE REFERENCES payment_intents(id),
