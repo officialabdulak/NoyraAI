@@ -809,6 +809,54 @@ SET purchased_balance = LEAST(
     ),0))
 );
 
+-- Cohort-wide paid-credit recovery for accounts whose historical wallet rows
+-- predate reliable purchased_balance tracking. Payment records and explicit
+-- Super Admin P•C ledger grants are additional evidence for EVERY account.
+-- This is a classification repair only: total balance and ledger are untouched.
+UPDATE credit_accounts ca
+SET purchased_balance = LEAST(
+    GREATEST(COALESCE(ca.balance,0),0),
+    GREATEST(
+        0,
+        COALESCE(ca.purchased_balance,0),
+        COALESCE((SELECT a.paid_before FROM credit_pool_migration_audit a
+                  WHERE a.telegram_id=ca.telegram_id),0),
+        COALESCE((
+            SELECT SUM(
+                CASE
+                    WHEN cl.entry_type='credit' AND cl.amount>0
+                         AND (cl.reference LIKE 'payment:%'
+                              OR cl.metadata->>'source'='admin_purchase'
+                              OR cl.reference LIKE 'gift-claim:%'
+                              OR cl.metadata->>'source'='x_views_refund')
+                        THEN cl.amount
+                    WHEN cl.entry_type='credit' AND cl.amount>0
+                         AND cl.reference LIKE 'gift-reverse:%'
+                        THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                    WHEN cl.entry_type='debit' AND cl.amount<0
+                         AND cl.metadata ? 'purchased_credits_used'
+                        THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                    WHEN cl.entry_type='debit' AND cl.amount<0
+                         AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                              OR cl.reference LIKE 'admin-credit-deduct:%'
+                              OR cl.reference LIKE 'gift-send:%')
+                        THEN cl.amount
+                    ELSE 0
+                END
+            )
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=ca.telegram_id
+        ),0),
+        COALESCE((
+            SELECT SUM(GREATEST(0,p.credited_credits))
+            FROM payments p
+            WHERE p.telegram_id=ca.telegram_id
+              AND p.status IN ('verified','sweep_pending','sweeping','swept')
+        ),0)
+    )
+)
+WHERE ca.telegram_id IS NOT NULL;
+
 -- giftable_balance is a subset of P•C, never G•C. Rebuild it from the
 -- append-only ledger on every startup so historical campaign bonuses cannot
 -- remain giftable after this migration. Existing manual lock/unlock entries
