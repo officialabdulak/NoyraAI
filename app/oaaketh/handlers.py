@@ -280,7 +280,15 @@ async def collect_links(message: Message) -> None:
             except ValueError as exc:
                 await _reject_link(message, str(exc))
                 return
-        # Submissions are stored silently; no per-link confirmation is sent.
+        # Submissions are stored silently; remove the user's original link message
+        # so Telegram does not display a web page preview in the Daily Engage topic.
+        try:
+            await message.delete()
+        except Exception:
+            logger.warning(
+                "[OAAKETH] Could not delete saved Daily Engage link message %s",
+                message.message_id, exc_info=True,
+            )
         return
 
     kind = None
@@ -354,7 +362,8 @@ async def collect_links(message: Message) -> None:
             return
         await message.reply(
             f"@{profile} shared their X profile: https://x.com/{profile}\n"
-            "Following is voluntary. No follow checks or completion counts are used."
+            "Following is voluntary. No follow checks or completion counts are used.",
+            disable_web_page_preview=True,
         )
 
 
