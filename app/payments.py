@@ -899,17 +899,18 @@ class PaymentService:
             "display_amount": format(Decimal(str(updated["expected_amount"])).normalize(), "f"),
         }
 
-    async def release_expired_empty_checkouts(self, telegram_id: int) -> dict[str, int]:
+    async def release_expired_empty_checkouts(self, telegram_id: int | None = None) -> dict[str, int]:
         """Release expired checkout slots only after confirming their address is empty."""
         rows = await pool().fetch(
             """SELECT pi.id,pi.deposit_address,pm.chain_id,pm.rpc_url,pm.token_address,pm.network_name
                FROM payment_intents pi
                JOIN payment_methods pm ON pm.id=pi.payment_method_id
-               WHERE pi.telegram_id=$1 AND pi.status='pending'
+               WHERE ($1::bigint IS NULL OR pi.telegram_id=$1)
+                 AND pi.status='pending'
                  AND pi.checkout_active=TRUE AND pi.expires_at<=NOW()
                  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.intent_id=pi.id)
-               ORDER BY pi.created_at""",
-            int(telegram_id),
+               ORDER BY pi.created_at LIMIT 3""",
+            int(telegram_id) if telegram_id is not None else None,
         )
         released = 0
         funded = 0
