@@ -500,7 +500,7 @@ ALTER TABLE payment_intents
 ADD COLUMN IF NOT EXISTS checkout_active BOOLEAN NOT NULL DEFAULT TRUE;
 -- Verified payments may finish sweeping while the user starts a fresh checkout.
 -- Serialize this one-time index migration across simultaneous app startups.
-DO $
+DO $wallet_index$
 DECLARE current_index_definition TEXT;
 BEGIN
     PERFORM pg_advisory_xact_lock(781204612);
@@ -516,7 +516,7 @@ BEGIN
                  ON payment_intents(telegram_id,payment_method_id)
                  WHERE status IN (''pending'',''verifying'') AND checkout_active=TRUE';
     END IF;
-END $;
+END $wallet_index$;
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
     intent_id UUID NOT NULL UNIQUE REFERENCES payment_intents(id),
