@@ -3668,15 +3668,16 @@ async def credits_cancel_all_orders(call: CallbackQuery):
 
     await call.answer("Checkout cancelled.")
     await call.message.edit_text(
-        "<b>Checkout closed.</b>\n"
-        "This order is no longer active for new payments, but its history remains available "
-        "for verification if you already sent funds.\n\n"
-        "Choose Switch method to start another Crypto Pay checkout.",
+        "<b>Checkout closed.</b>\n\n"
+        "This order is inactive. If you already paid, tap <b>I PAID</b> to verify it.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f'credits:check:{cancelled["id"]}')],
-            [InlineKeyboardButton(style="success", text="Switch method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}')],
-            [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+            [InlineKeyboardButton(style="success", text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
+            [
+                InlineKeyboardButton(style="success", text="Switch Method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}'),
+                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            ],
+            [InlineKeyboardButton(style="success", text="Home", callback_data="user_dashboard:open")],
         ]),
         disable_web_page_preview=True,
     )
@@ -3701,18 +3702,16 @@ async def credits_cancel_order(call: CallbackQuery):
 
     await call.answer("Order cancelled.")
     await call.message.edit_text(
-        "<b>Checkout closed.</b>\n"
-        "This order is no longer active for new payments, but its history remains available "
-        "for verification if you already sent funds.\n\n"
-        "Choose Crypto Pay again for a fresh checkout address.",
+        "<b>Checkout closed.</b>\n\n"
+        "This order is inactive. If you already paid, tap <b>I PAID</b> to verify it.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f'credits:check:{cancelled["id"]}')],
-            [InlineKeyboardButton(style="success", 
-                text="Switch method",
-                callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}',
-            )],
-            [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+            [InlineKeyboardButton(style="success", text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
+            [
+                InlineKeyboardButton(style="success", text="Switch Method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}'),
+                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            ],
+            [InlineKeyboardButton(style="success", text="Home", callback_data="user_dashboard:open")],
         ]),
         disable_web_page_preview=True,
     )
