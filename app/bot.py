@@ -8698,6 +8698,36 @@ async def noyra_engage_open(call: CallbackQuery):
     await call.answer()
 
 
+@router.callback_query(F.data == "noyra_engage:group_add")
+async def noyra_engage_group_add(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Manage Oaak.eth groups only in your private chat.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "oaaketh_group_add"
+    await call.message.answer(
+        "<b>Add / Update Oaak.eth Group</b>\n\n"
+        "Send one line in this exact format:\n"
+        "<code>GROUP_ID | GROUP_TITLE | DAILY_TOPIC_ID | LIKES_TOPIC_ID | REPOSTS_TOPIC_ID | FOLLOW_TOPIC_ID</code>\n\n"
+        "Use numeric IDs. Topic IDs are forum topic IDs; use 0 if not configured yet. Settings are encrypted.\n\n"
+        "Send /cancel to stop.", parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+@router.callback_query(F.data == "noyra_engage:group_remove")
+async def noyra_engage_group_remove(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Manage Oaak.eth groups only in your private chat.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "oaaketh_group_remove"
+    await call.message.answer("Send the numeric group ID to remove, or /cancel.")
+    await call.answer()
+
 @router.callback_query(F.data == "noyra_engage:token_set")
 async def noyra_engage_token_set(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
