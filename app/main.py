@@ -154,8 +154,11 @@ async def lifespan(app: FastAPI):
     await load_encrypted_settings()
     await paystack_service.ensure_schema()
     _configure_logging()
-    if not settings.BOT_TOKEN.strip():
-        raise RuntimeError("BOT_TOKEN is missing from encrypted Noyra configuration.")
+    if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
+        raise RuntimeError(
+            "BOT_TOKEN is missing or still set to placeholder 0. "
+            "Set the current Telegram bot token in Railway variables."
+        )
     bot = Bot(token=settings.BOT_TOKEN)
     app.state.bot = bot
     try:

@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS noyra_runtime_config (
 )
 """
 
-_EXCLUDED_KEYS = {"DATABASE_URL"}
+_EXCLUDED_KEYS = {"DATABASE_URL", "BOT_TOKEN"}
 _AAD_PREFIX = b"noyra-runtime-config:v1:"
 
 
@@ -63,17 +63,21 @@ async def load_encrypted_settings() -> bool:
     Seed missing settings from the current environment/defaults, then load the
     encrypted database values into the shared Settings instance.
 
-    DATABASE_URL is deliberately excluded: it is the bootstrap credential used
-    to establish the database connection. NOYRA_MASTER_KEY is never persisted.
+    DATABASE_URL and BOT_TOKEN are deliberately excluded: DATABASE_URL bootstraps
+    the database connection, while BOT_TOKEN must remain independently replaceable
+    in the process environment even if the old Telegram token has been revoked.
+    NOYRA_MASTER_KEY is never persisted.
     """
     settings = get_settings()
     master_key = os.environ.get("NOYRA_MASTER_KEY", "").strip()
-    if not master_key:
-        logger.warning(
-            "Central encrypted configuration is not enabled; continuing in "
-            "legacy environment-variable mode. Set NOYRA_MASTER_KEY to migrate."
+    if not master_key or master_key == "0":
+        raise RuntimeError(
+            "NOYRA_MASTER_KEY is missing or still set to placeholder 0. "
+            "Set the existing Master Key in the environment before startup."
         )
-        return False
+
+    environment_bot_token = settings.BOT_TOKEN.strip()
+    has_environment_bot_token = bool(environment_bot_token) and environment_bot_token != "0"
 
     cipher = _cipher()
     db = pool()
@@ -95,6 +99,13 @@ async def load_encrypted_settings() -> bool:
                 encrypted_value,
             )
 
+        # Once a real environment token is configured, retire the legacy
+        # encrypted copy. Until then, retain it as a one-time migration fallback
+        # so this release can deploy without interrupting the currently working bot.
+        if has_environment_bot_token:
+            await conn.execute(
+                "DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'"
+            )
         rows = await conn.fetch(
             "SELECT setting_key, encrypted_value FROM noyra_runtime_config"
         )
@@ -102,6 +113,17 @@ async def load_encrypted_settings() -> bool:
     merged = settings.model_dump()
     for row in rows:
         setting_key = str(row["setting_key"])
+        if setting_key == "BOT_TOKEN":
+            if not has_environment_bot_token:
+                try:
+                    merged["BOT_TOKEN"] = _decrypt(
+                        cipher, setting_key, str(row["encrypted_value"])
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        "Could not authenticate the legacy encrypted Telegram bot token."
+                    ) from exc
+            continue
         if setting_key in _EXCLUDED_KEYS or setting_key not in Settings.model_fields:
             continue
         try:
@@ -116,6 +138,11 @@ async def load_encrypted_settings() -> bool:
             raise RuntimeError(
                 f"Could not authenticate encrypted configuration setting: {setting_key}"
             ) from exc
+
+    if not str(merged.get("BOT_TOKEN", "")).strip() or str(merged.get("BOT_TOKEN", "")).strip() == "0":
+        raise RuntimeError(
+            "BOT_TOKEN is missing. Set BOT_TOKEN in Railway or restore the legacy encrypted token."
+        )
 
     try:
         validated = Settings.model_validate(merged)
