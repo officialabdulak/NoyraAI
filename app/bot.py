@@ -742,8 +742,12 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
             logger.warning("[SIGNUP] Could not notify Super Admin %s for Telegram ID %s", admin_id, user.id, exc_info=True)
 
 
-async def recover_recent_signup_admin_alerts(bot, limit: int = 2) -> int:
-    """Recover the latest signups whose Super Admin alerts were missed before durable tracking."""
+async def recover_recent_signup_admin_alerts(bot, limit: int = 100) -> int:
+    """Retry recent signup alerts that are not yet delivered to every configured Super Admin."""
+    admin_count = len(get_settings().super_admin_ids)
+    if admin_count < 1:
+        logger.warning("[SIGNUP] Recovery skipped because no Super Admin IDs are configured")
+        return 0
     rows = await pool().fetch(
         """SELECT ua.telegram_id, COALESCE(uo.signup_bonus,0) AS signup_bonus,
                   uo.referred_by, tp.username, tp.display_name
@@ -752,8 +756,10 @@ async def recover_recent_signup_admin_alerts(bot, limit: int = 2) -> int:
            LEFT JOIN telegram_profiles tp ON tp.telegram_id=ua.telegram_id
            WHERE ua.role='user' AND ua.account_status='active'
              AND ua.created_at >= NOW() - INTERVAL '24 hours'
-           ORDER BY ua.created_at DESC LIMIT $1""",
-        max(1, min(int(limit), 10)),
+             AND (SELECT COUNT(*) FROM signup_admin_notification_deliveries d
+                  WHERE d.telegram_id=ua.telegram_id AND d.sent_at IS NOT NULL) < $2
+           ORDER BY ua.created_at ASC LIMIT $1""",
+        max(1, min(int(limit), 100)), admin_count,
     )
     delivered = 0
     for row in reversed(rows):
