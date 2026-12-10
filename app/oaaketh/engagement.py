@@ -342,7 +342,7 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
         async with conn.transaction():
             session = await conn.fetchrow(
                 """SELECT * FROM oaaketh_sessions
-                   WHERE chat_id=$1 AND status IN ('open','verification_failed')
+                   WHERE chat_id=$1 AND status IN ('open','verification_failed','verifying')
                    ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END,id DESC
                    LIMIT 1 FOR UPDATE""",
                 int(chat_id),
