@@ -498,14 +498,25 @@ CREATE INDEX IF NOT EXISTS ix_payment_intents_user_created
 ON payment_intents(telegram_id, created_at DESC);
 ALTER TABLE payment_intents
 ADD COLUMN IF NOT EXISTS checkout_active BOOLEAN NOT NULL DEFAULT TRUE;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_active_payment_intent_user_method
-ON payment_intents(telegram_id,payment_method_id)
-WHERE status IN ('pending','verifying') AND checkout_active=TRUE;
 -- Verified payments may finish sweeping while the user starts a fresh checkout.
-DROP INDEX IF EXISTS uq_active_payment_intent_user_method;
-CREATE UNIQUE INDEX uq_active_payment_intent_user_method
-ON payment_intents(telegram_id,payment_method_id)
-WHERE status IN ('pending','verifying') AND checkout_active=TRUE;
+-- Serialize this one-time index migration across simultaneous app startups.
+DO $
+DECLARE current_index_definition TEXT;
+BEGIN
+    PERFORM pg_advisory_xact_lock(781204612);
+    IF to_regclass('uq_active_payment_intent_user_method') IS NOT NULL THEN
+        SELECT pg_get_indexdef(to_regclass('uq_active_payment_intent_user_method'))
+        INTO current_index_definition;
+        IF current_index_definition NOT ILIKE '%checkout_active%' THEN
+            DROP INDEX uq_active_payment_intent_user_method;
+        END IF;
+    END IF;
+    IF to_regclass('uq_active_payment_intent_user_method') IS NULL THEN
+        EXECUTE 'CREATE UNIQUE INDEX uq_active_payment_intent_user_method
+                 ON payment_intents(telegram_id,payment_method_id)
+                 WHERE status IN (''pending'',''verifying'') AND checkout_active=TRUE';
+    END IF;
+END $;
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
     intent_id UUID NOT NULL UNIQUE REFERENCES payment_intents(id),
