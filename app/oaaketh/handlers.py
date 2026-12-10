@@ -5,6 +5,7 @@ import html
 import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 
 from aiogram import Dispatcher, F
 from aiogram.dispatcher.event.bases import SkipHandler
@@ -66,6 +67,40 @@ async def _delete_feedback_later(bot, chat_id: int, message_id: int) -> None:
         await bot.delete_message(chat_id, message_id)
     except Exception:
         logger.debug("[OAAKETH] Temporary rejection notice %s could not be deleted", message_id, exc_info=True)
+
+
+async def _apply_daily_submission_timeout(message: Message) -> None:
+    """Temporarily restrict a submitter for five minutes after their accepted link."""
+    until = datetime.now(timezone.utc) + timedelta(minutes=5)
+    try:
+        await message.bot.restrict_chat_member(
+            chat_id=message.chat.id,
+            user_id=message.from_user.id,
+            permissions=ChatPermissions(
+                can_send_messages=False,
+                can_send_audios=False,
+                can_send_documents=False,
+                can_send_photos=False,
+                can_send_videos=False,
+                can_send_video_notes=False,
+                can_send_voice_notes=False,
+                can_send_polls=False,
+                can_send_other_messages=False,
+                can_add_web_page_previews=False,
+            ),
+            until_date=until,
+        )
+        logger.info(
+            "[OAAKETH] Applied five-minute Daily Engage submission timeout for user %s in group %s",
+            message.from_user.id, message.chat.id,
+        )
+    except Exception:
+        # The database still enforces one link per session if Telegram cannot
+        # apply the temporary restriction (for example, for a group admin).
+        logger.exception(
+            "[OAAKETH] Could not apply five-minute submission timeout for user %s in group %s",
+            message.from_user.id, message.chat.id,
+        )
 
 
 async def _reject_link(message: Message, reason: str) -> None:
@@ -344,18 +379,21 @@ async def collect_links(message: Message) -> None:
             if _looks_like_link_submission(text):
                 await _reject_link(message, "Send a valid X post link in the format x.com/username/status/ID.")
             return
-        saved = 0
-        for link in links:
-            try:
-                inserted, _ = await engagement.add_submission(
-                    message.chat.id, user.id, link, user.username, display_name
-                )
-                saved += int(inserted)
-            except ValueError as exc:
-                await _reject_link(message, str(exc))
-                return
-        # Keep the member's original submission visible. The group permissions
-        # control Telegram link previews; Oaak.eth only records the link silently.
+        if len(links) != 1:
+            await _reject_link(message, "Please submit exactly one X post link per Daily Engage session.")
+            return
+        try:
+            inserted, _ = await engagement.add_submission(
+                message.chat.id, user.id, links[0], user.username, display_name
+            )
+        except ValueError as exc:
+            await _reject_link(message, str(exc))
+            return
+        if inserted:
+            # Telegram applies the visible temporary restriction countdown.
+            # The database independently blocks any second link for this session.
+            await _apply_daily_submission_timeout(message)
+        # Keep the member's accepted original submission visible.
         return
 
     kind = None
