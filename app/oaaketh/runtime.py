@@ -88,7 +88,8 @@ class OaakethRuntime:
         self._username: str | None = None
         self._opened_sessions: set[int] = set()
         self._closed_sessions: set[int] = set()
-        self._verified_sessions: set[int] = set()\n        self._retry_at: dict[int, datetime] = {}
+        self._verified_sessions: set[int] = set()
+        self._retry_at: dict[int, datetime] = {}
 
     @property
     def running(self) -> bool:
@@ -222,10 +223,15 @@ class OaakethRuntime:
                                 message_thread_id=topic_id,
                                 caption="Daily Engage verification report",
                             )
-                        self._verified_sessions.add(session_id)\n                        self._retry_at.pop(session_id, None)
+                        self._verified_sessions.add(session_id)
+                        self._retry_at.pop(session_id, None)
                     except RuntimeError as exc:
                         # Verification failures keep the exact saved sample and never punish anyone.
-                        logger.warning("[OAAKETH] Session %s verification will retry: %s", session_id, exc)\n                        self._retry_at[session_id] = now + timedelta(minutes=5)\n                        try:\n                            await bot.send_message(chat_id, "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried automatically in five minutes.", message_thread_id=topic_id)\n                        except Exception:\n                            logger.warning("[OAAKETH] Could not send verification retry notice", exc_info=True)
+                        logger.warning("[OAAKETH] Session %s verification will retry: %s", session_id, exc)\n                        self._retry_at[session_id] = now + timedelta(minutes=5)
+                        try:
+                            await bot.send_message(chat_id, "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried automatically in five minutes.", message_thread_id=topic_id)
+                        except Exception:
+                            logger.warning("[OAAKETH] Could not send verification retry notice", exc_info=True)
                     except Exception:
                         logger.exception("[OAAKETH] Scheduled verification failed for session %s", session_id)
             except asyncio.CancelledError:
@@ -248,7 +254,8 @@ class OaakethRuntime:
         self._username = None
         self._opened_sessions.clear()
         self._closed_sessions.clear()
-        self._verified_sessions.clear()\n        self._retry_at.clear()
+        self._verified_sessions.clear()
+        self._retry_at.clear()
         for task in tasks:
             if task is not None and not task.done():
                 task.cancel()
