@@ -5222,56 +5222,39 @@ async def super_admin_system_open(call: CallbackQuery):
 
 
 async def _show_super_admin_revenue(target) -> None:
-    """Show verified Naira collections and successfully swept crypto receipts."""
+    """Show a concise summary of confirmed Naira and USD-pegged crypto revenue."""
     naira = await pool().fetchrow(
         """SELECT
              COALESCE((SELECT SUM(amount_ngn) FROM paystack_transactions WHERE status='paid'),0)
              + COALESCE((SELECT SUM(amount_ngn) FROM volboo_payment_events WHERE status='processed'),0)
-                 AS total_ngn,
-             (SELECT COUNT(*) FROM paystack_transactions WHERE status='paid')
-             + (SELECT COUNT(*) FROM volboo_payment_events WHERE status='processed') AS payments"""
+                 AS total_ngn"""
     )
-    crypto_rows = await pool().fetch(
-        """SELECT pi.token_symbol, SUM(p.amount) AS total_amount, COUNT(*) AS payments
+    crypto = await pool().fetchrow(
+        """SELECT COALESCE(SUM(p.amount),0) AS total_usd
            FROM payments p
            JOIN payment_intents pi ON pi.id=p.intent_id
            WHERE p.status='swept'
-           GROUP BY pi.token_symbol
-           ORDER BY pi.token_symbol"""
+             AND UPPER(COALESCE(pi.token_symbol,'')) IN ('USDT','USDC','DAI')"""
     )
 
     naira_total = Decimal(str(naira["total_ngn"] or 0))
-    naira_count = int(naira["payments"] or 0)
-    lines = [
+    crypto_total = Decimal(str(crypto["total_usd"] or 0))
+    crypto_text = f"{crypto_total:,.8f}".rstrip("0").rstrip(".")
+    if not crypto_text:
+        crypto_text = "0"
+
+    body = "\\n".join([
         "<b>Noyra AI · Revenue</b>",
         "",
-        f"<b>Total Naira revenue:</b> ₦{naira_total:,.2f}",
-        f"<b>Confirmed Naira payments:</b> {naira_count:,}",
+        "<i>Summary of successfully received payments.</i>",
         "",
-        "<b>Total Crypto revenue</b>",
-    ]
-    if crypto_rows:
-        crypto_count = 0
-        for row in crypto_rows:
-            symbol = html.escape(str(row["token_symbol"] or "Crypto"))
-            amount = Decimal(str(row["total_amount"] or 0))
-            count = int(row["payments"] or 0)
-            crypto_count += count
-            amount_text = f"{amount:,.8f}".rstrip("0").rstrip(".")
-            lines.append(f"{symbol}: <b>{amount_text}</b> · {count:,} payment(s)")
-        lines.extend(["", f"Confirmed crypto payments: <b>{crypto_count:,}</b>"])
-    else:
-        lines.append("No successfully completed crypto payments yet.")
-
-    lines.extend([
-        "",
-        "<i>Only successful Naira payments and fully swept crypto payments are included.</i>",
+        f"<b>Naira Revenue:</b> ₦{naira_total:,.2f}",
+        f"<b>Crypto Revenue:</b> ${crypto_text}",
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="Refresh", callback_data="super_revenue:open")],
-        [InlineKeyboardButton(style="success", text="← Back to Dashboard", callback_data="user_dashboard:open")],
+        [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
+        [InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")],
     ])
-    body = "\n".join(lines)
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
     else:
