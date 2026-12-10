@@ -10,7 +10,7 @@ from aiogram import Dispatcher, F
 from aiogram.filters import Command, CommandStart
 from aiogram.enums import ChatType
 from aiogram.types import (
-    CallbackQuery, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Message,
+    CallbackQuery, ChatJoinRequest, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, Message,
 )
 
 from ..config import get_settings
@@ -113,6 +113,45 @@ async def cmd_start(message: Message) -> None:
         return
     await _show_admin_panel(message)
 
+
+
+async def approve_join_request(request: ChatJoinRequest) -> None:
+    """Immediately approve join requests for configured Oaak.eth groups."""
+    chat_id = int(request.chat.id)
+    config = _group_config(chat_id)
+    if not config:
+        return
+    try:
+        await request.bot.approve_chat_join_request(
+            chat_id=chat_id,
+            user_id=int(request.from_user.id),
+        )
+    except Exception:
+        logger.exception(
+            "[OAAKETH] Could not approve join request from %s in group %s",
+            request.from_user.id, chat_id,
+        )
+        return
+
+    welcome_topic = _topic(config, "welcome")
+    if not welcome_topic:
+        return
+    name = html.escape(_display_name(request.from_user))
+    user_id = int(request.from_user.id)
+    try:
+        await request.bot.send_message(
+            chat_id,
+            f'<a href="tg://user?id={user_id}">{name}</a>, welcome to the group! '
+            "Please check the topics and follow the group guidelines.",
+            message_thread_id=welcome_topic,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        logger.exception(
+            "[OAAKETH] Member %s was approved, but the welcome message failed in group %s",
+            user_id, chat_id,
+        )
 
 
 async def _manual_moderation(message: Message, *, mute: bool) -> None:
@@ -257,8 +296,7 @@ async def collect_links(message: Message) -> None:
                 message.chat.id,
                 (
                     f'{"Repost" if kind == "repost" else "Like"} '
-                    f'<a href="{html.escape(parsed.url, quote=True)}">'
-                    f'@{html.escape(parsed.username)}</a> tweet :'
+                    f'<a href="{html.escape(parsed.url, quote=True)}">'                    f'@{html.escape(parsed.username)}</a> tweet :'
                 ),
                 message_thread_id=thread_id,
                 reply_markup=_action_keyboard(kind, action_id, parsed.url),
@@ -351,8 +389,9 @@ _TOPIC_LABELS = {
     "follow": "Follow",
     "warning_ban": "Warning/Ban",
     "approved_done": "Approved Done",
+    "welcome": "Welcome",
 }
-_TOPIC_ORDER = ("daily", "likes", "reposts", "follow", "warning_ban", "approved_done")
+_TOPIC_ORDER = ("daily", "likes", "reposts", "follow", "warning_ban", "approved_done", "welcome")
 
 
 def _is_super_admin(user_id: int) -> bool:
@@ -517,8 +556,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     if not call.from_user or not _is_super_admin(call.from_user.id):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    user_id = int(call.from_user.id)
-    data = call.data or ""
+    user_id = int(call.from_user.id)    data = call.data or ""
     if data == "oaaketh:admin:home":
         _ADMIN_PENDING.pop(user_id, None)
         settings = get_settings()
@@ -548,7 +586,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     elif data == "oaaketh:admin:add":
         await _prompt_input(
             call, "add",
-            "<b>Add Group</b>\n\nSend one line:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED</code>\n\nExample:\n<code>-1001234567890 | Oaak | 12,15,18,21,24,27</code>\n\nUse 0 for any topic you want disabled.",
+            "<b>Add Group</b>\n\nSend one line:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>\n\nExample:\n<code>-1001234567890 | Oaak | 12,15,18,21,24,27,30</code>\n\nUse 0 for any topic you want disabled.",
             _back_cancel_keyboard(),
         )
     elif data == "oaaketh:admin:groups":
@@ -663,7 +701,7 @@ async def admin_input(message: Message) -> None:
         if action in {"add", "edit_group"}:
             parts = [part.strip() for part in raw.split("|")]
             if len(parts) != 3:
-                raise ValueError("Use: GROUP_ID | TITLE | six topic IDs separated by commas.")
+                raise ValueError("Use: GROUP_ID | TITLE | topic IDs separated by commas.")
             chat_id = int(parts[0])
             title = parts[1][:255]
             topic_parts = [value.strip() for value in parts[2].split(",")]
@@ -671,9 +709,11 @@ async def admin_input(message: Message) -> None:
                 raise ValueError("Group ID must be negative (usually starts with -100).")
             if not title:
                 raise ValueError("Add a short group title.")
-            if len(topic_parts) != 6:
-                raise ValueError("Enter exactly six topic IDs, separated by commas.")
+            if len(topic_parts) not in {6, 7}:
+                raise ValueError("Enter six or seven topic IDs. The seventh ID is Welcome.")
             topic_values = [int(value or "0") for value in topic_parts]
+            if len(topic_values) == 6:
+                topic_values.append(0)
             if any(value < 0 for value in topic_values):
                 raise ValueError("Topic IDs must be 0 or positive.")
             if action == "edit_group":
@@ -728,6 +768,7 @@ async def admin_input(message: Message) -> None:
 
 
 def register_handlers(dispatcher: Dispatcher) -> None:
+    dispatcher.chat_join_request.register(approve_join_request)
     dispatcher.message.register(cmd_start, CommandStart())
     dispatcher.message.register(manual_mute, Command("mute"))
     dispatcher.message.register(manual_unmute, Command("unmute"))
