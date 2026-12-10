@@ -3839,8 +3839,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
                 amount if transferable else 0,
@@ -3917,8 +3916,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                                              giftable_balance=$4,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, purchased_used, new_giftable,
             )
@@ -4239,8 +4237,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
-                           purchased_balance=GREATEST(0,purchased_balance-LEAST(purchased_balance,$2)),
-                           giftable_balance=GREATEST(0,giftable_balance-$3),
+                                                      giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
                     int(telegram_id), permanent_needed, giftable_used,
@@ -5242,8 +5239,7 @@ async def add_purchase_credits(
                    VALUES($1,$2,$2,$2)
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 target_id, amount,
             )
@@ -7970,8 +7966,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
                 amount if transferable else 0,
@@ -8047,8 +8042,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                                              giftable_balance=$4,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, purchased_used, new_giftable,
             )
@@ -11648,8 +11642,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
                 amount if transferable else 0,
@@ -11725,8 +11718,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                                              giftable_balance=$4,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, purchased_used, new_giftable,
             )
@@ -15326,8 +15318,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
                 amount if transferable else 0,
@@ -15403,8 +15394,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                                              giftable_balance=$4,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, purchased_used, new_giftable,
             )
@@ -19004,8 +18994,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
                 amount if transferable else 0,
@@ -19081,8 +19070,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                                              giftable_balance=$4,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, purchased_used, new_giftable,
             )
@@ -22682,8 +22670,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
                 amount if transferable else 0,
@@ -22759,8 +22746,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                                              giftable_balance=$4,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, purchased_used, new_giftable,
             )
@@ -26360,8 +26346,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if transferable else 0,
                 amount if transferable else 0,
@@ -26437,8 +26422,7 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$3),
-                       giftable_balance=$4,updated_at=NOW()
+                                              giftable_balance=$4,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, purchased_used, new_giftable,
             )
@@ -30103,8 +30087,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    ) VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if is_purchased_credit else 0,
                 amount if transferable else 0,
@@ -31134,8 +31117,7 @@ async def add_purchase_credits(
                    VALUES($1,$2,$2,$2)
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 target_id, amount,
             )
