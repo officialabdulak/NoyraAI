@@ -3965,7 +3965,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             # giftable_balance is a transferability subset and is never added to P•C.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=GREATEST(0, COALESCE((
+                   SET purchased_balance=GREATEST(COALESCE(ca.purchased_balance,0), GREATEST(0, COALESCE((
                            SELECT SUM(CASE
                                WHEN cl.entry_type='credit' AND cl.amount>0
                                     AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
@@ -3992,7 +3992,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                    THEN LEAST(0, cl.amount
                                        + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                        + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                               ELSE 0 END) FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0)),
+                               ELSE 0 END) FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
                        updated_at=NOW()
                    WHERE ca.telegram_id=$1""",
                 telegram_id,
@@ -30000,7 +30000,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             # purchased_balance, which made valid P•C invisible to X Views.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=GREATEST(0,COALESCE((
+                   SET purchased_balance=GREATEST(COALESCE(ca.purchased_balance,0), GREATEST(0,COALESCE((
                        SELECT SUM(CASE
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND (cl.reference LIKE 'payment:%'
@@ -30029,7 +30029,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                                    + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                    + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
                            ELSE 0 END)
-                       FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0)),
+                       FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
                        updated_at=NOW()
                    WHERE ca.telegram_id=$1""",
                 int(telegram_id),
