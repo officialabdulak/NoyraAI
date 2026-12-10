@@ -313,22 +313,25 @@ class OaakethRuntime:
                     approved_done_topic_id = _configured_topic(group, "approved_done")
                     try:
                         # DONE is optional; the API result alone decides approval.
-                        prompt_row = await pool().fetchrow(
-                            "SELECT done_prompt_message_id,schedule_key FROM oaaketh_sessions WHERE id=$1",
-                            session_id,
-                        )
-                        if approved_done_topic_id and prompt_row and not prompt_row["done_prompt_message_id"]:
-                            session_code = _session_code(str(prompt_row["schedule_key"] or ""))
-                            prompt = await bot.send_message(
-                                chat_id,
-                                f"Do you complete {session_code} Engage?",
-                                message_thread_id=approved_done_topic_id,
-                                reply_markup=_done_keyboard(session_id),
+                        try:
+                            prompt_row = await pool().fetchrow(
+                                "SELECT done_prompt_message_id,schedule_key FROM oaaketh_sessions WHERE id=$1",
+                                session_id,
                             )
-                            await pool().execute(
-                                "UPDATE oaaketh_sessions SET done_prompt_message_id=$2 WHERE id=$1 AND done_prompt_message_id IS NULL",
-                                session_id, prompt.message_id,
-                            )
+                            if approved_done_topic_id and prompt_row and not prompt_row["done_prompt_message_id"]:
+                                session_code = _session_code(str(prompt_row["schedule_key"] or ""))
+                                prompt = await bot.send_message(
+                                    chat_id,
+                                    f"Do you complete {session_code} Engage?",
+                                    message_thread_id=approved_done_topic_id,
+                                    reply_markup=_done_keyboard(session_id),
+                                )
+                                await pool().execute(
+                                    "UPDATE oaaketh_sessions SET done_prompt_message_id=$2 WHERE id=$1 AND done_prompt_message_id IS NULL",
+                                    session_id, prompt.message_id,
+                                )
+                        except Exception:
+                            logger.exception("[OAAKETH] Could not send the optional DONE confirmation prompt for session %s", session_id)
                         report = await finish_session(chat_id, 0, bot, session_id=session_id)
                         report_text = _session_report(report)
                         if warning_topic_id:
