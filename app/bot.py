@@ -2262,8 +2262,8 @@ async def paystack_close_checkout(call: CallbackQuery):
             InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
         ]]
         message = (
-            "<b>Naira checkout closed.</b>\\n\\n"
-            "The unpaid Order is closed..\\n\\n"
+            "<b>Naira checkout closed.</b>\n\n"
+            "The unpaid Order is closed..\n\n"
             "If you already transferred, the payment can still be verified against its original order."
         )
     await call.message.edit_text(message, parse_mode=ParseMode.HTML,
