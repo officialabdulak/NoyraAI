@@ -531,18 +531,22 @@ async def action_done(call: CallbackQuery) -> None:
 
 
 _ADMIN_PENDING: dict[int, dict] = {}
-_ADMIN_UI: dict[int, dict] = {}
+# Panel state is isolated by (admin user, chat, message), never just by user.
+_ADMIN_UI: dict[tuple[int, int, int], dict] = {}
 
 
-def _restore_admin_panel_state(user_id: int, message) -> bool:
-    """Rebuild ephemeral panel coordinates from a Telegram callback message."""
+def _panel_key(user_id: int, message) -> tuple[int, int, int] | None:
     if message is None:
-        return False
-    _ADMIN_UI[int(user_id)] = {
-        "chat_id": int(message.chat.id),
-        "message_id": int(message.message_id),
-    }
-    return True
+        return None
+    return (int(user_id), int(message.chat.id), int(message.message_id))
+
+
+def _restore_admin_panel_state(user_id: int, message) -> tuple[int, int, int] | None:
+    """Restore only the exact panel that produced this callback."""
+    key = _panel_key(user_id, message)
+    if key is not None:
+        _ADMIN_UI.setdefault(key, {"chat_id": key[1], "message_id": key[2]})
+    return key
 
 _TOPIC_LABELS = {
     "daily": "Daily Engage",
@@ -648,8 +652,8 @@ def _panel_group_text(group: dict) -> str:
     return "\n".join(lines)
 
 
-async def _edit_panel(bot, user_id: int, text: str, keyboard: InlineKeyboardMarkup) -> bool:
-    state = _ADMIN_UI.get(int(user_id))
+async def _edit_panel(bot, panel_key: tuple[int, int, int], text: str, keyboard: InlineKeyboardMarkup) -> bool:
+    state = _ADMIN_UI.get(panel_key)
     if not state:
         return False
     try:
@@ -693,16 +697,13 @@ async def _show_admin_panel(target) -> None:
         "Likes, Reposts and Follow: Always open"
     )
     user_id = int(target.from_user.id)
-    existing = _ADMIN_UI.get(user_id)
-    if existing and existing.get("chat_id") == target.chat.id:
-        if await _edit_panel(target.bot, user_id, body, _admin_keyboard()):
-            _ADMIN_PENDING.pop(user_id, None)
-            return
-        # Clear stale in-memory message coordinates and recreate the panel.
-        _ADMIN_UI.pop(user_id, None)
-    sent = await target.answer(body, parse_mode="HTML", reply_markup=_admin_keyboard())
-    _ADMIN_UI[user_id] = {"chat_id": sent.chat.id, "message_id": sent.message_id}
+    # Every /start creates a new independent Dashboard message. It must never
+    # edit, reuse, or inherit another panel's message coordinates.
     _ADMIN_PENDING.pop(user_id, None)
+    sent = await target.answer(body, parse_mode="HTML", reply_markup=_admin_keyboard())
+    key = _panel_key(user_id, sent)
+    if key is not None:
+        _ADMIN_UI[key] = {"chat_id": sent.chat.id, "message_id": sent.message_id}
 
 
 def _find_group(groups: list[dict], chat_id: int) -> dict | None:
@@ -719,9 +720,9 @@ async def _save_groups(groups: list[dict]) -> None:
     await set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(groups, separators=(",", ":")))
 
 
-async def _prompt_input(call: CallbackQuery, action: str, text: str, keyboard: InlineKeyboardMarkup, **context) -> None:
-    _ADMIN_PENDING[int(call.from_user.id)] = {"action": action, **context}
-    await _edit_panel(call.bot, call.from_user.id, text, keyboard)
+async def _prompt_input(call: CallbackQuery, panel_key: tuple[int, int, int], action: str, text: str, keyboard: InlineKeyboardMarkup, **context) -> None:
+    _ADMIN_PENDING[int(call.from_user.id)] = {"action": action, "panel_key": panel_key, **context}
+    await _edit_panel(call.bot, panel_key, text, keyboard)
 
 
 async def admin_callbacks(call: CallbackQuery) -> None:
@@ -732,7 +733,10 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     # Panel coordinates used to live only in process memory. After a Railway
     # deployment, restore them from the callback's own message so old buttons
     # remain fully usable without requiring the user to send /start.
-    _restore_admin_panel_state(user_id, call.message)
+    panel_key = _restore_admin_panel_state(user_id, call.message)
+    if panel_key is None:
+        await call.answer("This panel is unavailable. Send /start to open a new Dashboard.", show_alert=True)
+        return
     data = call.data or ""
     if data == "oaaketh:admin:home":
         _ADMIN_PENDING.pop(user_id, None)
@@ -746,56 +750,56 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             "Submission window: 5 minutes\n"
             "Likes / Reposts / Follow: Always open"
         )
-        await _edit_panel(call.bot, user_id, body, _admin_keyboard())
+        await _edit_panel(call.bot, panel_key, body, _admin_keyboard())
     elif data == "oaaketh:admin:cancel":
         _ADMIN_PENDING.pop(user_id, None)
         settings = get_settings()
         await _edit_panel(
-            call.bot, user_id,
+            call.bot, panel_key,
             f"<b>𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 Control Panel</b>\n\nGroups: <b>{len(_groups())}</b>\nMode: {'ENABLED' if settings.OAAKETH_BOT_ENABLED else 'DISABLED'}",
             _admin_keyboard(),
         )
     elif data == "oaaketh:admin:close":
         _ADMIN_PENDING.pop(user_id, None)
-        await _edit_panel(call.bot, user_id, "<b>Control panel closed.</b>\nSend /start to open it again.", InlineKeyboardMarkup(inline_keyboard=[[
+        await _edit_panel(call.bot, panel_key, "<b>Control panel closed.</b>\nSend /start to open it again.", InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Open Panel", callback_data="oaaketh:admin:home", style="success")
         ]]))
     elif data == "oaaketh:admin:add":
         await _prompt_input(
-            call, "add",
+            call, panel_key, "add",
             "<b>Add Group</b>\n\nSend one line:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME,ANNOUNCEMENT,RULES</code>\n\nExample:\n<code>-1001234567890 | Oaak | 12,15,18,21,24,27,30</code>\n\nUse 0 for any topic you want disabled.",
             _back_cancel_keyboard(),
         )
     elif data == "oaaketh:admin:groups":
         groups = _groups()
         if not groups:
-            await _edit_panel(call.bot, user_id, "No groups added yet.", _back_cancel_keyboard())
+            await _edit_panel(call.bot, panel_key, "No groups added yet.", _back_cancel_keyboard())
         else:
-            await _edit_panel(call.bot, user_id, "<b>Your Groups</b>\nChoose a group to manage.", _groups_keyboard("group"))
+            await _edit_panel(call.bot, panel_key, "<b>Your Groups</b>\nChoose a group to manage.", _groups_keyboard("group"))
     elif data == "oaaketh:admin:remove":
         groups = _groups()
         if not groups:
-            await _edit_panel(call.bot, user_id, "No groups to remove.", _back_cancel_keyboard())
+            await _edit_panel(call.bot, panel_key, "No groups to remove.", _back_cancel_keyboard())
         else:
-            await _edit_panel(call.bot, user_id, "<b>Remove Group</b>\nChoose the group to remove.", _groups_keyboard("removegroup"))
+            await _edit_panel(call.bot, panel_key, "<b>Remove Group</b>\nChoose the group to remove.", _groups_keyboard("removegroup"))
     elif data.startswith("oaaketh:admin:group:"):
         chat_id = int(data.rsplit(":", 1)[1])
         group = _find_group(_groups(), chat_id)
         if not group:
-            await _edit_panel(call.bot, user_id, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
+            await _edit_panel(call.bot, panel_key, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
         else:
-            _ADMIN_UI[user_id]["group_id"] = chat_id
-            await _edit_panel(call.bot, user_id, _panel_group_text(group), _group_keyboard(chat_id))
+            _ADMIN_UI[panel_key]["group_id"] = chat_id
+            await _edit_panel(call.bot, panel_key, _panel_group_text(group), _group_keyboard(chat_id))
     elif data.startswith("oaaketh:admin:topic:"):
         parts = data.split(":")
         chat_id, key = int(parts[-2]), parts[-1]
         group = _find_group(_groups(), chat_id)
         if not group or key not in _TOPIC_LABELS:
-            await _edit_panel(call.bot, user_id, "Group or topic not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
+            await _edit_panel(call.bot, panel_key, "Group or topic not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
         else:
             current = (group.get("topics") or {}).get(key, 0)
             await _prompt_input(
-                call, "topic",
+                call, panel_key, "topic",
                 f"<b>{_TOPIC_LABELS[key]}</b>\nGroup: {html.escape(str(group.get('title') or 'Group'))}\nCurrent ID: <code>{current or 'Off'}</code>\n\nSend the new topic ID. Send <code>0</code> to remove it. For Welcome, send the group ID to post in the main chat, or a topic ID to post in that forum topic.",
                 _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
                 chat_id=chat_id, topic_key=key,
@@ -804,12 +808,12 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         chat_id = int(data.rsplit(":", 1)[1])
         group = _find_group(_groups(), chat_id)
         if not group:
-            await _edit_panel(call.bot, user_id, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
+            await _edit_panel(call.bot, panel_key, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
         else:
             topics = group.get("topics") or {}
             compact = ",".join(str(topics.get(key, 0) or 0) for key in _TOPIC_ORDER)
             await _prompt_input(
-                call, "edit_group",
+                call, panel_key, "edit_group",
                 "<b>Edit Group</b>\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME,ANNOUNCEMENT,RULES</code>\n\nCurrent:\n"
                 f"<code>{chat_id} | {html.escape(str(group.get('title') or 'Group'))} | {compact}</code>\n\nUse 0 to disable a topic.",
                 _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
@@ -819,10 +823,10 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         chat_id = int(data.rsplit(":", 1)[1])
         group = _find_group(_groups(), chat_id)
         if not group:
-            await _edit_panel(call.bot, user_id, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
+            await _edit_panel(call.bot, panel_key, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
         else:
             await _edit_panel(
-                call.bot, user_id,
+                call.bot, panel_key,
                 f"Remove <b>{html.escape(str(group.get('title') or 'Group'))}</b>?\n<code>{chat_id}</code>",
                 InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}", style="danger")],
@@ -833,10 +837,10 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         chat_id = int(data.rsplit(":", 1)[1])
         group = _find_group(_groups(), chat_id)
         if not group:
-            await _edit_panel(call.bot, user_id, "Group not found.", _back_cancel_keyboard("oaaketh:admin:remove"))
+            await _edit_panel(call.bot, panel_key, "Group not found.", _back_cancel_keyboard("oaaketh:admin:remove"))
         else:
             await _edit_panel(
-                call.bot, user_id,
+                call.bot, panel_key,
                 f"Remove <b>{html.escape(str(group.get('title') or 'Group'))}</b>?\n<code>{chat_id}</code>",
                 InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}", style="danger")],
@@ -847,10 +851,10 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         chat_id = int(data.rsplit(":", 1)[1])
         groups = _groups()
         if not _find_group(groups, chat_id):
-            await _edit_panel(call.bot, user_id, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
+            await _edit_panel(call.bot, panel_key, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
         else:
             await _save_groups([item for item in groups if int(item.get("chat_id", 0)) != chat_id])
-            await _edit_panel(call.bot, user_id, "Group removed.", _admin_keyboard())
+            await _edit_panel(call.bot, panel_key, "Group removed.", _admin_keyboard())
     else:
         await call.answer("This control is no longer available.", show_alert=True)
         return
@@ -865,6 +869,10 @@ async def admin_input(message: Message) -> None:
     if not pending:
         return
     if not _is_super_admin(user_id):
+        _ADMIN_PENDING.pop(user_id, None)
+        return
+    panel_key = pending.get("panel_key")
+    if not panel_key or panel_key not in _ADMIN_UI:
         _ADMIN_PENDING.pop(user_id, None)
         return
     raw = (message.text or "").strip()
@@ -906,8 +914,8 @@ async def admin_input(message: Message) -> None:
             groups.append(config)
             await _save_groups(groups)
             _ADMIN_PENDING.pop(user_id, None)
-            _ADMIN_UI[user_id]["group_id"] = chat_id
-            await _edit_panel(message.bot, user_id, _panel_group_text(config), _group_keyboard(chat_id))
+            _ADMIN_UI[panel_key]["group_id"] = chat_id
+            await _edit_panel(message.bot, panel_key, _panel_group_text(config), _group_keyboard(chat_id))
         elif action == "topic":
             chat_id = int(pending["chat_id"])
             key = str(pending["topic_key"])
@@ -920,11 +928,11 @@ async def admin_input(message: Message) -> None:
             group.setdefault("topics", {})[key] = value
             await _save_groups(groups)
             _ADMIN_PENDING.pop(user_id, None)
-            await _edit_panel(message.bot, user_id, _panel_group_text(group), _group_keyboard(chat_id))
+            await _edit_panel(message.bot, panel_key, _panel_group_text(group), _group_keyboard(chat_id))
         else:
             raise ValueError("This edit has expired. Go back and try again.")
     except (TypeError, ValueError) as exc:
-        ui = _ADMIN_UI.get(user_id)
+        ui = _ADMIN_UI.get(panel_key)
         if ui:
             if action == "topic":
                 chat_id, key = int(pending["chat_id"]), str(pending["topic_key"])
@@ -933,12 +941,12 @@ async def admin_input(message: Message) -> None:
             else:
                 text = f"<b>{'Add Group' if action == 'add' else 'Edit Group'}</b>\n\n{html.escape(str(exc))}\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>"
                 keyboard = _back_cancel_keyboard()
-            await _edit_panel(message.bot, user_id, text, keyboard)
+            await _edit_panel(message.bot, panel_key, text, keyboard)
         return
     except Exception:
         logger.exception("[OAAKETH] Could not save encrypted group configuration")
         _ADMIN_PENDING.pop(user_id, None)
-        await _edit_panel(message.bot, user_id, "Could not save settings. Please try again.", _admin_keyboard())
+        await _edit_panel(message.bot, panel_key, "Could not save settings. Please try again.", _admin_keyboard())
 
 
 
