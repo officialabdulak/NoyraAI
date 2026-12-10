@@ -3628,8 +3628,9 @@ def _payment_success_keyboard() -> InlineKeyboardMarkup:
 
 @router.callback_query(F.data.startswith("credits:cancel_all:"))
 async def credits_cancel_all_orders(call: CallbackQuery):
+    """Handle old Cancel All buttons safely as a single-current-order cancel."""
     if await role_for(call.from_user.id) not in {"user", "admin"}:
-        await call.answer("This option is for user accounts.")
+        await call.answer("This option is for user accounts.", show_alert=True)
         return
 
     try:
@@ -3637,54 +3638,35 @@ async def credits_cancel_all_orders(call: CallbackQuery):
         if not 1 <= credits <= 100_000_000:
             raise ValueError
     except ValueError:
-        await call.answer("Invalid credit package.")
+        await call.answer("Invalid credit package.", show_alert=True)
         return
 
-    await call.answer("Checking your pending orders…")
+    active_intent = await payment_service.get_active_intent(call.from_user.id)
+    if not active_intent or str(active_intent.get("purpose") or "credits") != "credits":
+        await call.answer("There is no active Crypto Pay checkout to cancel.", show_alert=True)
+        return
+
+    intent_id = str(active_intent["id"])
     try:
-        counts = await payment_service.cancel_all_pending_intents(call.from_user.id)
+        cancelled = await payment_service.cancel_intent(call.from_user.id, intent_id)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
     except Exception:
-        logger.exception("Cancel-all payment orders failed for Telegram ID %s", call.from_user.id)
-        await call.message.edit_text(
-            "<b>Couldn't cancel your orders.</b>\nPlease try again. No order was intentionally cancelled.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", 
-                    text="Back to Payment Methods",
-                    callback_data=f"credits:methods:{credits}",
-                )
-            ]]),
-        )
+        logger.exception("Single Crypto Pay checkout cancellation failed for Telegram ID %s", call.from_user.id)
+        await call.answer("Could not cancel this checkout. Please try again.", show_alert=True)
         return
 
-    summary = (
-        "<b>Checkout sessions closed.</b>\n"
-        f"Closed for new payments: <b>{counts['cancelled']}</b> order(s).\n"
-        "Your old order records remain available for payment verification if funds were already sent."
-    )
-    protected = []
-    if counts["funds_detected"]:
-        protected.append(f"{counts['funds_detected']} order(s) with funds detected")
-    if counts["processing"]:
-        protected.append(f"{counts['processing']} order(s) already processing")
-    if counts["payment_records"]:
-        protected.append(f"{counts['payment_records']} order(s) with existing payment records")
-    if protected:
-        summary += "\n\n<b>Protected orders were left untouched:</b>\n• " + "\n• ".join(protected)
-    summary += (
-        "\n\nFor a new purchase, choose Crypto Pay again to receive your current deposit address. "
-        "If you already sent funds to an earlier address, use that order's I Paid button."
-        if counts["cancelled"] else
-        "\n\nNo active checkout slot needed closing."
-    )
+    await call.answer("Checkout cancelled.")
     await call.message.edit_text(
-        summary,
+        "<b>Checkout closed.</b>\\n"
+        "This order is no longer active for new payments, but its history remains available "
+        "for verification if you already sent funds.\\n\\n"
+        "Choose Switch method to start another Crypto Pay checkout.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", 
-                text="Choose Payment Method",
-                callback_data=f"credits:methods:{credits}",
-            )],
+            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f'credits:check:{cancelled["id"]}')],
+            [InlineKeyboardButton(style="success", text="Switch method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}')],
             [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
         ]),
         disable_web_page_preview=True,
