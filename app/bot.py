@@ -5115,7 +5115,7 @@ async def x_views_confirm(call: CallbackQuery):
             show_alert=True,
         )
         await call.message.edit_text(
-            "<b>How many credits would you like to buy?</b>\\n\\n"
+            "<b>How many credits would you like to buy?</b>\n\n"
             "Choose a suggested amount or select Custom.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
