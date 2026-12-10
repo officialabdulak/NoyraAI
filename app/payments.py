@@ -886,8 +886,7 @@ class PaymentService:
                 VALUES($1,$2,$2,$2)
                 ON CONFLICT(telegram_id) DO UPDATE
                 SET balance=credit_accounts.balance+EXCLUDED.balance,
-                    purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                    giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                     updated_at=NOW()
                 """,
                 int(intent["telegram_id"]), int(credits),
@@ -919,8 +918,7 @@ class PaymentService:
                             VALUES($1,$2,$2,$2)
                             ON CONFLICT(telegram_id) DO UPDATE
                             SET balance=credit_accounts.balance+EXCLUDED.balance,
-                                purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
-                                giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                                                                giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                                 updated_at=NOW()
                             """,
                             int(intent["telegram_id"]), bonus,
