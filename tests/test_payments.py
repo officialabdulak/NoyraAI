@@ -1,6 +1,6 @@
 import asyncio
 import os
-from decimal import Decimal
+from decimal import Decimal\nfrom types import SimpleNamespace\n\nfrom cryptography.fernet import Fernet
 
 os.environ.setdefault("BOT_TOKEN", "test-token")
 os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
@@ -110,3 +110,72 @@ def test_referral_commission_accumulates_fractional_credits(
     assert referral_commission_due(
         purchased_before, commission_before, purchase_credits
     ) == expected_commission
+
+
+
+def _wallet_service(current_key: bytes, previous_key: bytes = b""):
+    service = PaymentService.__new__(PaymentService)
+    service.fernet = Fernet(current_key)
+    service.settings = SimpleNamespace(
+        WALLET_ENCRYPTION_KEY_PREVIOUS=previous_key.decode() if previous_key else ""
+    )
+    return service
+
+
+def test_legacy_wallet_key_can_decrypt_only_with_matching_address():
+    current_key = Fernet.generate_key()
+    previous_key = Fernet.generate_key()
+    account = __import__("eth_account").Account.create()
+    encrypted = Fernet(previous_key).encrypt(account.key.hex().encode()).decode()
+
+    private_key, used_previous = _wallet_service(
+        current_key, previous_key
+    )._decrypt_deposit_wallet_key(encrypted, account.address)
+
+    assert private_key == account.key.hex()
+    assert used_previous is True
+
+
+def test_legacy_wallet_key_recovery_refuses_wrong_key_without_changing_wallet():
+    current_key = Fernet.generate_key()
+    wrong_previous_key = Fernet.generate_key()
+    original_key = Fernet.generate_key()
+    account = __import__("eth_account").Account.create()
+    encrypted = Fernet(original_key).encrypt(account.key.hex().encode()).decode()
+
+    with pytest.raises(PaymentError, match="manual key recovery is required"):
+        _wallet_service(
+            current_key, wrong_previous_key
+        )._decrypt_deposit_wallet_key(encrypted, account.address)
+
+
+def test_current_wallet_key_is_used_without_legacy_rotation():
+    current_key = Fernet.generate_key()
+    previous_key = Fernet.generate_key()
+    account = __import__("eth_account").Account.create()
+    encrypted = Fernet(current_key).encrypt(account.key.hex().encode()).decode()
+
+    private_key, used_previous = _wallet_service(
+        current_key, previous_key
+    )._decrypt_deposit_wallet_key(encrypted, account.address)
+
+    assert private_key == account.key.hex()
+    assert used_previous is False
+
+
+def test_wallet_key_address_mismatch_is_rejected():
+    current_key = Fernet.generate_key()
+    account = __import__("eth_account").Account.create()
+    encrypted = Fernet(current_key).encrypt(account.key.hex().encode()).decode()
+    other_account = __import__("eth_account").Account.create()
+
+    with pytest.raises(PaymentError, match="key/address mismatch"):
+        _wallet_service(current_key)._decrypt_deposit_wallet_key(
+            encrypted, other_account.address
+        )
+
+
+def test_previous_wallet_encryption_key_is_not_persisted_in_runtime_config():
+    from app.secure_config import _EXCLUDED_KEYS
+
+    assert "WALLET_ENCRYPTION_KEY_PREVIOUS" in _EXCLUDED_KEYS
