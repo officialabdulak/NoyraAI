@@ -152,6 +152,36 @@ def referral_commission_due(
     return max(0, earned_total - max(0, int(commission_credited_before)))
 
 
+def _reencrypt_wallet_ciphertexts(
+    wallet_rows: list[dict[str, Any]],
+    old_fernet: Fernet,
+    new_fernet: Fernet,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Re-encrypt decryptable legacy wallets without changing their addresses."""
+    updates: list[tuple[str, str]] = []
+    locked_addresses: list[str] = []
+    for row in wallet_rows:
+        address = str(row["address"])
+        encrypted = str(row["encrypted_private_key"])
+        try:
+            private_key = old_fernet.decrypt(encrypted.encode()).decode()
+        except InvalidToken:
+            locked_addresses.append(address)
+            continue
+        try:
+            derived_address = Account.from_key(private_key).address
+        except Exception:
+            raise PaymentError(
+                "A legacy deposit wallet decrypted to an invalid private key; rotation was aborted."
+            ) from None
+        if derived_address.lower() != address.lower():
+            raise PaymentError(
+                "A legacy deposit wallet key/address mismatch was found; rotation was aborted."
+            )
+        updates.append((address, new_fernet.encrypt(private_key.encode()).decode()))
+    return updates, locked_addresses
+
+
 class PaymentService:
     """Noyra's EVM stablecoin checkout and verified-crediting service.
 
@@ -329,30 +359,139 @@ class PaymentService:
         result = await pool().execute("DELETE FROM payment_methods WHERE id=$1", int(method_id))
         return result.endswith("1")
 
+    async def rotate_wallet_encryption_key_once(self) -> dict[str, int | bool]:
+        """Rotate the Fernet key once, preserving every decryptable legacy wallet."""
+        settings = get_settings()
+        old_key = str(settings.WALLET_ENCRYPTION_KEY or "").strip()
+        if not old_key:
+            raise PaymentError("Wallet encryption is not configured; safe key rotation cannot run.")
+        try:
+            old_fernet = Fernet(old_key.encode())
+        except Exception:
+            raise PaymentError("The configured wallet encryption key is invalid; rotation was aborted.") from None
+
+        new_key = Fernet.generate_key()
+        new_fernet = Fernet(new_key)
+        rotation_result: dict[str, int | bool] = {"rotated": False, "reencrypted": 0, "locked": 0}
+
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(781204611)")
+                marker = await conn.fetchrow(
+                    "SELECT completed_at,reencrypted_wallets,locked_wallets "
+                    "FROM wallet_encryption_rotation WHERE id=TRUE FOR UPDATE"
+                )
+                if marker and marker["completed_at"] is not None:
+                    rotation_result = {
+                        "rotated": False,
+                        "reencrypted": int(marker["reencrypted_wallets"]),
+                        "locked": int(marker["locked_wallets"]),
+                    }
+                else:
+                    rows = await conn.fetch(
+                        """SELECT address,encrypted_private_key,created_at
+                           FROM user_payment_wallets ORDER BY created_at FOR UPDATE"""
+                    )
+                    row_dicts = [dict(row) for row in rows]
+                    updates, locked_addresses = _reencrypt_wallet_ciphertexts(
+                        row_dicts, old_fernet, new_fernet
+                    )
+                    # Exactly one pre-December legacy wallet was previously audited
+                    # as encrypted with an unavailable key. Never silently accept a
+                    # newly-created or additional undecryptable wallet.
+                    cutoff = datetime(2026, 12, 3, tzinfo=timezone.utc)
+                    locked_rows = [
+                        row for row in row_dicts
+                        if str(row["address"]).lower() in {
+                            address.lower() for address in locked_addresses
+                        }
+                    ]
+                    if len(locked_rows) > 1 or any(row["created_at"] >= cutoff for row in locked_rows):
+                        raise PaymentError(
+                            "Unexpected undecryptable wallet records were found; no key or wallet data was changed."
+                        )
+
+                    for address, encrypted_value in updates:
+                        await conn.execute(
+                            """UPDATE user_payment_wallets
+                               SET encrypted_private_key=$2
+                               WHERE address=$1""",
+                            address, encrypted_value,
+                        )
+
+                    # Persist the new key in the same transaction as wallet re-encryption.
+                    # The master key remains the independent encryption root.
+                    from .secure_config import _cipher, _encrypt
+                    encrypted_setting = _encrypt(
+                        _cipher(), "WALLET_ENCRYPTION_KEY", new_key.decode("ascii")
+                    )
+                    await conn.execute(
+                        """INSERT INTO noyra_runtime_config(setting_key,encrypted_value,updated_at)
+                           VALUES('WALLET_ENCRYPTION_KEY',$1,NOW())
+                           ON CONFLICT(setting_key) DO UPDATE
+                           SET encrypted_value=EXCLUDED.encrypted_value,updated_at=NOW()""",
+                        encrypted_setting,
+                    )
+                    await conn.execute(
+                        """INSERT INTO wallet_encryption_rotation(
+                               id,completed_at,reencrypted_wallets,locked_wallets
+                           ) VALUES(TRUE,NOW(),$1,$2)
+                           ON CONFLICT(id) DO UPDATE SET
+                               completed_at=EXCLUDED.completed_at,
+                               reencrypted_wallets=EXCLUDED.reencrypted_wallets,
+                               locked_wallets=EXCLUDED.locked_wallets""",
+                        len(updates), len(locked_addresses),
+                    )
+                    rotation_result = {
+                        "rotated": True,
+                        "reencrypted": len(updates),
+                        "locked": len(locked_addresses),
+                    }
+
+        # Update the shared Settings object only after the database transaction commits.
+        settings.__dict__["WALLET_ENCRYPTION_KEY"] = new_key.decode("ascii") if rotation_result["rotated"] else old_key
+        settings.__dict__["WALLET_ENCRYPTION_KEY_PREVIOUS"] = ""
+        self.refresh_from_settings()
+        logger.info(
+            "Wallet encryption rotation status: rotated=%s reencrypted=%s locked=%s; key material was not logged.",
+            rotation_result["rotated"], rotation_result["reencrypted"], rotation_result["locked"],
+        )
+        return rotation_result
+
     async def ensure_deposit_wallet(self, telegram_id: int) -> str:
-        existing = await pool().fetchrow(
-            "SELECT address FROM user_payment_wallets WHERE telegram_id=$1",
-            int(telegram_id),
-        )
-        if existing:
-            return str(existing["address"])
+        """Return the user's active new-generation wallet, creating it once if absent."""
         fernet = self._require_encryption()
-        account = Account.create()
-        encrypted = fernet.encrypt(account.key.hex().encode()).decode()
-        await pool().execute(
-            """
-            INSERT INTO user_payment_wallets(telegram_id,address,encrypted_private_key)
-            VALUES($1,$2,$3) ON CONFLICT(telegram_id) DO NOTHING
-            """,
-            int(telegram_id), account.address, encrypted,
-        )
-        saved = await pool().fetchrow(
-            "SELECT address FROM user_payment_wallets WHERE telegram_id=$1",
-            int(telegram_id),
-        )
-        if not saved:
-            raise PaymentError("Could not create a deposit wallet.")
-        return str(saved["address"])
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(7812, hashtext($1::text))",
+                    int(telegram_id),
+                )
+                existing = await conn.fetchrow(
+                    """SELECT address FROM user_payment_wallet_generations
+                       WHERE telegram_id=$1 AND status='active'""",
+                    int(telegram_id),
+                )
+                if existing:
+                    return str(existing["address"])
+
+                generation = await conn.fetchval(
+                    """SELECT COALESCE(MAX(generation),0)+1
+                       FROM user_payment_wallet_generations WHERE telegram_id=$1""",
+                    int(telegram_id),
+                )
+                account = Account.create()
+                encrypted = fernet.encrypt(account.key.hex().encode()).decode()
+                saved = await conn.fetchrow(
+                    """INSERT INTO user_payment_wallet_generations(
+                           telegram_id,generation,address,encrypted_private_key,status
+                       ) VALUES($1,$2,$3,$4,'active')
+                       RETURNING address""",
+                    int(telegram_id), int(generation), account.address, encrypted,
+                )
+                if not saved:
+                    raise PaymentError("Could not create a deposit wallet.")
+                return str(saved["address"])
 
     async def get_intent(self, telegram_id: int, intent_id: str) -> dict[str, Any] | None:
         row = await pool().fetchrow(
@@ -645,13 +784,14 @@ class PaymentService:
             raise PaymentError("That payment method is unavailable.")
         await pool().execute(
             """UPDATE payment_intents SET status='expired',updated_at=NOW()
-               WHERE telegram_id=$1 AND payment_method_id=$2
-               AND status='pending' AND expires_at<=NOW()""",
-            int(telegram_id), int(method_id),
+               WHERE telegram_id=$1 AND status='pending' AND expires_at<=NOW()""",
+            int(telegram_id),
         )
         active = await pool().fetchrow(
-            """SELECT id FROM payment_intents WHERE telegram_id=$1 AND payment_method_id=$2
-               AND status IN ('pending','verifying','sweeping') LIMIT 1""",
+            """SELECT id FROM payment_intents
+               WHERE telegram_id=$1 AND payment_method_id=$2
+                 AND status IN ('pending','verifying')
+               LIMIT 1""",
             int(telegram_id), int(method_id),
         )
         if active:
@@ -783,8 +923,13 @@ class PaymentService:
         if int(amount) <= 0:
             raise PaymentError("Deposit wallet has no token balance to sweep.")
         encrypted = await pool().fetchrow(
-            "SELECT encrypted_private_key FROM user_payment_wallets WHERE telegram_id=$1",
-            int(intent["telegram_id"]),
+            """SELECT encrypted_private_key
+               FROM user_payment_wallet_generations WHERE address=$1
+               UNION ALL
+               SELECT encrypted_private_key
+               FROM user_payment_wallets WHERE address=$1
+               LIMIT 1""",
+            deposit,
         )
         if not encrypted:
             raise PaymentError("Encrypted deposit wallet key is missing.")
@@ -798,12 +943,16 @@ class PaymentService:
             # derived address matched the user's recorded deposit address.
             rotated_value = self._require_encryption().encrypt(private_key.encode()).decode()
             await pool().execute(
+                """UPDATE user_payment_wallet_generations
+                   SET encrypted_private_key=$1
+                   WHERE address=$2 AND encrypted_private_key=$3""",
+                rotated_value, deposit, encrypted_value,
+            )
+            await pool().execute(
                 """UPDATE user_payment_wallets
                    SET encrypted_private_key=$1
-                   WHERE telegram_id=$2 AND encrypted_private_key=$3""",
-                rotated_value,
-                int(intent["telegram_id"]),
-                encrypted_value,
+                   WHERE address=$2 AND encrypted_private_key=$3""",
+                rotated_value, deposit, encrypted_value,
             )
 
         fee_fields = await self._fee_fields(w3)
