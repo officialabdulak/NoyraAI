@@ -863,14 +863,12 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
         await pool().execute(
             """UPDATE x_views_bonus_grants
                SET remaining_credits=0
-               WHERE remaining_credits>0 AND expires_at<=$1""",
-            now,
+               WHERE remaining_credits>0""",
         )
         await pool().execute(
             """UPDATE x_views_bonus_accounts
                SET remaining_credits=0,updated_at=NOW()
-               WHERE remaining_credits>0 AND expires_at<=$1""",
-            now,
+               WHERE remaining_credits>0""",
         )
         return
 
@@ -884,9 +882,7 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
     recipients = await pool().fetch(
         """SELECT g.telegram_id,SUM(g.remaining_credits)::bigint AS bonus_credits
            FROM x_views_bonus_grants g
-           JOIN user_accounts u ON u.telegram_id=g.telegram_id
-           WHERE u.account_status='active'
-             AND g.remaining_credits>0 AND g.expires_at=$1
+           WHERE g.remaining_credits>0 AND g.expires_at=$1
            GROUP BY g.telegram_id
            ORDER BY g.telegram_id""",
         deadline,
