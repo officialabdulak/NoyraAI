@@ -452,8 +452,8 @@ CREATE TABLE IF NOT EXISTS user_payment_wallets (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- New permanent wallet generations. The original table remains an immutable
--- legacy archive so old payment intents can always resolve their exact address.
+-- New permanent wallet generations. The original table remains the legacy
+-- archive so old payment intents can always resolve their exact address.
 CREATE TABLE IF NOT EXISTS user_payment_wallet_generations (
     id BIGSERIAL PRIMARY KEY,
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
