@@ -225,6 +225,24 @@ async def collect_links(message: Message) -> None:
         )
 
 
+async def session_done(call: CallbackQuery) -> None:
+    if not call.data or not call.from_user or not call.message:
+        return
+    try:
+        session_id = int(call.data.rsplit(":", 1)[1])
+        inserted = await engagement.record_session_done(
+            session_id, call.message.chat.id, call.from_user.id
+        )
+    except ValueError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    except Exception:
+        logger.exception("[OAAKETH] Could not record Daily Engage confirmation")
+        await call.answer("Couldn't save your confirmation. Please try again.", show_alert=True)
+        return
+    await call.answer("DONE confirmation recorded." if inserted else "Your DONE confirmation was already recorded.")
+
+
 async def action_done(call: CallbackQuery) -> None:
     if not call.data or not call.from_user:
         return
@@ -315,10 +333,10 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         await call.message.answer(
             "<b>Add / Update Oaak.eth Group</b>\n\n"
             "Send one line in this exact format:\n"
-            "<code>GROUP_ID | GROUP_TITLE | DAILY_TOPIC_ID | LIKES_TOPIC_ID | REPOSTS_TOPIC_ID | FOLLOW_TOPIC_ID</code>\n\n"
+            "<code>GROUP_ID | GROUP_TITLE | DAILY_TOPIC_ID | LIKES_TOPIC_ID | REPOSTS_TOPIC_ID | FOLLOW_TOPIC_ID | WARNING_BAN_TOPIC_ID | APPROVED_DONE_TOPIC_ID</code>\n\n"
             "Example (fictional IDs):\n"
-            "<code>-1001234567890 | Oaak Community | 12 | 15 | 18 | 21</code>\n\n"
-            "Group ID must be negative. Topic IDs must be positive; use 0 for a topic not configured yet.\n"
+            "<code>-1001234567890 | Oaak Community | 12 | 15 | 18 | 21 | 24 | 27</code>\n\n"
+            "All six topic IDs are required and must be positive.\n"
             "Make sure Oaak.eth is an admin with Manage Topics, Delete Messages, Restrict Members and Ban Members permissions.\n\n"
             "Send /cancel to stop.",
             parse_mode="HTML",
@@ -342,7 +360,9 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                     f"Daily: <code>{topics.get('daily', 0)}</code> · "
                     f"Likes: <code>{topics.get('likes', 0)}</code> · "
                     f"Reposts: <code>{topics.get('reposts', 0)}</code> · "
-                    f"Follow: <code>{topics.get('follow', 0)}</code>"
+                    f"Follow: <code>{topics.get('follow', 0)}</code> · "
+                    f"Warning/Ban: <code>{topics.get('warning_ban', 0)}</code> · "
+                    f"Approved Done: <code>{topics.get('approved_done', 0)}</code>"
                 )
             await call.message.answer("\n".join(lines), parse_mode="HTML", reply_markup=_admin_keyboard())
     await call.answer()
@@ -367,24 +387,27 @@ async def admin_input(message: Message) -> None:
         current = _groups()
         if action == "add":
             parts = [part.strip() for part in raw.split("|")]
-            if len(parts) != 6:
-                raise ValueError("Send exactly six fields separated by |.")
+            if len(parts) != 8:
+                raise ValueError("Send exactly eight fields separated by |.")
             chat_id = int(parts[0])
             title = parts[1][:255]
-            daily, likes, reposts, follow = [int(value or "0") for value in parts[2:]]
+            daily, likes, reposts, follow, warning_ban, approved_done = [int(value or "0") for value in parts[2:]]
             if chat_id >= 0:
                 raise ValueError("The group ID must be negative (usually starts with -100).")
-            if min(daily, likes, reposts, follow) < 0:
-                raise ValueError("Topic IDs must be zero or positive.")
+            if min(daily, likes, reposts, follow, warning_ban, approved_done) <= 0:
+                raise ValueError("All six topic IDs are required and must be positive.")
             if not title:
                 raise ValueError("Please include a group title.")
             config = {
                 "chat_id": chat_id, "title": title, "enabled": True,
-                "topics": {"daily": daily, "likes": likes, "reposts": reposts, "follow": follow},
+                "topics": {
+                    "daily": daily, "likes": likes, "reposts": reposts, "follow": follow,
+                    "warning_ban": warning_ban, "approved_done": approved_done,
+                },
             }
             current = [item for item in current if int(item.get("chat_id", 0)) != chat_id]
             current.append(config)
-            notice = f"Group <code>{chat_id}</code> saved with all four topic settings."
+            notice = f"Group <code>{chat_id}</code> saved with all six topic settings."
         else:
             chat_id = int(raw)
             before = len(current)
@@ -411,3 +434,4 @@ def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(collect_links, F.text | F.caption)
     dispatcher.callback_query.register(admin_callbacks, F.data.startswith("oaaketh:admin:"))
     dispatcher.callback_query.register(action_done, F.data.startswith("oaaketh:done:"))
+    dispatcher.callback_query.register(session_done, F.data.startswith("oaaketh:sessiondone:"))
