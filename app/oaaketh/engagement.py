@@ -516,6 +516,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                 )
             else:
                 await bot.ban_chat_member(chat_id=int(chat_id), user_id=result["telegram_id"])
+                await bot.unban_chat_member(chat_id=int(chat_id), user_id=result["telegram_id"], only_if_banned=True)
                 await pool().execute(
                     """UPDATE oaaketh_members SET kicked_at=NOW(),updated_at=NOW()
                        WHERE chat_id=$1 AND telegram_id=$2""",
@@ -785,6 +786,7 @@ async def apply_pending_offenses(bot, limit: int = 100) -> int:
                     )
             else:
                 await bot.ban_chat_member(chat_id=chat_id, user_id=telegram_id)
+                await bot.unban_chat_member(chat_id=chat_id, user_id=telegram_id, only_if_banned=True)
                 await pool().execute(
                     """UPDATE oaaketh_members SET kicked_at=NOW(),updated_at=NOW()
                        WHERE chat_id=$1 AND telegram_id=$2""",
