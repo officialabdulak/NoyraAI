@@ -5239,9 +5239,7 @@ async def _show_super_admin_revenue(target) -> None:
 
     naira_total = Decimal(str(naira["total_ngn"] or 0))
     crypto_total = Decimal(str(crypto["total_usd"] or 0))
-    crypto_text = f"{crypto_total:,.8f}".rstrip("0").rstrip(".")
-    if not crypto_text:
-        crypto_text = "0"
+    crypto_text = f"{crypto_total:,.2f}"
 
     body = "\n".join([
         "<b>Noyra AI · Revenue</b>",
@@ -5252,8 +5250,10 @@ async def _show_super_admin_revenue(target) -> None:
         f"<b>Crypto Revenue:</b> ${crypto_text}",
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
-        [InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")],
+        [
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system"),
+        ],
     ])
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
