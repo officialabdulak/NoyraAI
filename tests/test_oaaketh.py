@@ -274,12 +274,10 @@ def test_admin_panel_message_state_can_be_restored_from_existing_message():
         chat=SimpleNamespace(id=987654),
         message_id=456,
     )
-    handlers._ADMIN_UI[user_id] = {
-        "chat_id": int(message.chat.id),
-        "message_id": int(message.message_id),
-    }
+    assert handlers._restore_admin_panel_state(user_id, message)
     assert handlers._ADMIN_UI[user_id] == {
         "chat_id": 987654,
         "message_id": 456,
     }
+    assert not handlers._restore_admin_panel_state(user_id, None)
     handlers._ADMIN_UI.pop(user_id, None)
