@@ -76,6 +76,7 @@ async def collect_links(message: Message) -> None:
     config = _group_config(message.chat.id)
     if not config:
         return
+    await engagement.sync_configured_group(message.chat.id, str(config.get("title") or message.chat.title or ""))
     thread_id = int(message.message_thread_id or 0)
     user = message.from_user
     display_name = _display_name(user)
