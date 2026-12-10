@@ -185,25 +185,52 @@ async def auto_pin_announcement(message: Message) -> None:
     """Automatically pin messages posted by group admins in the configured Announcement topic."""
     if not _is_group(message) or not message.from_user:
         raise SkipHandler
+
     config = _group_config(message.chat.id)
-    announcement_topic = _topic(config, "announcement") if config else None
-    if not announcement_topic or int(message.message_thread_id or 0) != announcement_topic:
+    if not config:
         raise SkipHandler
+
+    announcement_topic = _topic(config, "announcement")
+    thread_id = int(message.message_thread_id or 0)
+    if not announcement_topic:
+        logger.warning(
+            "[OAAKETH] Auto-pin skipped: Announcement topic is not configured for group %s",
+            message.chat.id,
+        )
+        raise SkipHandler
+    if thread_id != announcement_topic:
+        raise SkipHandler
+
     try:
         member = await message.bot.get_chat_member(message.chat.id, message.from_user.id)
-        status = getattr(member.status, "value", member.status)
-        if status not in {"administrator", "creator"}:
-            raise SkipHandler
+    except Exception:
+        logger.exception(
+            "[OAAKETH] Could not check sender %s permissions for Announcement message %s in group %s",
+            message.from_user.id, message.message_id, message.chat.id,
+        )
+        return
+
+    status = getattr(member.status, "value", member.status)
+    if status not in {"administrator", "creator"}:
+        raise SkipHandler
+
+    try:
         await message.bot.pin_chat_message(
             chat_id=message.chat.id,
             message_id=message.message_id,
             disable_notification=True,
         )
-    except Exception:
+        logger.info(
+            "[OAAKETH] Auto-pinned Announcement message %s in group %s from admin %s",
+            message.message_id, message.chat.id, message.from_user.id,
+        )
+    except Exception as exc:
         logger.exception(
-            "[OAAKETH] Could not auto-pin Announcement message %s in group %s; "
-            "check the bot's Pin Messages permission",
-            message.message_id, message.chat.id,
+            "[OAAKETH] Auto-pin failed for Announcement message %s in group %s "
+            "(sender=%s, status=%s, thread_id=%s, configured_announcement_id=%s): %s. "
+            "Check the bot's Pin Messages permission.",
+            message.message_id, message.chat.id, message.from_user.id,
+            status, thread_id, announcement_topic, exc,
         )
 
 
