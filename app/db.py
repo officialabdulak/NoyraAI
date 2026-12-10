@@ -850,6 +850,15 @@ SET giftable_balance = LEAST(
 )
 WHERE ca.telegram_id IS NOT NULL;
 
+-- The wallet migration is balance-preserving: legacy signup/referral/admin
+-- bonuses remain as G•C instead of being expired during this deployment.
+INSERT INTO bot_settings(key,value,updated_at)
+VALUES('signup_trial_legacy_expiry_v1','done',NOW())
+ON CONFLICT(key) DO NOTHING;
+INSERT INTO bot_settings(key,value,updated_at)
+VALUES('legacy_referral_admin_gift_expiry_v1','done',NOW())
+ON CONFLICT(key) DO NOTHING;
+
 -- Provider incident controls persist across workers and Railway restarts.
 INSERT INTO bot_settings(key,value) VALUES('provider_generation_paused','false')
 ON CONFLICT(key) DO NOTHING;
