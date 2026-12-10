@@ -434,6 +434,19 @@ class PaystackService:
             raise PaystackError("The verified payment is not in NGN.")
         return data
 
+    async def close_expired_checkouts(self) -> int:
+        """Close expired Naira checkout screens while preserving late-payment verification."""
+        result = await pool().execute(
+            """UPDATE paystack_transactions
+               SET checkout_active=FALSE,updated_at=NOW()
+               WHERE status='pending' AND checkout_active=TRUE
+                 AND account_expires_at IS NOT NULL AND account_expires_at<=NOW()"""
+        )
+        try:
+            return int(str(result).split()[-1])
+        except (ValueError, IndexError):
+            return 0
+
     async def close_checkout(self, telegram_id: int, reference: str) -> dict[str, Any]:
         """Close the active checkout UI without discarding late-payment verification."""
         row = await pool().fetchrow(
