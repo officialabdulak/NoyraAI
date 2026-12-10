@@ -114,6 +114,9 @@ async def collect_links(message: Message) -> None:
         links = extract_tweet_links(text)
         if not links:
             return
+        if len(links) > 1:
+            await message.reply("Please send one X post link per message in this topic.")
+            return
         try:
             action_id, _ = await engagement.add_link_action(
                 message.chat.id, thread_id, kind, user.id, user.username, links[0], display_name
@@ -132,13 +135,22 @@ async def collect_links(message: Message) -> None:
             )
             return
         parsed = engagement.parse_tweet_url(links[0])
-        await message.bot.send_message(
-            message.chat.id,
-            f"@{parsed.username} shared a {kind} task:\n{parsed.url}",
-            message_thread_id=thread_id,
-            reply_markup=_action_keyboard(kind, action_id, parsed.url),
-            disable_web_page_preview=False,
-        )
+        try:
+            await message.bot.send_message(
+                message.chat.id,
+                f"@{parsed.username} shared a {kind} task:\n{parsed.url}",
+                message_thread_id=thread_id,
+                reply_markup=_action_keyboard(kind, action_id, parsed.url),
+                disable_web_page_preview=False,
+            )
+        except Exception:
+            await engagement.remove_action_link(action_id)
+            logger.exception("[OAAKETH] Could not publish action link %s", action_id)
+            await message.bot.send_message(
+                message.chat.id,
+                "I could not publish that task. Please send the link again in a moment.",
+                message_thread_id=thread_id,
+            )
         return
 
     if follow_topic and thread_id == follow_topic:
