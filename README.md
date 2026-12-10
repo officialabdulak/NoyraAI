@@ -20,7 +20,7 @@ Noyra AI core startup requires these three Railway environment variables:
 
 Copy `.env.example` as a template, replace all three `0` placeholders with the real values, and configure the same three variables in Railway. Never commit real values.
 
-If the Telegram bot token is revoked or replaced, obtain a new token from BotFather, update only `BOT_TOKEN` in Railway, and restart/redeploy the service. Noyra checks the environment token before loading encrypted settings. The old encrypted `BOT_TOKEN` row is removed during startup migration; all other encrypted settings remain untouched. Do not change `NOYRA_MASTER_KEY` or `DATABASE_URL` when rotating the Telegram token.
+If the Telegram bot token is revoked or replaced, obtain a new token from BotFather, update only `BOT_TOKEN` in Railway, and restart/redeploy the service. A real environment token always takes priority over the encrypted database value. For a safe rollout, if `BOT_TOKEN` is temporarily unset or set to `0`, Noyra can continue using the legacy encrypted token; once a real environment token is supplied, the old encrypted `BOT_TOKEN` row is deleted. All other encrypted settings remain untouched. Do not change `NOYRA_MASTER_KEY` or `DATABASE_URL` when rotating the Telegram token.
 
 Install dependencies:
 
