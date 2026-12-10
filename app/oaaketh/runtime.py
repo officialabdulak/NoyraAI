@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import BotCommand, BufferedInputFile
+from aiogram.types import BotCommand, BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from ..config import get_settings
 from ..db import pool
@@ -73,6 +73,23 @@ def _topic(group: dict) -> int | None:
     except (TypeError, ValueError):
         return None
 
+
+def _configured_topic(group: dict | None, key: str) -> int | None:
+    try:
+        value = int(((group or {}).get("topics") or {}).get(key))
+        return value if value > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _done_keyboard(session_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="DONE",
+            callback_data=f"oaaketh:sessiondone:{int(session_id)}",
+            style="success",
+        )
+    ]])
 
 def _session_report(report: dict) -> str:
     lines = [
@@ -292,17 +309,35 @@ class OaakethRuntime:
                         continue
                     chat_id = int(session["chat_id"])
                     group = next((g for g in _groups() if str(g.get("chat_id", "")) == str(chat_id)), None)
-                    topic_id = _topic(group) if group else None
+                    warning_topic_id = _configured_topic(group, "warning_ban") or (_topic(group) if group else None)
+                    approved_done_topic_id = _configured_topic(group, "approved_done")
                     try:
+                        # DONE is optional; the API result alone decides approval.
+                        prompt_row = await pool().fetchrow(
+                            "SELECT done_prompt_message_id,schedule_key FROM oaaketh_sessions WHERE id=$1",
+                            session_id,
+                        )
+                        if approved_done_topic_id and prompt_row and not prompt_row["done_prompt_message_id"]:
+                            session_code = _session_code(str(prompt_row["schedule_key"] or ""))
+                            prompt = await bot.send_message(
+                                chat_id,
+                                f"Do you complete {session_code} Engage?",
+                                message_thread_id=approved_done_topic_id,
+                                reply_markup=_done_keyboard(session_id),
+                            )
+                            await pool().execute(
+                                "UPDATE oaaketh_sessions SET done_prompt_message_id=$2 WHERE id=$1 AND done_prompt_message_id IS NULL",
+                                session_id, prompt.message_id,
+                            )
                         report = await finish_session(chat_id, 0, bot, session_id=session_id)
-                        text = _session_report(report)
-                        if topic_id:
-                            await bot.send_message(chat_id, text, message_thread_id=topic_id)
+                        report_text = _session_report(report)
+                        if warning_topic_id:
+                            await bot.send_message(chat_id, report_text, message_thread_id=warning_topic_id)
                             await bot.send_document(
                                 chat_id,
-                                BufferedInputFile(text.encode("utf-8"), filename=f"oaaketh-daily-{report['session_id']}.txt"),
-                                message_thread_id=topic_id,
-                                caption="Daily Engage verification report",
+                                BufferedInputFile(report_text.encode("utf-8"), filename=f"oaaketh-daily-{report['session_id']}.txt"),
+                                message_thread_id=warning_topic_id,
+                                caption="Daily Engage verification and defaulter report",
                             )
                         self._verified_sessions.add(session_id)
                         self._retry_at.pop(session_id, None)
@@ -311,7 +346,7 @@ class OaakethRuntime:
                         logger.warning("[OAAKETH] Session %s verification will retry: %s", session_id, exc)
                         self._retry_at[session_id] = now + timedelta(minutes=5)
                         try:
-                            await bot.send_message(chat_id, "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried automatically in five minutes.", message_thread_id=topic_id)
+                            await bot.send_message(chat_id, "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried automatically in five minutes.", message_thread_id=warning_topic_id)
                         except Exception:
                             logger.warning("[OAAKETH] Could not send verification retry notice", exc_info=True)
                     except Exception:
