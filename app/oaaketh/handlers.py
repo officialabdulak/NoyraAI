@@ -633,7 +633,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             compact = ",".join(str(topics.get(key, 0) or 0) for key in _TOPIC_ORDER)
             await _prompt_input(
                 call, "edit_group",
-                "<b>Edit Group</b>\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED</code>\n\nCurrent:\n"
+                "<b>Edit Group</b>\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>\n\nCurrent:\n"
                 f"<code>{chat_id} | {html.escape(str(group.get('title') or 'Group'))} | {compact}</code>\n\nUse 0 to disable a topic.",
                 _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
                 chat_id=chat_id,
@@ -755,7 +755,7 @@ async def admin_input(message: Message) -> None:
                 text = f"<b>{_TOPIC_LABELS.get(key, 'Topic')}</b>\n\n{html.escape(str(exc))}\nSend a valid topic ID, or 0 to remove it."
                 keyboard = _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}")
             else:
-                text = f"<b>{'Add Group' if action == 'add' else 'Edit Group'}</b>\n\n{html.escape(str(exc))}\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED</code>"
+                text = f"<b>{'Add Group' if action == 'add' else 'Edit Group'}</b>\n\n{html.escape(str(exc))}\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>"
                 keyboard = _back_cancel_keyboard()
             await _edit_panel(message.bot, user_id, text, keyboard)
         return
