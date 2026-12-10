@@ -2197,25 +2197,34 @@ async def credits_switch_crypto_method(call: CallbackQuery):
     if not 1 <= credits <= 100_000_000:
         await call.answer("Invalid credit amount.", show_alert=True)
         return
-    await call.answer("Loading crypto networks…")
     try:
-        # Keep the current pending order visible to the method-switch handler.
-        # Selecting another network will safely check and close it before creating
-        # the replacement; funds-detected and processing orders remain protected.
+        # A method switch must release the current Crypto Pay checkout first.
+        # cancel_intent checks the old deposit wallet on-chain and refuses to
+        # close it if funds exist, a payment record exists, or processing began.
+        active_intent = await payment_service.get_active_intent(call.from_user.id)
+        if active_intent:
+            if str(active_intent.get("purpose") or "credits") != "credits":
+                await call.answer(
+                    "Your active checkout is for a subscription. Finish or cancel it separately.",
+                    show_alert=True,
+                )
+                return
+            await payment_service.cancel_intent(
+                call.from_user.id, str(active_intent["id"])
+            )
+
+        await call.answer("Checkout closed. Choose another network.")
         await _show_crypto_payment_methods(call, credits, resume_active=False)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
     except Exception:
         logger.exception(
-            "[PAYMENT CHECKOUT] Could not load switch-method networks for Telegram ID %s",
+            "[PAYMENT CHECKOUT] Could not switch Crypto Pay method for Telegram ID %s",
             call.from_user.id,
         )
-        await call.message.edit_text(
-            "<b>Couldn't load crypto networks.</b>\n\n"
-            "Please try again. Your credits and payment records were not changed.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Try Again", callback_data=f"credits:switch_crypto:{credits}")],
-                [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
-            ]),
+        await call.answer(
+            "Couldn't safely close the existing checkout. It remains unchanged; please try again.",
+            show_alert=True,
         )
 
 
