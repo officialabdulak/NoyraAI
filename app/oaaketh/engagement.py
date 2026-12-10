@@ -529,6 +529,7 @@ def parse_profile_url(value: str) -> str | None:
 async def link_identity(conn, chat_id: int, telegram_id: int, x_username: str,
                         telegram_username: str | None, display_name: str) -> str:
     clean = normalize_x_username(x_username)
+    await conn.execute("SELECT pg_advisory_xact_lock($1)", int(telegram_id))
     linked = await conn.fetchrow(
         "SELECT x_username FROM oaaketh_x_identities WHERE telegram_id=$1 FOR UPDATE",
         int(telegram_id),
@@ -620,12 +621,12 @@ async def add_follow_profile(chat_id: int, topic_id: int, telegram_id: int,
                 raise ValueError("Your X profile is already listed in this Follow topic.")
             return int(row["id"])
 
-async def mark_action_done(action_id: int, telegram_id: int) -> tuple[bool, int]:
+async def mark_action_done(action_id: int, telegram_id: int, chat_id: int) -> tuple[bool, int]:
     async with pool().acquire() as conn:
         async with conn.transaction():
             action = await conn.fetchrow(
-                "SELECT * FROM oaaketh_action_links WHERE id=$1 AND status='open' FOR UPDATE",
-                int(action_id),
+                "SELECT * FROM oaaketh_action_links WHERE id=$1 AND chat_id=$2 AND status='open' FOR UPDATE",
+                int(action_id), int(chat_id),
             )
             if not action:
                 raise ValueError("This engagement link is no longer active.")
