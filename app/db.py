@@ -852,6 +852,18 @@ SET purchased_balance = LEAST(
             FROM payments p
             WHERE p.telegram_id=ca.telegram_id
               AND p.status IN ('verified','sweep_pending','sweeping','swept')
+        ),0),
+        COALESCE((
+            SELECT SUM(GREATEST(0,pt.credits))
+            FROM paystack_transactions pt
+            WHERE pt.telegram_id=ca.telegram_id
+              AND pt.purpose='credits' AND pt.status='paid'
+        ),0),
+        COALESCE((
+            SELECT SUM(GREATEST(0,ve.credited_credits))
+            FROM volboo_payment_events ve
+            WHERE ve.telegram_id=ca.telegram_id
+              AND ve.status='processed'
         ),0)
     )
 )
