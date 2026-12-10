@@ -3659,9 +3659,9 @@ async def credits_cancel_all_orders(call: CallbackQuery):
 
     await call.answer("Checkout cancelled.")
     await call.message.edit_text(
-        "<b>Checkout closed.</b>\\n"
+        "<b>Checkout closed.</b>\n"
         "This order is no longer active for new payments, but its history remains available "
-        "for verification if you already sent funds.\\n\\n"
+        "for verification if you already sent funds.\n\n"
         "Choose Switch method to start another Crypto Pay checkout.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
