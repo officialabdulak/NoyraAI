@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from .config import get_settings
+from .credit_pools import allocate_reply_spend
 
 
 
@@ -3858,7 +3859,7 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
@@ -3963,13 +3964,11 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             # giftable_balance is a transferability subset and is never added to P•C.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=GREATEST(COALESCE(ca.purchased_balance,0), GREATEST(0, COALESCE((
+                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0, COALESCE((
                            SELECT SUM(CASE
                                WHEN cl.entry_type='credit' AND cl.amount>0
                                     AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
-                                         OR cl.reference LIKE 'credit-bonus-7d:payment:%'
-                                         OR cl.metadata->>'source'='credit_bonus_7d_admin_purchase'
-                                         OR cl.metadata->>'campaign'='credit_bonus_7d')
+                                         OR cl.reference LIKE 'gift-claim:%')
                                    THEN cl.amount
                                WHEN cl.entry_type='credit' AND cl.amount>0
                                     AND cl.metadata->>'source'='x_views_refund'
@@ -3978,6 +3977,9 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                     AND cl.reference LIKE 'gift-reverse:%'
                                    THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
                                WHEN cl.entry_type='debit' AND cl.amount<0
+                                AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                               THEN 0
+                           WHEN cl.entry_type='debit' AND cl.amount<0
                                     AND cl.metadata ? 'purchased_credits_used'
                                    THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
                                WHEN cl.entry_type='debit' AND cl.amount<0
@@ -3990,6 +3992,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                    THEN LEAST(0, cl.amount
                                        + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                        + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                               WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
                                ELSE 0 END) FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
                        updated_at=NOW()
                    WHERE ca.telegram_id=$1""",
@@ -4035,7 +4038,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             if remaining_bonus_to_spend:
                 return None
 
-            giftable = int(account["giftable_balance"] or 0) if account else 0
+            giftable = min(purchased_balance, int(account["giftable_balance"] or 0)) if account else 0
             giftable_used = min(giftable, purchased_used)
             if purchased_used:
                 await conn.execute(
@@ -4124,6 +4127,7 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                     f"xviews-refund:{order_id}",
                     json.dumps({"source":"x_views_refund","order_id":str(order_id),
                                 "purchased_credits_restored":purchased_used,
+                                "giftable_credits_restored":giftable_used,
                                 "reason":reason[:300]}),
                 )
                 if not inserted:
@@ -4667,6 +4671,7 @@ async def get_giftable_balance(telegram_id: int) -> int:
     # Never expose transferable credits that exceed the user's actual purchased balance.
     row = await pool().fetchrow(
         """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
+                        GREATEST(COALESCE(purchased_balance,0),0),
                         GREATEST(COALESCE(balance,0),0)) AS giftable_balance
            FROM credit_accounts WHERE telegram_id=$1""",
         int(telegram_id),
@@ -4708,7 +4713,8 @@ async def create_credit_gift(
                 sender,
             )
             balance = max(0, int(wallet["balance"])) if wallet else 0
-            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            paid_balance = min(balance, max(0, int(wallet["purchased_balance"]))) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), paid_balance) if wallet else 0
             if giftable < amount:
                 raise ValueError(
                     f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."
@@ -29984,14 +29990,12 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             # purchased_balance, which made valid P•C invisible to X Views.
             await conn.execute(
                 """UPDATE credit_accounts ca
-                   SET purchased_balance=GREATEST(COALESCE(ca.purchased_balance,0), GREATEST(0,COALESCE((
+                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0,COALESCE((
                        SELECT SUM(CASE
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND (cl.reference LIKE 'payment:%'
                                      OR cl.metadata->>'source'='admin_purchase'
-                                     OR cl.reference LIKE 'credit-bonus-7d:payment:%'
-                                     OR cl.metadata->>'source'='credit_bonus_7d_admin_purchase'
-                                     OR cl.metadata->>'campaign'='credit_bonus_7d')
+                                     OR cl.reference LIKE 'gift-claim:%')
                                THEN cl.amount
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND cl.metadata->>'source'='x_views_refund'
@@ -29999,6 +30003,9 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND cl.reference LIKE 'gift-reverse:%'
                                THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                           WHEN cl.entry_type='debit' AND cl.amount<0
+                                AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                               THEN 0
                            WHEN cl.entry_type='debit' AND cl.amount<0
                                 AND cl.metadata ? 'purchased_credits_used'
                                THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
@@ -30012,6 +30019,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                                THEN LEAST(0,cl.amount
                                    + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                    + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                           WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
                            ELSE 0 END)
                        FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
                        updated_at=NOW()
@@ -30044,12 +30052,15 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                 """,
                 int(telegram_id),
             )
-    purchased = int(row["purchased"]) if row else 0
+    persistent = int(row["purchased"]) if row else 0
+    paid = int(row["purchase_eligible"]) if row else 0
     daily_limit = int(row["daily_limit"]) if row else 5
     daily = min(max(0, int(row["daily"]) if row else 0), daily_limit)
     return {"daily": daily, "daily_limit": daily_limit,
-            "purchased": purchased, "purchase_eligible": int(row["purchase_eligible"]) if row else 0,
-            "total": daily + purchased, "unlimited": False}
+            "purchased": persistent, "paid": paid,
+            "bonus": max(0, persistent - paid),
+            "purchase_eligible": paid,
+            "total": daily + persistent, "unlimited": False}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
@@ -30074,12 +30085,13 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                 return False
             source = str((metadata or {}).get("source") or "").lower()
             # Admin-issued G•C gifts are permanently non-transferable; only paid purchases are giftable.
-            transferable = (str(reference).startswith("payment:") or source in
-                             {"admin_purchase", "credit_bonus_7d_admin_purchase", "x_views_refund"}
-                             or str(reference).startswith("gift-reverse:"))
+            transferable = (
+                str(reference).startswith(("payment:", "gift-claim:", "gift-reverse:"))
+                or source in {"admin_purchase", "x_views_refund"}
+            )
             is_purchased_credit = (
-                str(reference).startswith(("payment:", "credit-bonus-7d:", "gift-reverse:"))
-                or source in {"admin_purchase", "credit_bonus_7d_admin_purchase", "x_views_refund"}
+                str(reference).startswith(("payment:", "gift-claim:", "gift-reverse:"))
+                or source in {"admin_purchase", "x_views_refund"}
             )
             await conn.execute(
                 """INSERT INTO credit_accounts(
@@ -30106,21 +30118,22 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
-            # Repair any legacy overstatement before applying transferability changes.
-            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
+            paid_balance = min(balance, max(0, int(row["purchased_balance"]))) if row else 0
+            # Transferability is a subset of P•C, never the full mixed wallet.
+            giftable = min(max(0, int(row["giftable_balance"])), paid_balance) if row else 0
             if action == "lock":
                 locked = giftable if amount is None else min(int(amount), giftable)
                 if amount is not None and int(amount) > giftable:
                     raise ValueError(f"Only {giftable:,} credits are currently transferable.")
                 new_giftable = giftable - locked
             else:
-                locked = balance - giftable if amount is None else min(int(amount), balance - giftable)
-                if amount is not None and int(amount) > balance - giftable:
-                    raise ValueError(f"Only {balance - giftable:,} credits are currently locked.")
+                locked = paid_balance - giftable if amount is None else min(int(amount), paid_balance - giftable)
+                if amount is not None and int(amount) > paid_balance - giftable:
+                    raise ValueError(f"Only {paid_balance - giftable:,} P•C credits are currently locked.")
                 new_giftable = giftable + locked
             if locked <= 0:
                 raise ValueError("There are no credits available for this adjustment.")
@@ -30142,7 +30155,7 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
 
 async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                                admin_telegram_id: int) -> dict[str, int]:
-    """Deduct purchased credits, preserving daily allowance and keeping giftable balance valid."""
+    """Deduct P•C only; G•C and subscription allowances are not admin-deduction targets."""
     async with pool().acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
@@ -30150,38 +30163,37 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                 int(telegram_id),
             )
             balance = max(0, int(row["balance"])) if row else 0
-            purchased_balance = max(0, int(row["purchased_balance"])) if row else 0
-            giftable = min(max(0, int(row["giftable_balance"])), balance) if row else 0
-            deducted = balance if amount is None else int(amount)
-            purchased_used = min(purchased_balance, deducted)
+            paid_balance = min(balance, max(0, int(row["purchased_balance"]))) if row else 0
+            giftable = min(paid_balance, max(0, int(row["giftable_balance"]))) if row else 0
+            deducted = paid_balance if amount is None else int(amount)
             if deducted <= 0:
-                raise ValueError("There are no purchased credits to deduct.")
-            if deducted > balance:
-                raise ValueError(f"User has only {balance:,} purchased credits.")
+                raise ValueError("There are no P•C credits to deduct.")
+            if deducted > paid_balance:
+                raise ValueError(f"User has only {paid_balance:,} P•C credits.")
+            non_giftable_paid = max(0, paid_balance - giftable)
+            giftable_removed = max(0, deducted - non_giftable_paid)
             new_balance = balance - deducted
-            # Keep the transferable portion within the remaining purchased balance,
-            # including accounts whose legacy giftable value was already inconsistent.
-            new_giftable = min(max(0, giftable - deducted), new_balance)
+            new_giftable = max(0, giftable - giftable_removed)
             await conn.execute(
                 """UPDATE credit_accounts
-                   SET balance=$2,
-                       giftable_balance=$3,updated_at=NOW()
+                   SET balance=$2,giftable_balance=$3,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 int(telegram_id), new_balance, new_giftable,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
-                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
+                   VALUES($1,$2,'debit',$3,'Admin P•C deduction',$4::jsonb)""",
                 int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
-                json.dumps({"source": "admin_adjustment", "admin_telegram_id": int(admin_telegram_id),
-                            "purchased_credits_used": purchased_used,
-                            "giftable_credits_removed": min(giftable, deducted)}),
+                json.dumps({"source":"admin_adjustment","admin_telegram_id":int(admin_telegram_id),
+                            "purchased_credits_used":deducted,
+                            "giftable_credits_removed":giftable_removed}),
             )
-    return {"amount": deducted, "balance": new_balance, "giftable_balance": new_giftable}
+    return {"amount":deducted,"balance":new_balance,"giftable_balance":new_giftable}
 
 
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                         description: str = "Successful reply generation") -> bool:
+    """Spend reply-only daily allowance, then G•C, then P•C; X Views credits are separate."""
     amount = int(amount)
     if amount <= 0 or not reference:
         raise ValueError("A positive credit amount and unique reference are required.")
@@ -30199,20 +30211,26 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
-            daily_available = int(daily["remaining"]) if daily else 0
-            daily_used = min(daily_available, amount)
-            purchased_needed = amount - daily_used
+            account = await conn.fetchrow(
+                """SELECT balance,purchased_balance,giftable_balance
+                   FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE""",
+                int(telegram_id),
+            )
+            allocation = allocate_reply_spend(
+                amount=amount,
+                daily_remaining=int(daily["remaining"]) if daily else 0,
+                wallet_balance=int(account["balance"]) if account else 0,
+                paid_balance=int(account["purchased_balance"]) if account else 0,
+                giftable_balance=int(account["giftable_balance"]) if account else 0,
+            )
+            if allocation is None:
+                return False
+            daily_used = allocation["daily_credits_used"]
+            persistent_needed = allocation["wallet_credits_used"]
+            bonus_used = allocation["bonus_credits_used"]
+            paid_used = allocation["purchased_credits_used"]
+            giftable_used = allocation["giftable_credits_used"]
 
-            account = None
-            if purchased_needed:
-                account = await conn.fetchrow(
-                    "SELECT balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
-                    int(telegram_id),
-                )
-                if not account or int(account["balance"]) < purchased_needed:
-                    return False
-
-            # Recheck the idempotency key after acquiring both balance locks.
             prior = await conn.fetchrow(
                 "SELECT telegram_id FROM credit_ledger WHERE reference=$1",
                 str(reference),
@@ -30222,26 +30240,19 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
 
             if daily_used:
                 await conn.execute(
-                    "UPDATE daily_credit_allowances SET remaining=remaining-$2,updated_at=NOW() WHERE telegram_id=$1",
+                    """UPDATE daily_credit_allowances
+                       SET remaining=remaining-$2,updated_at=NOW()
+                       WHERE telegram_id=$1""",
                     int(telegram_id), daily_used,
                 )
-            giftable_used = 0
-            if purchased_needed:
-                account = await conn.fetchrow(
-                    "SELECT giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
-                    int(telegram_id),
-                )
-                giftable_used = min(
-                    int(account["giftable_balance"]) if account else 0,
-                    purchased_needed,
-                )
+            if persistent_needed:
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
                            giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
-                    int(telegram_id), purchased_needed, giftable_used,
+                    int(telegram_id), persistent_needed, giftable_used,
                 )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -30249,8 +30260,10 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                    ON CONFLICT(reference) DO NOTHING""",
                 int(telegram_id), -amount, str(reference), description,
                 json.dumps({
+                    "source": "reply_generation",
                     "daily_credits_used": daily_used,
-                    "purchased_credits_used": purchased_needed,
+                    "bonus_credits_used": bonus_used,
+                    "purchased_credits_used": paid_used,
                     "giftable_credits_used": giftable_used,
                 }),
             )
@@ -30583,7 +30596,7 @@ async def get_giftable_balance(telegram_id: int) -> int:
     # Never expose transferable credits that exceed the user's actual purchased balance.
     row = await pool().fetchrow(
         """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
-                        GREATEST(COALESCE(balance,0),0)) AS giftable_balance
+                        GREATEST(COALESCE(purchased_balance,0),0)) AS giftable_balance
            FROM credit_accounts WHERE telegram_id=$1""",
         int(telegram_id),
     )
@@ -30620,11 +30633,12 @@ async def create_credit_gift(
             if not target:
                 raise ValueError("The recipient is not an active Noyra user.")
             wallet = await conn.fetchrow(
-                "SELECT balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+                "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 sender,
             )
             balance = max(0, int(wallet["balance"])) if wallet else 0
-            giftable = min(max(0, int(wallet["giftable_balance"])), balance) if wallet else 0
+            paid_balance = min(balance, max(0, int(wallet["purchased_balance"]))) if wallet else 0
+            giftable = min(max(0, int(wallet["giftable_balance"])), paid_balance) if wallet else 0
             if giftable < amount:
                 raise ValueError(
                     f"You can gift up to {giftable:,} credits. Launch/referral bonuses and daily free credits cannot be gifted."

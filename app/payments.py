@@ -882,16 +882,16 @@ class PaymentService:
         if payment_credit:
             await conn.execute(
                 """
-                INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance)
-                VALUES($1,$2,$2,$2)
+                INSERT INTO credit_accounts(telegram_id,balance,giftable_balance)
+                VALUES($1,$2,$2)
                 ON CONFLICT(telegram_id) DO UPDATE
                 SET balance=credit_accounts.balance+EXCLUDED.balance,
-                                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                    giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                     updated_at=NOW()
                 """,
                 int(intent["telegram_id"]), int(credits),
             )
-            # Seven-day campaign bonus: Purchased Credits only, never Gift Credits.
+            # Seven-day campaign bonus is G•C: reply-only, never P•C or giftable.
             campaign_start = datetime(2026, 12, 5, tzinfo=timezone.utc)
             campaign_end = campaign_start + timedelta(days=7)
             campaign_now = datetime.now(timezone.utc)
@@ -914,11 +914,10 @@ class PaymentService:
                     if bonus_entry:
                         await conn.execute(
                             """
-                            INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance)
-                            VALUES($1,$2,$2,$2)
+                            INSERT INTO credit_accounts(telegram_id,balance)
+                            VALUES($1,$2)
                             ON CONFLICT(telegram_id) DO UPDATE
                             SET balance=credit_accounts.balance+EXCLUDED.balance,
-                                                                giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                                 updated_at=NOW()
                             """,
                             int(intent["telegram_id"]), bonus,
@@ -1513,10 +1512,11 @@ class PaymentService:
         else:
             credits = int(row["credited_credits"] or row["credits"] or 0)
             title, detail = "Crypto Pay Purchase Confirmed", f"Purchased: <b>{credits:,} credits</b>"
+        paid_amount = html.escape(f"{Decimal(str(row['amount'])):,.2f}")
         message = (
             f"💳 <b>{title}</b>\n\nPayment method: <b>{html.escape(str(row['display_name'] or 'Crypto Pay'))}</b>\n"
             f"Telegram ID: <code>{int(row['telegram_id'])}</code>\n{detail}\n"
-            f"Paid: <b>{html.escape(f"{Decimal(str(row['amount'])):,.2f}")}</b>\n"
+            f"Paid: <b>{paid_amount}</b>\n"
             f"Payment Ref: <code>{html.escape(str(row['tx_hash'] or 'Unavailable'))}</code>"
         )
         admin_ids = list(get_settings().super_admin_ids)

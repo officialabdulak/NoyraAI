@@ -36,7 +36,7 @@ def test_dashboard_callback_has_one_owner_and_payment_back_route_exists():
 
 
 def test_start_and_admin_home_do_not_write_navigation_state():
-    start_source = inspect.getsource(bot.start)
+    start_source = inspect.getsource(bot.start_command)
     admin_home_source = inspect.getsource(bot._render_admin_home)
 
     assert "_navigation_" not in start_source
