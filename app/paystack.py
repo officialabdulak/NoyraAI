@@ -77,6 +77,7 @@ class PaystackService:
         ngn_per_usd NUMERIC(14,4) NOT NULL CHECK (ngn_per_usd > 0),
         currency TEXT NOT NULL DEFAULT 'NGN' CHECK (currency='NGN'),
         status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled')),
+        checkout_active BOOLEAN NOT NULL DEFAULT TRUE,
         authorization_url TEXT,
         account_name TEXT,
         account_number TEXT,
@@ -113,6 +114,7 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS bank_name TEXT,
               ADD COLUMN IF NOT EXISTS account_expires_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS display_text TEXT,
+              ADD COLUMN IF NOT EXISTS checkout_active BOOLEAN NOT NULL DEFAULT TRUE,
               ADD COLUMN IF NOT EXISTS checkout_chat_id BIGINT,
               ADD COLUMN IF NOT EXISTS checkout_message_id BIGINT,
               ADD COLUMN IF NOT EXISTS notification_claimed_at TIMESTAMPTZ,
@@ -212,6 +214,13 @@ class PaystackService:
             "credits": int(credits) if credits is not None else None,
             "plan_id": plan_id,
         }
+        # A newly opened Naira checkout replaces the previous checkout screen,
+        # but old pending references remain verifiable if a transfer arrives late.
+        await pool().execute(
+            """UPDATE paystack_transactions SET checkout_active=FALSE,updated_at=NOW()
+               WHERE telegram_id=$1 AND status='pending' AND checkout_active=TRUE""",
+            int(telegram_id),
+        )
         await pool().execute(
             """INSERT INTO paystack_transactions(
                  id,reference,telegram_id,purpose,credits,plan_id,subscription_intent_id,
@@ -424,6 +433,43 @@ class PaystackService:
         if str(data.get("currency") or "").upper() != "NGN":
             raise PaystackError("The verified payment is not in NGN.")
         return data
+
+    async def close_expired_checkouts(self) -> int:
+        """Close expired Naira checkout screens while preserving late-payment verification."""
+        result = await pool().execute(
+            """UPDATE paystack_transactions
+               SET checkout_active=FALSE,updated_at=NOW()
+               WHERE status='pending' AND checkout_active=TRUE
+                 AND account_expires_at IS NOT NULL AND account_expires_at<=NOW()"""
+        )
+        try:
+            return int(str(result).split()[-1])
+        except (ValueError, IndexError):
+            return 0
+
+    async def close_checkout(self, telegram_id: int, reference: str) -> dict[str, Any]:
+        """Close the active checkout UI without discarding late-payment verification."""
+        row = await pool().fetchrow(
+            """UPDATE paystack_transactions
+               SET checkout_active=FALSE,updated_at=NOW()
+               WHERE reference=$1 AND telegram_id=$2 AND status='pending' AND checkout_active=TRUE
+               RETURNING purpose,credits,plan_id,status""",
+            str(reference), int(telegram_id),
+        )
+        if row:
+            return dict(row)
+        row = await pool().fetchrow(
+            """SELECT purpose,credits,plan_id,status FROM paystack_transactions
+               WHERE reference=$1 AND telegram_id=$2""",
+            str(reference), int(telegram_id),
+        )
+        if not row:
+            raise PaystackError("That Naira checkout could not be found.")
+        if str(row["status"]) == "paid":
+            return dict(row)
+        if str(row["status"]) != "pending":
+            raise PaystackError("That Naira checkout is no longer active.")
+        return dict(row)
 
     async def attach_checkout_message(self, reference: str, chat_id: int, message_id: int) -> None:
         await pool().execute(

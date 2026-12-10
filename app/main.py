@@ -132,16 +132,25 @@ async def _register_bot_commands_until_success() -> None:
 
 
 async def _paystack_checkout_cleanup_worker() -> None:
-    """Keep retrying deletion of paid Naira checkout messages after transient Telegram failures."""
+    """Clean up completed and expired payment checkout screens without losing late deposits."""
     while True:
         try:
             deleted = await paystack_service.delete_unremoved_paid_checkout_messages(bot)
+            naira_closed = await paystack_service.close_expired_checkouts()
+            crypto_result = await payment_service.release_expired_empty_checkouts()
             if deleted:
                 logger.info("Deleted %s previously paid Naira checkout message(s)", deleted)
+            if naira_closed or crypto_result["released"]:
+                logger.info(
+                    "Expired checkout cleanup: Naira closed=%s, Crypto closed=%s, "
+                    "funded Crypto retained=%s, unresolved Crypto retained=%s",
+                    naira_closed, crypto_result["released"],
+                    crypto_result["funded"], crypto_result["unresolved"],
+                )
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Paid Naira checkout-message cleanup pass failed")
+            logger.exception("Payment checkout cleanup pass failed")
         await asyncio.sleep(60)
 
 

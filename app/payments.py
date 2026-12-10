@@ -608,7 +608,7 @@ class PaymentService:
                        SET checkout_active=FALSE,updated_at=NOW()
                        WHERE id=$1 AND telegram_id=$2 AND status='pending'
                          AND checkout_active=TRUE
-                       RETURNING id, credits, purpose""",
+                       RETURNING id, credits, purpose, plan_id""",
                     intent_uuid, int(telegram_id),
                 )
                 if not cancelled:
@@ -617,6 +617,7 @@ class PaymentService:
                     "id": str(cancelled["id"]),
                     "credits": int(cancelled["credits"]),
                     "purpose": str(cancelled.get("purpose") or "credits"),
+                    "plan_id": cancelled.get("plan_id"),
                 }
 
     async def cancel_all_pending_intents(self, telegram_id: int) -> dict[str, int]:
@@ -898,17 +899,18 @@ class PaymentService:
             "display_amount": format(Decimal(str(updated["expected_amount"])).normalize(), "f"),
         }
 
-    async def release_expired_empty_checkouts(self, telegram_id: int) -> dict[str, int]:
+    async def release_expired_empty_checkouts(self, telegram_id: int | None = None) -> dict[str, int]:
         """Release expired checkout slots only after confirming their address is empty."""
         rows = await pool().fetch(
             """SELECT pi.id,pi.deposit_address,pm.chain_id,pm.rpc_url,pm.token_address,pm.network_name
                FROM payment_intents pi
                JOIN payment_methods pm ON pm.id=pi.payment_method_id
-               WHERE pi.telegram_id=$1 AND pi.status='pending'
+               WHERE ($1::bigint IS NULL OR pi.telegram_id=$1)
+                 AND pi.status='pending'
                  AND pi.checkout_active=TRUE AND pi.expires_at<=NOW()
                  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.intent_id=pi.id)
-               ORDER BY pi.created_at""",
-            int(telegram_id),
+               ORDER BY pi.created_at LIMIT 3""",
+            int(telegram_id) if telegram_id is not None else None,
         )
         released = 0
         funded = 0
@@ -955,8 +957,18 @@ class PaymentService:
 
         return {"released": released, "funded": funded, "unresolved": unresolved}
 
-    async def create_intent(self, telegram_id: int, credits: int, method_id: int) -> dict[str, Any]:
+    async def create_intent(
+        self, telegram_id: int, credits: int, method_id: int, *,
+        purpose: str = "credits", plan_id: str | None = None,
+    ) -> dict[str, Any]:
         credits = int(credits)
+        purpose = str(purpose or "credits").strip().lower()
+        if purpose not in {"credits", "subscription"}:
+            raise PaymentError("Invalid payment purpose.")
+        if purpose == "subscription" and not str(plan_id or "").strip():
+            raise PaymentError("A subscription plan is required for this checkout.")
+        if purpose == "credits" and plan_id is not None:
+            raise PaymentError("Credit checkouts cannot include a subscription plan.")
         if credits < 1 or credits > 100_000_000:
             raise PaymentError("Choose a valid credit amount.")
         method = await pool().fetchrow(
@@ -1009,12 +1021,14 @@ class PaymentService:
                     """
                     INSERT INTO payment_intents(
                         id,telegram_id,payment_method_id,deposit_address,credits,
-                        expected_amount,token_symbol,token_decimals,credits_per_usd,expires_at
-                    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()+INTERVAL '30 minutes')
+                        expected_amount,token_symbol,token_decimals,credits_per_usd,expires_at,
+                        purpose,plan_id
+                    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()+INTERVAL '30 minutes',$10,$11)
                     RETURNING *
                     """,
                     intent_id, int(telegram_id), int(method_id), address, credits,
                     amount, method["token_symbol"], method["token_decimals"], self.credits_per_usd,
+                    purpose, str(plan_id) if plan_id is not None else None,
                 )
         return {**dict(row), "method": dict(method), "display_amount": format(amount.normalize(), "f")}
 
@@ -1029,10 +1043,9 @@ class PaymentService:
         if str(plan_id) not in allowed_plan_ids:
             raise PaymentError("That subscription plan is not available for this account.")
         amount_credits = int(Decimal(str(plan["price_usd"])) * Decimal(self.credits_per_usd))
-        intent = await self.create_intent(telegram_id, amount_credits, method_id)
-        await pool().execute(
-            "UPDATE payment_intents SET purpose='subscription',plan_id=$2 WHERE id=$1",
-            intent["id"], str(plan_id),
+        intent = await self.create_intent(
+            telegram_id, amount_credits, method_id,
+            purpose="subscription", plan_id=str(plan_id),
         )
         intent["purpose"] = "subscription"
         intent["plan_id"] = str(plan_id)

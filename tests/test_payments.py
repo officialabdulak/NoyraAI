@@ -12,6 +12,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/tes
 import pytest
 
 from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due, _reencrypt_wallet_ciphertexts
+import app.payments as payments_module
 from app.repository import launch_reward_for_position
 
 
@@ -289,3 +290,40 @@ def test_expired_checkout_releases_only_after_zero_balance_check(monkeypatch):
 
     assert result == {"released": 1, "funded": 1, "unresolved": 1}
     assert fake_pool.released == [zero_id]
+
+
+
+def test_subscription_intent_is_created_with_subscription_purpose(monkeypatch):
+    class FakePool:
+        async def fetchrow(self, query, *args):
+            return {
+                "id": "standard_1m",
+                "name": "Standard 1M",
+                "price_usd": Decimal("3"),
+                "duration_days": 30,
+                "is_custom": False,
+            }
+
+    service = PaymentService.__new__(PaymentService)
+    service.credits_per_usd = 1000
+    captured = {}
+
+    async def fake_create_intent(telegram_id, credits, method_id, **kwargs):
+        captured.update({
+            "telegram_id": telegram_id,
+            "credits": credits,
+            "method_id": method_id,
+            **kwargs,
+        })
+        return {"id": "intent-1", "purpose": kwargs["purpose"], "plan_id": kwargs["plan_id"]}
+
+    monkeypatch.setattr(payments_module, "pool", lambda: FakePool())
+    monkeypatch.setattr(service, "create_intent", fake_create_intent)
+
+    result = asyncio.run(service.create_subscription_intent(12345, "standard_1m", 7))
+
+    assert captured["purpose"] == "subscription"
+    assert captured["plan_id"] == "standard_1m"
+    assert captured["credits"] == 3000
+    assert result["purpose"] == "subscription"
+    assert result["plan_id"] == "standard_1m"

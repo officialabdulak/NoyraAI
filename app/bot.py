@@ -1991,11 +1991,18 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     lines = []
     if status:
         lines.extend([status, ""])
+    purpose = str(intent.get("purpose") or "credits")
+    if purpose == "subscription":
+        plan_label = str(intent.get("plan_name") or intent.get("plan_id") or "Subscription")
+        plan_label = html.escape(plan_label.replace("_", " ").title())
+        checkout_label = f"<b>{plan_label} subscription</b> · Expires in <b>{expiry_label}</b>"
+    else:
+        checkout_label = f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>"
     lines.extend([
         f"Send <b>{html.escape(amount_label)}</b> on <b>{html.escape(str(intent['network_name']))}</b> to",
         "",
         f"<code>{html.escape(str(intent['deposit_address']))}</code>",
-        f"<b>{int(intent['credits']):,} credits</b> · Expires in <b>{expiry_label}</b>",
+        checkout_label,
         f'<a href="{html.escape(str(intent["explorer_url"]), quote=True)}">Open explorer</a>',
     ])
     return "\n".join(lines)
@@ -2027,7 +2034,10 @@ async def _show_active_payment(
     ])
     keyboard_rows.extend([
         [InlineKeyboardButton(style="success", text="Change method", callback_data=f'credits:methods:{int(intent["credits"])}')],
-        [InlineKeyboardButton(style="success", text="← Back", callback_data="credits:open")],
+        [InlineKeyboardButton(
+            style="success", text="← Back",
+            callback_data=(f'credits:cancel:{intent["id"]}' if not processing and str(intent.get("status") or "") == "pending" else "credits:open"),
+        )],
     ])
     await call.message.edit_text(
         _payment_checkout_text(intent, status=status),
@@ -2204,6 +2214,47 @@ async def credits_choose_crypto(call: CallbackQuery):
             ]),
         )
 
+@router.callback_query(F.data.startswith("paystack:close:"))
+async def paystack_close_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    reference = call.data.rsplit(":", 1)[-1]
+    try:
+        checkout = await paystack_service.close_checkout(call.from_user.id, reference)
+    except PaystackError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    except Exception:
+        logger.exception("Naira checkout close failed for Telegram ID %s", call.from_user.id)
+        await call.answer("Could not close this checkout. Please try again.", show_alert=True)
+        return
+    if str(checkout.get("status") or "") == "paid":
+        await call.answer("This payment has already been completed.", show_alert=True)
+        return
+    await call.answer("Checkout closed.")
+    if str(checkout.get("purpose") or "credits") == "subscription":
+        plan_id = str(checkout.get("plan_id") or "")
+        buttons = [[InlineKeyboardButton(style="success", text="Choose Subscription Plan", callback_data=f"subscribe:plan:{plan_id}")]] if plan_id else [[InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open")]]
+        buttons.append([InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")])
+        message = (
+            "<b>Subscription checkout closed.</b>\n\n"
+            "The unpaid checkout is no longer active in Noyra. If you already transferred, the payment can still be verified against its original subscription order."
+        )
+    else:
+        credits = int(checkout.get("credits") or 0)
+        buttons = [
+            [InlineKeyboardButton(style="success", text="Choose Payment Method", callback_data=f"credits:methods:{credits}")],
+            [InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open")],
+        ]
+        message = (
+            "<b>Naira checkout closed.</b>\n\n"
+            "The unpaid checkout is no longer active in Noyra. If you already transferred, the payment can still be verified against its original order."
+        )
+    await call.message.edit_text(message, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), disable_web_page_preview=True)
+
+
 @router.callback_query(F.data.startswith("credits:naira:"))
 async def credits_choose_naira(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
@@ -2233,8 +2284,8 @@ async def credits_choose_naira(call: CallbackQuery):
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}"),
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data=f"paystack:close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
         ]]),
         disable_web_page_preview=True,
     )
@@ -2979,8 +3030,8 @@ async def subscribe_naira(call: CallbackQuery):
         "Do not transfer after expiry.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}"),
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="subscribe:open"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data=f"paystack:close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
         ]]),
         disable_web_page_preview=True,
     )
@@ -3047,11 +3098,41 @@ async def subscribe_method(call: CallbackQuery):
         checkout, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-            [InlineKeyboardButton(style="success", text="Cancel / Back", callback_data="subscribe:open")],
+            [InlineKeyboardButton(style="success", text="Cancel / Back", callback_data=f"subscribe:cancel:{intent['id']}")],
         ]),
         disable_web_page_preview=True,
     )
     await call.answer()
+
+@router.callback_query(F.data.startswith("subscribe:cancel:"))
+async def subscribe_cancel_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    intent_id = call.data.rsplit(":", 1)[-1]
+    try:
+        await payment_service.cancel_intent(call.from_user.id, intent_id)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    except Exception:
+        logger.exception("Subscription checkout cancellation failed for Telegram ID %s", call.from_user.id)
+        await call.answer("Could not close this checkout safely. Please try again.", show_alert=True)
+        return
+    await call.answer("Subscription checkout closed.")
+    await call.message.edit_text(
+        "<b>Subscription checkout closed.</b>\n\n"
+        "No subscription payment was detected. You can choose a plan again whenever you're ready.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f"credits:check:{intent_id}")],
+            [
+                InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            ],
+        ]),
+    )
+
 
 @router.callback_query(F.data.startswith("reply_admin:subscription:"))
 async def admin_subscription_action(call: CallbackQuery):
@@ -3409,34 +3490,24 @@ async def credits_method(call: CallbackQuery):
 
         active_intent = await payment_service.get_active_intent(call.from_user.id)
         if active_intent:
-            active_method_id = int(active_intent.get("payment_method_id") or 0)
-            selected_label = _payment_method_button_label(method)
-            if active_method_id != method_id:
-                original_intent_id = str(active_intent["id"])
-                active_intent = await payment_service.change_intent_method(
-                    call.from_user.id, original_intent_id, method_id
+            if str(active_intent.get("purpose") or "credits") != "credits":
+                raise PaymentError(
+                    "You have an active subscription checkout. Cancel or finish it before starting a credit purchase."
                 )
-                if str(active_intent["id"]) != original_intent_id:
-                    if str(active_intent.get("status") or "") in {"verifying", "sweeping"}:
-                        status = (
-                            f"Switched to your existing <b>{html.escape(selected_label)}</b> order. "
-                            "Its payment is already processing; no new order was created."
-                        )
-                    else:
-                        status = (
-                            f"You already had an active checkout for <b>{html.escape(selected_label)}</b>. "
-                            "That existing order has been reopened below. Please use its displayed amount."
-                        )
-                else:
-                    status = (
-                        f"Payment method changed to <b>{html.escape(selected_label)}</b>. "
-                        "Your existing order ID and credit amount are unchanged. "
-                        "Use the updated network and token amount below."
-                    )
-            else:
-                status = "Your existing payment order is ready. No new order was created."
-            await _show_active_payment(call, active_intent, status=status)
-            return
+            active_method_id = int(active_intent.get("payment_method_id") or 0)
+            if active_method_id == method_id:
+                await _show_active_payment(
+                    call, active_intent,
+                    status="Your existing payment checkout is ready. No duplicate order was created.",
+                )
+                return
+            if str(active_intent.get("status") or "") != "pending":
+                raise PaymentError(
+                    "Your current payment is already processing. It cannot be switched safely."
+                )
+            # Close the old network only after checking its deposit balance.
+            # If funds are present or the RPC is unavailable, cancellation fails safely.
+            await payment_service.cancel_intent(call.from_user.id, str(active_intent["id"]))
 
         intent = await payment_service.create_intent(call.from_user.id, credits, method_id)
         method = intent["method"]
@@ -3453,7 +3524,7 @@ async def credits_method(call: CallbackQuery):
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
                 [InlineKeyboardButton(style="success", text="Cancel All Orders", callback_data=f"credits:cancel_all:{credits}")],
-                [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")],
+                [InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:cancel:{intent['id']}")],
             ]),
         )
     except (ValueError, PaymentError) as exc:
@@ -3598,6 +3669,7 @@ async def credits_cancel_order(call: CallbackQuery):
         "Choose Crypto Pay again for a fresh checkout address.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f'credits:check:{cancelled["id"]}')],
             [InlineKeyboardButton(style="success", 
                 text="Choose Payment Method",
                 callback_data=f'credits:methods:{int(cancelled["credits"])}',
@@ -3619,7 +3691,11 @@ async def credits_check_payment(call: CallbackQuery):
     if not intent:
         await call.answer("This payment request could not be found.", show_alert=True)
         return
-    retry_keyboard = _payment_retry_keyboard(intent_id, int(intent.get("credits") or 0))
+    retry_keyboard = _payment_retry_keyboard(
+        intent_id,
+        None if str(intent.get("purpose") or "credits") == "subscription"
+        else int(intent.get("credits") or 0),
+    )
 
     checkout_details = _payment_checkout_text(intent)
     await call.answer()
@@ -5146,56 +5222,39 @@ async def super_admin_system_open(call: CallbackQuery):
 
 
 async def _show_super_admin_revenue(target) -> None:
-    """Show verified Naira collections and successfully swept crypto receipts."""
+    """Show a concise summary of confirmed Naira and USD-pegged crypto revenue."""
     naira = await pool().fetchrow(
         """SELECT
              COALESCE((SELECT SUM(amount_ngn) FROM paystack_transactions WHERE status='paid'),0)
              + COALESCE((SELECT SUM(amount_ngn) FROM volboo_payment_events WHERE status='processed'),0)
-                 AS total_ngn,
-             (SELECT COUNT(*) FROM paystack_transactions WHERE status='paid')
-             + (SELECT COUNT(*) FROM volboo_payment_events WHERE status='processed') AS payments"""
+                 AS total_ngn"""
     )
-    crypto_rows = await pool().fetch(
-        """SELECT pi.token_symbol, SUM(p.amount) AS total_amount, COUNT(*) AS payments
+    crypto = await pool().fetchrow(
+        """SELECT COALESCE(SUM(p.amount),0) AS total_usd
            FROM payments p
            JOIN payment_intents pi ON pi.id=p.intent_id
            WHERE p.status='swept'
-           GROUP BY pi.token_symbol
-           ORDER BY pi.token_symbol"""
+             AND UPPER(COALESCE(pi.token_symbol,'')) IN ('USDT','USDC','DAI')"""
     )
 
     naira_total = Decimal(str(naira["total_ngn"] or 0))
-    naira_count = int(naira["payments"] or 0)
-    lines = [
+    crypto_total = Decimal(str(crypto["total_usd"] or 0))
+    crypto_text = f"{crypto_total:,.8f}".rstrip("0").rstrip(".")
+    if not crypto_text:
+        crypto_text = "0"
+
+    body = "\n".join([
         "<b>Noyra AI · Revenue</b>",
         "",
-        f"<b>Total Naira revenue:</b> ₦{naira_total:,.2f}",
-        f"<b>Confirmed Naira payments:</b> {naira_count:,}",
+        "<i>Summary of successfully received payments.</i>",
         "",
-        "<b>Total Crypto revenue</b>",
-    ]
-    if crypto_rows:
-        crypto_count = 0
-        for row in crypto_rows:
-            symbol = html.escape(str(row["token_symbol"] or "Crypto"))
-            amount = Decimal(str(row["total_amount"] or 0))
-            count = int(row["payments"] or 0)
-            crypto_count += count
-            amount_text = f"{amount:,.8f}".rstrip("0").rstrip(".")
-            lines.append(f"{symbol}: <b>{amount_text}</b> · {count:,} payment(s)")
-        lines.extend(["", f"Confirmed crypto payments: <b>{crypto_count:,}</b>"])
-    else:
-        lines.append("No successfully completed crypto payments yet.")
-
-    lines.extend([
-        "",
-        "<i>Only successful Naira payments and fully swept crypto payments are included.</i>",
+        f"<b>Naira Revenue:</b> ₦{naira_total:,.2f}",
+        f"<b>Crypto Revenue:</b> ${crypto_text}",
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="Refresh", callback_data="super_revenue:open")],
-        [InlineKeyboardButton(style="success", text="← Back to Dashboard", callback_data="user_dashboard:open")],
+        [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
+        [InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")],
     ])
-    body = "\n".join(lines)
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
     else:
