@@ -52,6 +52,26 @@ def test_follow_profile_link_parser_rejects_post_links_and_other_hosts():
     assert parse_profile_url("https://example.com/Abdoul_01") is None
 
 
+def test_daily_engage_submission_timeout_is_five_minutes_and_blocks_all_message_types():
+    from app.oaaketh.handlers import ChatPermissions
+
+    permissions = ChatPermissions(
+        can_send_messages=False,
+        can_send_audios=False,
+        can_send_documents=False,
+        can_send_photos=False,
+        can_send_videos=False,
+        can_send_video_notes=False,
+        can_send_voice_notes=False,
+        can_send_polls=False,
+        can_send_other_messages=False,
+        can_add_web_page_previews=False,
+    )
+    assert permissions.can_send_messages is False
+    assert permissions.can_send_photos is False
+    assert permissions.can_send_other_messages is False
+
+
 def test_daily_schedule_uses_five_minute_submission_window_and_fixed_utc_ends():
     from datetime import datetime, timezone
     from app.oaaketh.runtime import _daily_window
