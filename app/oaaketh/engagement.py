@@ -255,7 +255,7 @@ async def add_submission(
                 int(chat_id),
             )
             if not session or not session["submission_open"]:
-                raise ValueError("Daily Engage submissions are closed. Keep engaging in the Likes and Reposts topics until session end.")
+                raise ValueError("Daily Engage is closed. Keep engaging in Likes and Reposts.")
             if session["submission_closes_at"] and session["submission_closes_at"] <= datetime.now(timezone.utc):
                 await conn.execute(
                     "UPDATE oaaketh_sessions SET submission_open=FALSE WHERE id=$1",
