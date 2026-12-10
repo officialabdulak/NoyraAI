@@ -3467,7 +3467,7 @@ async def credits_method(call: CallbackQuery):
             "Your credits and existing payment records were not changed.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Choose Payment Method", callback_data=f"credits:crypto:{credits if credits else 100}")],
+                [InlineKeyboardButton(style="success", text="Choose Payment Method", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
                 [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
             ]),
             disable_web_page_preview=True,
@@ -3483,7 +3483,7 @@ async def credits_method(call: CallbackQuery):
             "Please try again shortly or contact Support if it continues.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Try Crypto Pay Again", callback_data=f"credits:crypto:{credits if credits else 100}")],
+                [InlineKeyboardButton(style="success", text="Try Crypto Pay Again", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
                 [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
             ]),
             disable_web_page_preview=True,
