@@ -115,7 +115,7 @@ async def collect_links(message: Message) -> None:
             return
         try:
             action_id, _ = await engagement.add_link_action(
-                message.chat.id, thread_id, kind, user.id, user.username, links[0]
+                message.chat.id, thread_id, kind, user.id, user.username, links[0], display_name
             )
         except ValueError as exc:
             await message.reply(str(exc))
@@ -123,6 +123,7 @@ async def collect_links(message: Message) -> None:
         try:
             await message.delete()
         except Exception:
+            await engagement.remove_action_link(action_id)
             await message.bot.send_message(
                 message.chat.id,
                 "I couldn't remove your original message, so the link was not published. Please check my Delete Messages permission and try again.",
