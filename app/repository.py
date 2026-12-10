@@ -3977,6 +3977,9 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                                     AND cl.reference LIKE 'gift-reverse:%'
                                    THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
                                WHEN cl.entry_type='debit' AND cl.amount<0
+                                AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                               THEN 0
+                           WHEN cl.entry_type='debit' AND cl.amount<0
                                     AND cl.metadata ? 'purchased_credits_used'
                                    THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
                                WHEN cl.entry_type='debit' AND cl.amount<0
@@ -30000,6 +30003,9 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                            WHEN cl.entry_type='credit' AND cl.amount>0
                                 AND cl.reference LIKE 'gift-reverse:%'
                                THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                           WHEN cl.entry_type='debit' AND cl.amount<0
+                                AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                               THEN 0
                            WHEN cl.entry_type='debit' AND cl.amount<0
                                 AND cl.metadata ? 'purchased_credits_used'
                                THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
