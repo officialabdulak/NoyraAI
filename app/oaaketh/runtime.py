@@ -104,7 +104,7 @@ def _session_report(report: dict) -> str:
     lines.extend(["", "Participant results:"])
     for item in report["participants"]:
         action = item.get("action", "action pending")
-        status = "PASSED" if item["passed"] else f"FAILED · missing {len(item['missing'])} · {action}"
+        status = "APPROVED" if item["passed"] else f"DEFAULTER · missing {len(item['missing'])} · {action}"
         lines.append(f"@{item['username']} — {status}")
     return "\n".join(lines) + "\n"
 
@@ -233,7 +233,7 @@ class OaakethRuntime:
                         await sync_configured_group(chat_id, group_title)
                         self._synced_groups[chat_id] = group_title
                     topics = group.get("topics") or {}
-                    for topic_key in ("likes", "reposts", "follow"):
+                    for topic_key in ("likes", "reposts", "follow", "warning_ban", "approved_done"):
                         try:
                             topic_id = int(topics.get(topic_key))
                         except (TypeError, ValueError):
