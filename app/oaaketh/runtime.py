@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 async def _reopen_topic(bot: Bot, chat_id: int, topic_id: int) -> None:
     try:
-        await _reopen_topic(bot, chat_id, topic_id)
+        await bot.reopen_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
     except Exception as exc:
         if "TOPIC_NOT_CLOSED" in str(exc).upper() or "NOT CLOSED" in str(exc).upper():
             return
