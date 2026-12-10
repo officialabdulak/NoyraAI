@@ -11,7 +11,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/tes
 
 import pytest
 
-from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due
+from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due, _reencrypt_wallet_ciphertexts
 from app.repository import launch_reward_for_position
 
 
@@ -183,3 +183,52 @@ def test_previous_wallet_encryption_key_is_not_persisted_in_runtime_config():
     from app.secure_config import _EXCLUDED_KEYS
 
     assert "WALLET_ENCRYPTION_KEY_PREVIOUS" in _EXCLUDED_KEYS
+
+
+
+def test_wallet_key_rotation_reencrypts_valid_wallets_and_preserves_locked_history():
+    old_key = Fernet.generate_key()
+    new_key = Fernet.generate_key()
+    old_fernet = Fernet(old_key)
+    new_fernet = Fernet(new_key)
+    wallets = []
+    expected = {}
+    for _ in range(6):
+        account = Account.create()
+        encrypted = old_fernet.encrypt(account.key.hex().encode()).decode()
+        wallets.append({"address": account.address, "encrypted_private_key": encrypted})
+        expected[account.address] = account.key.hex()
+
+    # This simulates the one historical wallet whose original encryption key
+    # is unavailable. Rotation must preserve its row/ciphertext untouched.
+    locked_address = Account.create().address
+    locked_ciphertext = Fernet.generate_key().decode()
+    wallets.append({
+        "address": locked_address,
+        "encrypted_private_key": locked_ciphertext,
+    })
+
+    updates, locked = _reencrypt_wallet_ciphertexts(wallets, old_fernet, new_fernet)
+
+    assert len(updates) == 6
+    assert locked == [locked_address]
+    for address, encrypted in updates:
+        private_key = new_fernet.decrypt(encrypted.encode()).decode()
+        assert private_key == expected[address]
+        assert Account.from_key(private_key).address == address
+    assert next(row["encrypted_private_key"] for row in wallets if row["address"] == locked_address) == locked_ciphertext
+
+
+def test_wallet_key_rotation_aborts_on_wallet_address_mismatch():
+    old_key = Fernet.generate_key()
+    new_key = Fernet.generate_key()
+    account = Account.create()
+    other_account = Account.create()
+    encrypted = Fernet(old_key).encrypt(account.key.hex().encode()).decode()
+
+    with pytest.raises(PaymentError, match="key/address mismatch"):
+        _reencrypt_wallet_ciphertexts(
+            [{"address": other_account.address, "encrypted_private_key": encrypted}],
+            Fernet(old_key),
+            Fernet(new_key),
+        )
