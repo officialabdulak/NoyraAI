@@ -327,7 +327,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         await call.message.edit_reply_markup(reply_markup=_admin_keyboard("list"))
         groups = _groups()
         if not groups:
-            await call.message.answer("No groups configured yet.", reply_markup=_admin_keyboard())
+            await call.message.answer("No groups configured yet.", reply_markup=_admin_keyboard("list"))
         else:
             lines = ["<b>Configured Oaak.eth groups</b>"]
             for item in groups:
