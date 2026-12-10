@@ -3596,11 +3596,11 @@ async def credits_check_payment(call: CallbackQuery):
         return
 
     intent_id = call.data.rsplit(":", 1)[-1]
-    retry_keyboard = _payment_retry_keyboard(intent_id, int(intent.get("credits") or 0))
     intent = await payment_service.get_intent(call.from_user.id, intent_id)
     if not intent:
         await call.answer("This payment request could not be found.", show_alert=True)
         return
+    retry_keyboard = _payment_retry_keyboard(intent_id, int(intent.get("credits") or 0))
 
     checkout_details = _payment_checkout_text(intent)
     await call.answer()
