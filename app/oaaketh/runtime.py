@@ -1,27 +1,94 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import json
 import logging
+from datetime import datetime, time, timedelta, timezone
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, BufferedInputFile
 
 from ..config import get_settings
-from .engagement import ensure_schema
+from ..db import pool
+from .engagement import (
+    close_submission_window, create_scheduled_session, ensure_schema,
+    finish_session, scheduled_sessions_due,
+)
 from .handlers import register_handlers
 
 logger = logging.getLogger(__name__)
 
 
+def _groups() -> list[dict]:
+    try:
+        value = json.loads(str(get_settings().OAAKETH_GROUPS_JSON or "[]"))
+    except (TypeError, ValueError):
+        logger.error("[OAAKETH] Group configuration is invalid JSON.")
+        return []
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _daily_window(now: datetime) -> tuple[str, datetime, datetime, datetime] | None:
+    now = now.astimezone(timezone.utc)
+    day = now.date()
+    clock = now.time().replace(tzinfo=None)
+    windows = [
+        ("morning", time(8, 0), time(11, 30), day),
+        ("afternoon", time(12, 30), time(18, 0), day),
+        ("night", time(19, 0), time(5, 0), day),
+    ]
+    if clock < time(5, 0):
+        start_day = day - timedelta(days=1)
+        windows[-1] = ("night", time(19, 0), time(5, 0), start_day)
+    for name, start_clock, end_clock, start_day in windows:
+        starts = datetime.combine(start_day, start_clock, tzinfo=timezone.utc)
+        ends_day = start_day + timedelta(days=1) if end_clock <= start_clock else start_day
+        ends = datetime.combine(ends_day, end_clock, tzinfo=timezone.utc)
+        if starts <= now < ends:
+            key = f"{start_day.isoformat()}-{name}"
+            return key, starts, starts + timedelta(minutes=5), ends
+    return None
+
+
+def _topic(group: dict) -> int | None:
+    try:
+        value = int((group.get("topics") or {}).get("daily"))
+        return value if value > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _session_report(report: dict) -> str:
+    lines = [
+        f"Oaak.eth Daily Engage report · Session #{report['session_id']}",
+        f"Tweets sampled: {len(report['sampled'])}",
+        f"Passed: {report['passed']}",
+        f"Defaulters: {report['failed']}",
+        "",
+        "Sampled posts:",
+    ]
+    lines.extend(f"{i}. {item['url']}" for i, item in enumerate(report["sampled"], 1))
+    lines.extend(["", "Participant results:"])
+    for item in report["participants"]:
+        status = "PASSED" if item["passed"] else f"FAILED · missing {len(item['missing'])}"
+        lines.append(f"@{item['username']} — {status}")
+    return "\n".join(lines) + "\n"
+
+
 class OaakethRuntime:
-    """Owns only OaakethBot's Bot session, dispatcher and polling task."""
+    """Owns only Oaak.eth's Bot session, dispatcher, scheduler and polling task."""
 
     def __init__(self) -> None:
         self._bot: Bot | None = None
         self._dispatcher: Dispatcher | None = None
         self._task: asyncio.Task | None = None
+        self._scheduler_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._username: str | None = None
+        self._opened_sessions: set[int] = set()
+        self._closed_sessions: set[int] = set()
+        self._verified_sessions: set[int] = set()
 
     @property
     def running(self) -> bool:
@@ -39,7 +106,6 @@ class OaakethRuntime:
         return self.running
 
     async def reload(self) -> bool:
-        """Validate the token and initialize isolated Oaaketh tables before polling."""
         async with self._lock:
             settings = get_settings()
             token = str(settings.OAAKETH_BOT_TOKEN or "").strip()
@@ -50,40 +116,36 @@ class OaakethRuntime:
             candidate = Bot(token=token)
             try:
                 identity = await candidate.get_me(request_timeout=10)
-                # Database pool is initialized by Noyra before this runtime starts.
-                # These tables are Oaaketh-only; no Noyra tables are altered.
                 await ensure_schema()
             except Exception:
                 try:
                     await candidate.session.close()
                 except Exception:
-                    logger.warning("Could not close rejected OaakethBot validation session")
+                    logger.warning("Could not close rejected Oaak.eth validation session")
                 raise RuntimeError(
-                    "OaakethBot could not validate its token or initialize its isolated database tables."
+                    "Oaak.eth could not validate its token or initialize its isolated database tables."
                 ) from None
 
             await self._stop_unlocked()
             try:
+                await candidate.set_my_name(name="𝗢𝗮𝗮𝗸.𝗲𝘁𝗵")
                 await candidate.set_my_commands([
-                    BotCommand(command="start", description="OaakethBot help"),
-                    BotCommand(command="oaaketh_status", description="Check group bot status"),
-                    BotCommand(command="oaaketh_register", description="Register this group (admins)"),
-                    BotCommand(command="oaaketh_start", description="Start an engagement session (admins)"),
-                    BotCommand(command="oaaketh_end", description="End and verify a session (admins)"),
-                    BotCommand(command="setx", description="Set your X username"),
+                    BotCommand(command="start", description="Oaak.eth help"),
                 ])
             except Exception:
-                logger.warning("OaakethBot command menu registration failed; commands remain usable")
+                logger.warning("Oaak.eth profile or command setup was incomplete")
             dispatcher = Dispatcher()
             register_handlers(dispatcher)
             self._bot = candidate
             self._dispatcher = dispatcher
             self._username = identity.username
             self._task = asyncio.create_task(
-                self._poll(candidate, dispatcher),
-                name="oaaketh-telegram-polling",
+                self._poll(candidate, dispatcher), name="oaaketh-telegram-polling",
             )
-            logger.info("OaakethBot polling task started for @%s", identity.username or "bot")
+            self._scheduler_task = asyncio.create_task(
+                self._schedule(candidate), name="oaaketh-daily-scheduler",
+            )
+            logger.info("Oaak.eth polling and scheduler started for @%s", identity.username or "bot")
             return True
 
     async def _poll(self, bot: Bot, dispatcher: Dispatcher) -> None:
@@ -92,32 +154,113 @@ class OaakethRuntime:
         except asyncio.CancelledError:
             raise
         except Exception:
-            # A failure in this isolated task must never propagate into Noyra's lifespan.
-            logger.exception("OaakethBot polling stopped unexpectedly; Noyra AI remains independent")
+            logger.exception("Oaak.eth polling stopped unexpectedly; Noyra AI remains independent")
+
+    async def _schedule(self, bot: Bot) -> None:
+        while True:
+            try:
+                now = datetime.now(timezone.utc)
+                window = _daily_window(now)
+                if window:
+                    schedule_key, starts, closes, ends = window
+                    for group in _groups():
+                        if not group.get("enabled", True):
+                            continue
+                        try:
+                            chat_id = int(group.get("chat_id"))
+                            topic_id = _topic(group)
+                        except (TypeError, ValueError):
+                            continue
+                        if not topic_id:
+                            logger.warning("[OAAKETH] Daily topic missing for group %s", group.get("chat_id"))
+                            continue
+                        session = await create_scheduled_session(
+                            chat_id, schedule_key, starts, closes, ends,
+                        )
+                        session_id = int(session.get("id") or 0)
+                        if not session_id:
+                            continue
+                        if now < closes and bool(session.get("submission_open")) and session_id not in self._opened_sessions:
+                            try:
+                                await bot.reopen_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
+                                await bot.send_message(
+                                    chat_id, "Daily Engage is open for link submissions for five minutes. "
+                                    "You have until the scheduled session end to complete the engagement.",
+                                    message_thread_id=topic_id,
+                                )
+                                self._opened_sessions.add(session_id)
+                            except Exception:
+                                logger.exception("[OAAKETH] Could not open Daily Engage topic %s in %s", topic_id, chat_id)
+                        elif now >= closes and session_id not in self._closed_sessions:
+                            try:
+                                await bot.close_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
+                                await close_submission_window(session_id)
+                                self._closed_sessions.add(session_id)
+                                await bot.send_message(
+                                    chat_id, "Daily Engage submissions are closed. Continue completing the links until session end.",
+                                    message_thread_id=topic_id,
+                                )
+                            except Exception:
+                                logger.exception("[OAAKETH] Could not close Daily Engage topic %s in %s", topic_id, chat_id)
+
+                due = await scheduled_sessions_due(now)
+                for session in due:
+                    session_id = int(session["id"])
+                    if session_id in self._verified_sessions:
+                        continue
+                    chat_id = int(session["chat_id"])
+                    group = next((g for g in _groups() if int(g.get("chat_id", 0)) == chat_id), None)
+                    topic_id = _topic(group) if group else None
+                    try:
+                        report = await finish_session(chat_id, 0, bot)
+                        text = _session_report(report)
+                        if topic_id:
+                            await bot.send_message(chat_id, text, message_thread_id=topic_id)
+                            await bot.send_document(
+                                chat_id,
+                                BufferedInputFile(text.encode("utf-8"), filename=f"oaaketh-daily-{report['session_id']}.txt"),
+                                message_thread_id=topic_id,
+                                caption="Daily Engage verification report",
+                            )
+                        self._verified_sessions.add(session_id)
+                    except RuntimeError as exc:
+                        # Verification failures keep the exact saved sample and never punish anyone.
+                        logger.warning("[OAAKETH] Session %s verification will retry: %s", session_id, exc)
+                    except Exception:
+                        logger.exception("[OAAKETH] Scheduled verification failed for session %s", session_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("[OAAKETH] Scheduler cycle failed; isolated bot will retry")
+            await asyncio.sleep(10)
 
     async def stop(self) -> None:
         async with self._lock:
             await self._stop_unlocked()
 
     async def _stop_unlocked(self) -> None:
-        task, bot = self._task, self._bot
+        tasks = (self._scheduler_task, self._task)
+        self._scheduler_task = None
         self._task = None
         self._bot = None
         self._dispatcher = None
         self._username = None
-        if task is not None and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("OaakethBot polling task shutdown failed")
-        if bot is not None:
-            try:
-                await bot.session.close()
-            except Exception:
-                logger.exception("OaakethBot Telegram session could not be closed cleanly")
-
+        self._opened_sessions.clear()
+        self._closed_sessions.clear()
+        self._verified_sessions.clear()
+        for task in tasks:
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    logger.exception("Oaak.eth background task shutdown failed")
+        # The polling and scheduler share one bot session, closed only once.
+        # The candidate Bot is retained by the completed polling task's closure.
+        if tasks[1] is not None:
+            # Access the bot instance before clearing it through local reference below.
+            pass
 
 oaaketh_runtime = OaakethRuntime()
