@@ -134,6 +134,8 @@ ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS scheduled_end_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS schedule_key TEXT;
+ALTER TABLE oaaketh_offenses
+    ADD COLUMN IF NOT EXISTS applied_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_oaaketh_scheduled_session
     ON oaaketh_sessions(chat_id,schedule_key) WHERE schedule_key IS NOT NULL;
 """
@@ -519,6 +521,10 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                        WHERE chat_id=$1 AND telegram_id=$2""",
                     int(chat_id), result["telegram_id"],
                 )
+            await pool().execute(
+                "UPDATE oaaketh_offenses SET applied_at=NOW() WHERE session_id=$1 AND telegram_id=$2",
+                session_id, result["telegram_id"],
+            )
         except Exception:
             logger.exception(
                 "[OAAKETH] Could not apply offense %s to member %s in chat %s",
@@ -740,3 +746,55 @@ async def sync_configured_group(chat_id: int, title: str) -> None:
            ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title,enabled=TRUE,updated_at=NOW()""",
         int(chat_id), str(title or "")[:255],
     )
+
+
+
+async def apply_pending_offenses(bot, limit: int = 100) -> int:
+    rows = await pool().fetch(
+        """SELECT id,chat_id,telegram_id,offense_number,created_at
+           FROM oaaketh_offenses WHERE applied_at IS NULL
+           ORDER BY created_at LIMIT $1""",
+        max(1, min(int(limit), 500)),
+    )
+    applied = 0
+    for row in rows:
+        offense = int(row["offense_number"])
+        chat_id = int(row["chat_id"])
+        telegram_id = int(row["telegram_id"])
+        try:
+            if offense in {1, 2}:
+                days = 7 if offense == 1 else 14
+                until = row["created_at"] + timedelta(days=days)
+                if until > datetime.now(timezone.utc):
+                    await bot.restrict_chat_member(
+                        chat_id=chat_id, user_id=telegram_id,
+                        permissions=ChatPermissions(
+                            can_send_messages=False, can_send_audios=False,
+                            can_send_documents=False, can_send_photos=False,
+                            can_send_videos=False, can_send_video_notes=False,
+                            can_send_voice_notes=False, can_send_polls=False,
+                            can_send_other_messages=False,
+                            can_add_web_page_previews=False,
+                        ),
+                        until_date=until,
+                    )
+                    await pool().execute(
+                        """UPDATE oaaketh_members SET muted_until=$3,updated_at=NOW()
+                           WHERE chat_id=$1 AND telegram_id=$2""",
+                        chat_id, telegram_id, until,
+                    )
+            else:
+                await bot.ban_chat_member(chat_id=chat_id, user_id=telegram_id)
+                await pool().execute(
+                    """UPDATE oaaketh_members SET kicked_at=NOW(),updated_at=NOW()
+                       WHERE chat_id=$1 AND telegram_id=$2""",
+                    chat_id, telegram_id,
+                )
+            await pool().execute(
+                "UPDATE oaaketh_offenses SET applied_at=NOW() WHERE id=$1 AND applied_at IS NULL",
+                int(row["id"]),
+            )
+            applied += 1
+        except Exception:
+            logger.exception("[OAAKETH] Pending offense %s could not be applied; it will retry", row["id"])
+    return applied
