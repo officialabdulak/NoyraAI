@@ -91,6 +91,27 @@ def _session_report(report: dict) -> str:
         lines.append(f"@{item['username']} — {status}")
     return "\n".join(lines) + "\n"
 
+def _session_code(schedule_key: str) -> str:
+    session = str(schedule_key or "").rsplit("-", 1)[-1].lower()
+    return {"morning": "S1", "afternoon": "S2", "night": "S3"}.get(session, "SESSION")
+
+
+def _submission_links_text(session_code: str, links: list[str]) -> str:
+    lines = [f"Oaak.eth Daily Engage · {session_code}", f"Submitted links: {len(links)}", ""]
+    if links:
+        lines.extend(f"{index}. {url}" for index, url in enumerate(links, 1))
+    else:
+        lines.append("No links were submitted for this session.")
+    return "\n".join(lines) + "\n"
+
+
+async def _session_submission_links(session_id: int) -> list[str]:
+    rows = await pool().fetch(
+        "SELECT tweet_url FROM oaaketh_submissions WHERE session_id=$1 ORDER BY id",
+        int(session_id),
+    )
+    return [str(row["tweet_url"]) for row in rows]
+
 
 class OaakethRuntime:
     """Owns only Oaak.eth's Bot session, dispatcher, scheduler and polling task."""
@@ -243,11 +264,25 @@ class OaakethRuntime:
                             try:
                                 await _close_topic(bot, chat_id, topic_id)
                                 await close_submission_window(session_id)
-                                self._closed_sessions.add(session_id)
+                                session_code = _session_code(schedule_key)
+                                links = await _session_submission_links(session_id)
+                                export_text = _submission_links_text(session_code, links)
+                                session_date = starts.strftime("%Y-%m-%d")
+                                await bot.send_document(
+                                    chat_id,
+                                    BufferedInputFile(
+                                        export_text.encode("utf-8"),
+                                        filename=f"oaaketh-{session_code.lower()}-{session_date}-links.txt",
+                                    ),
+                                    message_thread_id=topic_id,
+                                    caption=f"{session_code} submissions are closed · {len(links)} links",
+                                )
                                 await bot.send_message(
-                                    chat_id, "Daily Engage submissions are closed. Continue completing the links until session end.",
+                                    chat_id,
+                                    f"{session_code} submissions are closed. Engage with all {len(links)} submitted links until session end. Verification starts when the session ends.",
                                     message_thread_id=topic_id,
                                 )
+                                self._closed_sessions.add(session_id)
                             except Exception:
                                 logger.exception("[OAAKETH] Could not close Daily Engage topic %s in %s", topic_id, chat_id)
 
