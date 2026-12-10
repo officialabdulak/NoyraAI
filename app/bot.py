@@ -1513,7 +1513,7 @@ def _credits_purchase_keyboard(*, allow_gifting: bool = True, allow_purchase: bo
 async def _show_credits(target, telegram_id: int) -> None:
     role = await role_for(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
-    daily_label = "Daily allowance" if role == "admin" else "Daily free"
+    daily_label = "Subscription credits" if int(balances["daily_limit"]) == 500 else ("Daily allowance" if role == "admin" else "Daily free")
     cost = await repository.get_reply_credit_cost(telegram_id, role)
     giftable_balance = await repository.get_giftable_balance(telegram_id)
     x_views_bonus = await repository.get_x_views_bonus_status(telegram_id)
