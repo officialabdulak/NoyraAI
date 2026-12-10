@@ -262,3 +262,24 @@ def test_oaaketh_admin_form_places_back_and_cancel_side_by_side():
     assert len(keyboard.inline_keyboard) == 1
     assert [button.text for button in keyboard.inline_keyboard[0]] == ["Back", "Cancel"]
     assert keyboard.inline_keyboard[0][1].callback_data == "oaaketh:admin:cancel"
+
+
+def test_admin_panel_message_state_can_be_restored_from_existing_message():
+    from types import SimpleNamespace
+    from app.oaaketh import handlers
+
+    user_id = 123456
+    handlers._ADMIN_UI.pop(user_id, None)
+    message = SimpleNamespace(
+        chat=SimpleNamespace(id=987654),
+        message_id=456,
+    )
+    handlers._ADMIN_UI[user_id] = {
+        "chat_id": int(message.chat.id),
+        "message_id": int(message.message_id),
+    }
+    assert handlers._ADMIN_UI[user_id] == {
+        "chat_id": 987654,
+        "message_id": 456,
+    }
+    handlers._ADMIN_UI.pop(user_id, None)

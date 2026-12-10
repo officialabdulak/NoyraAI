@@ -718,6 +718,14 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     user_id = int(call.from_user.id)
+    # Panel coordinates used to live only in process memory. After a Railway
+    # deployment, restore them from the callback's own message so old buttons
+    # remain fully usable without requiring the user to send /start.
+    if call.message:
+        _ADMIN_UI[user_id] = {
+            "chat_id": int(call.message.chat.id),
+            "message_id": int(call.message.message_id),
+        }
     data = call.data or ""
     if data == "oaaketh:admin:home":
         _ADMIN_PENDING.pop(user_id, None)
