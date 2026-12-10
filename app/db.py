@@ -647,12 +647,11 @@ DECLARE
 BEGIN
     source_name := COALESCE(NEW.metadata->>'source','');
     IF NEW.entry_type = 'credit' AND NEW.amount > 0 THEN
+        -- P•C sources: verified payments, Super Admin P•C grants,
+        -- and P•C returned by an X Views refund or a user-gift claim/reversal.
+        -- Campaign/referral/admin G•C bonuses are intentionally excluded.
         IF NEW.reference LIKE 'payment:%' OR source_name = 'admin_purchase'
-           OR NEW.reference LIKE 'credit-bonus-7d:payment:%'
-           OR source_name = 'credit_bonus_7d_admin_purchase'
-           OR NEW.metadata->>'campaign' = 'credit_bonus_7d' THEN
-            delta := NEW.amount;
-        ELSIF source_name = 'x_views_refund' THEN
+           OR source_name = 'x_views_refund' OR NEW.reference LIKE 'gift-claim:%' THEN
             delta := NEW.amount;
         ELSIF NEW.reference LIKE 'gift-reverse:%' THEN
             delta := GREATEST(0, COALESCE((NEW.metadata->>'purchased_credits_restored')::BIGINT,0));
@@ -704,9 +703,7 @@ SET purchased_balance = GREATEST(0, COALESCE((
         CASE
             WHEN cl.entry_type='credit' AND cl.amount>0
                  AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
-                      OR cl.reference LIKE 'credit-bonus-7d:payment:%'
-                      OR cl.metadata->>'source'='credit_bonus_7d_admin_purchase'
-                      OR cl.metadata->>'campaign'='credit_bonus_7d')
+                      OR cl.reference LIKE 'gift-claim:%')
                 THEN cl.amount
             WHEN cl.entry_type='credit' AND cl.amount>0
                  AND cl.metadata->>'source'='x_views_refund'
@@ -752,9 +749,7 @@ SET giftable_balance = GREATEST(0, COALESCE((
         CASE
             WHEN cl.amount > 0 AND (
                 cl.reference LIKE 'payment:%'
-                OR cl.reference LIKE 'credit-bonus-7d:payment:%'
-                OR cl.metadata->>'campaign'='credit_bonus_7d'
-                OR cl.metadata->>'source' IN ('admin_purchase','user_gift','credit_bonus_7d_admin_purchase')
+                OR cl.metadata->>'source' IN ('admin_purchase','user_gift')
                 OR cl.reference LIKE 'gift-claim:%'
                 OR cl.reference LIKE 'gift-reverse:%'
             ) THEN cl.amount
