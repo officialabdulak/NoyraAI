@@ -134,6 +134,8 @@ ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS scheduled_end_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS schedule_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_oaaketh_scheduled_session
+    ON oaaketh_sessions(chat_id,schedule_key) WHERE schedule_key IS NOT NULL;
 """
 
 async def ensure_schema() -> None:
@@ -368,7 +370,7 @@ async def finish_session(chat_id: int, admin_id: int, bot) -> dict[str, Any]:
             session_id = int(session["id"])
             started_at = session["started_at"]
             if str(session["status"]) == "open":
-                ended_at = datetime.now(timezone.utc)
+                ended_at = session.get('scheduled_end_at') or datetime.now(timezone.utc)
                 sample = select_sample_tweets(list(submissions), 5)
                 selected_ids = [str(row["tweet_id"]) for row in sample]
                 await conn.execute(
@@ -636,3 +638,60 @@ async def mark_action_done(action_id: int, telegram_id: int) -> tuple[bool, int]
                 int(telegram_id), str(action["kind"]),
             )
             return inserted is not None, int(count or 0)
+
+
+async def create_scheduled_session(chat_id: int, schedule_key: str,
+                                  starts_at: datetime, submission_closes_at: datetime,
+                                  ends_at: datetime) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            existing = await conn.fetchrow(
+                "SELECT id,submission_open,status FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                int(chat_id), str(schedule_key),
+            )
+            if existing:
+                return dict(existing)
+            active = await conn.fetchval(
+                "SELECT id FROM oaaketh_sessions WHERE chat_id=$1 AND status IN ('open','verifying')",
+                int(chat_id),
+            )
+            if active:
+                return {"id": int(active), "submission_open": False, "status": "open"}
+            is_opening = starts_at <= now < submission_closes_at
+            row = await conn.fetchrow(
+                """INSERT INTO oaaketh_sessions
+                     (chat_id,started_by,started_at,submission_open,
+                      submission_closes_at,scheduled_end_at,schedule_key)
+                   VALUES($1,0,$2,$3,$4,$5,$6)
+                   ON CONFLICT(chat_id,schedule_key) WHERE schedule_key IS NOT NULL
+                   DO NOTHING RETURNING id,submission_open,status""",
+                int(chat_id), starts_at, is_opening, submission_closes_at,
+                ends_at, str(schedule_key),
+            )
+            if row:
+                return dict(row)
+            row = await conn.fetchrow(
+                "SELECT id,submission_open,status FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                int(chat_id), str(schedule_key),
+            )
+            return dict(row) if row else {}
+
+async def close_submission_window(session_id: int) -> bool:
+    result = await pool().execute(
+        """UPDATE oaaketh_sessions SET submission_open=FALSE
+           WHERE id=$1 AND submission_open=TRUE""",
+        int(session_id),
+    )
+    return str(result).endswith("1")
+
+async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
+    rows = await pool().fetch(
+        """SELECT id,chat_id,scheduled_end_at,status
+           FROM oaaketh_sessions
+           WHERE schedule_key IS NOT NULL AND status IN ('open','verification_failed')
+             AND scheduled_end_at <= $1
+           ORDER BY scheduled_end_at""",
+        now,
+    )
+    return [dict(row) for row in rows]
