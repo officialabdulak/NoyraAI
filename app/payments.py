@@ -852,7 +852,7 @@ class PaymentService:
         )
         if active:
             raise PaymentError(
-                "You already have an active crypto checkout. Verify it or wait for it to expire."
+                "You already have an active crypto checkout. Verify that order before opening another one."
             )
 
         address = await self.ensure_deposit_wallet(telegram_id)
@@ -877,7 +877,7 @@ class PaymentService:
                 )
                 if active:
                     raise PaymentError(
-                        "You already have an active crypto checkout. Verify it or wait for it to expire."
+                        "You already have an active crypto checkout. Verify that order before opening another one."
                     )
                 row = await conn.fetchrow(
                     """
