@@ -637,7 +637,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             current = (group.get("topics") or {}).get(key, 0)
             await _prompt_input(
                 call, "topic",
-                f"<b>{_TOPIC_LABELS[key]}</b>\nGroup: {html.escape(str(group.get('title') or 'Group'))}\nCurrent ID: <code>{current or 'Off'}</code>\n\nSend the new topic ID. Send <code>0</code> to remove this topic.",
+                f"<b>{_TOPIC_LABELS[key]}</b>\nGroup: {html.escape(str(group.get('title') or 'Group'))}\nCurrent ID: <code>{current or 'Off'}</code>\n\nSend the new topic ID. Send <code>0</code> to remove it. For Welcome, send the group ID to post in the main chat, or a topic ID to post in that forum topic.",
                 _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
                 chat_id=chat_id, topic_key=key,
             )
