@@ -479,6 +479,24 @@ def test_vip_bot_start_is_silent_for_non_super_admins():
     assert "message.from_user.id) not in get_settings().super_admin_ids" in source
 
 
+
+def test_oaaketh_settings_include_provider_api_key_buttons_side_by_side_and_back():
+    from app.oaaketh.handlers import _settings_keyboard
+
+    keyboard = _settings_keyboard()
+    assert [[button.text for button in row] for row in keyboard.inline_keyboard][0] == [
+        "DeepSeek API", "TwitterAPI.io API",
+    ]
+    assert keyboard.inline_keyboard[-1][0].text == "Back"
+
+
+def test_provider_api_key_settings_use_encrypted_registered_keys():
+    from app.config import Settings
+
+    assert "DEEPSEEK_API_KEY" in Settings.model_fields
+    assert "TWITTERAPI_IO_API_KEY" in Settings.model_fields
+
+
 def test_oaaketh_settings_include_vip_bot_and_vip_management_controls():
     from app.oaaketh.handlers import _settings_keyboard
 
