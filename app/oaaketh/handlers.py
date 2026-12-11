@@ -297,8 +297,7 @@ async def _manual_moderation(message: Message, *, mute: bool) -> None:
     if not warning_topic or int(message.message_thread_id or 0) != warning_topic:
         return
     try:
-        actor = await message.bot.get_chat_member(message.chat.id, message.from_user.id)
-    except Exception:
+        actor = await message.bot.get_chat_member(message.chat.id, message.from_user.id)    except Exception:
         logger.exception("[OAAKETH] Could not verify manual moderation permissions")
         return
     actor_status = getattr(actor.status, "value", actor.status)
@@ -597,8 +596,7 @@ def _groups_keyboard(action: str = "group") -> InlineKeyboardMarkup:
                 text=title,
                 callback_data=f"oaaketh:admin:{action}:{chat_id}",
                 style="success",
-            ))
-        if row:
+            ))        if row:
             rows.append(row)
     rows.append([
         InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success"),
@@ -847,10 +845,8 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         return
     elif data == "oaaketh:admin:groups":
         groups = _groups()
-        rows = [
-            [InlineKeyboardButton(text="Add Group", callback_data="oaaketh:admin:add", style="success"),
-             InlineKeyboardButton(text="Remove Group", callback_data="oaaketh:admin:remove", style="success")],
-        ]
+        rows = []
+        # Show configured group buttons first (e.g. Noyra Engagement).
         for index in range(0, len(groups), 2):
             row = []
             for item in groups[index:index + 2]:
@@ -866,6 +862,11 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 ))
             if row:
                 rows.append(row)
+        # Add/Remove actions share one row beneath the group selectors.
+        rows.append([
+            InlineKeyboardButton(text="Add Groups", callback_data="oaaketh:admin:add", style="success"),
+            InlineKeyboardButton(text="Remove Groups", callback_data="oaaketh:admin:remove", style="success"),
+        ])
         rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
         body = "<b>Manage Groups</b>\n\nAdd or remove a group, or select one to edit its settings."
         if not groups:
@@ -897,8 +898,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 call, panel_key, "topic",
                 f"<b>{_TOPIC_LABELS[key]}</b>\nGroup: {html.escape(str(group.get('title') or 'Group'))}\nCurrent ID: <code>{current or 'Off'}</code>\n\nSend the new topic ID. Send <code>0</code> to remove it. For Welcome, send the group ID to post in the main chat, or a topic ID to post in that forum topic.",
                 _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
-                chat_id=chat_id, topic_key=key,
-            )
+                chat_id=chat_id, topic_key=key,            )
     elif data.startswith("oaaketh:admin:editgroup:"):
         chat_id = int(data.rsplit(":", 1)[1])
         group = _find_group(_groups(), chat_id)
