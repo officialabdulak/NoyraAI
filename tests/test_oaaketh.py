@@ -259,7 +259,7 @@ def test_oaaketh_admin_keyboard_uses_green_default_and_blue_for_selected_action(
 
     selected = _admin_keyboard("admins")
     styles = [button.style for row in selected.inline_keyboard for button in row]
-    assert styles == ["success", "success", "primary"]
+    assert styles == ["success", "primary", "success"]
 
 
 def test_oaaketh_action_keyboard_turns_done_button_blue_after_click():
@@ -303,13 +303,13 @@ def test_daily_engage_report_uses_approved_and_defaulter_labels():
 
 
 
-def test_oaaketh_admin_panel_places_settings_above_group_and_admin_actions():
+def test_oaaketh_admin_panel_places_settings_below_group_and_admin_actions():
     from app.oaaketh.handlers import _admin_keyboard
 
     keyboard = _admin_keyboard()
     assert [len(row) for row in keyboard.inline_keyboard] == [1, 2]
-    assert keyboard.inline_keyboard[0][0].text == "Settings"
-    assert [button.text for button in keyboard.inline_keyboard[1]] == ["Manage Groups", "Add Admins"]
+    assert [button.text for button in keyboard.inline_keyboard[0]] == ["Manage Groups", "Add Admins"]
+    assert keyboard.inline_keyboard[1][0].text == "Settings"
     assert all(button.style == "success" for row in keyboard.inline_keyboard for button in row)
 
 
