@@ -1273,7 +1273,9 @@ async def add_oaaketh_admin(telegram_id: int, actor_id: int) -> None:
     await pool().execute(
         """INSERT INTO oaaketh_admins(telegram_id,role,added_by)
            VALUES($1,'admin',$2)
-           ON CONFLICT(telegram_id) DO UPDATE SET role='admin',added_by=EXCLUDED.added_by""",
+           ON CONFLICT(telegram_id) DO UPDATE SET
+             role=CASE WHEN oaaketh_admins.role='owner' THEN 'owner' ELSE 'admin' END,
+             added_by=EXCLUDED.added_by""",
         int(telegram_id), int(actor_id),
     )
     await record_oaaketh_event("admin.added", "admin", telegram_id, actor_telegram_id=actor_id, payload={"role": "admin"})
