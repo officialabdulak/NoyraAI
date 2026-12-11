@@ -155,3 +155,108 @@ def test_persist_bot_token_rejects_placeholder(monkeypatch) -> None:
     monkeypatch.setenv("NOYRA_MASTER_KEY", "test-master-key-" + "x" * 40)
     with pytest.raises(ValueError):
         asyncio.run(secure_config.persist_bot_token("0"))
+
+
+
+def test_selective_encrypted_settings_loads_only_allowlisted_bot_settings(monkeypatch) -> None:
+    import app.secure_config as secure_config
+    from app.config import Settings
+
+    monkeypatch.setenv("NOYRA_MASTER_KEY", "test-master-key-" + "x" * 40)
+    monkeypatch.setenv("OAAKETH_BOT_TOKEN", "0")
+    settings = Settings(BOT_TOKEN="0", DATABASE_URL="postgresql://test", OAAKETH_BOT_TOKEN="0")
+    cipher = secure_config._cipher()
+    rows = [
+        {
+            "setting_key": "OAAKETH_BOT_TOKEN",
+            "encrypted_value": secure_config._encrypt(cipher, "OAAKETH_BOT_TOKEN", "saved-oaak-token"),
+        },
+        {
+            "setting_key": "OAAKETH_BOT_ENABLED",
+            "encrypted_value": secure_config._encrypt(cipher, "OAAKETH_BOT_ENABLED", True),
+        },
+    ]
+
+    class FakeConnection:
+        query = ""
+        args = ()
+
+        async def execute(self, query, *args):
+            return None
+
+        async def fetch(self, query, *args):
+            self.query = query
+            self.args = args
+            return rows
+
+    connection = FakeConnection()
+
+    class AcquireContext:
+        async def __aenter__(self):
+            return connection
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeDatabase:
+        def acquire(self):
+            return AcquireContext()
+
+    monkeypatch.setattr(secure_config, "get_settings", lambda: settings)
+    monkeypatch.setattr(secure_config, "pool", lambda: FakeDatabase())
+
+    asyncio.run(
+        secure_config.load_encrypted_settings(
+            include_keys={"OAAKETH_BOT_TOKEN", "OAAKETH_BOT_ENABLED"},
+            require_bot_token=False,
+        )
+    )
+
+    assert "ANY($1::text[])" in connection.query
+    assert set(connection.args[0]) == {"OAAKETH_BOT_TOKEN", "OAAKETH_BOT_ENABLED"}
+    assert settings.OAAKETH_BOT_TOKEN == "saved-oaak-token"
+    assert settings.OAAKETH_BOT_ENABLED is True
+    assert settings.BOT_TOKEN == "0"
+
+
+def test_selective_encrypted_settings_allows_explicit_railway_bot_token_override(monkeypatch) -> None:
+    import app.secure_config as secure_config
+    from app.config import Settings
+
+    monkeypatch.setenv("NOYRA_MASTER_KEY", "test-master-key-" + "x" * 40)
+    monkeypatch.setenv("OAAKETH_BOT_TOKEN", "railway-override-token")
+    settings = Settings(BOT_TOKEN="0", DATABASE_URL="postgresql://test", OAAKETH_BOT_TOKEN="railway-override-token")
+    cipher = secure_config._cipher()
+    encrypted = secure_config._encrypt(cipher, "OAAKETH_BOT_TOKEN", "database-token")
+
+    class FakeConnection:
+        async def execute(self, query, *args):
+            return None
+
+        async def fetch(self, query, *args):
+            return [{"setting_key": "OAAKETH_BOT_TOKEN", "encrypted_value": encrypted}]
+
+    connection = FakeConnection()
+
+    class AcquireContext:
+        async def __aenter__(self):
+            return connection
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeDatabase:
+        def acquire(self):
+            return AcquireContext()
+
+    monkeypatch.setattr(secure_config, "get_settings", lambda: settings)
+    monkeypatch.setattr(secure_config, "pool", lambda: FakeDatabase())
+
+    asyncio.run(
+        secure_config.load_encrypted_settings(
+            include_keys={"OAAKETH_BOT_TOKEN"},
+            require_bot_token=False,
+        )
+    )
+
+    assert settings.OAAKETH_BOT_TOKEN == "railway-override-token"
