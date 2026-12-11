@@ -121,6 +121,21 @@ def _session_code(schedule_key: str) -> str:
     return {"morning": "S1", "afternoon": "S2", "night": "S3"}.get(session, "SESSION")
 
 
+def _session_export_filename(schedule_key: str) -> str:
+    session_code = _session_code(schedule_key)
+    session_number = {"S1": 1, "S2": 2, "S3": 3}.get(session_code, 0)
+    return f"Session {session_number}.txt" if session_number else "Session.txt"
+
+
+def _session_open_text(session_code: str, starts: datetime, closes: datetime, now: datetime) -> str:
+    if now >= closes:
+        return (
+            f"{session_code} Engage session opened at {starts:%H:%M} UTC. "
+            "The five-minute submission window has closed."
+        )
+    return f"{session_code} Engage session is now open. Submit your links within five minutes."
+
+
 def _submission_links_text(session_code: str, links: list[str]) -> str:
     lines = [f"Oaak.eth Daily Engage · {session_code}", f"Submitted links: {len(links)}", ""]
     if links:
@@ -362,24 +377,30 @@ class OaakethRuntime:
                         session_id = int(session.get("id") or 0)
                         if not session_id:
                             continue
-                        if now < closes and bool(session.get("submission_open")) and not session.get("daily_topic_open_notice_sent_at"):
+                        if not session.get("daily_topic_open_notice_sent_at"):
                             if await claim_daily_topic_open(session_id, now):
                                 try:
-                                    await _reopen_topic(bot, chat_id, topic_id)
+                                    if now < closes and bool(session.get("submission_open")):
+                                        await _reopen_topic(bot, chat_id, topic_id)
                                     await bot.send_message(
-                                        chat_id, "Daily Engage is now open. Submit your links within five minutes.",
+                                        chat_id,
+                                        _session_open_text(_session_code(schedule_key), starts, closes, now),
                                         message_thread_id=topic_id,
                                     )
                                     await complete_daily_topic_open(session_id)
                                     self._opened_sessions.add(session_id)
                                     await record_oaaketh_event(
                                         "session.opened", "session", session_id,
-                                        payload={"chat_id": chat_id, "schedule_key": schedule_key},
+                                        payload={
+                                            "chat_id": chat_id,
+                                            "schedule_key": schedule_key,
+                                            "late_notice": now >= closes,
+                                        },
                                     )
                                 except Exception:
                                     await release_daily_topic_open(session_id)
-                                    logger.exception("[OAAKETH] Could not open Daily Engage topic %s in %s", topic_id, chat_id)
-                        elif now >= closes and (
+                                    logger.exception("[OAAKETH] Could not announce Daily Engage opening for topic %s in %s", topic_id, chat_id)
+                        if now >= closes and (
                             not session.get("submission_links_exported_at")
                             or not session.get("submission_closed_notice_sent_at")
                             or (
@@ -405,12 +426,11 @@ class OaakethRuntime:
                                     if claimed:
                                         try:
                                             export_text = _submission_links_text(session_code, links)
-                                            session_date = starts.strftime("%Y-%m-%d")
                                             await bot.send_document(
                                                 chat_id,
                                                 BufferedInputFile(
                                                     export_text.encode("utf-8"),
-                                                    filename=f"oaaketh-{session_code.lower()}-{session_date}-links.txt",
+                                                    filename=_session_export_filename(schedule_key),
                                                 ),
                                                 message_thread_id=topic_id,
                                                 caption=f"{session_code} submissions are closed · {len(links)} links",
