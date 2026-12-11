@@ -382,6 +382,10 @@ class OaakethRuntime:
                         elif now >= closes and (
                             not session.get("submission_links_exported_at")
                             or not session.get("submission_closed_notice_sent_at")
+                            or (
+                                _configured_topic(group, "approved_done")
+                                and not session.get("done_prompt_message_id")
+                            )
                         ):
                             try:
                                 await _close_topic(bot, chat_id, topic_id)
@@ -455,22 +459,37 @@ class OaakethRuntime:
                                             )
                                             raise
                                 approved_topic = _configured_topic(group, "approved_done")
-                                if approved_topic:
-                                    prompt_row = await pool().fetchrow(
-                                        "SELECT done_prompt_message_id FROM oaaketh_sessions WHERE id=$1",
+                                if approved_topic and not session.get("done_prompt_message_id"):
+                                    claimed_prompt = await pool().fetchval(
+                                        """UPDATE oaaketh_sessions
+                                           SET done_prompt_claimed_at=NOW()
+                                           WHERE id=$1 AND done_prompt_message_id IS NULL
+                                             AND (done_prompt_claimed_at IS NULL
+                                                  OR done_prompt_claimed_at < NOW()-INTERVAL '10 minutes')
+                                           RETURNING id""",
                                         session_id,
                                     )
-                                    if prompt_row and not prompt_row["done_prompt_message_id"]:
-                                        prompt = await bot.send_message(
-                                            chat_id,
-                                            f"Do you complete {session_code} Engage?",
-                                            message_thread_id=approved_topic,
-                                            reply_markup=_done_keyboard(session_id),
-                                        )
-                                        await pool().execute(
-                                            "UPDATE oaaketh_sessions SET done_prompt_message_id=$2 WHERE id=$1 AND done_prompt_message_id IS NULL",
-                                            session_id, prompt.message_id,
-                                        )
+                                    if claimed_prompt:
+                                        try:
+                                            prompt = await bot.send_message(
+                                                chat_id,
+                                                f"Do you complete {session_code} Engage?",
+                                                message_thread_id=approved_topic,
+                                                reply_markup=_done_keyboard(session_id),
+                                            )
+                                            await pool().execute(
+                                                """UPDATE oaaketh_sessions
+                                                   SET done_prompt_message_id=$2,done_prompt_claimed_at=NULL
+                                                   WHERE id=$1 AND done_prompt_message_id IS NULL""",
+                                                session_id, prompt.message_id,
+                                            )
+                                        except Exception:
+                                            await pool().execute(
+                                                """UPDATE oaaketh_sessions SET done_prompt_claimed_at=NULL
+                                                   WHERE id=$1 AND done_prompt_message_id IS NULL""",
+                                                session_id,
+                                            )
+                                            raise
                                 self._closed_sessions.add(session_id)
                             except Exception:
                                 logger.exception("[OAAKETH] Could not close Daily Engage topic %s in %s", topic_id, chat_id)
