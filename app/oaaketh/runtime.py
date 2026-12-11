@@ -20,7 +20,8 @@ from .engagement import (
     create_scheduled_session, ensure_schema, sync_configured_group,
     finish_session, scheduled_sessions_due, claim_scheduled_verification,
     release_scheduled_verification, complete_scheduled_verification,
-    record_oaaketh_event,
+    record_oaaketh_event, claim_daily_topic_open, complete_daily_topic_open,
+    release_daily_topic_open,
 )
 from .handlers import register_handlers
 
@@ -361,16 +362,23 @@ class OaakethRuntime:
                         session_id = int(session.get("id") or 0)
                         if not session_id:
                             continue
-                        if now < closes and bool(session.get("submission_open")) and session_id not in self._opened_sessions:
-                            try:
-                                await _reopen_topic(bot, chat_id, topic_id)
-                                await bot.send_message(
-                                    chat_id, "Daily Engage is now open. Submit your links within five minutes.",
-                                    message_thread_id=topic_id,
-                                )
-                                self._opened_sessions.add(session_id)
-                            except Exception:
-                                logger.exception("[OAAKETH] Could not open Daily Engage topic %s in %s", topic_id, chat_id)
+                        if now < closes and bool(session.get("submission_open")) and not session.get("daily_topic_open_notice_sent_at"):
+                            if await claim_daily_topic_open(session_id, now):
+                                try:
+                                    await _reopen_topic(bot, chat_id, topic_id)
+                                    await bot.send_message(
+                                        chat_id, "Daily Engage is now open. Submit your links within five minutes.",
+                                        message_thread_id=topic_id,
+                                    )
+                                    await complete_daily_topic_open(session_id)
+                                    self._opened_sessions.add(session_id)
+                                    await record_oaaketh_event(
+                                        "session.opened", "session", session_id,
+                                        payload={"chat_id": chat_id, "schedule_key": schedule_key},
+                                    )
+                                except Exception:
+                                    await release_daily_topic_open(session_id)
+                                    logger.exception("[OAAKETH] Could not open Daily Engage topic %s in %s", topic_id, chat_id)
                         elif now >= closes and (
                             not session.get("submission_links_exported_at")
                             or not session.get("submission_closed_notice_sent_at")
