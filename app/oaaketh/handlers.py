@@ -636,7 +636,7 @@ def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
 
 
 def _home_text(user) -> str:
-    return "<b>Welcome back, 𝗢𝗮𝗮𝗸.𝗲𝘁𝗵</b>\\n\\nSuper Admin Control Panel."
+    return "<b>Welcome back, 𝗢𝗮𝗮𝗸.𝗲𝘁𝗵</b>\n\nSuper Admin Control Panel."
 
 
 async def _settings_text(bot) -> str:
