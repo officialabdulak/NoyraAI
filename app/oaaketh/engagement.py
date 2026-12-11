@@ -445,8 +445,8 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
             else:
                 # A session may be retried after an older five-link verification
                 # was interrupted. Expand it to the complete saved submission set.
-                sample = list(submissions)
-                selected_ids = [str(row["tweet_id"]) for row in sample]
+                checked_submissions = list(submissions)
+                selected_ids = [str(row["tweet_id"]) for row in checked_submissions]
                 if not checked_submissions or not session["ended_at"]:
                     raise RuntimeError("The saved verification link list is incomplete; no punishment was applied.")
                 ended_at = session["ended_at"]
