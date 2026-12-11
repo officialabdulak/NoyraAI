@@ -448,7 +448,7 @@ async def _deliver_due(bot, now: datetime) -> None:
 
 
 CREDIT_BONUS_CAMPAIGN_START = datetime(2026, 12, 5, tzinfo=timezone.utc)
-CREDIT_BONUS_CAMPAIGN_END = CREDIT_BONUS_CAMPAIGN_START + timedelta(days=7)
+CREDIT_BONUS_CAMPAIGN_END = datetime(2026, 12, 11, tzinfo=timezone.utc)
 
 
 def _credit_bonus_campaign_message(now: datetime) -> str:
