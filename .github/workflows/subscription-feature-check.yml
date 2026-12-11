@@ -5,7 +5,7 @@ on:
     branches: [feature/subscriptions-whitelist-ads]
 
 concurrency:
-  group: subscription-feature-check-\${{ github.ref }}
+  group: subscription-feature-check-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
