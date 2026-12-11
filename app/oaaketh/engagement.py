@@ -147,6 +147,10 @@ ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS submission_links_exported_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS submission_closed_notice_sent_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS submission_links_export_claimed_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS submission_closed_notice_claimed_at TIMESTAMPTZ;
 -- Existing closed scheduled sessions have already been announced by the
 -- previous in-memory scheduler; persist that fact across future restarts.
 UPDATE oaaketh_sessions
