@@ -61,8 +61,8 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
         return
     post_url = str(order.get("post_url") or "").strip()
     linked_views = (
-        f'<a href="{html.escape(post_url, quote=True)}">X Views</a>'
-        if post_url else "X Views"
+        f'<a href="{html.escape(post_url, quote=True)}">𝕏 Views</a>'
+        if post_url else "𝕏 Views"
     )
     if delivery == "quick":
         body = (
