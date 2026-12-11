@@ -123,6 +123,11 @@ CREATE TABLE IF NOT EXISTS oaaketh_action_links (
 );
 CREATE INDEX IF NOT EXISTS ix_oaaketh_action_links_progress
     ON oaaketh_action_links(chat_id,kind,status,id);
+-- Bot admins may publish repeated tasks; duplicate prevention is enforced in code for members only.
+ALTER TABLE oaaketh_action_links
+    DROP CONSTRAINT IF EXISTS oaaketh_action_links_chat_id_kind_url_key;
+CREATE INDEX IF NOT EXISTS ix_oaaketh_action_links_duplicate_lookup
+    ON oaaketh_action_links(chat_id,kind,url);
 CREATE TABLE IF NOT EXISTS oaaketh_action_completions (
     action_id BIGINT NOT NULL REFERENCES oaaketh_action_links(id) ON DELETE CASCADE,
     telegram_id BIGINT NOT NULL,
@@ -948,7 +953,8 @@ async def link_identity(conn, chat_id: int, telegram_id: int, x_username: str,
     return clean
 
 async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: int,
-                          username: str | None, url: str, display_name: str = "") -> tuple[int, int]:
+                          username: str | None, url: str, display_name: str = "",
+                          *, privileged: bool = False) -> tuple[int, int]:
     if kind not in {"like","repost"}:
         raise ValueError("Unsupported engagement action.")
     parsed = parse_tweet_url(url)
@@ -957,40 +963,53 @@ async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: i
     clean = parsed.username.lower()
     async with pool().acquire() as conn:
         async with conn.transaction():
-            await link_identity(conn, chat_id, telegram_id, clean, username, display_name)
-            required = 20 if kind == "like" else 15
-            available_other_links = await conn.fetchval(
-                """SELECT COUNT(*) FROM oaaketh_action_links
-                   WHERE chat_id=$1 AND kind=$2 AND status='open'
-                     AND owner_telegram_id<>$3""",
-                int(chat_id), kind, int(telegram_id),
-            )
-            # New groups need a seeding phase: allow members to publish links until
-            # this member has enough OTHER open links available to complete.
-            if _should_enforce_action_submission_gate(available_other_links, required):
-                completed = await conn.fetchval(
-                    """SELECT COUNT(*) FROM oaaketh_action_completions c
-                       JOIN oaaketh_action_links a ON a.id=c.action_id
-                       WHERE c.telegram_id=$1 AND a.kind=$2 AND a.chat_id=$3
-                         AND a.owner_telegram_id<>$1""",
-                    int(telegram_id), kind, int(chat_id),
+            # Owners and bot admins can submit any author's post without claiming
+            # that X identity or being subject to member progress/duplicate rules.
+            if not privileged:
+                await link_identity(conn, chat_id, telegram_id, clean, username, display_name)
+                await conn.fetchval(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    f"{int(chat_id)}:{kind}:{parsed.url}",
                 )
-                if int(completed or 0) < required:
-                    raise ValueError(
-                        f"Complete {required} other {kind} links first. "
-                        f"Your progress is {int(completed or 0)}/{required}."
+                duplicate = await conn.fetchval(
+                    """SELECT EXISTS(
+                         SELECT 1 FROM oaaketh_action_links
+                         WHERE chat_id=$1 AND kind=$2 AND url=$3
+                       )""",
+                    int(chat_id), kind, parsed.url,
+                )
+                if duplicate:
+                    raise ValueError("That post has already been submitted in this topic.")
+                required = 20 if kind == "like" else 15
+                available_other_links = await conn.fetchval(
+                    """SELECT COUNT(*) FROM oaaketh_action_links
+                       WHERE chat_id=$1 AND kind=$2 AND status='open'
+                         AND owner_telegram_id<>$3""",
+                    int(chat_id), kind, int(telegram_id),
+                )
+                # New groups need a seeding phase: allow members to publish links until
+                # this member has enough OTHER open links available to complete.
+                if _should_enforce_action_submission_gate(available_other_links, required):
+                    completed = await conn.fetchval(
+                        """SELECT COUNT(*) FROM oaaketh_action_completions c
+                           JOIN oaaketh_action_links a ON a.id=c.action_id
+                           WHERE c.telegram_id=$1 AND a.kind=$2 AND a.chat_id=$3
+                             AND a.owner_telegram_id<>$1""",
+                        int(telegram_id), kind, int(chat_id),
                     )
+                    if int(completed or 0) < required:
+                        raise ValueError(
+                            f"Complete {required} other {kind} links first. "
+                            f"Your progress is {int(completed or 0)}/{required}."
+                        )
             row = await conn.fetchrow(
                 """INSERT INTO oaaketh_action_links
                      (chat_id,topic_id,kind,owner_telegram_id,x_username,url,tweet_id)
                    VALUES($1,$2,$3,$4,$5,$6,$7)
-                   ON CONFLICT(chat_id,kind,url) DO NOTHING
                    RETURNING id""",
                 int(chat_id), int(topic_id), kind, int(telegram_id), clean,
                 parsed.url, parsed.tweet_id,
             )
-            if not row:
-                raise ValueError("That post has already been submitted in this topic.")
             count = await conn.fetchval(
                 "SELECT COUNT(*) FROM oaaketh_action_links WHERE chat_id=$1 AND kind=$2 AND status='open'",
                 int(chat_id), kind,
@@ -998,23 +1017,36 @@ async def add_link_action(chat_id: int, topic_id: int, kind: str, telegram_id: i
             return int(row["id"]), int(count or 0)
 
 async def add_follow_profile(chat_id: int, topic_id: int, telegram_id: int,
-                             username: str | None, display_name: str, url: str) -> int:
+                             username: str | None, display_name: str, url: str,
+                             *, privileged: bool = False) -> int:
     x_username = parse_profile_url(url)
     if not x_username:
-        raise ValueError("Send your X profile link, for example https://x.com/username.")
+        raise ValueError("Send a valid X profile link, for example https://x.com/username.")
     async with pool().acquire() as conn:
         async with conn.transaction():
-            await link_identity(conn, chat_id, telegram_id, x_username, username, display_name)
+            if not privileged:
+                await link_identity(conn, chat_id, telegram_id, x_username, username, display_name)
+                profile_url = f"https://x.com/{x_username}"
+                await conn.fetchval(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    f"{int(chat_id)}:follow:{profile_url}",
+                )
+                duplicate = await conn.fetchval(
+                    """SELECT EXISTS(
+                         SELECT 1 FROM oaaketh_action_links
+                         WHERE chat_id=$1 AND kind='follow' AND url=$2
+                       )""",
+                    int(chat_id), profile_url,
+                )
+                if duplicate:
+                    raise ValueError("Your X profile is already listed in this Follow topic.")
             row = await conn.fetchrow(
                 """INSERT INTO oaaketh_action_links
                      (chat_id,topic_id,kind,owner_telegram_id,x_username,url)
-                   VALUES($1,$2,'follow',$3,$4,$5)
-                   ON CONFLICT(chat_id,kind,url) DO NOTHING RETURNING id""",
+                   VALUES($1,$2,'follow',$3,$4,$5) RETURNING id""",
                 int(chat_id), int(topic_id), int(telegram_id), x_username,
                 f"https://x.com/{x_username}",
             )
-            if not row:
-                raise ValueError("Your X profile is already listed in this Follow topic.")
             return int(row["id"])
 
 async def mark_action_done(action_id: int, telegram_id: int, chat_id: int) -> tuple[bool, int]:
