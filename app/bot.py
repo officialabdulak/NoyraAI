@@ -8829,6 +8829,28 @@ async def _handle_reader_management_message(message: Message) -> bool:
     return True
 
 
+@router.callback_query(F.data.startswith("reply_admin:api_key:"))
+async def reply_admin_provider_api_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Send API credentials only in your private chat with Noyra.", show_alert=True)
+        return
+    provider = call.data.rsplit(":", 1)[-1]
+    if provider not in {"deepseek", "twitterapi"}:
+        await call.answer("Unknown API provider.", show_alert=True)
+        return
+    action = "deepseek_api_key" if provider == "deepseek" else "twitterapi_api_key"
+    label = "DeepSeek" if provider == "deepseek" else "TwitterAPI.io"
+    _pending_admin_actions[int(call.from_user.id)] = action
+    await call.message.answer(
+        f"<b>{label} API Key</b>\\n\\nSend the new API key in this private chat. It will be encrypted in Noyra's shared database, and your input message will be deleted.\\n\\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data == "reply_admin:status")
 async def reply_admin_status(
 
@@ -8893,6 +8915,11 @@ async def reply_admin_status(
         f"<b>Admins:</b> {counts['reply_admins']}"
     )
     rows = []
+    if role == "super_admin":
+        rows.append([
+            InlineKeyboardButton(style="success", text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
+            InlineKeyboardButton(style="success", text="TwitterAPI.io API", callback_data="reply_admin:api_key:twitterapi"),
+        ])
     if role == "super_admin":
         maintenance_button = InlineKeyboardButton(
             style="success",
@@ -9121,6 +9148,40 @@ async def _handle_pending_admin_action(
             "The replacement was validated by Telegram and encrypted in Neon runtime config.\n"
             f"Runtime: <b>{'RUNNING' if running else 'STOPPED · bot remains disabled'}</b>\n"
             "No Railway variable or database reset is required.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+        )
+        return True
+
+    if action in {"deepseek_api_key", "twitterapi_api_key"}:
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != "private":
+            await message.answer("Please send API keys only in your private chat with Noyra.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("API key setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:status"))
+            return True
+        if not raw or raw == "0":
+            await message.answer("Send a valid API key, or /cancel.")
+            return True
+        setting_key = "DEEPSEEK_API_KEY" if action == "deepseek_api_key" else "TWITTERAPI_IO_API_KEY"
+        label = "DeepSeek" if action == "deepseek_api_key" else "TwitterAPI.io"
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        try:
+            await secure_config.set_encrypted_setting(setting_key, raw)
+        except Exception:
+            logger.exception("Could not save encrypted %s API key", label)
+            await message.answer(f"Could not save {label} API key. Please try again.")
+            return True
+        await message.answer(
+            f"<b>{label} API key saved encrypted.</b>\\n\\nIt is stored in Noyra AI's shared database. Oaak.eth settings are untouched.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
         )
