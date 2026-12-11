@@ -775,6 +775,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         )
     elif data == "oaaketh:admin:close":
         _ADMIN_PENDING.pop(user_id, None)
+        await engagement.delete_oaaketh_admin_pending(user_id)
         await _edit_panel(call.bot, panel_key, "<b>Control panel closed.</b>\nSend /start to open it again.", InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Open Panel", callback_data="oaaketh:admin:home", style="success")
         ]]))
@@ -983,6 +984,7 @@ async def admin_input(message: Message) -> None:
     except Exception:
         logger.exception("[OAAKETH] Could not save encrypted group configuration")
         _ADMIN_PENDING.pop(user_id, None)
+        await engagement.delete_oaaketh_admin_pending(user_id)
         await _edit_panel(message.bot, panel_key, "Could not save settings. Please try again.", _admin_keyboard())
 
 
