@@ -1088,11 +1088,6 @@ CREATE TABLE IF NOT EXISTS support_ticket_replies (
 );
 CREATE INDEX IF NOT EXISTS ix_support_ticket_replies_ticket ON support_ticket_replies(ticket_id,created_at ASC);
 
--- Extend randomized schedules for the independent X Views recap notifications.
-ALTER TABLE notification_schedules DROP CONSTRAINT IF EXISTS notification_schedules_notification_type_check;
-ALTER TABLE notification_schedules ADD CONSTRAINT notification_schedules_notification_type_check
-    CHECK (notification_type IN ('daily_recap','comeback','mode_discovery','views_total_recap','views_daily_recap'));
-
 -- Per-user randomized notification schedules and idempotent broadcast deliveries.
 CREATE TABLE IF NOT EXISTS notification_schedules (
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
@@ -1105,6 +1100,12 @@ CREATE TABLE IF NOT EXISTS notification_schedules (
 );
 CREATE INDEX IF NOT EXISTS ix_notification_schedules_due
 ON notification_schedules(scheduled_at) WHERE sent_at IS NULL;
+
+-- Extend randomized schedules for independent X Views recap notifications.
+-- This runs after CREATE TABLE so fresh and existing databases both migrate safely.
+ALTER TABLE notification_schedules DROP CONSTRAINT IF EXISTS notification_schedules_notification_type_check;
+ALTER TABLE notification_schedules ADD CONSTRAINT notification_schedules_notification_type_check
+    CHECK (notification_type IN ('daily_recap','comeback','mode_discovery','views_total_recap','views_daily_recap'));
 
 CREATE TABLE IF NOT EXISTS notification_deliveries (
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
