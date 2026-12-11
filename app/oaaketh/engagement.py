@@ -263,6 +263,10 @@ async def register_group(chat_id: int, title: str, admin_id: int) -> None:
            SET title=EXCLUDED.title,enabled=TRUE,updated_at=NOW()""",
         int(chat_id), str(title or "")[:255], int(admin_id),
     )
+    await record_oaaketh_event(
+        "group.registered", "group", chat_id, actor_telegram_id=admin_id,
+        payload={"title": str(title or "")[:255]},
+    )
 
 
 async def group_is_enabled(chat_id: int) -> bool:
@@ -290,6 +294,11 @@ async def set_member_x(
              updated_at=NOW()""",
         int(chat_id), int(telegram_id), telegram_username, str(display_name or "")[:200], clean,
     )
+    await record_oaaketh_event(
+        "member.x_identity_updated", "member", f"{chat_id}:{telegram_id}",
+        actor_telegram_id=telegram_id,
+        payload={"chat_id": int(chat_id), "x_username": clean},
+    )
     return clean
 
 
@@ -311,6 +320,12 @@ async def start_session(chat_id: int, admin_id: int) -> int:
                 """INSERT INTO oaaketh_sessions(chat_id,started_by)
                    VALUES($1,$2) RETURNING id""",
                 int(chat_id), int(admin_id),
+            )
+            await conn.execute(
+                """INSERT INTO oaaketh_audit_log(event_type,entity_type,entity_id,actor_telegram_id,payload)
+                   VALUES('session.started','session',$1,$2,$3::jsonb)""",
+                str(session_id), int(admin_id),
+                json.dumps({"chat_id": int(chat_id)}, separators=(",", ":")),
             )
             return int(session_id)
 
@@ -368,6 +383,12 @@ async def add_submission(
             count = await conn.fetchval(
                 "SELECT COUNT(*) FROM oaaketh_submissions WHERE session_id=$1",
                 int(session["id"]),
+            )
+            await conn.execute(
+                """INSERT INTO oaaketh_audit_log(event_type,entity_type,entity_id,actor_telegram_id,payload)
+                   VALUES('submission.created','session',$1,$2,$3::jsonb)""",
+                str(session["id"]), int(telegram_id),
+                json.dumps({"chat_id": int(chat_id), "tweet_id": parsed.tweet_id, "submission_count": int(count or 0)}, separators=(",", ":")),
             )
             return True, int(count or 0)
 
