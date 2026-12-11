@@ -22,6 +22,7 @@ from .engagement import (
     release_scheduled_verification, complete_scheduled_verification,
     record_oaaketh_event, claim_daily_topic_open, complete_daily_topic_open,
     release_daily_topic_open,
+    recover_scheduled_submission_window,
 )
 from .handlers import register_handlers
 
@@ -378,13 +379,22 @@ class OaakethRuntime:
                         if not session_id:
                             continue
                         if not session.get("daily_topic_open_notice_sent_at"):
-                            if await claim_daily_topic_open(session_id, now):
+                            opening_now = datetime.now(timezone.utc)
+                            recovered_close = await recover_scheduled_submission_window(
+                                session_id, schedule_key, opening_now,
+                            )
+                            if recovered_close is not None:
+                                closes = recovered_close
+                                session["submission_open"] = True
+                            elif session.get("submission_closes_at") is not None:
+                                closes = session["submission_closes_at"]
+                            if await claim_daily_topic_open(session_id, opening_now):
                                 try:
-                                    if now < closes and bool(session.get("submission_open")):
+                                    if opening_now < closes and bool(session.get("submission_open")):
                                         await _reopen_topic(bot, chat_id, topic_id)
                                     await bot.send_message(
                                         chat_id,
-                                        _session_open_text(_session_code(schedule_key), starts, closes, now),
+                                        _session_open_text(_session_code(schedule_key), starts, closes, opening_now),
                                         message_thread_id=topic_id,
                                     )
                                     await complete_daily_topic_open(session_id)
@@ -394,13 +404,13 @@ class OaakethRuntime:
                                         payload={
                                             "chat_id": chat_id,
                                             "schedule_key": schedule_key,
-                                            "late_notice": now >= closes,
+                                            "late_notice": opening_now >= starts + timedelta(minutes=5),
                                         },
                                     )
                                 except Exception:
                                     await release_daily_topic_open(session_id)
                                     logger.exception("[OAAKETH] Could not announce Daily Engage opening for topic %s in %s", topic_id, chat_id)
-                        if now >= closes and (
+                        if datetime.now(timezone.utc) >= closes and (
                             not session.get("submission_links_exported_at")
                             or not session.get("submission_closed_notice_sent_at")
                             or (
