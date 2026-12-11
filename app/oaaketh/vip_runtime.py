@@ -83,6 +83,7 @@ async def _set_vip_tag(telegram_id: int, tag: str) -> tuple[int, list[str]]:
 
 
 _VIP_PENDING: set[int] = set()
+_VIP_PENDING_ACTION: dict[int, str] = {}
 
 
 def _vip_home_keyboard() -> InlineKeyboardMarkup:
@@ -92,15 +93,13 @@ def _vip_home_keyboard() -> InlineKeyboardMarkup:
 
 
 def _vip_members_keyboard(vips: list[dict]) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(style="success", text="Add VIP", callback_data="oaakethvip:add")]]
-    for item in vips:
-        label = str(item.get("telegram_username") or item.get("display_name") or item["telegram_id"])
-        rows.append([InlineKeyboardButton(
-            text=f"Remove {label}"[:60],
-            callback_data=f"oaakethvip:remove:{int(item['telegram_id'])}",
-        )])
-    rows.append([InlineKeyboardButton(style="success", text="Back", callback_data="oaakethvip:home")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="Add VIP", callback_data="oaakethvip:add"),
+            InlineKeyboardButton(style="danger", text="Remove VIP", callback_data="oaakethvip:remove"),
+        ],
+        [InlineKeyboardButton(style="success", text="Back", callback_data="oaakethvip:home")],
+    ])
 
 
 def _vip_members_text(vips: list[dict]) -> str:
@@ -147,30 +146,21 @@ async def _vip_admin_callbacks(call: CallbackQuery) -> None:
                 _vip_members_text(vips), parse_mode="HTML",
                 reply_markup=_vip_members_keyboard(vips),
             )
-    elif data == "oaakethvip:add":
+    elif data in {"oaakethvip:add", "oaakethvip:remove"}:
+        action = "add" if data.endswith(":add") else "remove"
         _VIP_PENDING.add(int(call.from_user.id))
+        _VIP_PENDING_ACTION[int(call.from_user.id)] = action
+        prompt = (
+            "<b>Activate VIP</b>\n\nSend the person's Telegram numeric user ID. Only you can activate accounts, up to 15 VIPs."
+            if action == "add" else
+            "<b>Remove VIP</b>\n\nSend the Telegram numeric user ID of the VIP you want to remove."
+        )
         await call.message.edit_text(
-            "<b>Activate VIP</b>\n\nSend the person's Telegram numeric user ID. Only you can activate accounts, up to 15 VIPs.",
+            prompt,
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="Back", callback_data="oaakethvip:manage"),
             ]]),
-        )
-    elif data.startswith("oaakethvip:remove:"):
-        target_id = int(data.rsplit(":", 1)[1])
-        removed = await engagement.remove_oaaketh_vip(target_id, int(call.from_user.id))
-        tag_note = ""
-        if removed:
-            cleared, errors = await _set_vip_tag(target_id, "")
-            tag_note = (
-                f"\nTelegram tag cleared in {cleared} group(s)."
-                if not errors else
-                "\nVIP access was removed, but the Telegram tag could not be cleared everywhere. Check Oaak.eth Manage Tags permission."
-            )
-        vips = await engagement.list_oaaketh_vips()
-        await call.message.edit_text(
-            ("VIP access removed." + tag_note + "\n\n" if removed else "That account is not an active VIP.\n\n") + _vip_members_text(vips),
-            parse_mode="HTML", reply_markup=_vip_members_keyboard(vips),
         )
     await call.answer()
 
@@ -183,34 +173,47 @@ async def _vip_admin_input(message: Message) -> None:
         or int(message.from_user.id) not in _VIP_PENDING
     ):
         return
+    action = _VIP_PENDING_ACTION.get(int(message.from_user.id), "add")
     try:
         target_id = int((message.text or "").strip())
         if target_id <= 0:
             raise ValueError("Send a valid Telegram user ID.")
-        await engagement.add_oaaketh_vip(
-            target_id, int(message.from_user.id),
-        )
+        if action == "add":
+            await engagement.add_oaaketh_vip(target_id, int(message.from_user.id))
+        else:
+            removed = await engagement.remove_oaaketh_vip(target_id, int(message.from_user.id))
+            if not removed:
+                raise ValueError("That Telegram user ID is not an active VIP.")
     except (TypeError, ValueError) as exc:
         await message.answer(str(exc))
         return
     except Exception:
-        logger.exception("[OAAKETH VIP] Super Admin could not activate VIP %s", (message.text or "").strip())
-        await message.answer("VIP activation failed. Please try again.")
+        logger.exception("[OAAKETH VIP] Super Admin could not %s VIP %s", action, (message.text or "").strip())
+        await message.answer("VIP update failed. Please try again.")
         return
     _VIP_PENDING.discard(int(message.from_user.id))
-    applied, tag_errors = await _set_vip_tag(target_id, "VIP")
+    _VIP_PENDING_ACTION.pop(int(message.from_user.id), None)
     try:
         await message.delete()
     except Exception:
         logger.debug("[OAAKETH VIP] Could not delete Super Admin VIP ID message", exc_info=True)
+    if action == "add":
+        applied, tag_errors = await _set_vip_tag(target_id, "VIP")
+        result_note = (
+            f"VIP activated.\nVIP tag applied in {applied} group(s)."
+            if not tag_errors else
+            "VIP activated.\nThe VIP tag could not be applied everywhere. Check Oaak.eth Manage Tags permission."
+        )
+    else:
+        cleared, tag_errors = await _set_vip_tag(target_id, "")
+        result_note = (
+            f"VIP removed.\nTelegram tag cleared in {cleared} group(s)."
+            if not tag_errors else
+            "VIP removed.\nThe Telegram tag could not be cleared everywhere. Check Oaak.eth Manage Tags permission."
+        )
     vips = await engagement.list_oaaketh_vips()
-    tag_note = (
-        f"\nVIP tag applied in {applied} group(s)."
-        if not tag_errors else
-        "\nVIP activated, but the group tag could not be applied everywhere. Make sure Oaak.eth is an admin with Manage Tags permission and the user is in the group."
-    )
     await message.answer(
-        f"VIP activated.{tag_note}\n\n{_vip_members_text(vips)}",
+        f"{result_note}\n\n{_vip_members_text(vips)}",
         parse_mode="HTML",
         reply_markup=_vip_members_keyboard(vips),
     )
