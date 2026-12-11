@@ -622,63 +622,16 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
     }
 
 
-async def clear_false_s1_offenses(bot) -> int:
-    """Undo false sanctions caused solely by requiring replies on members' own links."""
-    target_usernames = ("0xency", "officialabdulak")
-    anchor = await pool().fetchrow(
-        """SELECT s.id,s.chat_id
-           FROM oaaketh_sessions s
-           WHERE s.schedule_key LIKE '%-morning'
-             AND EXISTS (
-                 SELECT 1
-                 FROM oaaketh_submissions sub
-                 JOIN oaaketh_members member
-                   ON member.chat_id=sub.chat_id AND member.telegram_id=sub.telegram_id
-                 WHERE sub.session_id=s.id AND lower(member.x_username)=$1
-             )
-             AND EXISTS (
-                 SELECT 1
-                 FROM oaaketh_submissions sub
-                 JOIN oaaketh_members member
-                   ON member.chat_id=sub.chat_id AND member.telegram_id=sub.telegram_id
-                 WHERE sub.session_id=s.id AND lower(member.x_username)=$2
-             )
-           ORDER BY s.started_at DESC
-           LIMIT 1""",
-        *target_usernames,
-    )
-    if not anchor:
-        return 0
-
-    chat_id = int(anchor["chat_id"])
-    anchor_session_id = int(anchor["id"])
-    repair_key = f"false-self-link-sanctions-v2:{chat_id}"
-    if await pool().fetchval(
-        "SELECT EXISTS(SELECT 1 FROM oaaketh_sanction_repairs WHERE repair_key=$1)",
-        repair_key,
-    ):
-        return 0
-
-    members = await pool().fetch(
-        """SELECT DISTINCT member.chat_id,member.telegram_id,lower(member.x_username) AS x_username
-           FROM oaaketh_members member
-           WHERE member.chat_id=$1 AND lower(member.x_username)=ANY($2::text[])""",
-        chat_id, list(target_usernames),
-    )
-    if {str(row["x_username"]) for row in members} != set(target_usernames):
-        return 0
-
-    # An offense is false when every missing tweet ID belongs to that same
-    # member. Those links are never part of their required outgoing replies.
-    false_offenses = await pool().fetch(
-        """SELECT offense.id,offense.session_id,offense.telegram_id,
-                  offense.action,offense.applied_at,member.x_username
+async def clear_false_self_link_offenses(bot) -> int:
+    """Remove false offenses from any session when every missing link is the member's own post."""
+    false_rows = await pool().fetch(
+        """SELECT offense.id,offense.chat_id,offense.telegram_id,offense.session_id,
+                  offense.offense_number,offense.action,offense.applied_at,
+                  offense.created_at,member.x_username
            FROM oaaketh_offenses offense
            JOIN oaaketh_members member
              ON member.chat_id=offense.chat_id AND member.telegram_id=offense.telegram_id
-           WHERE offense.chat_id=$1
-             AND lower(member.x_username)=ANY($2::text[])
-             AND jsonb_typeof(offense.missing_tweet_ids)='array'
+           WHERE jsonb_typeof(offense.missing_tweet_ids)='array'
              AND jsonb_array_length(offense.missing_tweet_ids)>0
              AND NOT EXISTS (
                  SELECT 1
@@ -687,77 +640,96 @@ async def clear_false_s1_offenses(bot) -> int:
                      SELECT 1
                      FROM oaaketh_submissions own
                      WHERE own.session_id=offense.session_id
+                       AND own.chat_id=offense.chat_id
                        AND own.telegram_id=offense.telegram_id
                        AND own.tweet_id=missing.tweet_id
                  )
              )
-           ORDER BY offense.created_at""",
-        chat_id, list(target_usernames),
+           ORDER BY offense.chat_id,offense.telegram_id,offense.created_at"""
     )
-    false_ids = [int(row["id"]) for row in false_offenses]
+    if not false_rows:
+        return 0
 
-    # Lift @0xency's known false mute, but preserve any separate active mute
-    # that was applied from a different, valid offense.
-    ency = next(row for row in members if str(row["x_username"]) == "0xency")
-    other_active_mute = await pool().fetchval(
-        """SELECT EXISTS(
-             SELECT 1 FROM oaaketh_offenses
-             WHERE chat_id=$1 AND telegram_id=$2
-               AND NOT (id=ANY($3::bigint[]))
-               AND applied_at IS NOT NULL
-               AND (
-                 (action='mute_7d' AND created_at + INTERVAL '7 days' > NOW())
-                 OR (action='mute_14d' AND created_at + INTERVAL '14 days' > NOW())
-               )
-           )""",
-        chat_id, int(ency["telegram_id"]), false_ids,
-    )
-    if not other_active_mute:
-        try:
-            await bot.restrict_chat_member(
-                chat_id=chat_id,
-                user_id=int(ency["telegram_id"]),
-                permissions=ChatPermissions(
-                    can_send_messages=True,
-                    can_send_audios=True,
-                    can_send_documents=True,
-                    can_send_photos=True,
-                    can_send_videos=True,
-                    can_send_video_notes=True,
-                    can_send_voice_notes=True,
-                    can_send_polls=True,
-                    can_send_other_messages=True,
-                    can_add_web_page_previews=True,
-                ),
-            )
-        except Exception:
-            logger.exception("[OAAKETH] Could not lift the false S1 mute for @0xency; cleanup will retry")
-            return 0
+    grouped: dict[tuple[int, int], list[Any]] = {}
+    for row in false_rows:
+        key = (int(row["chat_id"]), int(row["telegram_id"]))
+        grouped.setdefault(key, []).append(row)
 
-    own_link_rows = 0
-    async with pool().acquire() as conn:
-        async with conn.transaction():
-            if false_ids:
+    repaired = 0
+    for (chat_id, telegram_id), offenses in grouped.items():
+        false_ids = [int(row["id"]) for row in offenses]
+        false_mute_is_active = any(
+            row["applied_at"] is not None
+            and str(row["action"]) in {"mute_7d", "mute_14d"}
+            and row["created_at"] + timedelta(
+                days=7 if str(row["action"]) == "mute_7d" else 14
+            ) > datetime.now(timezone.utc)
+            for row in offenses
+        )
+        other_active_mute = await pool().fetchval(
+            """SELECT EXISTS(
+                 SELECT 1 FROM oaaketh_offenses
+                 WHERE chat_id=$1 AND telegram_id=$2
+                   AND NOT (id=ANY($3::bigint[]))
+                   AND applied_at IS NOT NULL
+                   AND (
+                     (action='mute_7d' AND created_at + INTERVAL '7 days' > NOW())
+                     OR (action='mute_14d' AND created_at + INTERVAL '14 days' > NOW())
+                   )
+               )""",
+            chat_id, telegram_id, false_ids,
+        )
+
+        # Lift only a currently active mute known to have come from a false
+        # self-link offense. Preserve any separate valid active mute.
+        if false_mute_is_active and not other_active_mute:
+            try:
+                await bot.restrict_chat_member(
+                    chat_id=chat_id,
+                    user_id=telegram_id,
+                    permissions=ChatPermissions(
+                        can_send_messages=True,
+                        can_send_audios=True,
+                        can_send_documents=True,
+                        can_send_photos=True,
+                        can_send_videos=True,
+                        can_send_video_notes=True,
+                        can_send_voice_notes=True,
+                        can_send_polls=True,
+                        can_send_other_messages=True,
+                        can_add_web_page_previews=True,
+                    ),
+                )
+            except Exception:
+                logger.exception(
+                    "[OAAKETH] Could not lift false self-link mute for member %s in chat %s; cleanup will retry",
+                    telegram_id, chat_id,
+                )
+                continue
+
+        async with pool().acquire() as conn:
+            async with conn.transaction():
                 await conn.execute(
                     "DELETE FROM oaaketh_offenses WHERE id=ANY($1::bigint[])",
                     false_ids,
                 )
-            removed = await conn.fetchval(
-                """WITH removed AS (
-                     DELETE FROM oaaketh_verification_results result
-                     USING oaaketh_submissions own
-                     WHERE result.chat_id=$1
-                       AND result.session_id=own.session_id
-                       AND result.telegram_id=own.telegram_id
-                       AND result.tweet_id=own.tweet_id
-                       AND lower(result.x_username)=ANY($2::text[])
-                     RETURNING 1
-                   )
-                   SELECT COUNT(*) FROM removed""",
-                chat_id, list(target_usernames),
-            )
-            own_link_rows = int(removed or 0)
-            for member in members:
+                # A member's own post must never have a verification row,
+                # regardless of which session created the old record.
+                removed_own_rows = await conn.fetchval(
+                    """WITH removed AS (
+                         DELETE FROM oaaketh_verification_results result
+                         USING oaaketh_submissions own
+                         WHERE result.chat_id=$1
+                           AND result.telegram_id=$2
+                           AND result.session_id=own.session_id
+                           AND result.chat_id=own.chat_id
+                           AND result.telegram_id=own.telegram_id
+                           AND result.tweet_id=own.tweet_id
+                         RETURNING 1
+                       )
+                       SELECT COUNT(*) FROM removed""",
+                    chat_id, telegram_id,
+                )
                 await conn.execute(
                     """UPDATE oaaketh_members
                        SET strikes=(
@@ -775,29 +747,44 @@ async def clear_false_s1_offenses(bot) -> int:
                              WHERE chat_id=$1 AND telegram_id=$2
                                AND applied_at IS NOT NULL
                                AND action IN ('mute_7d','mute_14d')
+                               AND (
+                                 (action='mute_7d' AND created_at + INTERVAL '7 days' > NOW())
+                                 OR (action='mute_14d' AND created_at + INTERVAL '14 days' > NOW())
+                               )
+                           ),
+                           kicked_at=(
+                             SELECT MAX(applied_at) FROM oaaketh_offenses
+                             WHERE chat_id=$1 AND telegram_id=$2
+                               AND action='kick' AND applied_at IS NOT NULL
                            ),
                            updated_at=NOW()
                        WHERE chat_id=$1 AND telegram_id=$2""",
-                    chat_id, int(member["telegram_id"]),
+                    chat_id, telegram_id,
                 )
-            await conn.execute(
-                """INSERT INTO oaaketh_sanction_repairs(repair_key,session_id,details)
-                   VALUES($1,$2,$3::jsonb)
-                   ON CONFLICT(repair_key) DO NOTHING""",
-                repair_key, anchor_session_id,
-                json.dumps({
-                    "target_usernames": list(target_usernames),
-                    "offense_records_removed": false_ids,
-                    "own_link_verification_rows_removed": own_link_rows,
-                    "false_mute_lifted": not bool(other_active_mute),
-                }),
-            )
+                for row in offenses:
+                    await conn.execute(
+                        """INSERT INTO oaaketh_sanction_repairs(repair_key,session_id,details)
+                           VALUES($1,$2,$3::jsonb)
+                           ON CONFLICT(repair_key) DO NOTHING""",
+                        f"false-self-link-offense:{int(row['id'])}",
+                        int(row["session_id"]),
+                        json.dumps({
+                            "chat_id": chat_id,
+                            "telegram_id": telegram_id,
+                            "username": str(row["x_username"] or ""),
+                            "offense_number": int(row["offense_number"]),
+                            "action": str(row["action"]),
+                            "own_link_verification_rows_removed": int(removed_own_rows or 0),
+                        }),
+                    )
+        repaired += len(false_ids)
+        logger.info(
+            "[OAAKETH] Removed %s false self-link offense(s) for member %s in chat %s; lifted_active_mute=%s",
+            len(false_ids), telegram_id, chat_id,
+            bool(false_mute_is_active and not other_active_mute),
+        )
 
-    logger.info(
-        "[OAAKETH] False self-link cleanup complete: offenses_removed=%s own_link_rows_removed=%s false_mute_lifted=%s",
-        len(false_ids), own_link_rows, not bool(other_active_mute),
-    )
-    return len(false_ids)
+    return repaired
 
 
 PROFILE_RE = re.compile(r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/?$", re.I)
