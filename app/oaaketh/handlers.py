@@ -616,9 +616,7 @@ def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
         )
 
     return InlineKeyboardMarkup(inline_keyboard=[
-        [button("Manage Groups", "groups")],
-        [button("Add Admins", "admins")],
-        [button("Refresh", "home"), button("Close", "close")],
+        [button("Manage Groups", "groups"), button("Add Admins", "admins")],
     ])
 
 
