@@ -549,8 +549,9 @@ async def _run_account(bot, account: dict) -> None:
 
 
 async def raid_reader_worker(bot) -> None:
-    """Supervise independent personal-account readers; never posts to X."""
+    """Keep Raid Reader idle until at least one usable account can connect."""
     tasks: dict[int, asyncio.Task] = {}
+    idle_logged = False
     if not reader_credentials_ready():
         logger.warning("Raid Reader is disabled until RAID_READER_ENCRYPTION_KEY is configured.")
         return
@@ -558,23 +559,39 @@ async def raid_reader_worker(bot) -> None:
         while True:
             try:
                 accounts = await repository.list_raid_reader_accounts(include_secrets=True)
-                enabled_ids = {
-                    int(row["id"]) for row in accounts if bool(row.get("enabled"))
-                }
-                for account_id, task in list(tasks.items()):
-                    if account_id not in enabled_ids:
+                eligible_accounts = [
+                    row for row in accounts
+                    if bool(row.get("enabled"))
+                    and str(row.get("status") or "disconnected") not in {"error", "unauthorized"}
+                ]
+                eligible_ids = {int(row["id"]) for row in eligible_accounts}
+
+                # No enabled, authorized account: keep the supervisor lightweight
+                # and do not run any Telegram reader clients or message handlers.
+                # The supervisor remains asleep/polling so a newly added or
+                # re-enabled account can be picked up without restarting Noyra.
+                if not eligible_accounts:
+                    for account_id, task in list(tasks.items()):
                         if not task.done():
                             task.cancel()
                         tasks.pop(account_id, None)
-                for account in accounts:
+                    if not idle_logged:
+                        logger.info("Raid Reader idle: waiting for an enabled Telegram account.")
+                        idle_logged = True
+                    await asyncio.sleep(30)
+                    continue
+
+                idle_logged = False
+                for account_id, task in list(tasks.items()):
+                    if account_id not in eligible_ids:
+                        if not task.done():
+                            task.cancel()
+                        tasks.pop(account_id, None)
+
+                for account in eligible_accounts:
                     account_id = int(account["id"])
                     existing = tasks.get(account_id)
-                    can_start = (
-                        account.get("enabled")
-                        and (existing is None or existing.done())
-                        and str(account.get("status") or "disconnected") not in {"error", "unauthorized"}
-                    )
-                    if can_start:
+                    if existing is None or existing.done():
                         tasks[account_id] = asyncio.create_task(
                             _run_account(bot, account),
                             name=f"noyra-raid-reader-{account_id}",
