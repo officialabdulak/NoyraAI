@@ -200,24 +200,30 @@ async def _prepare_schedules(now: datetime) -> None:
     day_key = now.date().isoformat()
     for user in users:
         telegram_id = int(user["telegram_id"])
-        # One-time lifetime X Views recap: independently randomized per user.
-        total_views_sent = await pool().fetchval(
-            """SELECT sent_at FROM notification_deliveries
-               WHERE telegram_id=$1 AND notification_type='views_total_recap'
-                 AND period_key='launch_views_total_v1'""",
+        # Only users with at least one X Views order receive Views recaps.
+        has_views_orders = await pool().fetchval(
+            "SELECT EXISTS(SELECT 1 FROM x_views_orders WHERE telegram_id=$1)",
             telegram_id,
         )
-        if total_views_sent is None:
-            await _schedule_one(
-                telegram_id, "views_total_recap", "launch_views_total_v1",
-                now + timedelta(seconds=random.randint(0, 6 * 3600)),
+        if has_views_orders:
+            # One-time lifetime X Views recap: independently randomized per user.
+            total_views_sent = await pool().fetchval(
+                """SELECT sent_at FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='views_total_recap'
+                     AND period_key='launch_views_total_v1'""",
+                telegram_id,
             )
-        elif total_views_sent < day_start:
-            # Daily Views recaps begin the UTC day after the lifetime recap.
-            await _schedule_one(
-                telegram_id, "views_daily_recap", day_key,
-                day_start + timedelta(seconds=random.randint(0, 86399)),
-            )
+            if total_views_sent is None:
+                await _schedule_one(
+                    telegram_id, "views_total_recap", "launch_views_total_v1",
+                    now + timedelta(seconds=random.randint(0, 6 * 3600)),
+                )
+            elif total_views_sent < day_start:
+                # Daily Views recaps begin the UTC day after the lifetime recap.
+                await _schedule_one(
+                    telegram_id, "views_daily_recap", day_key,
+                    day_start + timedelta(seconds=random.randint(0, 86399)),
+                )
         # Daily recap starts only after the account has been active for 24 hours.
         if user["created_at"] and user["created_at"] <= now - timedelta(hours=24):
             await _schedule_one(
