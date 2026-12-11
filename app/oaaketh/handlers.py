@@ -203,6 +203,8 @@ async def welcome_new_members(message: Message) -> None:
 
         if welcome_target == chat_id or welcome_target > 0:
             for member in message.new_chat_members:
+                if member.is_bot:
+                    continue
                 name = html.escape(_display_name(member))
                 member_id = int(member.id)
                 try:
@@ -245,6 +247,23 @@ async def welcome_new_members(message: Message) -> None:
         logger.warning(
             "[OAAKETH] Could not delete Telegram join service message %s in group %s",
             message.message_id, chat_id, exc_info=True,
+        )
+
+
+async def delete_group_service_message(message: Message) -> None:
+    """Remove non-welcome Telegram service notices from configured Oaak.eth groups."""
+    if not _is_group(message) or not _group_config(message.chat.id):
+        return
+    try:
+        await message.delete()
+        logger.info(
+            "[OAAKETH] Deleted Telegram group service message %s in group %s",
+            message.message_id, message.chat.id,
+        )
+    except Exception:
+        logger.warning(
+            "[OAAKETH] Could not delete Telegram group service message %s in group %s",
+            message.message_id, message.chat.id, exc_info=True,
         )
 
 
@@ -1263,6 +1282,14 @@ async def admin_input(message: Message) -> None:
 def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.chat_join_request.register(approve_join_request)
     dispatcher.message.register(welcome_new_members, F.new_chat_members)
+    dispatcher.message.register(
+        delete_group_service_message,
+        F.left_chat_member
+        | F.new_chat_title
+        | F.new_chat_photo
+        | F.delete_chat_photo
+        | F.pinned_message,
+    )
     dispatcher.message.register(auto_pin_announcement)
     dispatcher.message.register(cmd_start, CommandStart())
     dispatcher.message.register(manual_mute, Command("mute"))
