@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS oaaketh_offenses (
     telegram_id BIGINT NOT NULL,
     session_id BIGINT NOT NULL REFERENCES oaaketh_sessions(id) ON DELETE CASCADE,
     offense_number INTEGER NOT NULL,
-    action TEXT NOT NULL CHECK (action IN ('mute_7d','mute_14d','kick')),
+    action TEXT NOT NULL CHECK (action IN ('mute_7d','mute_14d','mute_30d')),
     missing_tweet_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(session_id, telegram_id)
@@ -202,6 +202,17 @@ CREATE TABLE IF NOT EXISTS oaaketh_runtime_state (
     state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS oaaketh_admins (
+    telegram_id BIGINT PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('owner','admin')),
+    added_by BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE oaaketh_members ALTER COLUMN x_username DROP NOT NULL;
+ALTER TABLE oaaketh_members ADD COLUMN IF NOT EXISTS is_exempt BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE oaaketh_offenses DROP CONSTRAINT IF EXISTS oaaketh_offenses_action_check;
+UPDATE oaaketh_offenses SET action='mute_30d' WHERE action='kick';
+ALTER TABLE oaaketh_offenses ADD CONSTRAINT oaaketh_offenses_action_check CHECK (action IN ('mute_7d','mute_14d','mute_30d'));
 
 
 """
@@ -210,6 +221,12 @@ async def ensure_schema() -> None:
     async with pool().acquire() as conn:
         await conn.execute(SCHEMA)
         await conn.execute(EXTRA_SCHEMA)
+        for owner_id in get_settings().super_admin_ids:
+            await conn.execute(
+                """INSERT INTO oaaketh_admins(telegram_id,role,added_by)
+                   VALUES($1,'owner',$1) ON CONFLICT(telegram_id) DO UPDATE SET role='owner'""",
+                int(owner_id),
+            )
         # Backfill legacy per-group identity rows into the global identity map.
         # Conflicting legacy rows are deliberately not overwritten.
         await conn.execute(
@@ -602,7 +619,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                     int(chat_id), result["telegram_id"],
                 )
                 offense = int(row["strikes"])
-                action = "mute_7d" if offense == 1 else "mute_14d" if offense == 2 else "kick"
+                action = "mute_7d" if offense == 1 else "mute_14d" if offense == 2 else "mute_30d"
                 await conn.execute(
                     """INSERT INTO oaaketh_offenses
                          (chat_id,telegram_id,session_id,offense_number,action,missing_tweet_ids)
@@ -650,12 +667,16 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                     int(chat_id), result["telegram_id"], until,
                 )
             else:
-                await bot.ban_chat_member(chat_id=int(chat_id), user_id=result["telegram_id"])
-                await bot.unban_chat_member(chat_id=int(chat_id), user_id=result["telegram_id"], only_if_banned=True)
+                until = datetime.now(timezone.utc) + timedelta(days=30)
+                await bot.restrict_chat_member(
+                    chat_id=int(chat_id), user_id=result["telegram_id"],
+                    permissions=ChatPermissions(can_send_messages=False, can_send_audios=False, can_send_documents=False, can_send_photos=False, can_send_videos=False, can_send_video_notes=False, can_send_voice_notes=False, can_send_polls=False, can_send_other_messages=False, can_add_web_page_previews=False),
+                    until_date=until,
+                )
                 await pool().execute(
-                    """UPDATE oaaketh_members SET kicked_at=NOW(),updated_at=NOW()
+                    """UPDATE oaaketh_members SET muted_until=$3,updated_at=NOW()
                        WHERE chat_id=$1 AND telegram_id=$2""",
-                    int(chat_id), result["telegram_id"],
+                    int(chat_id), result["telegram_id"], until,
                 )
             await pool().execute(
                 "UPDATE oaaketh_offenses SET applied_at=NOW() WHERE session_id=$1 AND telegram_id=$2",
@@ -1187,13 +1208,18 @@ async def apply_pending_offenses(bot, limit: int = 100) -> int:
                         chat_id, telegram_id, until,
                     )
             else:
-                await bot.ban_chat_member(chat_id=chat_id, user_id=telegram_id)
-                await bot.unban_chat_member(chat_id=chat_id, user_id=telegram_id, only_if_banned=True)
-                await pool().execute(
-                    """UPDATE oaaketh_members SET kicked_at=NOW(),updated_at=NOW()
-                       WHERE chat_id=$1 AND telegram_id=$2""",
-                    chat_id, telegram_id,
-                )
+                until = row["created_at"] + timedelta(days=30)
+                if until > datetime.now(timezone.utc):
+                    await bot.restrict_chat_member(
+                        chat_id=chat_id, user_id=telegram_id,
+                        permissions=ChatPermissions(can_send_messages=False, can_send_audios=False, can_send_documents=False, can_send_photos=False, can_send_videos=False, can_send_video_notes=False, can_send_voice_notes=False, can_send_polls=False, can_send_other_messages=False, can_add_web_page_previews=False),
+                        until_date=until,
+                    )
+                    await pool().execute(
+                        """UPDATE oaaketh_members SET muted_until=$3,updated_at=NOW()
+                           WHERE chat_id=$1 AND telegram_id=$2""",
+                        chat_id, telegram_id, until,
+                    )
             await pool().execute(
                 "UPDATE oaaketh_offenses SET applied_at=NOW() WHERE id=$1 AND applied_at IS NULL",
                 int(row["id"]),
