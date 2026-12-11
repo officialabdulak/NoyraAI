@@ -249,6 +249,7 @@ ON oaaketh_vip_submissions(session_id,id);
 
 
 
+SESSION_LINK_LIMIT = 200
 VIP_LIMIT = 15
 
 
@@ -348,6 +349,20 @@ async def add_oaaketh_vip_submission(
                 and session["submission_closes_at"] <= datetime.now(timezone.utc)
             ):
                 raise ValueError("Daily Engage is closed. VIP links can only be submitted during its five-minute opening window.")
+            session_link_count = int(await conn.fetchval(
+                """SELECT
+                     (SELECT COUNT(*) FROM oaaketh_submissions WHERE session_id=$1) +
+                     (SELECT COUNT(*) FROM oaaketh_vip_submissions WHERE session_id=$1)""",
+                int(session["id"]),
+            ) or 0)
+            if session_link_count >= SESSION_LINK_LIMIT:
+                await conn.execute(
+                    """UPDATE oaaketh_sessions
+                       SET submission_open=FALSE,submission_closes_at=NOW()
+                       WHERE id=$1""",
+                    int(session["id"]),
+                )
+                raise ValueError("This Daily Engage session has reached its 200-link limit. Submissions are now closed.")
             row_id = await conn.fetchval(
                 """INSERT INTO oaaketh_vip_submissions
                      (session_id,chat_id,telegram_id,tweet_id,tweet_url)
@@ -357,6 +372,14 @@ async def add_oaaketh_vip_submission(
             )
             if row_id is None:
                 raise ValueError("That VIP link has already been submitted for this session.")
+            count = session_link_count + 1
+            if count >= SESSION_LINK_LIMIT:
+                await conn.execute(
+                    """UPDATE oaaketh_sessions
+                       SET submission_open=FALSE,submission_closes_at=NOW()
+                       WHERE id=$1""",
+                    int(session["id"]),
+                )
     await record_oaaketh_event(
         "vip.link_submitted", "vip_submission", row_id,
         actor_telegram_id=int(telegram_id),
@@ -543,6 +566,22 @@ async def add_submission(
                     int(session["id"]),
                 )
                 raise ValueError("The five-minute Daily Engage submission window has closed.")
+            # Count regular and VIP links together. Locking the session row serializes
+            # both submission paths, so the 200-link cap cannot be exceeded by races.
+            session_link_count = int(await conn.fetchval(
+                """SELECT
+                     (SELECT COUNT(*) FROM oaaketh_submissions WHERE session_id=$1) +
+                     (SELECT COUNT(*) FROM oaaketh_vip_submissions WHERE session_id=$1)""",
+                int(session["id"]),
+            ) or 0)
+            if session_link_count >= SESSION_LINK_LIMIT:
+                await conn.execute(
+                    """UPDATE oaaketh_sessions
+                       SET submission_open=FALSE,submission_closes_at=NOW()
+                       WHERE id=$1""",
+                    int(session["id"]),
+                )
+                raise ValueError("This Daily Engage session has reached its 200-link limit. Submissions are now closed.")
             # The session row is locked above, so this check and the insert below
             # are serialized per group. A member gets exactly one link per session.
             already_submitted = await conn.fetchval(
@@ -579,9 +618,18 @@ async def add_submission(
             if not inserted:
                 raise ValueError("That X post has already been submitted for this session.")
             count = await conn.fetchval(
-                "SELECT COUNT(*) FROM oaaketh_submissions WHERE session_id=$1",
+                """SELECT
+                     (SELECT COUNT(*) FROM oaaketh_submissions WHERE session_id=$1) +
+                     (SELECT COUNT(*) FROM oaaketh_vip_submissions WHERE session_id=$1)""",
                 int(session["id"]),
             )
+            if int(count or 0) >= SESSION_LINK_LIMIT:
+                await conn.execute(
+                    """UPDATE oaaketh_sessions
+                       SET submission_open=FALSE,submission_closes_at=NOW()
+                       WHERE id=$1""",
+                    int(session["id"]),
+                )
             await conn.execute(
                 """INSERT INTO oaaketh_audit_log(event_type,entity_type,entity_id,actor_telegram_id,payload)
                    VALUES('submission.created','session',$1,$2,$3::jsonb)""",
