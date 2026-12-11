@@ -372,7 +372,6 @@ class OaakethRuntime:
                         elif now >= closes and (
                             not session.get("submission_links_exported_at")
                             or not session.get("submission_closed_notice_sent_at")
-                            or session_id not in self._closed_sessions
                         ):
                             try:
                                 await _close_topic(bot, chat_id, topic_id)
@@ -380,31 +379,71 @@ class OaakethRuntime:
                                 session_code = _session_code(schedule_key)
                                 links = await _session_submission_links(session_id)
                                 if not session.get("submission_links_exported_at"):
-                                    export_text = _submission_links_text(session_code, links)
-                                    session_date = starts.strftime("%Y-%m-%d")
-                                    await bot.send_document(
-                                        chat_id,
-                                        BufferedInputFile(
-                                            export_text.encode("utf-8"),
-                                            filename=f"oaaketh-{session_code.lower()}-{session_date}-links.txt",
-                                        ),
-                                        message_thread_id=topic_id,
-                                        caption=f"{session_code} submissions are closed · {len(links)} links",
-                                    )
-                                    await pool().execute(
-                                        "UPDATE oaaketh_sessions SET submission_links_exported_at=NOW() WHERE id=$1 AND submission_links_exported_at IS NULL",
+                                    claimed = await pool().fetchval(
+                                        """UPDATE oaaketh_sessions
+                                           SET submission_links_export_claimed_at=NOW()
+                                           WHERE id=$1 AND submission_links_exported_at IS NULL
+                                             AND (submission_links_export_claimed_at IS NULL
+                                                  OR submission_links_export_claimed_at < NOW()-INTERVAL '10 minutes')
+                                           RETURNING id""",
                                         session_id,
                                     )
+                                    if claimed:
+                                        try:
+                                            export_text = _submission_links_text(session_code, links)
+                                            session_date = starts.strftime("%Y-%m-%d")
+                                            await bot.send_document(
+                                                chat_id,
+                                                BufferedInputFile(
+                                                    export_text.encode("utf-8"),
+                                                    filename=f"oaaketh-{session_code.lower()}-{session_date}-links.txt",
+                                                ),
+                                                message_thread_id=topic_id,
+                                                caption=f"{session_code} submissions are closed · {len(links)} links",
+                                            )
+                                            await pool().execute(
+                                                """UPDATE oaaketh_sessions
+                                                   SET submission_links_exported_at=NOW(),
+                                                       submission_links_export_claimed_at=NULL
+                                                   WHERE id=$1""",
+                                                session_id,
+                                            )
+                                        except Exception:
+                                            await pool().execute(
+                                                "UPDATE oaaketh_sessions SET submission_links_export_claimed_at=NULL WHERE id=$1 AND submission_links_exported_at IS NULL",
+                                                session_id,
+                                            )
+                                            raise
                                 if not session.get("submission_closed_notice_sent_at"):
-                                    await bot.send_message(
-                                        chat_id,
-                                        f"{session_code} submissions are closed. Engage with all {len(links)} submitted links until session end.",
-                                        message_thread_id=topic_id,
-                                    )
-                                    await pool().execute(
-                                        "UPDATE oaaketh_sessions SET submission_closed_notice_sent_at=NOW() WHERE id=$1 AND submission_closed_notice_sent_at IS NULL",
+                                    claimed = await pool().fetchval(
+                                        """UPDATE oaaketh_sessions
+                                           SET submission_closed_notice_claimed_at=NOW()
+                                           WHERE id=$1 AND submission_closed_notice_sent_at IS NULL
+                                             AND (submission_closed_notice_claimed_at IS NULL
+                                                  OR submission_closed_notice_claimed_at < NOW()-INTERVAL '10 minutes')
+                                           RETURNING id""",
                                         session_id,
                                     )
+                                    if claimed:
+                                        try:
+                                            await bot.send_message(
+                                                chat_id,
+                                                f"{session_code} submissions are closed. Engage with all {len(links)} submitted links until session end.",
+                                                message_thread_id=topic_id,
+                                            )
+                                            await pool().execute(
+                                                """UPDATE oaaketh_sessions
+                                                   SET submission_closed_notice_sent_at=NOW(),
+                                                       submission_closed_notice_claimed_at=NULL
+                                                   WHERE id=$1""",
+                                                session_id,
+                                            )
+                                        except Exception:
+                                            await pool().execute(
+                                                "UPDATE oaaketh_sessions SET submission_closed_notice_claimed_at=NULL WHERE id=$1 AND submission_closed_notice_sent_at IS NULL",
+                                                session_id,
+                                            )
+                                            raise
                                 approved_topic = _configured_topic(group, "approved_done")
                                 if approved_topic:
                                     prompt_row = await pool().fetchrow(
