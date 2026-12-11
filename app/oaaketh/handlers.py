@@ -690,6 +690,10 @@ async def _settings_text(bot) -> str:
 def _settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
+            InlineKeyboardButton(text="DeepSeek API", callback_data="oaaketh:admin:api:deepseek", style="success"),
+            InlineKeyboardButton(text="TwitterAPI.io API", callback_data="oaaketh:admin:api:twitterapi", style="success"),
+        ],
+        [
             InlineKeyboardButton(text="VIP Bot Token", callback_data="oaaketh:admin:vip:token", style="success"),
             InlineKeyboardButton(text="Test VIP Bot", callback_data="oaaketh:admin:vip:test", style="success"),
         ],
@@ -857,6 +861,24 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         _ADMIN_PENDING.pop(user_id, None)
         await engagement.delete_oaaketh_admin_pending(user_id)
         await _edit_panel(call.bot, panel_key, await _settings_text(call.bot), _settings_keyboard())
+    elif data == "oaaketh:admin:api:deepseek":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Super Admin can configure API keys.", show_alert=True)
+            return
+        await _prompt_input(
+            call, panel_key, "deepseek_api_key",
+            "<b>DeepSeek API Key</b>\n\nSend the new API key. It will be encrypted and saved in the shared database. Your input message will be deleted.",
+            _back_cancel_keyboard("oaaketh:admin:settings"),
+        )
+    elif data == "oaaketh:admin:api:twitterapi":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Super Admin can configure API keys.", show_alert=True)
+            return
+        await _prompt_input(
+            call, panel_key, "twitterapi_api_key",
+            "<b>TwitterAPI.io API Key</b>\n\nSend the new API key. It will be encrypted and saved in the shared database. Your input message will be deleted.",
+            _back_cancel_keyboard("oaaketh:admin:settings"),
+        )
     elif data == "oaaketh:admin:vip:token":
         if not _is_super_admin(user_id):
             await call.answer("Only the Super Admin can configure the VIP Bot.", show_alert=True)
@@ -1154,6 +1176,25 @@ async def admin_input(message: Message) -> None:
                 message.bot, panel_key,
                 "<b>Welcome Image saved.</b>\nNew members will now receive the group logo with their welcome message.",
                 _group_keyboard(chat_id),
+            )
+        elif action in {"deepseek_api_key", "twitterapi_api_key"}:
+            if not _is_super_admin(user_id):
+                raise ValueError("Only the Super Admin can configure API keys.")
+            if not raw or raw == "0":
+                raise ValueError("Send a valid API key.")
+            setting_key = "DEEPSEEK_API_KEY" if action == "deepseek_api_key" else "TWITTERAPI_IO_API_KEY"
+            await set_encrypted_setting(setting_key, raw)
+            _ADMIN_PENDING.pop(user_id, None)
+            await engagement.delete_oaaketh_admin_pending(user_id)
+            label = "DeepSeek" if action == "deepseek_api_key" else "TwitterAPI.io"
+            await engagement.record_oaaketh_event(
+                "admin.api_key_saved", "api_setting", setting_key,
+                actor_telegram_id=user_id, payload={"provider": label},
+            )
+            await _edit_panel(
+                message.bot, panel_key,
+                f"<b>{label} API key saved encrypted.</b>\\n\\nThe new key is stored securely in the shared database.",
+                _settings_keyboard(),
             )
         elif action == "vip_bot_token":
             if not _is_super_admin(user_id):
