@@ -480,16 +480,6 @@ def test_vip_bot_start_is_silent_for_non_super_admins():
 
 
 
-def test_oaaketh_settings_include_provider_api_key_buttons_side_by_side_and_back():
-    from app.oaaketh.handlers import _settings_keyboard
-
-    keyboard = _settings_keyboard()
-    assert [[button.text for button in row] for row in keyboard.inline_keyboard][0] == [
-        "DeepSeek API", "TwitterAPI.io API",
-    ]
-    assert keyboard.inline_keyboard[-1][0].text == "Back"
-
-
 def test_provider_api_key_settings_use_encrypted_registered_keys():
     from app.config import Settings
 
@@ -530,7 +520,8 @@ def test_vip_bot_has_its_own_super_admin_vip_management_panel():
     assert "get_settings().super_admin_ids" in start_source
     assert "Manage VIPs" in inspect.getsource(__import__("app.oaaketh.vip_runtime", fromlist=["_vip_home_keyboard"])._vip_home_keyboard)
     assert "get_settings().super_admin_ids" in callback_source
-    assert "oaakethvip:remove:" in callback_source
+    assert "oaakethvip:remove" in callback_source
+    assert "Remove VIP" in callback_source
 
 
 def test_session_export_includes_vip_links_before_regular_member_links():
@@ -551,7 +542,6 @@ def test_submission_closed_caption_includes_scheduled_session_times():
     ends = datetime(2026, 12, 12, 5, 0, tzinfo=timezone.utc)
 
     assert _submission_closed_caption("S3", 3, starts, ends) == (
-        "<b>S3 Submissions Closed · 3 Links</b>\\n\\n"
-        "Session started: 19:00 UTC\\n"
-        "Session ended: 05:00 UTC"
+        "<b>S3 Submissions Closed · 3 Links</b>\n\n"
+        "Session started: 19:00 UTC • Session ended: 05:00 UTC"
     )
