@@ -369,28 +369,42 @@ class OaakethRuntime:
                                 self._opened_sessions.add(session_id)
                             except Exception:
                                 logger.exception("[OAAKETH] Could not open Daily Engage topic %s in %s", topic_id, chat_id)
-                        elif now >= closes and session_id not in self._closed_sessions:
+                        elif now >= closes and (
+                            not session.get("submission_links_exported_at")
+                            or not session.get("submission_closed_notice_sent_at")
+                            or session_id not in self._closed_sessions
+                        ):
                             try:
                                 await _close_topic(bot, chat_id, topic_id)
                                 await close_submission_window(session_id)
                                 session_code = _session_code(schedule_key)
                                 links = await _session_submission_links(session_id)
-                                export_text = _submission_links_text(session_code, links)
-                                session_date = starts.strftime("%Y-%m-%d")
-                                await bot.send_document(
-                                    chat_id,
-                                    BufferedInputFile(
-                                        export_text.encode("utf-8"),
-                                        filename=f"oaaketh-{session_code.lower()}-{session_date}-links.txt",
-                                    ),
-                                    message_thread_id=topic_id,
-                                    caption=f"{session_code} submissions are closed · {len(links)} links",
-                                )
-                                await bot.send_message(
-                                    chat_id,
-                                    f"{session_code} submissions are closed. Engage with all {len(links)} submitted links until session end.",
-                                    message_thread_id=topic_id,
-                                )
+                                if not session.get("submission_links_exported_at"):
+                                    export_text = _submission_links_text(session_code, links)
+                                    session_date = starts.strftime("%Y-%m-%d")
+                                    await bot.send_document(
+                                        chat_id,
+                                        BufferedInputFile(
+                                            export_text.encode("utf-8"),
+                                            filename=f"oaaketh-{session_code.lower()}-{session_date}-links.txt",
+                                        ),
+                                        message_thread_id=topic_id,
+                                        caption=f"{session_code} submissions are closed · {len(links)} links",
+                                    )
+                                    await pool().execute(
+                                        "UPDATE oaaketh_sessions SET submission_links_exported_at=NOW() WHERE id=$1 AND submission_links_exported_at IS NULL",
+                                        session_id,
+                                    )
+                                if not session.get("submission_closed_notice_sent_at"):
+                                    await bot.send_message(
+                                        chat_id,
+                                        f"{session_code} submissions are closed. Engage with all {len(links)} submitted links until session end.",
+                                        message_thread_id=topic_id,
+                                    )
+                                    await pool().execute(
+                                        "UPDATE oaaketh_sessions SET submission_closed_notice_sent_at=NOW() WHERE id=$1 AND submission_closed_notice_sent_at IS NULL",
+                                        session_id,
+                                    )
                                 approved_topic = _configured_topic(group, "approved_done")
                                 if approved_topic:
                                     prompt_row = await pool().fetchrow(
