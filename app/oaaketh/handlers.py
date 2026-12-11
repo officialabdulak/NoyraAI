@@ -616,9 +616,8 @@ def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
         )
 
     return InlineKeyboardMarkup(inline_keyboard=[
-        [button("Add Group", "add"), button("Manage Groups", "groups")],
-        [button("Remove Group", "remove")],
-        [button("Admins", "admins")],
+        [button("Manage Groups", "groups")],
+        [button("Add Admins", "admins")],
         [button("Refresh", "home"), button("Close", "close")],
     ])
 
@@ -850,10 +849,30 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         return
     elif data == "oaaketh:admin:groups":
         groups = _groups()
+        rows = [
+            [InlineKeyboardButton(text="Add Group", callback_data="oaaketh:admin:add", style="primary")],
+            [InlineKeyboardButton(text="Remove Group", callback_data="oaaketh:admin:remove", style="danger")],
+        ]
+        for index in range(0, len(groups), 2):
+            row = []
+            for item in groups[index:index + 2]:
+                try:
+                    chat_id = int(item.get("chat_id"))
+                except (TypeError, ValueError):
+                    continue
+                title = str(item.get("title") or chat_id)[:22]
+                row.append(InlineKeyboardButton(
+                    text=title,
+                    callback_data=f"oaaketh:admin:group:{chat_id}",
+                    style="success",
+                ))
+            if row:
+                rows.append(row)
+        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
+        body = "<b>Manage Groups</b>\n\nAdd or remove a group, or select one to edit its settings."
         if not groups:
-            await _edit_panel(call.bot, panel_key, "No groups added yet.", _back_cancel_keyboard())
-        else:
-            await _edit_panel(call.bot, panel_key, "<b>Your Groups</b>\nChoose a group to manage.", _groups_keyboard("group"))
+            body = "<b>Manage Groups</b>\n\nNo groups added yet. Add your first group."
+        await _edit_panel(call.bot, panel_key, body, InlineKeyboardMarkup(inline_keyboard=rows))
     elif data == "oaaketh:admin:remove":
         groups = _groups()
         if not groups:
