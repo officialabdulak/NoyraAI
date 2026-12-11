@@ -2300,7 +2300,7 @@ async def paystack_close_checkout(call: CallbackQuery):
             price_text = format(Decimal(str(plan["price_usd"])).normalize(), "f")
             await call.message.edit_text(
                 f"<b>{html.escape(str(plan['name']))}</b>\n"
-                f"Price: <b>\${price_text}</b>\n"
+                f"Price: <b>${price_text}</b>\n"
                 + allowance_line
                 + f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
                 + "Choose how you want to pay:",
