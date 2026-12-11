@@ -15,7 +15,7 @@ from .rss import RssError, rss_client
 
 logger = logging.getLogger(__name__)
 
-POLL_INTERVAL_SECONDS = 15 * 60
+POLL_INTERVAL_SECONDS = 2 * 60
 BATCH_INTERVAL = timedelta(minutes=90)
 FINISH_BUFFER = timedelta(minutes=45)
 
