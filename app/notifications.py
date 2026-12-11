@@ -1132,7 +1132,7 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
             continue
 
         message = (
-            "<b>𝕏 Views Bonus Expired</b>\n\n"
+            "<b>Unused 𝕏 Views Bonus Expired!</b>\n\n"
             f"Your <b>{amount:,} 𝕏 Views bonus credits</b> have expired.\n\n"
             "Your purchased credits remain safe and available."
         )
