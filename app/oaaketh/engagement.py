@@ -671,7 +671,12 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                    FROM oaaketh_submissions s
                    JOIN oaaketh_members m
                      ON m.chat_id=s.chat_id AND m.telegram_id=s.telegram_id
-                   WHERE s.session_id=$1 ORDER BY s.id""",
+                   WHERE s.session_id=$1
+                     AND NOT EXISTS (
+                       SELECT 1 FROM oaaketh_vips vip
+                       WHERE vip.telegram_id=s.telegram_id AND vip.active=TRUE
+                     )
+                   ORDER BY s.id""",
                 int(session["id"]),
             )
             vip_submissions = await conn.fetch(
