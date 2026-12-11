@@ -200,6 +200,24 @@ async def _prepare_schedules(now: datetime) -> None:
     day_key = now.date().isoformat()
     for user in users:
         telegram_id = int(user["telegram_id"])
+        # One-time lifetime X Views recap: independently randomized per user.
+        total_views_sent = await pool().fetchval(
+            """SELECT sent_at FROM notification_deliveries
+               WHERE telegram_id=$1 AND notification_type='views_total_recap'
+                 AND period_key='launch_views_total_v1'""",
+            telegram_id,
+        )
+        if total_views_sent is None:
+            await _schedule_one(
+                telegram_id, "views_total_recap", "launch_views_total_v1",
+                now + timedelta(seconds=random.randint(0, 6 * 3600)),
+            )
+        elif total_views_sent < day_start:
+            # Daily Views recaps begin the UTC day after the lifetime recap.
+            await _schedule_one(
+                telegram_id, "views_daily_recap", day_key,
+                day_start + timedelta(seconds=random.randint(0, 86399)),
+            )
         # Daily recap starts only after the account has been active for 24 hours.
         if user["created_at"] and user["created_at"] <= now - timedelta(hours=24):
             await _schedule_one(
@@ -275,6 +293,62 @@ async def _send_daily_recap(bot, telegram_id: int, *, day) -> None:
     await bot.send_message(
         telegram_id, text, parse_mode=ParseMode.HTML,
         reply_markup=_keyboard(second_label="Reply Mode", second_callback="reply_mode:open"),
+    )
+
+
+async def _views_recap_data(telegram_id: int, *, day=None) -> tuple[int, int]:
+    if day is None:
+        row = await pool().fetchrow(
+            """SELECT COUNT(*) AS orders, COALESCE(SUM(quantity),0) AS views
+               FROM x_views_orders WHERE telegram_id=$1""",
+            int(telegram_id),
+        )
+    else:
+        start, end = _day_bounds(day)
+        row = await pool().fetchrow(
+            """SELECT COUNT(*) AS orders, COALESCE(SUM(quantity),0) AS views
+               FROM x_views_orders
+               WHERE telegram_id=$1 AND created_at >= $2 AND created_at < $3""",
+            int(telegram_id), start, end,
+        )
+    return int(row["orders"] or 0), int(row["views"] or 0)
+
+
+def _views_recap_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+    ]])
+
+
+async def _send_total_views_recap(bot, telegram_id: int) -> None:
+    orders, views = await _views_recap_data(telegram_id)
+    message = (
+        "<b>𝕏 Views — Total Recap</b>\n\n"
+        "Here's your total X Views order summary since you started using Noyra AI.\n\n"
+        f"Total Orders: <b>{orders:,}</b>\n"
+        f"Total Views Ordered: <b>{views:,}</b>\n\n"
+        "Keep growing your reach with X Views."
+    )
+    await bot.send_message(
+        telegram_id, message, parse_mode=ParseMode.HTML,
+        reply_markup=_views_recap_keyboard(),
+    )
+
+
+async def _send_daily_views_recap(bot, telegram_id: int, *, day) -> None:
+    orders, views = await _views_recap_data(telegram_id, day=day)
+    recap_date = day.strftime("%d %b %Y")
+    message = (
+        f"<b>𝕏 Views — Daily Recap · {recap_date}</b>\n\n"
+        "Here's your X Views order activity for yesterday.\n\n"
+        f"Orders Placed: <b>{orders:,}</b>\n"
+        f"Views Ordered: <b>{views:,}</b>\n\n"
+        "Thanks for using Noyra AI."
+    )
+    await bot.send_message(
+        telegram_id, message, parse_mode=ParseMode.HTML,
+        reply_markup=_views_recap_keyboard(),
     )
 
 
@@ -423,6 +497,35 @@ async def _deliver_due(bot, now: datetime) -> None:
                            WHERE telegram_id=$1 AND notification_type='daily_recap' AND period_key=$2""",
                         telegram_id, period_key,
                     )
+            elif kind == "views_total_recap":
+                claimed = await pool().fetchval(
+                    """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+                       VALUES($1,'views_total_recap',$2)
+                       ON CONFLICT DO NOTHING RETURNING telegram_id""",
+                    telegram_id, period_key,
+                )
+                if claimed is not None:
+                    await _send_total_views_recap(bot, telegram_id)
+                    await pool().execute(
+                        """UPDATE notification_deliveries SET sent_at=NOW()
+                           WHERE telegram_id=$1 AND notification_type='views_total_recap' AND period_key=$2""",
+                        telegram_id, period_key,
+                    )
+            elif kind == "views_daily_recap":
+                claimed = await pool().fetchval(
+                    """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+                       VALUES($1,'views_daily_recap',$2)
+                       ON CONFLICT DO NOTHING RETURNING telegram_id""",
+                    telegram_id, period_key,
+                )
+                if claimed is not None:
+                    recap_day = datetime.fromisoformat(period_key).date() - timedelta(days=1)
+                    await _send_daily_views_recap(bot, telegram_id, day=recap_day)
+                    await pool().execute(
+                        """UPDATE notification_deliveries SET sent_at=NOW()
+                           WHERE telegram_id=$1 AND notification_type='views_daily_recap' AND period_key=$2""",
+                        telegram_id, period_key,
+                    )
             elif kind == "comeback":
                 await _send_comeback(bot, telegram_id, period_key)
             elif kind == "mode_discovery":
@@ -438,12 +541,25 @@ async def _deliver_due(bot, now: datetime) -> None:
             )
         except Exception:
             logger.info("[NOTIFICATIONS] %s failed for %s", kind, telegram_id, exc_info=True)
-            # Avoid repeatedly hammering users whose chats are unavailable.
-            await pool().execute(
-                """UPDATE notification_schedules SET sent_at=NOW()
-                   WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3 AND sent_at IS NULL""",
-                telegram_id, kind, period_key,
-            )
+            if kind in {"views_total_recap", "views_daily_recap"}:
+                # Release the idempotency claim and retry later; never silently lose a recap.
+                await pool().execute(
+                    """DELETE FROM notification_deliveries
+                       WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3 AND sent_at IS NULL""",
+                    telegram_id, kind, period_key,
+                )
+                await pool().execute(
+                    """UPDATE notification_schedules SET scheduled_at=$4
+                       WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3 AND sent_at IS NULL""",
+                    telegram_id, kind, period_key, now + timedelta(minutes=15),
+                )
+            else:
+                # Preserve the existing handling for other notification types.
+                await pool().execute(
+                    """UPDATE notification_schedules SET sent_at=NOW()
+                       WHERE telegram_id=$1 AND notification_type=$2 AND period_key=$3 AND sent_at IS NULL""",
+                    telegram_id, kind, period_key,
+                )
         await asyncio.sleep(SEND_DELAY_SECONDS)
 
 
