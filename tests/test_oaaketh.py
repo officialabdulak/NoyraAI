@@ -257,7 +257,7 @@ def test_oaaketh_admin_keyboard_uses_green_default_and_blue_for_selected_action(
     default = _admin_keyboard()
     assert all(button.style == "success" for row in default.inline_keyboard for button in row)
 
-    selected = _admin_keyboard("add")
+    selected = _admin_keyboard("admins")
     styles = [button.style for row in selected.inline_keyboard for button in row]
     assert styles == ["success", "success", "primary"]
 
