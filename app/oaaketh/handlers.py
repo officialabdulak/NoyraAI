@@ -415,7 +415,8 @@ async def collect_links(message: Message) -> None:
             return
         try:
             action_id, _ = await engagement.add_link_action(
-                message.chat.id, thread_id, kind, user.id, user.username, links[0], display_name
+                message.chat.id, thread_id, kind, user.id, user.username, links[0], display_name,
+                privileged=await _has_panel_access(user.id),
             )
         except ValueError as exc:
             await _reject_link(message, str(exc))
@@ -463,6 +464,7 @@ async def collect_links(message: Message) -> None:
             await engagement.add_follow_profile(
                 message.chat.id, thread_id, user.id, user.username,
                 display_name, text.strip(),
+                privileged=await _has_panel_access(user.id),
             )
         except ValueError as exc:
             await _reject_link(message, str(exc))
