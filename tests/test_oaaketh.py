@@ -2,29 +2,9 @@ from app.oaaketh.engagement import (
     _reply_username,
     build_member_verification_results,
     normalize_x_username,
-    select_sample_tweets,
     parse_profile_url,
     _should_enforce_action_submission_gate,
 )
-
-
-def test_random_sample_uses_five_when_at_least_five_submissions_exist():
-    submissions = [{"tweet_id": str(index)} for index in range(150)]
-
-    selected = select_sample_tweets(submissions)
-
-    assert len(selected) == 5
-    assert len({item["tweet_id"] for item in selected}) == 5
-    assert all(item in submissions for item in selected)
-
-
-def test_random_sample_uses_all_available_when_fewer_than_five():
-    submissions = [{"tweet_id": str(index)} for index in range(3)]
-
-    selected = select_sample_tweets(submissions)
-
-    assert len(selected) == 3
-    assert {item["tweet_id"] for item in selected} == {"0", "1", "2"}
 
 
 def test_each_member_is_checked_against_every_other_submitted_link_only():
