@@ -848,8 +848,8 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     elif data == "oaaketh:admin:groups":
         groups = _groups()
         rows = [
-            [InlineKeyboardButton(text="Add Group", callback_data="oaaketh:admin:add", style="primary")],
-            [InlineKeyboardButton(text="Remove Group", callback_data="oaaketh:admin:remove", style="danger")],
+            [InlineKeyboardButton(text="Add Group", callback_data="oaaketh:admin:add", style="success"),
+             InlineKeyboardButton(text="Remove Group", callback_data="oaaketh:admin:remove", style="success")],
         ]
         for index in range(0, len(groups), 2):
             row = []
