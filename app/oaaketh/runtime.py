@@ -772,7 +772,7 @@ class OaakethRuntime:
                             if notice_claimed:
                                 try:
                                     await bot.send_message(
-                                        chat_id, "Checking start.....",
+                                        chat_id, "Checking starting..... Make sure you completed all links",
                                         message_thread_id=approved_done_topic_id,
                                     )
                                     await pool().execute(
