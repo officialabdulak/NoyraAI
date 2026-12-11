@@ -455,6 +455,21 @@ def test_oaaketh_vip_membership_limit_is_fifteen():
     assert VIP_LIMIT == 15
 
 
+def test_vip_members_keyboard_uses_add_remove_side_by_side_then_back():
+    from app.oaaketh.vip_runtime import _vip_members_keyboard
+
+    keyboard = _vip_members_keyboard([
+        {"telegram_id": 6574617187, "display_name": "VIP"},
+    ])
+
+    assert [[button.text for button in row] for row in keyboard.inline_keyboard] == [
+        ["Add VIP", "Remove VIP"],
+        ["Back"],
+    ]
+    assert all("6574617187" not in (button.callback_data or "")
+               for row in keyboard.inline_keyboard for button in row)
+
+
 def test_vip_bot_start_is_silent_for_non_super_admins():
     import inspect
     from app.oaaketh.vip_runtime import _vip_start
