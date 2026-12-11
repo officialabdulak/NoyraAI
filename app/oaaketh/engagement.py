@@ -154,6 +154,8 @@ ALTER TABLE oaaketh_sessions
 ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS verification_claimed_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS verification_retry_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS verification_completed_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS daily_topic_open_claimed_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS daily_topic_open_notice_sent_at TIMESTAMPTZ;
 -- Existing closed scheduled sessions have already been announced by the
 -- previous in-memory scheduler; persist that fact across future restarts.
 UPDATE oaaketh_sessions
@@ -974,7 +976,7 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
     async with pool().acquire() as conn:
         async with conn.transaction():
             existing = await conn.fetchrow(
-                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             if existing:
@@ -999,7 +1001,7 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
             if row:
                 return dict(row)
             row = await conn.fetchrow(
-                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             return dict(row) if row else {}
@@ -1056,6 +1058,34 @@ async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
         now,
     )
     return [dict(row) for row in rows]
+
+
+async def claim_daily_topic_open(session_id: int, now: datetime) -> bool:
+    claimed = await pool().fetchval(
+        """UPDATE oaaketh_sessions SET daily_topic_open_claimed_at=$2
+           WHERE id=$1 AND daily_topic_open_notice_sent_at IS NULL
+             AND (daily_topic_open_claimed_at IS NULL
+                  OR daily_topic_open_claimed_at < $2-INTERVAL '10 minutes')
+           RETURNING id""",
+        int(session_id), now,
+    )
+    return claimed is not None
+
+
+async def complete_daily_topic_open(session_id: int) -> None:
+    await pool().execute(
+        """UPDATE oaaketh_sessions SET daily_topic_open_notice_sent_at=NOW(),
+             daily_topic_open_claimed_at=NULL WHERE id=$1""",
+        int(session_id),
+    )
+
+
+async def release_daily_topic_open(session_id: int) -> None:
+    await pool().execute(
+        """UPDATE oaaketh_sessions SET daily_topic_open_claimed_at=NULL
+           WHERE id=$1 AND daily_topic_open_notice_sent_at IS NULL""",
+        int(session_id),
+    )
 
 
 async def claim_scheduled_verification(session_id: int, now: datetime) -> bool:
