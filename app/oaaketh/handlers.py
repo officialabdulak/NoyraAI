@@ -746,7 +746,7 @@ async def _show_admin_panel(target) -> None:
     # Every /start creates a fresh, independent welcome panel.
     _ADMIN_PENDING.pop(user_id, None)
     await engagement.delete_oaaketh_admin_pending(user_id)
-    sent = await target.answer(_home_text(target.from_user), reply_markup=_admin_keyboard())
+    sent = await target.answer(_home_text(target.from_user), parse_mode="HTML", reply_markup=_admin_keyboard())
     key = _panel_key(user_id, sent)
     if key is not None:
         _ADMIN_UI[key] = {"chat_id": sent.chat.id, "message_id": sent.message_id}
