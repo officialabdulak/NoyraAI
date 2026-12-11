@@ -700,6 +700,7 @@ async def _show_admin_panel(target) -> None:
     # Every /start creates a new independent Dashboard message. It must never
     # edit, reuse, or inherit another panel's message coordinates.
     _ADMIN_PENDING.pop(user_id, None)
+    await engagement.delete_oaaketh_admin_pending(user_id)
     sent = await target.answer(body, parse_mode="HTML", reply_markup=_admin_keyboard())
     key = _panel_key(user_id, sent)
     if key is not None:
@@ -718,10 +719,21 @@ def _find_group(groups: list[dict], chat_id: int) -> dict | None:
 
 async def _save_groups(groups: list[dict]) -> None:
     await set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(groups, separators=(",", ":")))
+    await engagement.record_oaaketh_event(
+        "groups.config_updated", "group_config", "all",
+        payload={"groups": groups},
+    )
 
 
 async def _prompt_input(call: CallbackQuery, panel_key: tuple[int, int, int], action: str, text: str, keyboard: InlineKeyboardMarkup, **context) -> None:
-    _ADMIN_PENDING[int(call.from_user.id)] = {"action": action, "panel_key": panel_key, **context}
+    user_id = int(call.from_user.id)
+    pending = {"action": action, "panel_key": panel_key, **context}
+    _ADMIN_PENDING[user_id] = pending
+    await engagement.save_oaaketh_admin_pending(user_id, pending)
+    await engagement.record_oaaketh_event(
+        "admin.input_prompted", "admin_workflow", user_id,
+        actor_telegram_id=user_id, payload={"action": action, **context},
+    )
     await _edit_panel(call.bot, panel_key, text, keyboard)
 
 
@@ -740,6 +752,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     data = call.data or ""
     if data == "oaaketh:admin:home":
         _ADMIN_PENDING.pop(user_id, None)
+        await engagement.delete_oaaketh_admin_pending(user_id)
         settings = get_settings()
         groups = _groups()
         body = (
@@ -753,6 +766,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         await _edit_panel(call.bot, panel_key, body, _admin_keyboard())
     elif data == "oaaketh:admin:cancel":
         _ADMIN_PENDING.pop(user_id, None)
+        await engagement.delete_oaaketh_admin_pending(user_id)
         settings = get_settings()
         await _edit_panel(
             call.bot, panel_key,
@@ -867,14 +881,27 @@ async def admin_input(message: Message) -> None:
     user_id = int(message.from_user.id)
     pending = _ADMIN_PENDING.get(user_id)
     if not pending:
+        pending = await engagement.load_oaaketh_admin_pending(user_id)
+        if pending:
+            _ADMIN_PENDING[user_id] = pending
+            panel_key = pending.get("panel_key")
+            if panel_key:
+                panel_key = tuple(panel_key)
+                pending["panel_key"] = panel_key
+                _ADMIN_UI[panel_key] = {"chat_id": int(panel_key[1]), "message_id": int(panel_key[2])}
+    if not pending:
         return
     if not _is_super_admin(user_id):
         _ADMIN_PENDING.pop(user_id, None)
+        await engagement.delete_oaaketh_admin_pending(user_id)
         return
     panel_key = pending.get("panel_key")
-    if not panel_key or panel_key not in _ADMIN_UI:
+    if not panel_key:
         _ADMIN_PENDING.pop(user_id, None)
+        await engagement.delete_oaaketh_admin_pending(user_id)
         return
+    panel_key = tuple(panel_key)
+    _ADMIN_UI.setdefault(panel_key, {"chat_id": int(panel_key[1]), "message_id": int(panel_key[2])})
     raw = (message.text or "").strip()
     try:
         await message.delete()
@@ -914,6 +941,11 @@ async def admin_input(message: Message) -> None:
             groups.append(config)
             await _save_groups(groups)
             _ADMIN_PENDING.pop(user_id, None)
+            await engagement.delete_oaaketh_admin_pending(user_id)
+            await engagement.record_oaaketh_event(
+                "admin.group_saved", "group", chat_id,
+                actor_telegram_id=user_id, payload={"action": action, "title": title, "topics": config["topics"]},
+            )
             _ADMIN_UI[panel_key]["group_id"] = chat_id
             await _edit_panel(message.bot, panel_key, _panel_group_text(config), _group_keyboard(chat_id))
         elif action == "topic":
@@ -928,6 +960,11 @@ async def admin_input(message: Message) -> None:
             group.setdefault("topics", {})[key] = value
             await _save_groups(groups)
             _ADMIN_PENDING.pop(user_id, None)
+            await engagement.delete_oaaketh_admin_pending(user_id)
+            await engagement.record_oaaketh_event(
+                "admin.topic_saved", "group_topic", f"{chat_id}:{key}",
+                actor_telegram_id=user_id, payload={"chat_id": chat_id, "topic_key": key, "topic_id": value},
+            )
             await _edit_panel(message.bot, panel_key, _panel_group_text(group), _group_keyboard(chat_id))
         else:
             raise ValueError("This edit has expired. Go back and try again.")
