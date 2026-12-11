@@ -278,7 +278,7 @@ async def _process_slow_order(bot, order: dict) -> None:
     )
 
 
-async def recover_stuck_owlet_quick_orders(bot) -> int:
+async def recover_stuck_owlet_quick_orders(bot) -> dict:
     """Resubmit Owlet-uncertain Quick Drip orders to RSS and alert Super Admins."""
     from .config import get_settings
 
@@ -328,11 +328,15 @@ async def recover_stuck_owlet_quick_orders(bot) -> int:
         except Exception:
             logger.exception("[X_VIEWS] RSS recovery crashed for order %s; leaving credits reserved", order_id[:8])
 
-    if recovered:
+    affected = len(orders)
+    failed_pending = max(0, affected - recovered)
+    if affected:
         notice = (
-            "<b>Quick Drip Owlet Recovery Completed</b>\n\n"
-            f"Recovered orders through RSS: <b>{recovered}</b>\n"
-            "Affected stuck Quick Drip orders were resubmitted to RSS because Owlet's API is unavailable.\n"
+            "<b>Quick Drip Owlet Recovery Report</b>\n\n"
+            f"Affected stuck orders: <b>{affected}</b>\n"
+            f"Successfully recovered through RSS: <b>{recovered}</b>\n"
+            f"Failed / still pending: <b>{failed_pending}</b>\n\n"
+            "Orders were targeted because Owlet's API is unavailable.\n"
             "Customer-facing order screens and completion notifications remain unchanged."
         )
         for admin_id in sorted(get_settings().super_admin_ids):
@@ -340,7 +344,7 @@ async def recover_stuck_owlet_quick_orders(bot) -> int:
                 await bot.send_message(int(admin_id), notice, parse_mode=ParseMode.HTML)
             except Exception:
                 logger.warning("[X_VIEWS] Could not notify Super Admin %s about RSS order recovery", admin_id, exc_info=True)
-    return recovered
+    return {"affected": affected, "recovered": recovered, "failed_pending": failed_pending}
 
 
 async def x_views_delivery_worker(bot) -> None:
@@ -349,8 +353,8 @@ async def x_views_delivery_worker(bot) -> None:
     while True:
         try:
             if not recovery_checked:
-                recovered = await recover_stuck_owlet_quick_orders(bot)
-                logger.info("[X_VIEWS] Owlet-to-RSS stuck Quick Drip recovery complete: recovered=%s", recovered)
+                recovery = await recover_stuck_owlet_quick_orders(bot)
+                logger.info("[X_VIEWS] Owlet-to-RSS stuck Quick Drip recovery complete: affected=%s recovered=%s failed_pending=%s", recovery["affected"], recovery["recovered"], recovery["failed_pending"])
                 recovery_checked = True
             orders = await repository.list_x_views_orders_needing_sync(limit=300)
             for order in orders:
