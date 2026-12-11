@@ -8,7 +8,7 @@ import logging
 from aiogram import Bot, Dispatcher, F
 from aiogram.enums import ChatType
 from aiogram.filters import CommandStart
-from aiogram.types import BotCommand, Message
+from aiogram.types import BotCommand, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from ..config import get_settings
 from ..twitter import extract_tweet_links
@@ -26,6 +26,37 @@ def _configured_groups() -> list[dict]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+_VIP_PENDING: set[int] = set()
+
+
+def _vip_home_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Manage VIPs", callback_data="oaakethvip:manage"),
+    ]])
+
+
+def _vip_members_keyboard(vips: list[dict]) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text="Add VIP", callback_data="oaakethvip:add")]]
+    for item in vips:
+        label = str(item.get("telegram_username") or item.get("display_name") or item["telegram_id"])
+        rows.append([InlineKeyboardButton(
+            text=f"Remove {label}"[:60],
+            callback_data=f"oaakethvip:remove:{int(item['telegram_id'])}",
+        )])
+    rows.append([InlineKeyboardButton(text="Back", callback_data="oaakethvip:home")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _vip_members_text(vips: list[dict]) -> str:
+    lines = ["<b>VIP Members</b>", "", f"Active: <b>{len(vips)}/15</b>"]
+    for item in vips:
+        label = str(item.get("telegram_username") or item.get("display_name") or "VIP")
+        lines.append(f"· {html.escape(label)} — <code>{int(item['telegram_id'])}</code>")
+    if not vips:
+        lines.append("No VIP members activated yet.")
+    return "\n".join(lines)
+
+
 async def _vip_start(message: Message) -> None:
     if (
         message.chat.type != ChatType.PRIVATE
@@ -33,7 +64,86 @@ async def _vip_start(message: Message) -> None:
         or int(message.from_user.id) not in get_settings().super_admin_ids
     ):
         return
-    await message.answer("VIP Bot is connected to Oaak.eth.")
+    _VIP_PENDING.discard(int(message.from_user.id))
+    count = await engagement.count_oaaketh_vips()
+    await message.answer(
+        f"<b>VIP Bot Control Panel</b>\n\nActive VIPs: <b>{count}/15</b>",
+        parse_mode="HTML",
+        reply_markup=_vip_home_keyboard(),
+    )
+
+
+async def _vip_admin_callbacks(call: CallbackQuery) -> None:
+    if not call.from_user or int(call.from_user.id) not in get_settings().super_admin_ids:
+        await call.answer()
+        return
+    data = call.data or ""
+    if data in {"oaakethvip:home", "oaakethvip:manage"}:
+        _VIP_PENDING.discard(int(call.from_user.id))
+        vips = await engagement.list_oaaketh_vips()
+        if data.endswith(":home"):
+            await call.message.edit_text(
+                f"<b>VIP Bot Control Panel</b>\n\nActive VIPs: <b>{len(vips)}/15</b>",
+                parse_mode="HTML", reply_markup=_vip_home_keyboard(),
+            )
+        else:
+            await call.message.edit_text(
+                _vip_members_text(vips), parse_mode="HTML",
+                reply_markup=_vip_members_keyboard(vips),
+            )
+    elif data == "oaakethvip:add":
+        _VIP_PENDING.add(int(call.from_user.id))
+        await call.message.edit_text(
+            "<b>Activate VIP</b>\n\nSend the person's Telegram numeric user ID. Only you can activate accounts, up to 15 VIPs.",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Back", callback_data="oaakethvip:manage"),
+            ]]),
+        )
+    elif data.startswith("oaakethvip:remove:"):
+        target_id = int(data.rsplit(":", 1)[1])
+        removed = await engagement.remove_oaaketh_vip(target_id, int(call.from_user.id))
+        vips = await engagement.list_oaaketh_vips()
+        await call.message.edit_text(
+            ("VIP access removed.\n\n" if removed else "That account is not an active VIP.\n\n") + _vip_members_text(vips),
+            parse_mode="HTML", reply_markup=_vip_members_keyboard(vips),
+        )
+    await call.answer()
+
+
+async def _vip_admin_input(message: Message) -> None:
+    if (
+        not message.from_user
+        or message.chat.type != ChatType.PRIVATE
+        or int(message.from_user.id) not in get_settings().super_admin_ids
+        or int(message.from_user.id) not in _VIP_PENDING
+    ):
+        return
+    try:
+        target_id = int((message.text or "").strip())
+        if target_id <= 0:
+            raise ValueError("Send a valid Telegram user ID.")
+        await engagement.add_oaaketh_vip(
+            target_id, int(message.from_user.id),
+        )
+    except (TypeError, ValueError) as exc:
+        await message.answer(str(exc))
+        return
+    except Exception:
+        logger.exception("[OAAKETH VIP] Super Admin could not activate VIP %s", (message.text or "").strip())
+        await message.answer("VIP activation failed. Please try again.")
+        return
+    _VIP_PENDING.discard(int(message.from_user.id))
+    try:
+        await message.delete()
+    except Exception:
+        logger.debug("[OAAKETH VIP] Could not delete Super Admin VIP ID message", exc_info=True)
+    vips = await engagement.list_oaaketh_vips()
+    await message.answer(
+        f"VIP activated.\n\n{_vip_members_text(vips)}",
+        parse_mode="HTML",
+        reply_markup=_vip_members_keyboard(vips),
+    )
 
 
 async def _capture_vip_link(message: Message) -> None:
@@ -120,6 +230,8 @@ async def _capture_vip_link(message: Message) -> None:
 
 def register_vip_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(_vip_start, CommandStart())
+    dispatcher.message.register(_vip_admin_input, F.chat.type == ChatType.PRIVATE, F.text)
+    dispatcher.callback_query.register(_vip_admin_callbacks, F.data.startswith("oaakethvip:"))
     dispatcher.message.register(
         _capture_vip_link,
         F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
