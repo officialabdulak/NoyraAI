@@ -151,6 +151,9 @@ ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS submission_links_export_claimed_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS submission_closed_notice_claimed_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS verification_claimed_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS verification_retry_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS verification_completed_at TIMESTAMPTZ;
 -- Existing closed scheduled sessions have already been announced by the
 -- previous in-memory scheduler; persist that fact across future restarts.
 UPDATE oaaketh_sessions
@@ -1046,11 +1049,41 @@ async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
         """SELECT id,chat_id,scheduled_end_at,status,schedule_key
            FROM oaaketh_sessions
            WHERE schedule_key IS NOT NULL AND status IN ('open','verification_failed','verifying')
-             AND scheduled_end_at <= $1
+             AND scheduled_end_at <= $1 AND verification_completed_at IS NULL
+             AND (verification_retry_at IS NULL OR verification_retry_at <= $1)
+             AND (verification_claimed_at IS NULL OR verification_claimed_at < $1-INTERVAL '10 minutes')
            ORDER BY scheduled_end_at""",
         now,
     )
     return [dict(row) for row in rows]
+
+
+async def claim_scheduled_verification(session_id: int, now: datetime) -> bool:
+    claimed = await pool().fetchval(
+        """UPDATE oaaketh_sessions SET verification_claimed_at=$2
+           WHERE id=$1 AND verification_completed_at IS NULL
+             AND (verification_retry_at IS NULL OR verification_retry_at <= $2)
+             AND (verification_claimed_at IS NULL OR verification_claimed_at < $2-INTERVAL '10 minutes')
+           RETURNING id""",
+        int(session_id), now,
+    )
+    return claimed is not None
+
+
+async def release_scheduled_verification(session_id: int, retry_at: datetime | None = None) -> None:
+    await pool().execute(
+        """UPDATE oaaketh_sessions SET verification_claimed_at=NULL,
+             verification_retry_at=$2 WHERE id=$1 AND verification_completed_at IS NULL""",
+        int(session_id), retry_at,
+    )
+
+
+async def complete_scheduled_verification(session_id: int) -> None:
+    await pool().execute(
+        """UPDATE oaaketh_sessions SET verification_completed_at=NOW(),
+             verification_claimed_at=NULL,verification_retry_at=NULL WHERE id=$1""",
+        int(session_id),
+    )
 
 
 async def remove_action_link(action_id: int) -> None:
