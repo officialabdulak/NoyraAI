@@ -541,3 +541,17 @@ def test_session_export_includes_vip_links_before_regular_member_links():
     assert "oaaketh_vip_submissions" in source
     assert "oaaketh_submissions" in source
     assert "source_order" in source
+
+
+def test_submission_closed_caption_includes_scheduled_session_times():
+    from datetime import datetime, timezone
+    from app.oaaketh.runtime import _submission_closed_caption
+
+    starts = datetime(2026, 12, 11, 19, 0, tzinfo=timezone.utc)
+    ends = datetime(2026, 12, 12, 5, 0, tzinfo=timezone.utc)
+
+    assert _submission_closed_caption("S3", 3, starts, ends) == (
+        "<b>S3 Submissions Closed · 3 Links</b>\\n\\n"
+        "Session started: 19:00 UTC\\n"
+        "Session ended: 05:00 UTC"
+    )
