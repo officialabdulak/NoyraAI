@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import logging
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.enums import ChatType
+from aiogram.filters import CommandStart
+from aiogram.types import BotCommand, Message
+
+from ..config import get_settings
+from ..twitter import extract_tweet_links
+from . import engagement
+
+logger = logging.getLogger(__name__)
+
+
+def _configured_groups() -> list[dict]:
+    try:
+        value = json.loads(str(get_settings().OAAKETH_GROUPS_JSON or "[]"))
+    except (TypeError, ValueError):
+        logger.error("[OAAKETH VIP] Group configuration is invalid JSON.")
+        return []
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+async def _vip_start(message: Message) -> None:
+    if (
+        message.chat.type != ChatType.PRIVATE
+        or not message.from_user
+        or int(message.from_user.id) not in get_settings().super_admin_ids
+    ):
+        return
+    await message.answer("VIP Bot is connected to Oaak.eth.")
+
+
+async def _capture_vip_link(message: Message) -> None:
+    if (
+        message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}
+        or not message.from_user
+        or message.from_user.is_bot
+    ):
+        return
+    user = message.from_user
+    if not await engagement.is_oaaketh_vip(int(user.id)):
+        return
+
+    group = next(
+        (
+            item for item in _configured_groups()
+            if item.get("enabled", True) and int(item.get("chat_id", 0) or 0) == int(message.chat.id)
+        ),
+        None,
+    )
+    if not group:
+        return
+    try:
+        daily_topic_id = int((group.get("topics") or {}).get("daily") or 0)
+    except (TypeError, ValueError):
+        daily_topic_id = 0
+    if daily_topic_id <= 0:
+        return
+
+    text = message.text or message.caption or ""
+    links = extract_tweet_links(text)
+    if not links:
+        return
+    if len(links) != 1:
+        await message.reply("Please send one X post link at a time.")
+        return
+
+    try:
+        submission_id = await engagement.add_oaaketh_vip_submission(
+            int(message.chat.id), int(user.id), links[0],
+        )
+    except ValueError as exc:
+        await message.reply(str(exc))
+        return
+    except Exception:
+        logger.exception("[OAAKETH VIP] Could not record VIP link from %s", user.id)
+        await message.reply("The VIP link could not be saved. Please try again.")
+        return
+
+    try:
+        await message.delete()
+    except Exception:
+        await engagement.remove_oaaketh_vip_submission(submission_id)
+        logger.exception(
+            "[OAAKETH VIP] Could not delete original VIP link message %s in %s",
+            message.message_id, message.chat.id,
+        )
+        await message.bot.send_message(
+            message.chat.id,
+            "I couldn't remove the original link, so it was not added to checking. Please check my Delete Messages permission.",
+            message_thread_id=message.message_thread_id,
+        )
+        return
+
+    display_name = " ".join(
+        part for part in (user.first_name, user.last_name) if part
+    ).strip() or (f"@{user.username}" if user.username else str(user.id))
+    safe_name = html.escape(display_name)
+    safe_url = html.escape(links[0], quote=True)
+    try:
+        await message.bot.send_message(
+            int(message.chat.id),
+            f'<b>VIP</b> · <a href="tg://user?id={int(user.id)}">{safe_name}</a>\n{safe_url}',
+            message_thread_id=daily_topic_id,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        logger.exception(
+            "[OAAKETH VIP] Link %s was recorded but its VIP-tagged notice could not be published",
+            submission_id,
+        )
+
+
+def register_vip_handlers(dispatcher: Dispatcher) -> None:
+    dispatcher.message.register(_vip_start, CommandStart())
+    dispatcher.message.register(
+        _capture_vip_link,
+        F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP}),
+        F.text | F.caption,
+    )
+
+
+class OaakethVipRuntime:
+    """Owns the independent VIP Bot session and polling task."""
+
+    def __init__(self) -> None:
+        self._bot: Bot | None = None
+        self._dispatcher: Dispatcher | None = None
+        self._task: asyncio.Task | None = None
+        self._lock = asyncio.Lock()
+        self._username: str | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    @property
+    def username(self) -> str | None:
+        return self._username
+
+    async def start_if_configured(self) -> bool:
+        token = str(get_settings().OAAKETH_VIP_BOT_TOKEN or "").strip()
+        if not token:
+            return False
+        await self.reload()
+        return self.running
+
+    async def _activate_unlocked(self, candidate: Bot, identity) -> bool:
+        await self._stop_unlocked()
+        try:
+            await candidate.set_my_commands([
+                BotCommand(command="start", description="Open VIP Bot"),
+            ])
+            await candidate.delete_webhook(drop_pending_updates=False)
+        except Exception:
+            logger.exception("[OAAKETH VIP] Command or webhook setup was incomplete")
+        dispatcher = Dispatcher()
+        register_vip_handlers(dispatcher)
+        self._bot = candidate
+        self._dispatcher = dispatcher
+        self._username = identity.username
+        self._task = asyncio.create_task(
+            self._poll(candidate, dispatcher), name="oaaketh-vip-telegram-polling",
+        )
+        logger.info("[OAAKETH VIP] Polling started for @%s", identity.username or "VIP Bot")
+        return True
+
+    async def reload(self) -> bool:
+        async with self._lock:
+            token = str(get_settings().OAAKETH_VIP_BOT_TOKEN or "").strip()
+            if not token:
+                await self._stop_unlocked()
+                return False
+            candidate = Bot(token=token)
+            try:
+                identity = await candidate.get_me(request_timeout=10)
+                await engagement.ensure_schema()
+            except Exception:
+                try:
+                    await candidate.session.close()
+                except Exception:
+                    logger.debug("[OAAKETH VIP] Could not close invalid bot session", exc_info=True)
+                raise RuntimeError("VIP Bot token could not be validated or its database tables could not be initialized.") from None
+            return await self._activate_unlocked(candidate, identity)
+
+    async def replace_token(self, token: str) -> str:
+        normalized = str(token or "").strip()
+        if not normalized or normalized == "0" or len(normalized) > 256:
+            raise ValueError("Send a valid Telegram bot token.")
+        settings = get_settings()
+        if normalized in {settings.BOT_TOKEN.strip(), settings.OAAKETH_BOT_TOKEN.strip()}:
+            raise ValueError("VIP Bot must use its own separate Telegram bot token.")
+        async with self._lock:
+            candidate = Bot(token=normalized)
+            try:
+                identity = await candidate.get_me(request_timeout=10)
+                await engagement.ensure_schema()
+            except Exception:
+                try:
+                    await candidate.session.close()
+                except Exception:
+                    logger.debug("[OAAKETH VIP] Could not close rejected token session", exc_info=True)
+                raise ValueError("Telegram could not validate this VIP Bot token. The saved token was left unchanged.") from None
+            try:
+                from ..secure_config import set_encrypted_setting
+                await set_encrypted_setting("OAAKETH_VIP_BOT_TOKEN", normalized)
+            except Exception:
+                await candidate.session.close()
+                raise RuntimeError("VIP Bot token was valid but could not be saved encrypted. The previous configuration was left unchanged.") from None
+            await self._activate_unlocked(candidate, identity)
+            return str(identity.username or "VIP Bot")
+
+    async def test_connection(self) -> str:
+        async with self._lock:
+            if self._bot is not None and self.running:
+                identity = await self._bot.get_me(request_timeout=10)
+                self._username = identity.username
+                return str(identity.username or "VIP Bot")
+            token = str(get_settings().OAAKETH_VIP_BOT_TOKEN or "").strip()
+            if not token:
+                raise RuntimeError("VIP Bot token is not configured yet.")
+            candidate = Bot(token=token)
+            try:
+                identity = await candidate.get_me(request_timeout=10)
+                await engagement.ensure_schema()
+            except Exception:
+                try:
+                    await candidate.session.close()
+                except Exception:
+                    logger.debug("[OAAKETH VIP] Could not close failed test session", exc_info=True)
+                raise RuntimeError("VIP Bot connection test failed. Check the saved token and Telegram connection.") from None
+            await self._activate_unlocked(candidate, identity)
+            return str(identity.username or "VIP Bot")
+
+    async def _poll(self, bot: Bot, dispatcher: Dispatcher) -> None:
+        retry_delay = 2
+        while True:
+            try:
+                await dispatcher.start_polling(
+                    bot, handle_signals=False, close_bot_session=False,
+                    allowed_updates=dispatcher.resolve_used_update_types(),
+                )
+                logger.warning("[OAAKETH VIP] Polling returned; retrying in %s seconds", retry_delay)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("[OAAKETH VIP] Polling failed; retrying in %s seconds", retry_delay)
+            await asyncio.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 60)
+
+    async def stop(self) -> None:
+        async with self._lock:
+            await self._stop_unlocked()
+
+    async def _stop_unlocked(self) -> None:
+        task, bot = self._task, self._bot
+        self._task = None
+        self._bot = None
+        self._dispatcher = None
+        self._username = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("[OAAKETH VIP] Polling task shutdown failed")
+        if bot is not None:
+            try:
+                await bot.session.close()
+            except Exception:
+                logger.exception("[OAAKETH VIP] Telegram session could not be closed cleanly")
+
+
+oaaketh_vip_runtime = OaakethVipRuntime()
