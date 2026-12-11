@@ -578,7 +578,8 @@ async def _is_group_admin(bot, chat_id: int, user_id: int) -> bool:
         return str(member.status) in {"creator", "administrator"}
     except Exception:
         logger.warning("[OAAKETH] Could not confirm Telegram admin status for %s in %s", user_id, chat_id, exc_info=True)
-        return False
+        # Fail closed: if Telegram cannot confirm the role, do not risk flagging an admin.
+        return True
 
 
 def _groups_keyboard(action: str = "group") -> InlineKeyboardMarkup:
