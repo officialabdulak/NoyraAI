@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import random
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -171,14 +170,6 @@ async def ensure_schema() -> None:
                ORDER BY telegram_id,joined_at
                ON CONFLICT(x_username) DO NOTHING"""
         )
-
-
-def select_sample_tweets(submissions: list[Any], limit: int = 5) -> list[Any]:
-    """Choose up to five distinct submitted posts without predictable ordering."""
-    if limit < 1:
-        raise ValueError("Sample limit must be positive.")
-    items = list(submissions)
-    return random.SystemRandom().sample(items, min(limit, len(items)))
 
 
 def build_member_verification_results(
@@ -443,8 +434,8 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                 ended_at = session["scheduled_end_at"] or datetime.now(timezone.utc)
                 # Daily Engage is reciprocal: verify every submitted link,
                 # not a random sample. Each author is excluded from their own post.
-                sample = list(submissions)
-                selected_ids = [str(row["tweet_id"]) for row in sample]
+                checked_submissions = list(submissions)
+                selected_ids = [str(row["tweet_id"]) for row in checked_submissions]
                 await conn.execute(
                     """UPDATE oaaketh_sessions
                        SET status='verifying',ended_by=$2,ended_at=$3,selected_tweet_ids=$4::jsonb
@@ -456,7 +447,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                 # was interrupted. Expand it to the complete saved submission set.
                 sample = list(submissions)
                 selected_ids = [str(row["tweet_id"]) for row in sample]
-                if not sample or not session["ended_at"]:
+                if not checked_submissions or not session["ended_at"]:
                     raise RuntimeError("The saved verification link list is incomplete; no punishment was applied.")
                 ended_at = session["ended_at"]
                 await conn.execute(
@@ -496,7 +487,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
             async with semaphore:
                 return await check_submitted_link(submission)
 
-        checked = await asyncio.gather(*(bounded_check(row) for row in sample))
+        checked = await asyncio.gather(*(bounded_check(row) for row in checked_submissions))
         checks = dict(checked)
     except Exception as exc:
         logger.exception("[OAAKETH] Verification failed for session %s", session_id)
@@ -509,11 +500,11 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
             "Verification could not be completed. Nobody was punished; an admin can retry after fixing the API issue."
         ) from None
 
-    results = build_member_verification_results(sample, participants, checks)
+    results = build_member_verification_results(checked_submissions, participants, checks)
 
     async with pool().acquire() as conn:
         async with conn.transaction():
-            for submission in sample:
+            for submission in checked_submissions:
                 tweet_id = str(submission["tweet_id"])
                 owner_id = int(submission["telegram_id"])
                 engagers = checks.get(tweet_id, set())
@@ -618,7 +609,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
 
     return {
         "session_id": session_id,
-        "checked_links": [{"tweet_id": str(row["tweet_id"]), "url": str(row["tweet_url"])} for row in sample],
+        "checked_links": [{"tweet_id": str(row["tweet_id"]), "url": str(row["tweet_url"])} for row in checked_submissions],
         "participants": results,
         "passed": sum(1 for item in results if item["passed"]),
         "failed": sum(1 for item in results if not item["passed"]),
