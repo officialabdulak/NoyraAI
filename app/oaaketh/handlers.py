@@ -616,8 +616,40 @@ def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
         )
 
     return InlineKeyboardMarkup(inline_keyboard=[
+        [button("Settings", "settings")],
         [button("Manage Groups", "groups"), button("Add Admins", "admins")],
     ])
+
+
+def _home_text(user) -> str:
+    return f"Welcome back, {html.escape(_display_name(user))}"
+
+
+async def _settings_text(bot) -> str:
+    settings = get_settings()
+    groups = _groups()
+    token_configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
+    try:
+        identity = await bot.get_me()
+        username = identity.username or "Unavailable"
+    except Exception:
+        username = "Unavailable"
+    return (
+        "<b>Settings</b>\n\n"
+        f"Bot: @{html.escape(username)}\n"
+        f"Groups: <b>{len(groups)}</b>\n"
+        f"Token: {'Saved' if token_configured else 'Missing'}\n"
+        f"Mode: {'ENABLED' if settings.OAAKETH_BOT_ENABLED else 'DISABLED'}\n"
+        "Daily: 08:00–11:30 · 12:30–18:00 · 19:00–05:00 UTC\n"
+        "Daily submissions: first 5 minutes\n"
+        "Likes, Reposts and Follow: Always open"
+    )
+
+
+def _settings_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success"),
+    ]])
 
 
 def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
@@ -691,31 +723,11 @@ async def _edit_panel(bot, panel_key: tuple[int, int, int], text: str, keyboard:
 
 
 async def _show_admin_panel(target) -> None:
-    settings = get_settings()
-    groups = _groups()
-    token_configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
-    enabled = bool(settings.OAAKETH_BOT_ENABLED)
-    try:
-        identity = await target.bot.get_me()
-        username = identity.username or "Unavailable"
-    except Exception:
-        username = "Unavailable"
-    body = (
-        "<b>𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 Control Panel</b>\n\n"
-        f"Bot: @{html.escape(username)}\n"
-        f"Groups: <b>{len(groups)}</b>\n"
-        f"Token: {'Saved' if token_configured else 'Missing'}\n"
-        f"Mode: {'ENABLED' if enabled else 'DISABLED'}\n"
-        "Daily: 08:00–11:30 · 12:30–18:00 · 19:00–05:00 UTC\n"
-        "Daily submissions: first 5 minutes\n"
-        "Likes, Reposts and Follow: Always open"
-    )
     user_id = int(target.from_user.id)
-    # Every /start creates a new independent Dashboard message. It must never
-    # edit, reuse, or inherit another panel's message coordinates.
+    # Every /start creates a fresh, independent welcome panel.
     _ADMIN_PENDING.pop(user_id, None)
     await engagement.delete_oaaketh_admin_pending(user_id)
-    sent = await target.answer(body, parse_mode="HTML", reply_markup=_admin_keyboard())
+    sent = await target.answer(_home_text(target.from_user), reply_markup=_admin_keyboard())
     key = _panel_key(user_id, sent)
     if key is not None:
         _ADMIN_UI[key] = {"chat_id": sent.chat.id, "message_id": sent.message_id}
@@ -767,25 +779,16 @@ async def admin_callbacks(call: CallbackQuery) -> None:
     if data == "oaaketh:admin:home":
         _ADMIN_PENDING.pop(user_id, None)
         await engagement.delete_oaaketh_admin_pending(user_id)
-        settings = get_settings()
-        groups = _groups()
-        body = (
-            "<b>𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 Control Panel</b>\n\n"
-            f"Groups: <b>{len(groups)}</b>\n"
-            f"Mode: {'ENABLED' if settings.OAAKETH_BOT_ENABLED else 'DISABLED'}\n"
-            "Daily: 08:00–11:30 · 12:30–18:00 · 19:00–05:00 UTC\n"
-            "Submission window: 5 minutes\n"
-            "Likes / Reposts / Follow: Always open"
-        )
-        await _edit_panel(call.bot, panel_key, body, _admin_keyboard())
+        await _edit_panel(call.bot, panel_key, _home_text(call.from_user), _admin_keyboard())
+    elif data == "oaaketh:admin:settings":
+        _ADMIN_PENDING.pop(user_id, None)
+        await engagement.delete_oaaketh_admin_pending(user_id)
+        await _edit_panel(call.bot, panel_key, await _settings_text(call.bot), _settings_keyboard())
     elif data == "oaaketh:admin:cancel":
         _ADMIN_PENDING.pop(user_id, None)
         await engagement.delete_oaaketh_admin_pending(user_id)
-        settings = get_settings()
         await _edit_panel(
-            call.bot, panel_key,
-            f"<b>𝗢𝗮𝗮𝗸.𝗲𝘁𝗵 Control Panel</b>\n\nGroups: <b>{len(_groups())}</b>\nMode: {'ENABLED' if settings.OAAKETH_BOT_ENABLED else 'DISABLED'}",
-            _admin_keyboard(),
+            call.bot, panel_key, _home_text(call.from_user), _admin_keyboard(),
         )
     elif data == "oaaketh:admin:close":
         _ADMIN_PENDING.pop(user_id, None)
