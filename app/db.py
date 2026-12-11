@@ -1500,7 +1500,7 @@ ON CONFLICT(campaign_id) DO NOTHING;
 """
 
 
-async def connect(database_url: str) -> asyncpg.Pool:
+async def connect(database_url: str, initialize_schema: bool = True) -> asyncpg.Pool:
     global _pool
 
     if _pool is None:
@@ -1512,9 +1512,10 @@ async def connect(database_url: str) -> asyncpg.Pool:
             server_settings={"timezone": "UTC"},
         )
 
-        async with _pool.acquire() as conn:
-            await conn.execute(SCHEMA)
-            await conn.execute(MIGRATIONS)
+        if initialize_schema:
+            async with _pool.acquire() as conn:
+                await conn.execute(SCHEMA)
+                await conn.execute(MIGRATIONS)
 
     return _pool
 
