@@ -603,7 +603,7 @@ class OaakethRuntime:
                         if approved_done_topic_id:
                             await bot.send_message(
                                 chat_id,
-                                f"Checking is Done.\\n\\n{session_code} Engagers completed: {report['passed']}",
+                                f"Checking is Done.\n\n{session_code} Engagers completed: {report['passed']}",
                                 message_thread_id=approved_done_topic_id,
                             )
                         defaulters = [item for item in report["participants"] if not item["passed"]]
