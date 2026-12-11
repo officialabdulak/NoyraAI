@@ -516,6 +516,23 @@ async def count_x_views_bonus_recipients() -> int:
     return int(row["total"] or 0)
 
 
+async def list_owlet_quick_orders_for_rss_recovery(limit: int = 300) -> list[dict]:
+    """Find Quick Drip orders stuck awaiting Owlet response with no provider ID."""
+    rows = await pool().fetch(
+        """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,
+                  status,provider_response,delivery_type,completion_notified_at
+           FROM x_views_orders
+           WHERE COALESCE(delivery_type,'quick')='quick'
+             AND provider='owlet'
+             AND provider_order_id IS NULL
+             AND status IN ('checking','submitting')
+           ORDER BY created_at ASC
+           LIMIT $1""",
+        max(1, min(int(limit), 500)),
+    )
+    return [dict(row) for row in rows]
+
+
 async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
     """Return non-terminal provider orders for an explicit status refresh."""
     rows = await pool().fetch(
