@@ -342,3 +342,12 @@ def test_admin_panel_state_is_isolated_per_message():
 
     handlers._ADMIN_UI.pop(first_key, None)
     handlers._ADMIN_UI.pop(second_key, None)
+
+
+
+def test_oaaketh_initial_admin_panel_enables_html_formatting():
+    import inspect
+    from app.oaaketh.handlers import _show_admin_panel
+
+    source = inspect.getsource(_show_admin_panel)
+    assert 'parse_mode="HTML"' in source
