@@ -16,7 +16,8 @@ from aiogram.types import (
 from ..config import get_settings
 from ..db import pool
 from .engagement import (
-    apply_pending_offenses, close_submission_window, create_scheduled_session, ensure_schema, sync_configured_group,
+    apply_pending_offenses, clear_false_s1_offenses, close_submission_window,
+    create_scheduled_session, ensure_schema, sync_configured_group,
     finish_session, scheduled_sessions_due,
 )
 from .handlers import register_handlers
@@ -98,13 +99,13 @@ def _done_keyboard(session_id: int, done_count: int = 0) -> InlineKeyboardMarkup
 def _session_report(report: dict) -> str:
     lines = [
         f"Oaak.eth Daily Engage report · Session #{report['session_id']}",
-        f"Tweets sampled: {len(report['sampled'])}",
+        f"Links checked: {len(report['checked_links'])}",
         f"Passed: {report['passed']}",
         f"Defaulters: {report['failed']}",
         "",
-        "Sampled posts:",
+        "Checked links:",
     ]
-    lines.extend(f"{i}. {item['url']}" for i, item in enumerate(report["sampled"], 1))
+    lines.extend(f"{i}. {item['url']}" for i, item in enumerate(report["checked_links"], 1))
     lines.extend(["", "Participant results:"])
     for item in report["participants"]:
         action = item.get("action", "action pending")
@@ -301,6 +302,9 @@ class OaakethRuntime:
             try:
                 now = datetime.now(timezone.utc)
                 if self._next_offense_retry is None or now >= self._next_offense_retry:
+                    cleared_false_s1 = await clear_false_s1_offenses(bot)
+                    if cleared_false_s1:
+                        logger.info("[OAAKETH] Removed %s false S1 offense record(s) and lifted applied mutes", cleared_false_s1)
                     await apply_pending_offenses(bot)
                     self._next_offense_retry = now + timedelta(minutes=1)
                 for group in _groups():
@@ -481,7 +485,7 @@ class OaakethRuntime:
                         try:
                             await bot.send_message(
                                 chat_id,
-                                "Reply verification is temporarily unavailable. Nobody was penalized. The same saved sample will be retried within the 15-minute verification window.",
+                                "Reply verification is temporarily unavailable. Nobody was penalized. The same complete submitted-link list will be retried within the 15-minute verification window.",
                                 message_thread_id=warning_topic_id,
                             )
                         except Exception:
