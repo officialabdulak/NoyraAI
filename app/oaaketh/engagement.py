@@ -143,6 +143,16 @@ ALTER TABLE oaaketh_offenses
     ADD COLUMN IF NOT EXISTS applied_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS done_prompt_message_id BIGINT;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS submission_links_exported_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS submission_closed_notice_sent_at TIMESTAMPTZ;
+-- Existing closed scheduled sessions have already been announced by the
+-- previous in-memory scheduler; persist that fact across future restarts.
+UPDATE oaaketh_sessions
+SET submission_links_exported_at=COALESCE(submission_links_exported_at,NOW()),
+    submission_closed_notice_sent_at=COALESCE(submission_closed_notice_sent_at,NOW())
+WHERE schedule_key IS NOT NULL AND submission_open=FALSE;
 CREATE TABLE IF NOT EXISTS oaaketh_session_done_confirmations (
     session_id BIGINT NOT NULL REFERENCES oaaketh_sessions(id) ON DELETE CASCADE,
     chat_id BIGINT NOT NULL,
@@ -933,7 +943,7 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
     async with pool().acquire() as conn:
         async with conn.transaction():
             existing = await conn.fetchrow(
-                "SELECT id,submission_open,status FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             if existing:
@@ -958,7 +968,7 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
             if row:
                 return dict(row)
             row = await conn.fetchrow(
-                "SELECT id,submission_open,status FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             return dict(row) if row else {}
