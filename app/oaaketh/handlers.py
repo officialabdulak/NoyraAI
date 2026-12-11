@@ -616,13 +616,13 @@ def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
         )
 
     return InlineKeyboardMarkup(inline_keyboard=[
-        [button("Settings", "settings")],
         [button("Manage Groups", "groups"), button("Add Admins", "admins")],
+        [button("Settings", "settings")],
     ])
 
 
 def _home_text(user) -> str:
-    return f"Welcome back, {html.escape(_display_name(user))}"
+    return "<b>Welcome back, 𝗢𝗮𝗮𝗸.𝗲𝘁𝗵</b>\\n\\nSuper Admin Control Panel."
 
 
 async def _settings_text(bot) -> str:
