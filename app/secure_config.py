@@ -58,15 +58,17 @@ def _decrypt(cipher: AESGCM, setting_key: str, encrypted_value: str) -> Any:
     return json.loads(plaintext.decode("utf-8"))
 
 
-async def load_encrypted_settings() -> bool:
+async def load_encrypted_settings(
+    include_keys: set[str] | None = None,
+    require_bot_token: bool = True,
+) -> bool:
     """
-    Seed missing settings from the current environment/defaults, then load the
-    encrypted database values into the shared Settings instance.
+    Load encrypted settings from the shared database.
 
-    DATABASE_URL, BOT_TOKEN, and the temporary legacy wallet key are deliberately excluded: DATABASE_URL bootstraps
-    the database connection, while BOT_TOKEN must remain independently replaceable
-    in the process environment even if the old Telegram token has been revoked.
-    NOYRA_MASTER_KEY is never persisted.
+    The primary Noyra service loads its complete configuration and requires
+    its Telegram token. Isolated bot services pass an explicit allow-list so
+    they decrypt only the settings they need and do not load Noyra provider,
+    payment, or personal-account secrets into their process.
     """
     settings = get_settings()
     master_key = os.environ.get("NOYRA_MASTER_KEY", "").strip()
@@ -76,19 +78,26 @@ async def load_encrypted_settings() -> bool:
             "Set the existing Master Key in the environment before startup."
         )
 
+    selective = include_keys is not None
+    selected_keys = (
+        set(include_keys)
+        if selective
+        else {key for key in Settings.model_fields if key not in _EXCLUDED_KEYS}
+    )
+    if any(key not in Settings.model_fields or key in _EXCLUDED_KEYS for key in selected_keys):
+        raise ValueError("Encrypted settings allow-list contains an unknown or reserved key.")
+    if require_bot_token and selective and "BOT_TOKEN" not in selected_keys:
+        raise ValueError("BOT_TOKEN must be included when require_bot_token is enabled.")
+
     environment_bot_token = settings.BOT_TOKEN.strip()
     has_environment_bot_token = bool(environment_bot_token) and environment_bot_token != "0"
-
     cipher = _cipher()
     db = pool()
     async with db.acquire() as conn:
         await conn.execute(_TABLE_SQL)
-
         current_values = settings.model_dump(mode="json")
-        for setting_key, value in current_values.items():
-            if setting_key in _EXCLUDED_KEYS:
-                continue
-            encrypted_value = _encrypt(cipher, setting_key, value)
+        for setting_key in selected_keys:
+            encrypted_value = _encrypt(cipher, setting_key, current_values.get(setting_key))
             await conn.execute(
                 """
                 INSERT INTO noyra_runtime_config(setting_key, encrypted_value)
@@ -99,18 +108,21 @@ async def load_encrypted_settings() -> bool:
                 encrypted_value,
             )
 
-        # Keep the encrypted BOT_TOKEN row as a durable recovery copy.
-        # A newly supplied environment token is persisted only after Telegram
-        # confirms it with getMe (see persist_bot_token), never during loading.
-        rows = await conn.fetch(
-            "SELECT setting_key, encrypted_value FROM noyra_runtime_config"
-        )
+        if selective:
+            rows = await conn.fetch(
+                "SELECT setting_key, encrypted_value FROM noyra_runtime_config WHERE setting_key = ANY($1::text[])",
+                sorted(selected_keys),
+            )
+        else:
+            rows = await conn.fetch(
+                "SELECT setting_key, encrypted_value FROM noyra_runtime_config"
+            )
 
     merged = settings.model_dump()
     for row in rows:
         setting_key = str(row["setting_key"])
         if setting_key == "BOT_TOKEN":
-            if not has_environment_bot_token:
+            if require_bot_token and not has_environment_bot_token:
                 try:
                     merged["BOT_TOKEN"] = _decrypt(
                         cipher, setting_key, str(row["encrypted_value"])
@@ -120,8 +132,18 @@ async def load_encrypted_settings() -> bool:
                         "Could not authenticate the legacy encrypted Telegram bot token."
                     ) from exc
             continue
-        if setting_key in _EXCLUDED_KEYS or setting_key not in Settings.model_fields:
+        if setting_key not in selected_keys:
             continue
+
+        # Explicit non-placeholder Railway bot tokens can override the
+        # encrypted recovery copy in isolated services. A value of 0 means
+        # use the shared encrypted database value instead.
+        environment_value = os.environ.get(setting_key, "").strip()
+        if selective and setting_key in {"OAAKETH_BOT_TOKEN", "OAAKETH_VIP_BOT_TOKEN"}:
+            if environment_value and environment_value != "0":
+                merged[setting_key] = environment_value
+                continue
+
         try:
             merged[setting_key] = _decrypt(
                 cipher,
@@ -129,13 +151,14 @@ async def load_encrypted_settings() -> bool:
                 str(row["encrypted_value"]),
             )
         except Exception as exc:
-            # Fail closed. Never fall back to potentially stale env secrets when
-            # a persisted value cannot be authenticated/decrypted.
             raise RuntimeError(
                 f"Could not authenticate encrypted configuration setting: {setting_key}"
             ) from exc
 
-    if not str(merged.get("BOT_TOKEN", "")).strip() or str(merged.get("BOT_TOKEN", "")).strip() == "0":
+    if require_bot_token and (
+        not str(merged.get("BOT_TOKEN", "")).strip()
+        or str(merged.get("BOT_TOKEN", "")).strip() == "0"
+    ):
         raise RuntimeError(
             "BOT_TOKEN is missing. Set BOT_TOKEN in Railway or restore the legacy encrypted token."
         )
@@ -143,16 +166,12 @@ async def load_encrypted_settings() -> bool:
     try:
         validated = Settings.model_validate(merged)
     except Exception:
-        # Pydantic errors can echo input values. Do not expose any setting values
-        # (especially credentials) in exception text or startup logs.
         raise RuntimeError(
             "Encrypted Noyra configuration failed validation; setting values were not logged."
         ) from None
-    # Preserve object identity because several modules hold the cached Settings
-    # instance and services are imported before FastAPI startup.
     settings.__dict__.update(validated.__dict__)
     logger.info(
-        "Central encrypted configuration loaded (%s settings); secrets were not logged.",
+        "Encrypted configuration loaded (%s settings); secret values were not logged.",
         len(rows),
     )
     return True
