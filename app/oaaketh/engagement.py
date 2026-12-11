@@ -777,9 +777,9 @@ async def clear_false_self_link_offenses(bot) -> int:
         false_ids = [int(row["id"]) for row in offenses]
         false_mute_is_active = any(
             row["applied_at"] is not None
-            and str(row["action"]) in {"mute_7d", "mute_14d"}
+            and str(row["action"]) in {"mute_7d", "mute_14d", "mute_30d"}
             and row["created_at"] + timedelta(
-                days=7 if str(row["action"]) == "mute_7d" else 14
+                days=7 if str(row["action"]) == "mute_7d" else 14 if str(row["action"]) == "mute_14d" else 30
             ) > datetime.now(timezone.utc)
             for row in offenses
         )
@@ -792,6 +792,7 @@ async def clear_false_self_link_offenses(bot) -> int:
                    AND (
                      (action='mute_7d' AND created_at + INTERVAL '7 days' > NOW())
                      OR (action='mute_14d' AND created_at + INTERVAL '14 days' > NOW())
+                      OR (action='mute_30d' AND created_at + INTERVAL '30 days' > NOW())
                    )
                )""",
             chat_id, telegram_id, false_ids,
@@ -863,7 +864,7 @@ async def clear_false_self_link_offenses(bot) -> int:
                              FROM oaaketh_offenses
                              WHERE chat_id=$1 AND telegram_id=$2
                                AND applied_at IS NOT NULL
-                               AND action IN ('mute_7d','mute_14d')
+                               AND action IN ('mute_7d','mute_14d','mute_30d')
                                AND (
                                  (action='mute_7d' AND created_at + INTERVAL '7 days' > NOW())
                                  OR (action='mute_14d' AND created_at + INTERVAL '14 days' > NOW())
