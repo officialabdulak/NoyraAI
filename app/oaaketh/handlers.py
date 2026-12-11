@@ -297,7 +297,8 @@ async def _manual_moderation(message: Message, *, mute: bool) -> None:
     if not warning_topic or int(message.message_thread_id or 0) != warning_topic:
         return
     try:
-        actor = await message.bot.get_chat_member(message.chat.id, message.from_user.id)    except Exception:
+        actor = await message.bot.get_chat_member(message.chat.id, message.from_user.id)
+    except Exception:
         logger.exception("[OAAKETH] Could not verify manual moderation permissions")
         return
     actor_status = getattr(actor.status, "value", actor.status)
