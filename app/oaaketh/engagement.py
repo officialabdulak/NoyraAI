@@ -1085,7 +1085,7 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
     async with pool().acquire() as conn:
         async with conn.transaction():
             existing = await conn.fetchrow(
-                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at,done_prompt_message_id FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,submission_closes_at,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at,done_prompt_message_id FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             if existing:
@@ -1110,10 +1110,27 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
             if row:
                 return dict(row)
             row = await conn.fetchrow(
-                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at,done_prompt_message_id FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,submission_closes_at,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at,done_prompt_message_id FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             return dict(row) if row else {}
+
+async def recover_scheduled_submission_window(
+    session_id: int, schedule_key: str, now: datetime,
+) -> datetime | None:
+    """Restore a full five-minute window if this scheduled opening was never announced."""
+    row = await pool().fetchrow(
+        """UPDATE oaaketh_sessions
+           SET submission_open=TRUE,
+               submission_closes_at=$3+INTERVAL '5 minutes'
+           WHERE id=$1 AND schedule_key=$2 AND status='open'
+             AND daily_topic_open_notice_sent_at IS NULL
+             AND (submission_open=FALSE OR submission_closes_at <= $3)
+           RETURNING submission_closes_at""",
+        int(session_id), str(schedule_key), now,
+    )
+    return row["submission_closes_at"] if row else None
+
 
 async def record_session_done(session_id: int, chat_id: int, telegram_id: int) -> tuple[bool, int]:
     """Record one DONE confirmation per participant and return the session total."""
