@@ -16,7 +16,7 @@ from aiogram.types import (
 from ..config import get_settings
 from ..db import pool
 from .engagement import (
-    apply_pending_offenses, clear_false_s1_offenses, close_submission_window,
+    apply_pending_offenses, clear_false_self_link_offenses, close_submission_window,
     create_scheduled_session, ensure_schema, sync_configured_group,
     finish_session, scheduled_sessions_due,
 )
@@ -302,9 +302,9 @@ class OaakethRuntime:
             try:
                 now = datetime.now(timezone.utc)
                 if self._next_offense_retry is None or now >= self._next_offense_retry:
-                    cleared_false_s1 = await clear_false_s1_offenses(bot)
-                    if cleared_false_s1:
-                        logger.info("[OAAKETH] Removed %s false S1 offense record(s) and lifted applied mutes", cleared_false_s1)
+                    cleared_false_self_links = await clear_false_self_link_offenses(bot)
+                    if cleared_false_self_links:
+                        logger.info("[OAAKETH] Removed %s false self-link offense record(s) across all sessions", cleared_false_self_links)
                     await apply_pending_offenses(bot)
                     self._next_offense_retry = now + timedelta(minutes=1)
                 for group in _groups():
