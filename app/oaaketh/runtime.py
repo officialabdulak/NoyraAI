@@ -148,7 +148,11 @@ def _submission_links_text(session_code: str, links: list[str]) -> str:
 
 async def _session_submission_links(session_id: int) -> list[str]:
     rows = await pool().fetch(
-        "SELECT tweet_url FROM oaaketh_submissions WHERE session_id=$1 ORDER BY id",
+        """SELECT tweet_url FROM (
+             SELECT tweet_url,0 AS source_order,id FROM oaaketh_vip_submissions WHERE session_id=$1
+             UNION ALL
+             SELECT tweet_url,1 AS source_order,id FROM oaaketh_submissions WHERE session_id=$1
+           ) submitted ORDER BY source_order,id""",
         int(session_id),
     )
     return [str(row["tweet_url"]) for row in rows]
