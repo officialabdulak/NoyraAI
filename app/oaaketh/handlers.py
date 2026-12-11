@@ -144,7 +144,7 @@ async def cmd_start(message: Message) -> None:
     if (
         message.chat.type != ChatType.PRIVATE
         or not message.from_user
-        or not _is_super_admin(message.from_user.id)
+        or not await _has_panel_access(message.from_user.id)
     ):
         return
     await _show_admin_panel(message)
@@ -383,13 +383,15 @@ async def collect_links(message: Message) -> None:
             await _reject_link(message, "Please submit exactly one X post link per Daily Engage session.")
             return
         try:
+            telegram_admin = await _is_group_admin(message.bot, message.chat.id, user.id)
             inserted, _ = await engagement.add_submission(
-                message.chat.id, user.id, links[0], user.username, display_name
+                message.chat.id, user.id, links[0], user.username, display_name,
+                is_exempt=telegram_admin,
             )
         except ValueError as exc:
             await _reject_link(message, str(exc))
             return
-        if inserted:
+        if inserted and not telegram_admin:
             # Telegram applies the visible temporary restriction countdown.
             # The database independently blocks any second link for this session.
             await _apply_daily_submission_timeout(message)
@@ -566,6 +568,19 @@ def _is_super_admin(user_id: int) -> bool:
     return int(user_id) in get_settings().super_admin_ids
 
 
+async def _has_panel_access(user_id: int) -> bool:
+    return await engagement.get_oaaketh_admin_role(int(user_id)) in {"owner", "admin"}
+
+
+async def _is_group_admin(bot, chat_id: int, user_id: int) -> bool:
+    try:
+        member = await bot.get_chat_member(chat_id=int(chat_id), user_id=int(user_id))
+        return str(member.status) in {"creator", "administrator"}
+    except Exception:
+        logger.warning("[OAAKETH] Could not confirm Telegram admin status for %s in %s", user_id, chat_id, exc_info=True)
+        return False
+
+
 def _groups_keyboard(action: str = "group") -> InlineKeyboardMarkup:
     rows = []
     groups = _groups()
@@ -602,6 +617,7 @@ def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [button("Add Group", "add"), button("Manage Groups", "groups")],
         [button("Remove Group", "remove")],
+        [button("Admins", "admins")],
         [button("Refresh", "home"), button("Close", "close")],
     ])
 
@@ -738,8 +754,8 @@ async def _prompt_input(call: CallbackQuery, panel_key: tuple[int, int, int], ac
 
 
 async def admin_callbacks(call: CallbackQuery) -> None:
-    if not call.from_user or not _is_super_admin(call.from_user.id):
-        await call.answer("Super Admin access is required.", show_alert=True)
+    if not call.from_user or not await _has_panel_access(call.from_user.id):
+        await call.answer("Oaak.eth admin access is required.", show_alert=True)
         return
     user_id = int(call.from_user.id)
     # Panel coordinates used to live only in process memory. After a Railway
@@ -785,6 +801,52 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             "<b>Add Group</b>\n\nSend one line:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME,ANNOUNCEMENT,RULES</code>\n\nExample:\n<code>-1001234567890 | Oaak | 12,15,18,21,24,27,30</code>\n\nUse 0 for any topic you want disabled.",
             _back_cancel_keyboard(),
         )
+    elif data == "oaaketh:admin:admins":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Owner can manage bot admins.", show_alert=True)
+            return
+        admins = await engagement.list_oaaketh_admins()
+        rows = [[InlineKeyboardButton(text="Add Admin", callback_data="oaaketh:admin:addadmin", style="primary")]]
+        for item in admins:
+            if str(item["role"]) == "admin":
+                rows.append([InlineKeyboardButton(
+                    text=f"Remove {item['telegram_id']}",
+                    callback_data=f"oaaketh:admin:removeadmin:{item['telegram_id']}",
+                    style="danger",
+                )])
+        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
+        body = "<b>Oaak.eth Admins</b>\\n\\n" + "\\n".join(
+            f"{'Owner' if str(item['role']) == 'owner' else 'Admin'} · <code>{item['telegram_id']}</code>"
+            for item in admins
+        )
+        await _edit_panel(call.bot, panel_key, body, InlineKeyboardMarkup(inline_keyboard=rows))
+    elif data == "oaaketh:admin:addadmin":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Owner can add admins.", show_alert=True)
+            return
+        await _prompt_input(
+            call, panel_key, "add_admin",
+            "<b>Add Oaak.eth Admin</b>\\n\\nSend the person's Telegram numeric user ID. Being a group admin alone does not grant bot access.",
+            _back_cancel_keyboard("oaaketh:admin:admins"),
+        )
+    elif data.startswith("oaaketh:admin:removeadmin:"):
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Owner can remove admins.", show_alert=True)
+            return
+        target_id = int(data.rsplit(":", 1)[1])
+        removed = await engagement.remove_oaaketh_admin(target_id, user_id)
+        await call.answer("Admin removed." if removed else "Owner cannot be removed.", show_alert=True)
+        admins = await engagement.list_oaaketh_admins()
+        rows = [[InlineKeyboardButton(text="Add Admin", callback_data="oaaketh:admin:addadmin", style="primary")]]
+        for item in admins:
+            if str(item["role"]) == "admin":
+                rows.append([InlineKeyboardButton(text=f"Remove {item['telegram_id']}", callback_data=f"oaaketh:admin:removeadmin:{item['telegram_id']}", style="danger")])
+        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
+        body = "<b>Oaak.eth Admins</b>\\n\\n" + "\\n".join(
+            f"{'Owner' if str(item['role']) == 'owner' else 'Admin'} · <code>{item['telegram_id']}</code>" for item in admins
+        )
+        await _edit_panel(call.bot, panel_key, body, InlineKeyboardMarkup(inline_keyboard=rows))
+        return
     elif data == "oaaketh:admin:groups":
         groups = _groups()
         if not groups:
@@ -892,7 +954,7 @@ async def admin_input(message: Message) -> None:
                 _ADMIN_UI[panel_key] = {"chat_id": int(panel_key[1]), "message_id": int(panel_key[2])}
     if not pending:
         return
-    if not _is_super_admin(user_id):
+    if not await _has_panel_access(user_id):
         _ADMIN_PENDING.pop(user_id, None)
         await engagement.delete_oaaketh_admin_pending(user_id)
         return
@@ -911,7 +973,17 @@ async def admin_input(message: Message) -> None:
     action = pending["action"]
     groups = _groups()
     try:
-        if action in {"add", "edit_group"}:
+        if action == "add_admin":
+            if not _is_super_admin(user_id):
+                raise ValueError("Only the Owner can add bot admins.")
+            target_id = int(raw)
+            if target_id <= 0 or target_id == user_id:
+                raise ValueError("Send a valid Telegram user ID.")
+            await engagement.add_oaaketh_admin(target_id, user_id)
+            _ADMIN_PENDING.pop(user_id, None)
+            await engagement.delete_oaaketh_admin_pending(user_id)
+            await _edit_panel(message.bot, panel_key, f"Admin added.\\n<code>{target_id}</code>", _admin_keyboard())
+        elif action in {"add", "edit_group"}:
             parts = [part.strip() for part in raw.split("|")]
             if len(parts) != 3:
                 raise ValueError("Use: GROUP_ID | TITLE | topic IDs separated by commas.")
