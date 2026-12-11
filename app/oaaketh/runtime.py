@@ -533,9 +533,15 @@ class OaakethRuntime:
                                 "Sanctions are applied under the existing offense policy.",
                             ]
                             for item in defaulters:
-                                offense = item.get("offense_number", 0)
-                                action = item.get("action", "sanction pending")
-                                lines.append(f"@{item['username']} — offense {offense} · {action}")
+                                action = str(item.get("action", "sanction pending"))
+                                pending = " (pending Telegram action)" if "pending Telegram action" in action else ""
+                                base_action = action.split(" (", 1)[0]
+                                label = {
+                                    "mute_7d": "7 days mute",
+                                    "mute_14d": "14 days mute",
+                                    "mute_30d": "1 month mute",
+                                }.get(base_action, "sanction pending")
+                                lines.append(f"@{item['username']} — {label}{pending}")
                             await bot.send_message(
                                 chat_id, "\n".join(lines), message_thread_id=warning_topic_id
                             )
