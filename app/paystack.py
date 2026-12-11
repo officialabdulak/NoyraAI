@@ -565,11 +565,12 @@ class PaystackService:
                     f"credit-bonus-7d:payment:{reference}",
                 )
                 bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
+                bonus_line = f"7-Day Bonus: <b>+{bonus:,} credits</b>\n" if bonus > 0 else ""
                 message = (
                     "<b>✓ Successful Purchase</b>\n\n"
                     "Your Naira Pay payment has been received successfully.\n\n"
                     f"Purchased: <b>{credits:,} credits</b>\n"
-                    f"7-Day Bonus: <b>+{bonus:,} credits</b>\n"
+                    f"{bonus_line}"
                     f"Total credited: <b>{credits + bonus:,} credits</b>\n\n"
                     "Thank you for purchasing Noyra Credits!"
                 )
