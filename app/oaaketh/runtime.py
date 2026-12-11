@@ -14,6 +14,7 @@ from aiogram.types import (
 )
 
 from ..config import get_settings
+from ..secure_config import set_encrypted_setting
 from ..db import pool
 from .engagement import (
     apply_pending_offenses, clear_false_self_link_offenses, close_submission_window,
@@ -51,6 +52,81 @@ def _groups() -> list[dict]:
         logger.error("[OAAKETH] Group configuration is invalid JSON.")
         return []
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+async def _publish_rules_topic(bot: Bot) -> None:
+    """Publish the saved group rules image once, then keep it pinned in RULES."""
+    groups = _groups()
+    changed = False
+    for group in groups:
+        if not group.get("enabled", True):
+            continue
+        try:
+            chat_id = int(group.get("chat_id") or 0)
+            topics = group.get("topics") or {}
+            rules_topic = int(topics.get("rules") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not chat_id or rules_topic <= 0:
+            continue
+
+        photo_id = str(group.get("welcome_photo_file_id") or "").strip()
+        if not photo_id:
+            logger.warning("[OAAKETH] Rules post skipped for group %s: saved Welcome Image is not configured", chat_id)
+            continue
+
+        message_id = 0
+        try:
+            message_id = int(group.get("rules_message_id") or 0)
+        except (TypeError, ValueError):
+            message_id = 0
+
+        if message_id <= 0:
+            caption = (
+                "<b>NOYRA — GROUP RULES</b>\n\n"
+                "1. <b>Be Respectful</b> — Respect every member.\n"
+                "2. <b>No Spam</b> — Avoid flooding or repeated messages.\n"
+                "3. <b>Stay on Topic</b> — Keep discussions relevant to Noyra.\n"
+                "4. <b>Follow Guidelines</b> — Respect sessions and submission rules.\n"
+                "5. <b>No Fake Links</b> — Submit valid, genuine links only.\n"
+                "6. <b>No Impersonation</b> — Never pretend to be an admin.\n"
+                "7. <b>Respect Admins</b> — Follow admin instructions.\n\n"
+                "Rule violations may result in a mute."
+            )
+            try:
+                sent = await bot.send_photo(
+                    chat_id=chat_id,
+                    photo=photo_id,
+                    caption=caption,
+                    message_thread_id=rules_topic,
+                    parse_mode="HTML",
+                )
+                message_id = int(sent.message_id)
+                group["rules_message_id"] = message_id
+                changed = True
+                # Persist the message ID before pinning so restarts never post duplicates.
+                await set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(groups, separators=(",", ":")))
+            except Exception:
+                logger.exception("[OAAKETH] Could not publish the Noyra rules post in group %s", chat_id)
+                continue
+
+        try:
+            await bot.pin_chat_message(
+                chat_id=chat_id,
+                message_id=message_id,
+                disable_notification=True,
+            )
+            logger.info("[OAAKETH] Noyra rules message %s pinned in group %s", message_id, chat_id)
+        except Exception as exc:
+            if "MESSAGE_NOT_MODIFIED" in str(exc).upper() or "ALREADY PINNED" in str(exc).upper():
+                continue
+            logger.exception(
+                "[OAAKETH] Could not pin Noyra rules message %s in group %s. Check Pin Messages permission.",
+                message_id, chat_id,
+            )
+
+    if changed:
+        logger.info("[OAAKETH] Saved Noyra rules message IDs to encrypted group settings")
 
 
 def _daily_window(now: datetime) -> tuple[str, datetime, datetime, datetime] | None:
@@ -194,6 +270,10 @@ class OaakethRuntime:
     async def _activate_candidate_unlocked(self, candidate: Bot, identity) -> bool:
         """Swap to a Telegram-validated bot without interrupting the old one prematurely."""
         await self._stop_unlocked()
+        try:
+            await _publish_rules_topic(candidate)
+        except Exception:
+            logger.exception("[OAAKETH] Rules topic publishing encountered an unexpected error")
         try:
             await candidate.set_my_name(name="𝗢𝗮𝗮𝗸.𝗲𝘁𝗵")
         except Exception as exc:
