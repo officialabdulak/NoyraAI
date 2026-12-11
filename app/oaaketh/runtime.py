@@ -18,7 +18,9 @@ from ..db import pool
 from .engagement import (
     apply_pending_offenses, clear_false_self_link_offenses, close_submission_window,
     create_scheduled_session, ensure_schema, sync_configured_group,
-    finish_session, scheduled_sessions_due,
+    finish_session, scheduled_sessions_due, claim_scheduled_verification,
+    release_scheduled_verification, complete_scheduled_verification,
+    record_oaaketh_event,
 )
 from .handlers import register_handlers
 
