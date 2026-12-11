@@ -210,6 +210,8 @@ CREATE TABLE IF NOT EXISTS oaaketh_admins (
 );
 ALTER TABLE oaaketh_members ALTER COLUMN x_username DROP NOT NULL;
 ALTER TABLE oaaketh_members ADD COLUMN IF NOT EXISTS is_exempt BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE oaaketh_members ALTER COLUMN x_username DROP NOT NULL;
+ALTER TABLE oaaketh_members ADD COLUMN IF NOT EXISTS is_exempt BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE oaaketh_offenses DROP CONSTRAINT IF EXISTS oaaketh_offenses_action_check;
 UPDATE oaaketh_offenses SET action='mute_30d' WHERE action='kick';
 ALTER TABLE oaaketh_offenses ADD CONSTRAINT oaaketh_offenses_action_check CHECK (action IN ('mute_7d','mute_14d','mute_30d'));
@@ -350,6 +352,7 @@ async def start_session(chat_id: int, admin_id: int) -> int:
 async def add_submission(
     chat_id: int, telegram_id: int, url: str,
     telegram_username: str | None = None, display_name: str = "",
+    is_exempt: bool = False,
 ) -> tuple[bool, int]:
     parsed = parse_tweet_url(url)
     if not parsed:
@@ -384,10 +387,21 @@ async def add_submission(
             )
             if already_submitted:
                 raise ValueError("You have already submitted your link for this Daily Engage session. One link per session is allowed.")
-            clean = await link_identity(
-                conn, chat_id, telegram_id, parsed.username,
-                telegram_username, display_name,
-            )
+            if is_exempt:
+                await conn.execute(
+                    """INSERT INTO oaaketh_members
+                         (chat_id,telegram_id,telegram_username,display_name,x_username,is_exempt)
+                       VALUES($1,$2,$3,$4,NULL,TRUE)
+                       ON CONFLICT(chat_id,telegram_id) DO UPDATE SET
+                         telegram_username=EXCLUDED.telegram_username,
+                         display_name=EXCLUDED.display_name,is_exempt=TRUE,updated_at=NOW()""",
+                    int(chat_id), int(telegram_id), telegram_username, str(display_name or "")[:200],
+                )
+            else:
+                await link_identity(
+                    conn, chat_id, telegram_id, parsed.username,
+                    telegram_username, display_name,
+                )
             inserted = await conn.fetchval(
                 """INSERT INTO oaaketh_submissions(session_id,chat_id,telegram_id,tweet_id,tweet_url)
                    VALUES($1,$2,$3,$4,$5)
@@ -498,7 +512,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                    FROM oaaketh_submissions s
                    JOIN oaaketh_members m
                      ON m.chat_id=s.chat_id AND m.telegram_id=s.telegram_id
-                   WHERE s.session_id=$1""",
+                   WHERE s.session_id=$1 AND NOT m.is_exempt""",
                 int(session["id"]),
             )
             session_id = int(session["id"])
@@ -1228,6 +1242,38 @@ async def apply_pending_offenses(bot, limit: int = 100) -> int:
         except Exception:
             logger.exception("[OAAKETH] Pending offense %s could not be applied; it will retry", row["id"])
     return applied
+
+
+
+async def get_oaaketh_admin_role(telegram_id: int) -> str | None:
+    return await pool().fetchval(
+        "SELECT role FROM oaaketh_admins WHERE telegram_id=$1", int(telegram_id)
+    )
+
+
+async def add_oaaketh_admin(telegram_id: int, actor_id: int) -> None:
+    await pool().execute(
+        """INSERT INTO oaaketh_admins(telegram_id,role,added_by)
+           VALUES($1,'admin',$2)
+           ON CONFLICT(telegram_id) DO UPDATE SET role='admin',added_by=EXCLUDED.added_by""",
+        int(telegram_id), int(actor_id),
+    )
+    await record_oaaketh_event("admin.added", "admin", telegram_id, actor_telegram_id=actor_id, payload={"role": "admin"})
+
+
+async def remove_oaaketh_admin(telegram_id: int, actor_id: int) -> bool:
+    role = await get_oaaketh_admin_role(telegram_id)
+    if role != "admin":
+        return False
+    await pool().execute("DELETE FROM oaaketh_admins WHERE telegram_id=$1 AND role='admin'", int(telegram_id))
+    await record_oaaketh_event("admin.removed", "admin", telegram_id, actor_telegram_id=actor_id, payload={"role": "admin"})
+    return True
+
+
+async def list_oaaketh_admins() -> list[Any]:
+    return await pool().fetch(
+        "SELECT telegram_id,role,added_by,created_at FROM oaaketh_admins ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END,created_at"
+    )
 
 
 async def record_oaaketh_event(
