@@ -646,9 +646,8 @@ async def _settings_text(bot) -> str:
     settings = get_settings()
     groups = _groups()
     token_configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
-    from .vip_runtime import oaaketh_vip_runtime
     vip_count = await engagement.count_oaaketh_vips()
-    vip_status = f"@{oaaketh_vip_runtime.username}" if oaaketh_vip_runtime.running and oaaketh_vip_runtime.username else ("Saved · starting" if settings.OAAKETH_VIP_BOT_TOKEN.strip() else "Not configured")
+    vip_status = "Configured · separate service" if settings.OAAKETH_VIP_BOT_TOKEN.strip() and settings.OAAKETH_VIP_BOT_TOKEN.strip() != "0" else "Not configured"
     try:
         identity = await bot.get_me()
         username = identity.username or "Unavailable"
