@@ -351,3 +351,39 @@ def test_oaaketh_initial_admin_panel_enables_html_formatting():
 
     source = inspect.getsource(_show_admin_panel)
     assert 'parse_mode="HTML"' in source
+
+
+def test_daily_engage_export_filename_uses_simple_session_number():
+    from app.oaaketh.runtime import _session_export_filename
+
+    assert _session_export_filename("2026-12-10-morning") == "Session 1.txt"
+    assert _session_export_filename("2026-12-10-afternoon") == "Session 2.txt"
+    assert _session_export_filename("2026-12-10-night") == "Session 3.txt"
+
+
+def test_daily_engage_open_notice_is_sent_even_when_scheduler_misses_five_minute_window():
+    from datetime import datetime, timezone
+    from app.oaaketh.runtime import _session_open_text
+
+    starts = datetime(2026, 12, 11, 12, 30, tzinfo=timezone.utc)
+    closes = datetime(2026, 12, 11, 12, 35, tzinfo=timezone.utc)
+    late = datetime(2026, 12, 11, 12, 36, tzinfo=timezone.utc)
+
+    assert _session_open_text("S2", starts, closes, late) == (
+        "S2 Engage session opened at 12:30 UTC. "
+        "The five-minute submission window has closed."
+    )
+
+
+def test_daily_engage_open_notice_explains_active_submission_window():
+    from datetime import datetime, timezone
+    from app.oaaketh.runtime import _session_open_text
+
+    starts = datetime(2026, 12, 11, 12, 30, tzinfo=timezone.utc)
+    closes = datetime(2026, 12, 11, 12, 35, tzinfo=timezone.utc)
+    active = datetime(2026, 12, 11, 12, 32, tzinfo=timezone.utc)
+
+    assert _session_open_text("S2", starts, closes, active) == (
+        "S2 Engage session is now open. Submit your links within five minutes."
+    )
+
