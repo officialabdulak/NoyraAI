@@ -315,6 +315,15 @@ def _submission_links_text(session_code: str, links: list[str]) -> str:
         lines.append("No links were submitted for this session.")
     return "\n".join(lines) + "\n"
 
+def _submission_closed_caption(
+    session_code: str, link_count: int, starts: datetime, ends: datetime,
+) -> str:
+    return (
+        f"<b>{session_code} Submissions Closed · {int(link_count)} Links</b>\n\n"
+        f"Session started: {starts:%H:%M} UTC\n"
+        f"Session ended: {ends:%H:%M} UTC"
+    )
+
 
 async def _session_submission_links(session_id: int) -> list[str]:
     rows = await pool().fetch(
@@ -627,7 +636,10 @@ class OaakethRuntime:
                                                     filename=_session_export_filename(schedule_key),
                                                 ),
                                                 message_thread_id=topic_id,
-                                                caption=f"{session_code} submissions are closed · {len(links)} links",
+                                                caption=_submission_closed_caption(
+                                                    session_code, len(links), starts, ends,
+                                                ),
+                                                parse_mode="HTML",
                                             )
                                             await pool().execute(
                                                 """UPDATE oaaketh_sessions
