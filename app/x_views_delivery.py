@@ -278,10 +278,80 @@ async def _process_slow_order(bot, order: dict) -> None:
     )
 
 
+async def recover_stuck_owlet_quick_orders(bot) -> int:
+    """Resubmit Owlet-uncertain Quick Drip orders to RSS and alert Super Admins."""
+    from .config import get_settings
+
+    orders = await repository.list_owlet_quick_orders_for_rss_recovery(limit=300)
+    recovered = 0
+    for order in orders:
+        order_id = str(order.get("id") or "")
+        try:
+            result = await rss_client.add_order(
+                6451, str(order.get("post_url") or ""), int(order.get("quantity") or 0)
+            )
+            payload = result if isinstance(result, dict) else {"response": str(result)[:500]}
+            rss_order_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+            if not rss_order_id:
+                logger.error("[X_VIEWS] RSS recovery returned no provider order ID for order %s; leaving reserved", order_id[:8])
+                await repository.update_x_views_order(
+                    order_id, status="checking", provider="rss",
+                    provider_response={
+                        "recovery": "owlet_unavailable_resubmission",
+                        "rss_response": payload,
+                        "error": "RSS did not return a provider order ID",
+                    },
+                )
+                continue
+            await repository.update_x_views_order(
+                order_id, status="processing", provider="rss",
+                provider_order_id=rss_order_id,
+                provider_response={
+                    "recovered_from_provider": "owlet",
+                    "recovery_reason": "Owlet API unavailable",
+                    "rss_response": payload,
+                    "previous_provider_order_id": order.get("provider_order_id"),
+                },
+            )
+            recovered += 1
+            logger.info("[X_VIEWS] Recovered stuck Quick Drip order %s through RSS", order_id[:8])
+        except RssError as exc:
+            logger.error("[X_VIEWS] RSS recovery failed for order %s; credits remain reserved: %s", order_id[:8], exc)
+            await repository.update_x_views_order(
+                order_id, status="checking", provider="rss",
+                provider_response={
+                    "recovery": "owlet_unavailable_resubmission",
+                    "rss_error": str(exc)[:300],
+                    "uncertain": bool(exc.uncertain),
+                },
+            )
+        except Exception:
+            logger.exception("[X_VIEWS] RSS recovery crashed for order %s; leaving credits reserved", order_id[:8])
+
+    if recovered:
+        notice = (
+            "<b>Quick Drip Owlet Recovery Completed</b>\n\n"
+            f"Recovered orders through RSS: <b>{recovered}</b>\n"
+            "Affected stuck Quick Drip orders were resubmitted to RSS because Owlet's API is unavailable.\n"
+            "Customer-facing order screens and completion notifications remain unchanged."
+        )
+        for admin_id in sorted(get_settings().super_admin_ids):
+            try:
+                await bot.send_message(int(admin_id), notice, parse_mode=ParseMode.HTML)
+            except Exception:
+                logger.warning("[X_VIEWS] Could not notify Super Admin %s about RSS order recovery", admin_id, exc_info=True)
+    return recovered
+
+
 async def x_views_delivery_worker(bot) -> None:
     """Refresh Quick Drip every 15 minutes and advance hidden Slow Drip batches."""
+    recovery_checked = False
     while True:
         try:
+            if not recovery_checked:
+                recovered = await recover_stuck_owlet_quick_orders(bot)
+                logger.info("[X_VIEWS] Owlet-to-RSS stuck Quick Drip recovery complete: recovered=%s", recovered)
+                recovery_checked = True
             orders = await repository.list_x_views_orders_needing_sync(limit=300)
             for order in orders:
                 try:
