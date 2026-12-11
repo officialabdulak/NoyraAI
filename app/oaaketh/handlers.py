@@ -645,7 +645,8 @@ def _home_text(user) -> str:
 async def _settings_text(bot) -> str:
     settings = get_settings()
     groups = _groups()
-    token_configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
+    token_value = str(settings.OAAKETH_BOT_TOKEN or "").strip()
+    token_configured = bool(token_value and token_value != "0")
     vip_count = await engagement.count_oaaketh_vips()
     vip_status = "Configured · separate service" if settings.OAAKETH_VIP_BOT_TOKEN.strip() and settings.OAAKETH_VIP_BOT_TOKEN.strip() != "0" else "Not configured"
     try:
