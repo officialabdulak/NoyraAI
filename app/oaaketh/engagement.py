@@ -625,6 +625,112 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
     }
 
 
+async def clear_false_s1_offenses(bot) -> int:
+    """Remove the known false S1 first-offense sanctions after reciprocal verification is fixed."""
+    target_usernames = ("0xency", "officialabdulak")
+    session = await pool().fetchrow(
+        """SELECT s.id,s.chat_id
+           FROM oaaketh_sessions s
+           WHERE s.schedule_key LIKE '%-morning'
+             AND EXISTS (
+                 SELECT 1
+                 FROM oaaketh_submissions sub
+                 JOIN oaaketh_members member
+                   ON member.chat_id=sub.chat_id AND member.telegram_id=sub.telegram_id
+                 WHERE sub.session_id=s.id AND lower(member.x_username)=$1
+             )
+             AND EXISTS (
+                 SELECT 1
+                 FROM oaaketh_submissions sub
+                 JOIN oaaketh_members member
+                   ON member.chat_id=sub.chat_id AND member.telegram_id=sub.telegram_id
+                 WHERE sub.session_id=s.id AND lower(member.x_username)=$2
+             )
+           ORDER BY s.started_at DESC
+           LIMIT 1""",
+        *target_usernames,
+    )
+    if not session:
+        return 0
+
+    rows = await pool().fetch(
+        """SELECT offense.id,offense.chat_id,offense.telegram_id,
+                  offense.action,offense.applied_at,member.x_username
+           FROM oaaketh_offenses offense
+           JOIN oaaketh_members member
+             ON member.chat_id=offense.chat_id AND member.telegram_id=offense.telegram_id
+           WHERE offense.session_id=$1
+             AND lower(member.x_username)=ANY($2::text[])
+             AND offense.offense_number=1
+             AND offense.action='mute_7d'
+           ORDER BY offense.id""",
+        int(session["id"]), list(target_usernames),
+    )
+
+    cleared = 0
+    for row in rows:
+        try:
+            # Only lift a Telegram restriction that this exact offense was
+            # successfully recorded as applying. Pending admin sanctions need
+            # their database record cleared, but no Telegram change.
+            if row["applied_at"] is not None:
+                await bot.restrict_chat_member(
+                    chat_id=int(row["chat_id"]),
+                    user_id=int(row["telegram_id"]),
+                    permissions=ChatPermissions(
+                        can_send_messages=True,
+                        can_send_audios=True,
+                        can_send_documents=True,
+                        can_send_photos=True,
+                        can_send_videos=True,
+                        can_send_video_notes=True,
+                        can_send_voice_notes=True,
+                        can_send_polls=True,
+                        can_send_other_messages=True,
+                        can_add_web_page_previews=True,
+                    ),
+                )
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(
+                        "DELETE FROM oaaketh_offenses WHERE id=$1",
+                        int(row["id"]),
+                    )
+                    await conn.execute(
+                        """UPDATE oaaketh_members
+                           SET strikes=(
+                                 SELECT COUNT(*) FROM oaaketh_offenses
+                                 WHERE chat_id=$1 AND telegram_id=$2
+                               ),
+                               muted_until=(
+                                 SELECT MAX(
+                                   created_at + CASE action
+                                     WHEN 'mute_7d' THEN INTERVAL '7 days'
+                                     WHEN 'mute_14d' THEN INTERVAL '14 days'
+                                   END
+                                 )
+                                 FROM oaaketh_offenses
+                                 WHERE chat_id=$1 AND telegram_id=$2
+                                   AND applied_at IS NOT NULL
+                                   AND action IN ('mute_7d','mute_14d')
+                               ),
+                               updated_at=NOW()
+                           WHERE chat_id=$1 AND telegram_id=$2""",
+                        int(row["chat_id"]), int(row["telegram_id"]),
+                    )
+            cleared += 1
+            logger.info(
+                "[OAAKETH] Cleared false S1 offense for @%s in session %s",
+                row["x_username"], int(session["id"]),
+            )
+        except Exception:
+            logger.exception(
+                "[OAAKETH] Could not clear false S1 offense %s; it will be retried",
+                int(row["id"]),
+            )
+    return cleared
+
+
 PROFILE_RE = re.compile(r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/?$", re.I)
 
 def parse_profile_url(value: str) -> str | None:
