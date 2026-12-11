@@ -38,6 +38,26 @@ def test_each_member_is_checked_against_every_other_submitted_link_only():
     assert all(item["username"] not in checks[f"{item['username']}-post"] for item in results)
 
 
+def test_two_member_sessions_never_require_either_member_to_reply_to_their_own_post():
+    participants = [
+        {"telegram_id": 11, "x_username": "alice", "display_name": "Alice"},
+        {"telegram_id": 22, "x_username": "bob", "display_name": "Bob"},
+    ]
+    submissions = [
+        {"telegram_id": 11, "tweet_id": "alice-post"},
+        {"telegram_id": 22, "tweet_id": "bob-post"},
+    ]
+    checks = {
+        "alice-post": {"bob"},
+        "bob-post": {"alice"},
+    }
+
+    results = build_member_verification_results(submissions, participants, checks)
+
+    assert all(item["passed"] for item in results)
+    assert all(item["missing"] == [] for item in results)
+
+
 def test_one_hundred_links_require_ninety_nine_outgoing_replies_per_member():
     participants = [
         {"telegram_id": index, "x_username": f"user{index}", "display_name": f"User {index}"}
