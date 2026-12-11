@@ -373,6 +373,7 @@ class OaakethVipRuntime:
             return await self._activate_unlocked(candidate, identity)
 
     async def replace_token(self, token: str) -> str:
+        """Validate and save a token for the independent VIP service without starting polling here."""
         normalized = str(token or "").strip()
         if not normalized or normalized == "0" or len(normalized) > 256:
             raise ValueError("Send a valid Telegram bot token.")
@@ -383,43 +384,31 @@ class OaakethVipRuntime:
             candidate = Bot(token=normalized)
             try:
                 identity = await candidate.get_me(request_timeout=10)
-                await engagement.ensure_schema()
             except Exception:
-                try:
-                    await candidate.session.close()
-                except Exception:
-                    logger.debug("[OAAKETH VIP] Could not close rejected token session", exc_info=True)
                 raise ValueError("Telegram could not validate this VIP Bot token. The saved token was left unchanged.") from None
+            finally:
+                await candidate.session.close()
             try:
                 from ..secure_config import set_encrypted_setting
                 await set_encrypted_setting("OAAKETH_VIP_BOT_TOKEN", normalized)
             except Exception:
-                await candidate.session.close()
-                raise RuntimeError("VIP Bot token was valid but could not be saved encrypted. The previous configuration was left unchanged.") from None
-            await self._activate_unlocked(candidate, identity)
+                raise RuntimeError("The VIP Bot token was valid but could not be saved encrypted. The previous configuration was left unchanged.") from None
+            logger.info("VIP Bot token saved for the independent VIP service; polling was not started in Oaak.eth.")
             return str(identity.username or "VIP Bot")
 
     async def test_connection(self) -> str:
-        async with self._lock:
-            if self._bot is not None and self.running:
-                identity = await self._bot.get_me(request_timeout=10)
-                self._username = identity.username
-                return str(identity.username or "VIP Bot")
-            token = str(get_settings().OAAKETH_VIP_BOT_TOKEN or "").strip()
-            if not token:
-                raise RuntimeError("VIP Bot token is not configured yet.")
-            candidate = Bot(token=token)
-            try:
-                identity = await candidate.get_me(request_timeout=10)
-                await engagement.ensure_schema()
-            except Exception:
-                try:
-                    await candidate.session.close()
-                except Exception:
-                    logger.debug("[OAAKETH VIP] Could not close failed test session", exc_info=True)
-                raise RuntimeError("VIP Bot connection test failed. Check the saved token and Telegram connection.") from None
-            await self._activate_unlocked(candidate, identity)
+        """Test the saved VIP token without starting a second polling process."""
+        token = str(get_settings().OAAKETH_VIP_BOT_TOKEN or "").strip()
+        if not token or token == "0":
+            raise RuntimeError("VIP Bot token is not configured yet.")
+        candidate = Bot(token=token)
+        try:
+            identity = await candidate.get_me(request_timeout=10)
             return str(identity.username or "VIP Bot")
+        except Exception:
+            raise RuntimeError("VIP Bot connection test failed. Check the saved token and Telegram connection.") from None
+        finally:
+            await candidate.session.close()
 
     async def _poll(self, bot: Bot, dispatcher: Dispatcher) -> None:
         retry_delay = 2
