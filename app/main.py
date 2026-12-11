@@ -28,6 +28,7 @@ from .volboo import volboo_event_worker, volboo_service
 from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
 from .oaaketh.runtime import oaaketh_runtime
+from .oaaketh.vip_runtime import oaaketh_vip_runtime
 from .x_views_delivery import x_views_delivery_worker
 
 
@@ -498,6 +499,11 @@ async def lifespan(app: FastAPI):
         await oaaketh_runtime.start_if_configured()
     except Exception:
         logger.exception("OaakethBot could not start; Noyra AI will continue normally")
+    # The VIP Bot is isolated from both existing Telegram bots.
+    try:
+        await oaaketh_vip_runtime.start_if_configured()
+    except Exception:
+        logger.exception("Oaaketh VIP Bot could not start; the other bots will continue normally")
     raid_reader_task = asyncio.create_task(raid_reader_worker(bot), name="noyra-raid-reader")
     notification_task = asyncio.create_task(
         notification_worker(bot),
@@ -679,6 +685,11 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Signup alert recovery task stopped with an error")
         signup_alert_task = None
+
+        try:
+            await oaaketh_vip_runtime.stop()
+        except Exception:
+            logger.exception("Oaaketh VIP Bot shutdown failed")
 
         try:
             await oaaketh_runtime.stop()
