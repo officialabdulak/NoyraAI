@@ -379,6 +379,9 @@ async def collect_links(message: Message) -> None:
     thread_id = int(message.message_thread_id or 0)
     user = message.from_user
     display_name = _display_name(user)
+    # VIP members never enter the regular member submission or sanction flow.
+    if user.is_bot or await engagement.is_oaaketh_vip(user.id):
+        return
 
     daily_topic = _topic(config, "daily")
     likes_topic = _topic(config, "likes")
@@ -643,6 +646,9 @@ async def _settings_text(bot) -> str:
     settings = get_settings()
     groups = _groups()
     token_configured = bool(str(settings.OAAKETH_BOT_TOKEN or "").strip())
+    from .vip_runtime import oaaketh_vip_runtime
+    vip_count = await engagement.count_oaaketh_vips()
+    vip_status = f"@{oaaketh_vip_runtime.username}" if oaaketh_vip_runtime.running and oaaketh_vip_runtime.username else ("Saved · starting" if settings.OAAKETH_VIP_BOT_TOKEN.strip() else "Not configured")
     try:
         identity = await bot.get_me()
         username = identity.username or "Unavailable"
@@ -654,6 +660,8 @@ async def _settings_text(bot) -> str:
         f"Groups: <b>{len(groups)}</b>\n"
         f"Token: {'Saved' if token_configured else 'Missing'}\n"
         f"Mode: {'ENABLED' if settings.OAAKETH_BOT_ENABLED else 'DISABLED'}\n"
+        f"VIP Bot: {html.escape(vip_status)}\n"
+        f"VIP members: <b>{vip_count}/15</b>\n"
         "Daily: 08:00–11:30 · 12:30–18:00 · 19:00–05:00 UTC\n"
         "Daily submissions: first 5 minutes\n"
         "Likes, Reposts and Follow: Always open"
@@ -661,9 +669,37 @@ async def _settings_text(bot) -> str:
 
 
 def _settings_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success"),
-    ]])
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="VIP Bot Token", callback_data="oaaketh:admin:vip:token", style="success"),
+            InlineKeyboardButton(text="Test VIP Bot", callback_data="oaaketh:admin:vip:test", style="success"),
+        ],
+        [InlineKeyboardButton(text="Manage VIPs", callback_data="oaaketh:admin:vips", style="success")],
+        [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")],
+    ])
+
+
+def _vips_keyboard(vips: list[dict]) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text="Add VIP", callback_data="oaaketh:admin:vip:add", style="success")]]
+    for item in vips:
+        label = str(item.get("telegram_username") or item.get("display_name") or item["telegram_id"])
+        rows.append([InlineKeyboardButton(
+            text=f"Remove {label}"[:60],
+            callback_data=f"oaaketh:admin:vip:remove:{int(item['telegram_id'])}",
+            style="danger",
+        )])
+    rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:settings", style="success")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _vips_text(vips: list[dict]) -> str:
+    lines = ["<b>VIP Members</b>", "", f"Active: <b>{len(vips)}/15</b>"]
+    for item in vips:
+        label = str(item.get("telegram_username") or item.get("display_name") or "VIP")
+        lines.append(f"· {html.escape(label)} — <code>{int(item['telegram_id'])}</code>")
+    if not vips:
+        lines.append("No VIP members activated yet.")
+    return "\n".join(lines)
 
 
 def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
@@ -803,6 +839,55 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         _ADMIN_PENDING.pop(user_id, None)
         await engagement.delete_oaaketh_admin_pending(user_id)
         await _edit_panel(call.bot, panel_key, await _settings_text(call.bot), _settings_keyboard())
+    elif data == "oaaketh:admin:vip:token":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Super Admin can configure the VIP Bot.", show_alert=True)
+            return
+        await _prompt_input(
+            call, panel_key, "vip_bot_token",
+            "<b>VIP Bot Token</b>\n\nSend the token from BotFather. It will be validated and saved encrypted before the VIP Bot starts.",
+            _back_cancel_keyboard("oaaketh:admin:settings"),
+        )
+    elif data == "oaaketh:admin:vip:test":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Super Admin can test the VIP Bot.", show_alert=True)
+            return
+        from .vip_runtime import oaaketh_vip_runtime
+        try:
+            username = await oaaketh_vip_runtime.test_connection()
+        except Exception as exc:
+            await call.answer(str(exc)[:180], show_alert=True)
+        else:
+            await call.answer(f"VIP Bot connected: @{username}", show_alert=True)
+        await _edit_panel(call.bot, panel_key, await _settings_text(call.bot), _settings_keyboard())
+        return
+    elif data == "oaaketh:admin:vips":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Super Admin can manage VIP members.", show_alert=True)
+            return
+        vips = await engagement.list_oaaketh_vips()
+        await _edit_panel(call.bot, panel_key, _vips_text(vips), _vips_keyboard(vips))
+    elif data == "oaaketh:admin:vip:add":
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Super Admin can activate VIP members.", show_alert=True)
+            return
+        await _prompt_input(
+            call, panel_key, "add_vip",
+            "<b>Activate VIP</b>\n\nSend the person's Telegram numeric user ID. VIP access is activated manually and limited to 15 accounts.",
+            _back_cancel_keyboard("oaaketh:admin:vips"),
+        )
+    elif data.startswith("oaaketh:admin:vip:remove:"):
+        if not _is_super_admin(user_id):
+            await call.answer("Only the Super Admin can remove VIP members.", show_alert=True)
+            return
+        target_id = int(data.rsplit(":", 1)[1])
+        removed = await engagement.remove_oaaketh_vip(target_id, user_id)
+        vips = await engagement.list_oaaketh_vips()
+        await _edit_panel(
+            call.bot, panel_key,
+            ("VIP access removed.\n\n" if removed else "That account is not an active VIP.\n\n") + _vips_text(vips),
+            _vips_keyboard(vips),
+        )
     elif data == "oaaketh:admin:cancel":
         _ADMIN_PENDING.pop(user_id, None)
         await engagement.delete_oaaketh_admin_pending(user_id)
@@ -1052,6 +1137,31 @@ async def admin_input(message: Message) -> None:
                 "<b>Welcome Image saved.</b>\nNew members will now receive the group logo with their welcome message.",
                 _group_keyboard(chat_id),
             )
+        elif action == "vip_bot_token":
+            if not _is_super_admin(user_id):
+                raise ValueError("Only the Super Admin can configure the VIP Bot.")
+            from .vip_runtime import oaaketh_vip_runtime
+            username = await oaaketh_vip_runtime.replace_token(raw)
+            _ADMIN_PENDING.pop(user_id, None)
+            await engagement.delete_oaaketh_admin_pending(user_id)
+            await _edit_panel(
+                message.bot, panel_key,
+                f"<b>VIP Bot connected.</b>\n@{html.escape(username)}\n\nThe token was saved encrypted.",
+                _settings_keyboard(),
+            )
+        elif action == "add_vip":
+            if not _is_super_admin(user_id):
+                raise ValueError("Only the Super Admin can activate VIP members.")
+            target_id = int(raw)
+            await engagement.add_oaaketh_vip(target_id, user_id)
+            _ADMIN_PENDING.pop(user_id, None)
+            await engagement.delete_oaaketh_admin_pending(user_id)
+            vips = await engagement.list_oaaketh_vips()
+            await _edit_panel(
+                message.bot, panel_key,
+                f"VIP activated.\n<code>{target_id}</code>\n\n" + _vips_text(vips),
+                _vips_keyboard(vips),
+            )
         elif action == "add_admin":
             if not _is_super_admin(user_id):
                 raise ValueError("Only the Owner can add bot admins.")
@@ -1131,6 +1241,12 @@ async def admin_input(message: Message) -> None:
                 chat_id = int(pending["chat_id"])
                 text = f"<b>Welcome Image</b>\n\n{html.escape(str(exc))}\nSend the group logo as a photo."
                 keyboard = _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}")
+            elif action == "vip_bot_token":
+                text = f"<b>VIP Bot Token</b>\n\n{html.escape(str(exc))}\nSend a valid BotFather token."
+                keyboard = _back_cancel_keyboard("oaaketh:admin:settings")
+            elif action == "add_vip":
+                text = f"<b>Activate VIP</b>\n\n{html.escape(str(exc))}\nSend a valid Telegram numeric user ID."
+                keyboard = _back_cancel_keyboard("oaaketh:admin:vips")
             else:
                 text = f"<b>{'Add Group' if action == 'add' else 'Edit Group'}</b>\n\n{html.escape(str(exc))}\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>"
                 keyboard = _back_cancel_keyboard()
