@@ -220,9 +220,171 @@ ALTER TABLE oaaketh_members ADD COLUMN IF NOT EXISTS is_exempt BOOLEAN NOT NULL 
 ALTER TABLE oaaketh_offenses DROP CONSTRAINT IF EXISTS oaaketh_offenses_action_check;
 UPDATE oaaketh_offenses SET action='mute_30d' WHERE action='kick';
 ALTER TABLE oaaketh_offenses ADD CONSTRAINT oaaketh_offenses_action_check CHECK (action IN ('mute_7d','mute_14d','mute_30d'));
-
+ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS checking_started_notice_sent_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions ADD COLUMN IF NOT EXISTS checking_started_notice_claimed_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS oaaketh_vips (
+    telegram_id BIGINT PRIMARY KEY,
+    telegram_username TEXT,
+    display_name TEXT NOT NULL DEFAULT '',
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    activated_by BIGINT NOT NULL,
+    activated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deactivated_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_vips_active ON oaaketh_vips(active,telegram_id);
+CREATE TABLE IF NOT EXISTS oaaketh_vip_submissions (
+    id BIGSERIAL PRIMARY KEY,
+    session_id BIGINT NOT NULL REFERENCES oaaketh_sessions(id) ON DELETE CASCADE,
+    chat_id BIGINT NOT NULL,
+    telegram_id BIGINT NOT NULL REFERENCES oaaketh_vips(telegram_id),
+    tweet_id TEXT NOT NULL,
+    tweet_url TEXT NOT NULL,
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(session_id,tweet_id)
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_vip_submissions_session
+ON oaaketh_vip_submissions(session_id,id);
 
 """
+
+
+
+VIP_LIMIT = 15
+
+
+async def list_oaaketh_vips() -> list[dict[str, Any]]:
+    rows = await pool().fetch(
+        """SELECT telegram_id,telegram_username,display_name,activated_at
+           FROM oaaketh_vips WHERE active=TRUE ORDER BY activated_at,telegram_id"""
+    )
+    return [dict(row) for row in rows]
+
+
+async def count_oaaketh_vips() -> int:
+    return int(await pool().fetchval("SELECT COUNT(*) FROM oaaketh_vips WHERE active=TRUE") or 0)
+
+
+async def is_oaaketh_vip(telegram_id: int) -> bool:
+    return bool(await pool().fetchval(
+        "SELECT EXISTS(SELECT 1 FROM oaaketh_vips WHERE telegram_id=$1 AND active=TRUE)",
+        int(telegram_id),
+    ))
+
+
+async def add_oaaketh_vip(
+    telegram_id: int, activated_by: int,
+    telegram_username: str | None = None, display_name: str = "",
+) -> bool:
+    target_id = int(telegram_id)
+    if target_id <= 0:
+        raise ValueError("Send a valid Telegram user ID.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('oaaketh-vip-membership'))")
+            existing = await conn.fetchrow(
+                "SELECT active FROM oaaketh_vips WHERE telegram_id=$1 FOR UPDATE", target_id
+            )
+            if existing and bool(existing["active"]):
+                raise ValueError("This Telegram account is already a VIP.")
+            count = int(await conn.fetchval(
+                "SELECT COUNT(*) FROM oaaketh_vips WHERE active=TRUE"
+            ) or 0)
+            if count >= VIP_LIMIT:
+                raise ValueError("The VIP limit is 15 active members. Remove a VIP before adding another.")
+            await conn.execute(
+                """INSERT INTO oaaketh_vips
+                     (telegram_id,telegram_username,display_name,active,activated_by,activated_at,deactivated_at)
+                   VALUES($1,$2,$3,TRUE,$4,NOW(),NULL)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                     telegram_username=EXCLUDED.telegram_username,
+                     display_name=EXCLUDED.display_name,
+                     active=TRUE,activated_by=EXCLUDED.activated_by,
+                     activated_at=NOW(),deactivated_at=NULL""",
+                target_id, telegram_username, str(display_name or "")[:200], int(activated_by),
+            )
+    await record_oaaketh_event(
+        "vip.activated", "vip", target_id, actor_telegram_id=int(activated_by),
+        payload={"telegram_username": telegram_username, "display_name": str(display_name or "")[:200]},
+    )
+    return True
+
+
+async def remove_oaaketh_vip(telegram_id: int, removed_by: int) -> bool:
+    changed = await pool().fetchval(
+        """UPDATE oaaketh_vips SET active=FALSE,deactivated_at=NOW()
+           WHERE telegram_id=$1 AND active=TRUE RETURNING telegram_id""",
+        int(telegram_id),
+    )
+    if changed is not None:
+        await record_oaaketh_event(
+            "vip.deactivated", "vip", int(telegram_id), actor_telegram_id=int(removed_by),
+        )
+        return True
+    return False
+
+
+async def add_oaaketh_vip_submission(
+    chat_id: int, telegram_id: int, url: str,
+) -> int:
+    parsed = parse_tweet_url(url)
+    if not parsed:
+        raise ValueError("Send one valid X post link.")
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            vip = await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM oaaketh_vips WHERE telegram_id=$1 AND active=TRUE)",
+                int(telegram_id),
+            )
+            if not vip:
+                raise ValueError("This account is not an active VIP.")
+            session = await conn.fetchrow(
+                """SELECT id,submission_closes_at FROM oaaketh_sessions
+                   WHERE chat_id=$1 AND status='open' AND submission_open=TRUE
+                   ORDER BY id DESC LIMIT 1 FOR UPDATE""",
+                int(chat_id),
+            )
+            if not session or (
+                session["submission_closes_at"]
+                and session["submission_closes_at"] <= datetime.now(timezone.utc)
+            ):
+                raise ValueError("Daily Engage is closed. VIP links can only be submitted during its five-minute opening window.")
+            row_id = await conn.fetchval(
+                """INSERT INTO oaaketh_vip_submissions
+                     (session_id,chat_id,telegram_id,tweet_id,tweet_url)
+                   VALUES($1,$2,$3,$4,$5)
+                   ON CONFLICT(session_id,tweet_id) DO NOTHING RETURNING id""",
+                int(session["id"]), int(chat_id), int(telegram_id), str(parsed.tweet_id), str(parsed.url),
+            )
+            if row_id is None:
+                raise ValueError("That VIP link has already been submitted for this session.")
+    await record_oaaketh_event(
+        "vip.link_submitted", "vip_submission", row_id,
+        actor_telegram_id=int(telegram_id),
+        payload={"chat_id": int(chat_id), "session_id": int(session["id"]), "tweet_id": str(parsed.tweet_id)},
+    )
+    return int(row_id)
+
+
+async def remove_oaaketh_vip_submission(submission_id: int) -> None:
+    await pool().execute("DELETE FROM oaaketh_vip_submissions WHERE id=$1", int(submission_id))
+
+
+def select_priority_submissions(
+    vip_submissions: list[Any], member_submissions: list[Any], limit: int = 5,
+) -> list[Any]:
+    """Use VIP targets first, then regular member targets, up to the fixed check limit."""
+    selected: list[Any] = []
+    seen: set[str] = set()
+    for row in [*vip_submissions, *member_submissions]:
+        tweet_id = str(row["tweet_id"])
+        if tweet_id in seen:
+            continue
+        selected.append(row)
+        seen.add(tweet_id)
+        if len(selected) >= max(0, int(limit)):
+            break
+    return selected
+
 
 async def ensure_schema() -> None:
     async with pool().acquire() as conn:
@@ -512,16 +674,26 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                    WHERE s.session_id=$1 ORDER BY s.id""",
                 int(session["id"]),
             )
+            vip_submissions = await conn.fetch(
+                """SELECT v.tweet_id,v.tweet_url,v.telegram_id,NULL::text AS x_username
+                   FROM oaaketh_vip_submissions v
+                   WHERE v.session_id=$1 ORDER BY v.id""",
+                int(session["id"]),
+            )
             participants = await conn.fetch(
                 """SELECT DISTINCT m.telegram_id,m.x_username,m.display_name
                    FROM oaaketh_submissions s
                    JOIN oaaketh_members m
                      ON m.chat_id=s.chat_id AND m.telegram_id=s.telegram_id
-                   WHERE s.session_id=$1 AND NOT m.is_exempt""",
+                   WHERE s.session_id=$1 AND NOT m.is_exempt
+                     AND NOT EXISTS (
+                       SELECT 1 FROM oaaketh_vips vip
+                       WHERE vip.telegram_id=m.telegram_id AND vip.active=TRUE
+                     )""",
                 int(session["id"]),
             )
             session_id = int(session["id"])
-            if not submissions or not participants:
+            if not (submissions or vip_submissions) or not participants:
                 ended_at = session["scheduled_end_at"] or datetime.now(timezone.utc)
                 await conn.execute(
                     """UPDATE oaaketh_sessions
@@ -541,7 +713,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                 ended_at = session["scheduled_end_at"] or datetime.now(timezone.utc)
                 # Daily Engage is reciprocal: verify every submitted link,
                 # not a random sample. Each author is excluded from their own post.
-                checked_submissions = list(submissions)
+                checked_submissions = select_priority_submissions(vip_submissions, submissions, limit=5)
                 selected_ids = [str(row["tweet_id"]) for row in checked_submissions]
                 await conn.execute(
                     """UPDATE oaaketh_sessions
@@ -552,7 +724,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
             else:
                 # A session may be retried after an older five-link verification
                 # was interrupted. Expand it to the complete saved submission set.
-                checked_submissions = list(submissions)
+                checked_submissions = select_priority_submissions(vip_submissions, submissions, limit=5)
                 selected_ids = [str(row["tweet_id"]) for row in checked_submissions]
                 if not checked_submissions or not session["ended_at"]:
                     raise RuntimeError("The saved verification link list is incomplete; no punishment was applied.")
