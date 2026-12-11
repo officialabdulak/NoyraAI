@@ -674,7 +674,6 @@ def _settings_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="VIP Bot Token", callback_data="oaaketh:admin:vip:token", style="success"),
             InlineKeyboardButton(text="Test VIP Bot", callback_data="oaaketh:admin:vip:test", style="success"),
         ],
-        [InlineKeyboardButton(text="Manage VIPs", callback_data="oaaketh:admin:vips", style="success")],
         [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")],
     ])
 
