@@ -144,6 +144,8 @@ ALTER TABLE oaaketh_offenses
 ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS done_prompt_message_id BIGINT;
 ALTER TABLE oaaketh_sessions
+    ADD COLUMN IF NOT EXISTS done_prompt_claimed_at TIMESTAMPTZ;
+ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS submission_links_exported_at TIMESTAMPTZ;
 ALTER TABLE oaaketh_sessions
     ADD COLUMN IF NOT EXISTS submission_closed_notice_sent_at TIMESTAMPTZ;
@@ -1051,7 +1053,7 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
     async with pool().acquire() as conn:
         async with conn.transaction():
             existing = await conn.fetchrow(
-                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at,done_prompt_message_id FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             if existing:
@@ -1076,7 +1078,7 @@ async def create_scheduled_session(chat_id: int, schedule_key: str,
             if row:
                 return dict(row)
             row = await conn.fetchrow(
-                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
+                "SELECT id,submission_open,status,submission_links_exported_at,submission_closed_notice_sent_at,daily_topic_open_notice_sent_at,done_prompt_message_id FROM oaaketh_sessions WHERE chat_id=$1 AND schedule_key=$2",
                 int(chat_id), str(schedule_key),
             )
             return dict(row) if row else {}
