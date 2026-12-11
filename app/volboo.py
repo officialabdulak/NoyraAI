@@ -407,10 +407,10 @@ class VolbooService:
             credits = int(row["credited_credits"] or 0)
             amount = Decimal(str(row["amount_ngn"] or 0))
             message = (
-                "<b>Naira Pay Purchase Confirmed</b>\\n\\n"
-                f"Telegram ID: <code>{user_id}</code>\\n"
-                f"Purchased: <b>{credits:,} credits</b>\\n"
-                f"Amount: <b>₦{amount:,.2f}</b>\\n"
+                "<b>Naira Pay Purchase Confirmed</b>\n\n"
+                f"Telegram ID: <code>{user_id}</code>\n"
+                f"Purchased: <b>{credits:,} credits</b>\n"
+                f"Amount: <b>₦{amount:,.2f}</b>\n"
                 f"Reference: <code>{html.escape(reference)}</code>"
             )
             all_sent = True
