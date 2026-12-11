@@ -203,29 +203,7 @@ CREATE TABLE IF NOT EXISTS oaaketh_runtime_state (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS oaaketh_audit_log (
-    id BIGSERIAL PRIMARY KEY,
-    event_type TEXT NOT NULL,
-    entity_type TEXT NOT NULL,
-    entity_id TEXT,
-    actor_telegram_id BIGINT,
-    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS ix_oaaketh_audit_entity
-    ON oaaketh_audit_log(entity_type, entity_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_oaaketh_audit_created
-    ON oaaketh_audit_log(created_at DESC);
-CREATE TABLE IF NOT EXISTS oaaketh_admin_pending (
-    telegram_id BIGINT PRIMARY KEY,
-    pending_json JSONB NOT NULL,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE TABLE IF NOT EXISTS oaaketh_runtime_state (
-    state_key TEXT PRIMARY KEY,
-    state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+
 """
 
 async def ensure_schema() -> None:
