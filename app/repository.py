@@ -659,10 +659,19 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
            FROM x_views_bonus_campaigns"""
     )
     bonus = await pool().fetchrow(
-        """SELECT COALESCE(SUM(bonus_credits),0) AS awarded,
-                  COALESCE(SUM(remaining_credits) FILTER (WHERE expires_at>NOW()),0) AS remaining,
-                  COUNT(DISTINCT telegram_id) FILTER (WHERE remaining_credits>0 AND expires_at>NOW()) AS users_with_bonus
-           FROM x_views_bonus_grants"""
+        """WITH grant_totals AS (
+               SELECT COALESCE(SUM(bonus_credits),0) AS awarded,
+                      COALESCE(SUM(remaining_credits) FILTER (WHERE expires_at>NOW()),0) AS remaining,
+                      COUNT(DISTINCT telegram_id) FILTER (WHERE remaining_credits>0 AND expires_at>NOW()) AS users_with_bonus
+               FROM x_views_bonus_grants
+           ), order_totals AS (
+               SELECT COALESCE(SUM(x_views_bonus_credits_used)
+                   FILTER (WHERE status <> 'refunded'),0) AS spent
+               FROM x_views_orders
+           )
+           SELECT g.awarded,g.remaining,g.users_with_bonus,o.spent,
+                  GREATEST(g.awarded-o.spent-g.remaining,0) AS expired
+           FROM grant_totals g CROSS JOIN order_totals o"""
     )
     return {"summary":dict(summary),"buyers":[dict(row) for row in buyers],
             "campaign":dict(campaign),"bonus":dict(bonus)}
