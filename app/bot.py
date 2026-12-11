@@ -2058,7 +2058,7 @@ async def _show_active_payment(
 
 
 CREDIT_BONUS_PROMO_START = datetime(2026, 12, 5, tzinfo=timezone.utc)
-CREDIT_BONUS_PROMO_END = datetime(2026, 12, 12, tzinfo=timezone.utc)
+CREDIT_BONUS_PROMO_END = datetime(2026, 12, 11, tzinfo=timezone.utc)
 
 
 def _credit_purchase_promo_text(credits: int) -> str:
