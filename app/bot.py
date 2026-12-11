@@ -8845,7 +8845,7 @@ async def reply_admin_provider_api_key(call: CallbackQuery):
     label = "DeepSeek" if provider == "deepseek" else "TwitterAPI.io"
     _pending_admin_actions[int(call.from_user.id)] = action
     await call.message.answer(
-        f"<b>{label} API Key</b>\\n\\nSend the new API key in this private chat. It will be encrypted in Noyra's shared database, and your input message will be deleted.\\n\\nSend /cancel to stop.",
+        f"<b>{label} API Key</b>\n\nSend the new API key in this private chat. It will be encrypted in Noyra's shared database, and your input message will be deleted.\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
     )
     await call.answer()
