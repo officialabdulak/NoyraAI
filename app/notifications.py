@@ -472,12 +472,15 @@ async def _deliver_due(bot, now: datetime) -> None:
            FROM notification_schedules
            WHERE sent_at IS NULL AND scheduled_at <= $1
              AND (
-               notification_type <> 'daily_recap'
+               notification_type NOT IN ('daily_recap','views_total_recap','views_daily_recap')
                OR EXISTS (
                    SELECT 1 FROM user_accounts u
                    WHERE u.telegram_id=notification_schedules.telegram_id
-                     AND u.created_at <= $1-INTERVAL '24 hours'
                      AND u.account_status='active'
+                     AND (
+                       notification_schedules.notification_type <> 'daily_recap'
+                       OR u.created_at <= $1-INTERVAL '24 hours'
+                     )
                )
              )
            ORDER BY scheduled_at LIMIT 200""",
