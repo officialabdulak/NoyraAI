@@ -5302,7 +5302,7 @@ async def x_views_confirm(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
+                InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
             ],
         ]),
     )
@@ -7039,7 +7039,7 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(
                         style="success",
-                        text="Buy X Views" if pending.get("x_views_announcement") else "My Dashboard",
+                        text="Buy 𝕏 Views" if pending.get("x_views_announcement") else "My Dashboard",
                         callback_data="xviews:open" if pending.get("x_views_announcement") else "user_dashboard:open",
                     ),
                     InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
