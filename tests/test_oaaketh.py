@@ -401,3 +401,104 @@ def test_recovery_window_starts_a_fresh_five_minutes_after_missed_opening():
     assert _session_open_text("S2", scheduled_start, recovered_close, recovered_at) == (
         "S2 Engage session is now open. Submit your links within five minutes."
     )
+
+
+def test_vip_links_are_prioritized_and_member_links_fill_to_five():
+    from app.oaaketh.engagement import select_priority_submissions
+
+    vip = [{"tweet_id": f"vip-{i}", "telegram_id": 900 + i} for i in range(1, 4)]
+    members = [{"tweet_id": f"member-{i}", "telegram_id": i} for i in range(1, 8)]
+
+    selected = select_priority_submissions(vip, members, limit=5)
+
+    assert [row["tweet_id"] for row in selected] == [
+        "vip-1", "vip-2", "vip-3", "member-1", "member-2",
+    ]
+
+
+def test_five_or_more_vip_links_fill_the_entire_checking_set():
+    from app.oaaketh.engagement import select_priority_submissions
+
+    vip = [{"tweet_id": f"vip-{i}", "telegram_id": 900 + i} for i in range(1, 8)]
+    members = [{"tweet_id": "member-1", "telegram_id": 1}]
+
+    selected = select_priority_submissions(vip, members, limit=5)
+
+    assert [row["tweet_id"] for row in selected] == [
+        "vip-1", "vip-2", "vip-3", "vip-4", "vip-5",
+    ]
+
+
+def test_vip_link_selection_deduplicates_tweet_ids():
+    from app.oaaketh.engagement import select_priority_submissions
+
+    vip = [{"tweet_id": "same", "telegram_id": 900}]
+    members = [
+        {"tweet_id": "same", "telegram_id": 1},
+        {"tweet_id": "member-2", "telegram_id": 2},
+    ]
+
+    selected = select_priority_submissions(vip, members, limit=5)
+
+    assert [row["tweet_id"] for row in selected] == ["same", "member-2"]
+
+
+def test_oaaketh_vip_membership_limit_is_fifteen():
+    from app.oaaketh.engagement import VIP_LIMIT
+
+    assert VIP_LIMIT == 15
+
+
+def test_vip_bot_start_is_silent_for_non_super_admins():
+    import inspect
+    from app.oaaketh.vip_runtime import _vip_start
+
+    source = inspect.getsource(_vip_start)
+    assert "message.chat.type != ChatType.PRIVATE" in source
+    assert "message.from_user.id) not in get_settings().super_admin_ids" in source
+
+
+def test_oaaketh_settings_include_vip_bot_and_vip_management_controls():
+    from app.oaaketh.handlers import _settings_keyboard
+
+    keyboard = _settings_keyboard()
+    labels = [button.text for row in keyboard.inline_keyboard for button in row]
+
+    assert labels == ["VIP Bot Token", "Test VIP Bot", "Back"]
+
+
+def test_vip_bot_token_is_a_registered_encrypted_runtime_setting():
+    from app.config import Settings
+
+    assert "OAAKETH_VIP_BOT_TOKEN" in Settings.model_fields
+
+
+def test_vip_members_are_excluded_from_regular_link_collection():
+    import inspect
+    from app.oaaketh.handlers import collect_links
+
+    source = inspect.getsource(collect_links)
+    assert "await engagement.is_oaaketh_vip(user.id)" in source
+
+
+def test_vip_bot_has_its_own_super_admin_vip_management_panel():
+    import inspect
+    from app.oaaketh.vip_runtime import _vip_start, _vip_admin_callbacks
+
+    start_source = inspect.getsource(_vip_start)
+    callback_source = inspect.getsource(_vip_admin_callbacks)
+
+    assert "get_settings().super_admin_ids" in start_source
+    assert "Manage VIPs" in inspect.getsource(__import__("app.oaaketh.vip_runtime", fromlist=["_vip_home_keyboard"])._vip_home_keyboard)
+    assert "get_settings().super_admin_ids" in callback_source
+    assert "oaakethvip:remove:" in callback_source
+
+
+def test_session_export_includes_vip_links_before_regular_member_links():
+    import inspect
+    from app.oaaketh.runtime import _session_submission_links
+
+    source = inspect.getsource(_session_submission_links)
+    assert "oaaketh_vip_submissions" in source
+    assert "oaaketh_submissions" in source
+    assert "source_order" in source

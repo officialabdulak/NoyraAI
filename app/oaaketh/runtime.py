@@ -148,7 +148,11 @@ def _submission_links_text(session_code: str, links: list[str]) -> str:
 
 async def _session_submission_links(session_id: int) -> list[str]:
     rows = await pool().fetch(
-        "SELECT tweet_url FROM oaaketh_submissions WHERE session_id=$1 ORDER BY id",
+        """SELECT tweet_url FROM (
+             SELECT tweet_url,0 AS source_order,id FROM oaaketh_vip_submissions WHERE session_id=$1
+             UNION ALL
+             SELECT tweet_url,1 AS source_order,id FROM oaaketh_submissions WHERE session_id=$1
+           ) submitted ORDER BY source_order,id""",
         int(session_id),
     )
     return [str(row["tweet_url"]) for row in rows]
@@ -564,6 +568,37 @@ class OaakethRuntime:
                             self._retry_at.pop(session_id, None)
                             continue
 
+                        if approved_done_topic_id:
+                            notice_claimed = await pool().fetchval(
+                                """UPDATE oaaketh_sessions
+                                   SET checking_started_notice_claimed_at=NOW()
+                                   WHERE id=$1 AND checking_started_notice_sent_at IS NULL
+                                     AND (checking_started_notice_claimed_at IS NULL
+                                          OR checking_started_notice_claimed_at < NOW()-INTERVAL '10 minutes')
+                                   RETURNING id""",
+                                session_id,
+                            )
+                            if notice_claimed:
+                                try:
+                                    await bot.send_message(
+                                        chat_id, "Checking start.....",
+                                        message_thread_id=approved_done_topic_id,
+                                    )
+                                    await pool().execute(
+                                        """UPDATE oaaketh_sessions
+                                           SET checking_started_notice_sent_at=NOW(),
+                                               checking_started_notice_claimed_at=NULL
+                                           WHERE id=$1""",
+                                        session_id,
+                                    )
+                                except Exception:
+                                    await pool().execute(
+                                        """UPDATE oaaketh_sessions
+                                           SET checking_started_notice_claimed_at=NULL
+                                           WHERE id=$1 AND checking_started_notice_sent_at IS NULL""",
+                                        session_id,
+                                    )
+                                    logger.exception("[OAAKETH] Could not send checking-start notice for session %s", session_id)
                         remaining = max(1.0, (deadline - now).total_seconds())
                         report = await asyncio.wait_for(
                             finish_session(chat_id, 0, bot, session_id=session_id),
@@ -572,7 +607,7 @@ class OaakethRuntime:
                         if approved_done_topic_id:
                             await bot.send_message(
                                 chat_id,
-                                f"{session_code} Engage completed: {report['passed']}",
+                                f"Checking is Done.\n\n{session_code} Engagers completed: {report['passed']}",
                                 message_thread_id=approved_done_topic_id,
                             )
                         defaulters = [item for item in report["participants"] if not item["passed"]]
