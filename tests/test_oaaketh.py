@@ -127,6 +127,12 @@ def test_daily_engage_submission_timeout_is_five_minutes_and_blocks_all_message_
     assert permissions.can_send_other_messages is False
 
 
+def test_daily_engage_session_limit_is_200_total_links():
+    from app.oaaketh.engagement import SESSION_LINK_LIMIT
+
+    assert SESSION_LINK_LIMIT == 200
+
+
 def test_daily_schedule_uses_five_minute_submission_window_and_fixed_utc_ends():
     from datetime import datetime, timezone
     from app.oaaketh.runtime import _daily_window
