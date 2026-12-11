@@ -320,8 +320,7 @@ def _submission_closed_caption(
 ) -> str:
     return (
         f"<b>{session_code} Submissions Closed · {int(link_count)} Links</b>\n\n"
-        f"Session started: {starts:%H:%M} UTC\n"
-        f"Session ended: {ends:%H:%M} UTC"
+        f"Session started: {starts:%H:%M} UTC • Session ended: {ends:%H:%M} UTC"
     )
 
 
