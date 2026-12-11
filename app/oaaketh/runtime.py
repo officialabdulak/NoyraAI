@@ -382,6 +382,11 @@ class OaakethRuntime:
                         session_id = int(session.get("id") or 0)
                         if not session_id:
                             continue
+                        # A session may close early when it reaches the 200-link cap.
+                        # Always honor the persisted close time, even after the opening
+                        # notice has already been sent, so the topic closes promptly.
+                        if session.get("submission_closes_at") is not None:
+                            closes = session["submission_closes_at"]
                         if not session.get("daily_topic_open_notice_sent_at"):
                             opening_now = datetime.now(timezone.utc)
                             recovered_close = await recover_scheduled_submission_window(
