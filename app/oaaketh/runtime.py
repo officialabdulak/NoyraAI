@@ -147,7 +147,6 @@ class OaakethRuntime:
         self._username: str | None = None
         self._opened_sessions: set[int] = set()
         self._closed_sessions: set[int] = set()
-        self._always_open_topics: set[tuple[int, int]] = set()
         self._always_closed_topics: set[tuple[int, int]] = set()
         self._synced_groups: dict[int, str] = {}
         self._verified_sessions: set[int] = set()
@@ -320,33 +319,26 @@ class OaakethRuntime:
                         await sync_configured_group(chat_id, group_title)
                         self._synced_groups[chat_id] = group_title
                     topics = group.get("topics") or {}
-                    for topic_key in ("likes", "reposts", "follow", "warning_ban"):
+                    # Administrative topics are protected as closed. Only attempt
+                    # the close once per bot runtime; never reopen them, and never
+                    # repeatedly call Telegram for topics already handled.
+                    for topic_key in ("warning_ban", "approved_done"):
                         try:
-                            topic_id = int(topics.get(topic_key))
+                            topic_id = int(topics.get(topic_key) or 0)
                         except (TypeError, ValueError):
                             continue
-                        if topic_id <= 0 or (chat_id, topic_id) in self._always_open_topics:
+                        if topic_id <= 0 or (chat_id, topic_id) in self._always_closed_topics:
                             continue
                         try:
-                            await _reopen_topic(bot, chat_id, topic_id)
-                            self._always_open_topics.add((chat_id, topic_id))
-                        except Exception:
-                            logger.exception("[OAAKETH] Could not keep %s topic %s open in group %s", topic_key, topic_id, chat_id)
-                    # Approved DONE is a read-only report topic for members.
-                    # Keep it closed to member messages; the bot/admin can still post reports.
-                    try:
-                        approved_topic = int(topics.get("approved_done") or 0)
-                    except (TypeError, ValueError):
-                        approved_topic = 0
-                    if approved_topic > 0 and (chat_id, approved_topic) not in self._always_closed_topics:
-                        try:
-                            await _close_topic(bot, chat_id, approved_topic)
-                            self._always_closed_topics.add((chat_id, approved_topic))
+                            await _close_topic(bot, chat_id, topic_id)
+                            self._always_closed_topics.add((chat_id, topic_id))
                         except Exception:
                             logger.exception(
-                                "[OAAKETH] Could not keep Approved DONE topic %s closed in group %s",
-                                approved_topic, chat_id,
+                                "[OAAKETH] Could not keep %s topic %s closed in group %s",
+                                topic_key, topic_id, chat_id,
                             )
+                    # Likes, Reposts and Follow are deliberately unmanaged here.
+                    # Their open/closed state belongs to the group's admins.
                 window = _daily_window(now)
                 if window:
                     schedule_key, starts, closes, ends = window
@@ -514,7 +506,6 @@ class OaakethRuntime:
         self._username = None
         self._opened_sessions.clear()
         self._closed_sessions.clear()
-        self._always_open_topics.clear()
         self._always_closed_topics.clear()
         self._synced_groups.clear()
         self._verified_sessions.clear()
