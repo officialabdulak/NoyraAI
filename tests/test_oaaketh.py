@@ -1,5 +1,6 @@
 from app.oaaketh.engagement import (
     _reply_username,
+    build_member_verification_results,
     normalize_x_username,
     select_sample_tweets,
     parse_profile_url,
@@ -24,6 +25,60 @@ def test_random_sample_uses_all_available_when_fewer_than_five():
 
     assert len(selected) == 3
     assert {item["tweet_id"] for item in selected} == {"0", "1", "2"}
+
+
+def test_each_member_is_checked_against_every_other_submitted_link_only():
+    participants = [
+        {"telegram_id": 1, "x_username": "alice", "display_name": "Alice"},
+        {"telegram_id": 2, "x_username": "bob", "display_name": "Bob"},
+        {"telegram_id": 3, "x_username": "carol", "display_name": "Carol"},
+        {"telegram_id": 4, "x_username": "dave", "display_name": "Dave"},
+    ]
+    submissions = [
+        {"telegram_id": 1, "tweet_id": "alice-post"},
+        {"telegram_id": 2, "tweet_id": "bob-post"},
+        {"telegram_id": 3, "tweet_id": "carol-post"},
+        {"telegram_id": 4, "tweet_id": "dave-post"},
+    ]
+    checks = {
+        "alice-post": {"bob", "carol", "dave"},
+        "bob-post": {"alice", "carol", "dave"},
+        "carol-post": {"alice", "bob"},
+        "dave-post": {"alice", "bob", "carol"},
+    }
+
+    results = build_member_verification_results(submissions, participants, checks)
+    by_username = {item["username"]: item for item in results}
+
+    assert by_username["alice"]["passed"]
+    assert by_username["bob"]["passed"]
+    assert by_username["dave"]["passed"]
+    assert by_username["carol"]["missing"] == ["dave-post"]
+    # Nobody is required to reply to their own submitted post.
+    assert all(item["username"] not in checks[f"{item['username']}-post"] for item in results)
+
+
+def test_one_hundred_links_require_ninety_nine_outgoing_replies_per_member():
+    participants = [
+        {"telegram_id": index, "x_username": f"user{index}", "display_name": f"User {index}"}
+        for index in range(1, 101)
+    ]
+    submissions = [
+        {"telegram_id": index, "tweet_id": f"post{index}"}
+        for index in range(1, 101)
+    ]
+    checks = {
+        f"post{owner}": {
+            f"user{member}" for member in range(1, 101) if member != owner
+        }
+        for owner in range(1, 101)
+    }
+
+    results = build_member_verification_results(submissions, participants, checks)
+
+    assert len(results) == 100
+    assert all(item["passed"] for item in results)
+    assert all(len(item["missing"]) == 0 for item in results)
 
 
 def test_normalize_x_username_accepts_optional_at_sign():
@@ -232,7 +287,7 @@ def test_daily_engage_report_uses_approved_and_defaulter_labels():
 
     report = {
         "session_id": 321,
-        "sampled": [{"url": "https://x.com/user/status/1"}],
+        "checked_links": [{"url": "https://x.com/user/status/1"}],
         "passed": 1,
         "failed": 1,
         "participants": [
@@ -242,6 +297,7 @@ def test_daily_engage_report_uses_approved_and_defaulter_labels():
     }
     output = _session_report(report)
 
+    assert "Links checked: 1" in output
     assert "@verified — APPROVED" in output
     assert "@missing — DEFAULTER" in output
 
