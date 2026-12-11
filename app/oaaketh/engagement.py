@@ -174,6 +174,30 @@ CREATE TABLE IF NOT EXISTS oaaketh_sanction_repairs (
     completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     details JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+CREATE TABLE IF NOT EXISTS oaaketh_audit_log (
+    id BIGSERIAL PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT,
+    actor_telegram_id BIGINT,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_audit_entity
+    ON oaaketh_audit_log(entity_type, entity_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_audit_created
+    ON oaaketh_audit_log(created_at DESC);
+CREATE TABLE IF NOT EXISTS oaaketh_admin_pending (
+    telegram_id BIGINT PRIMARY KEY,
+    pending_json JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS oaaketh_runtime_state (
+    state_key TEXT PRIMARY KEY,
+    state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 """
 
 async def ensure_schema() -> None:
@@ -1093,3 +1117,109 @@ async def apply_pending_offenses(bot, limit: int = 100) -> int:
         except Exception:
             logger.exception("[OAAKETH] Pending offense %s could not be applied; it will retry", row["id"])
     return applied
+
+
+async def record_oaaketh_event(
+    event_type: str,
+    entity_type: str,
+    entity_id: str | int | None = None,
+    actor_telegram_id: int | None = None,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    """Write an append-only audit event for an Oaaketh state transition."""
+    await pool().execute(
+        """INSERT INTO oaaketh_audit_log
+           (event_type,entity_type,entity_id,actor_telegram_id,payload)
+           VALUES($1,$2,$3,$4,$5::jsonb)""",
+        str(event_type)[:100], str(entity_type)[:100],
+        None if entity_id is None else str(entity_id),
+        None if actor_telegram_id is None else int(actor_telegram_id),
+        json.dumps(payload or {}, ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+async def save_oaaketh_admin_pending(telegram_id: int, pending: dict[str, Any]) -> None:
+    """Persist a super-admin input prompt so it survives process restarts."""
+    value = dict(pending)
+    if value.get("panel_key") is not None:
+        value["panel_key"] = list(value["panel_key"])
+    await pool().execute(
+        """INSERT INTO oaaketh_admin_pending(telegram_id,pending_json)
+           VALUES($1,$2::jsonb)
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET pending_json=EXCLUDED.pending_json,updated_at=NOW()""",
+        int(telegram_id),
+        json.dumps(value, ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+async def load_oaaketh_admin_pending(telegram_id: int) -> dict[str, Any] | None:
+    row = await pool().fetchrow(
+        "SELECT pending_json FROM oaaketh_admin_pending WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    if not row:
+        return None
+    value = row["pending_json"]
+    if isinstance(value, str):
+        value = json.loads(value)
+    if not isinstance(value, dict):
+        return None
+    if value.get("panel_key") is not None:
+        value["panel_key"] = tuple(int(part) for part in value["panel_key"])
+    return value
+
+
+async def delete_oaaketh_admin_pending(telegram_id: int) -> None:
+    await pool().execute(
+        "DELETE FROM oaaketh_admin_pending WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
+async def set_oaaketh_runtime_state(state_key: str, state: dict[str, Any]) -> None:
+    await pool().execute(
+        """INSERT INTO oaaketh_runtime_state(state_key,state_json)
+           VALUES($1,$2::jsonb)
+           ON CONFLICT(state_key) DO UPDATE
+           SET state_json=EXCLUDED.state_json,updated_at=NOW()""",
+        str(state_key)[:200],
+        json.dumps(state, ensure_ascii=False, separators=(",", ":")),
+    )
+
+
+async def get_oaaketh_runtime_state(state_key: str) -> dict[str, Any] | None:
+    row = await pool().fetchrow(
+        "SELECT state_json FROM oaaketh_runtime_state WHERE state_key=$1",
+        str(state_key)[:200],
+    )
+    if not row:
+        return None
+    value = row["state_json"]
+    if isinstance(value, str):
+        value = json.loads(value)
+    return value if isinstance(value, dict) else None
+
+CREATE TABLE IF NOT EXISTS oaaketh_audit_log (
+    id BIGSERIAL PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT,
+    actor_telegram_id BIGINT,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_audit_entity
+    ON oaaketh_audit_log(entity_type, entity_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_oaaketh_audit_created
+    ON oaaketh_audit_log(created_at DESC);
+CREATE TABLE IF NOT EXISTS oaaketh_admin_pending (
+    telegram_id BIGINT PRIMARY KEY,
+    pending_json JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS oaaketh_runtime_state (
+    state_key TEXT PRIMARY KEY,
+    state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
