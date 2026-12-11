@@ -206,15 +206,27 @@ async def welcome_new_members(message: Message) -> None:
                 name = html.escape(_display_name(member))
                 member_id = int(member.id)
                 try:
-                    await message.bot.send_message(
-                        chat_id,
-                        f'Welcome <a href="tg://user?id={member_id}">{name}</a> to Noyra Engagement.\n\n'
-                        "Please introduce yourself, check the group rules, and follow the guidelines.\n"
-                        "We’re glad to have you here.",
-                        message_thread_id=welcome_thread_id,
-                        parse_mode="HTML",
-                        disable_web_page_preview=True,
+                    welcome_caption = (
+                        f'Welcome, <a href="tg://user?id={member_id}">{name}</a>!\n\n'
+                        "Please read the group rules and follow the guidelines. Glad to have you here!"
                     )
+                    welcome_photo = str(config.get("welcome_photo_file_id") or "").strip()
+                    if welcome_photo:
+                        await message.bot.send_photo(
+                            chat_id,
+                            photo=welcome_photo,
+                            caption=welcome_caption,
+                            message_thread_id=welcome_thread_id,
+                            parse_mode="HTML",
+                        )
+                    else:
+                        await message.bot.send_message(
+                            chat_id,
+                            welcome_caption,
+                            message_thread_id=welcome_thread_id,
+                            parse_mode="HTML",
+                            disable_web_page_preview=True,
+                        )
                     logger.info(
                         "[OAAKETH] Welcomed new member %s in group %s (destination=%s)",
                         member_id, chat_id, welcome_target,
@@ -666,6 +678,11 @@ def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
             ))
         rows.append(row)
     rows.extend([
+        [InlineKeyboardButton(
+            text="Welcome Image",
+            callback_data=f"oaaketh:admin:welcomeimage:{chat_id}",
+            style="primary",
+        )],
         [
             InlineKeyboardButton(text="Edit Group", callback_data=f"oaaketh:admin:editgroup:{chat_id}"),
             InlineKeyboardButton(text="Remove Group", callback_data=f"oaaketh:admin:confirmremove:{chat_id}"),
@@ -906,6 +923,22 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 f"<b>{_TOPIC_LABELS[key]}</b>\nGroup: {html.escape(str(group.get('title') or 'Group'))}\nCurrent ID: <code>{current or 'Off'}</code>\n\nSend the new topic ID. Send <code>0</code> to remove it. For Welcome, send the group ID to post in the main chat, or a topic ID to post in that forum topic.",
                 _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
                 chat_id=chat_id, topic_key=key,            )
+    elif data.startswith("oaaketh:admin:welcomeimage:"):
+        chat_id = int(data.rsplit(":", 1)[1])
+        group = _find_group(_groups(), chat_id)
+        if not group:
+            await _edit_panel(call.bot, panel_key, "Group not found.", _back_cancel_keyboard("oaaketh:admin:groups"))
+        else:
+            current = bool(str(group.get("welcome_photo_file_id") or "").strip())
+            await _prompt_input(
+                call, panel_key, "welcome_photo",
+                "<b>Welcome Image</b>\n\n"
+                f"Group: {html.escape(str(group.get('title') or 'Group'))}\n"
+                f"Current image: {'Set' if current else 'Not set'}\n\n"
+                "Send the group logo as a photo. It will appear above every new-member welcome message.",
+                _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}"),
+                chat_id=chat_id,
+            )
     elif data.startswith("oaaketh:admin:editgroup:"):
         chat_id = int(data.rsplit(":", 1)[1])
         group = _find_group(_groups(), chat_id)
@@ -991,14 +1024,35 @@ async def admin_input(message: Message) -> None:
     panel_key = tuple(panel_key)
     _ADMIN_UI.setdefault(panel_key, {"chat_id": int(panel_key[1]), "message_id": int(panel_key[2])})
     raw = (message.text or "").strip()
+    action = pending["action"]
     try:
         await message.delete()
     except Exception:
         logger.debug("[OAAKETH] Could not remove admin input message", exc_info=True)
-    action = pending["action"]
     groups = _groups()
     try:
-        if action == "add_admin":
+        if action == "welcome_photo":
+            photos = message.photo or []
+            if not photos:
+                raise ValueError("Please send the logo as a photo, not as a file or text.")
+            chat_id = int(pending["chat_id"])
+            group = _find_group(groups, chat_id)
+            if not group:
+                raise ValueError("That group no longer exists.")
+            group["welcome_photo_file_id"] = photos[-1].file_id
+            await _save_groups(groups)
+            _ADMIN_PENDING.pop(user_id, None)
+            await engagement.delete_oaaketh_admin_pending(user_id)
+            await engagement.record_oaaketh_event(
+                "admin.welcome_image_saved", "group", chat_id,
+                actor_telegram_id=user_id, payload={"title": group.get("title")},
+            )
+            await _edit_panel(
+                message.bot, panel_key,
+                "<b>Welcome Image saved.</b>\nNew members will now receive the group logo with their welcome message.",
+                _group_keyboard(chat_id),
+            )
+        elif action == "add_admin":
             if not _is_super_admin(user_id):
                 raise ValueError("Only the Owner can add bot admins.")
             target_id = int(raw)
@@ -1073,6 +1127,10 @@ async def admin_input(message: Message) -> None:
                 chat_id, key = int(pending["chat_id"]), str(pending["topic_key"])
                 text = f"<b>{_TOPIC_LABELS.get(key, 'Topic')}</b>\n\n{html.escape(str(exc))}\nSend a positive topic ID, 0 to remove it, or the group ID for Welcome in the main chat."
                 keyboard = _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}")
+            elif action == "welcome_photo":
+                chat_id = int(pending["chat_id"])
+                text = f"<b>Welcome Image</b>\n\n{html.escape(str(exc))}\nSend the group logo as a photo."
+                keyboard = _back_cancel_keyboard(f"oaaketh:admin:group:{chat_id}")
             else:
                 text = f"<b>{'Add Group' if action == 'add' else 'Edit Group'}</b>\n\n{html.escape(str(exc))}\n\nSend:\n<code>GROUP_ID | TITLE | DAILY,LIKES,REPOSTS,FOLLOW,WARNING,APPROVED,WELCOME</code>"
                 keyboard = _back_cancel_keyboard()
@@ -1094,7 +1152,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
     dispatcher.message.register(cmd_start, CommandStart())
     dispatcher.message.register(manual_mute, Command("mute"))
     dispatcher.message.register(manual_unmute, Command("unmute"))
-    dispatcher.message.register(admin_input, F.chat.type == ChatType.PRIVATE, F.text)
+    dispatcher.message.register(admin_input, F.chat.type == ChatType.PRIVATE, F.text | F.photo)
     dispatcher.message.register(collect_links, F.text | F.caption)
     dispatcher.callback_query.register(admin_callbacks, F.data.startswith("oaaketh:admin:"))
     dispatcher.callback_query.register(action_done, F.data.startswith("oaaketh:done:"))
