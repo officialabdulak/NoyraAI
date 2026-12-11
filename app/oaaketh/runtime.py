@@ -468,7 +468,9 @@ class OaakethRuntime:
                 due = await scheduled_sessions_due(now)
                 for session in due:
                     session_id = int(session["id"])
-                    if session_id in self._verified_sessions or now < self._retry_at.get(session_id, now):
+                    if session_id in self._verified_sessions:
+                        continue
+                    if not await claim_scheduled_verification(session_id, now):
                         continue
                     chat_id = int(session["chat_id"])
                     group = next((g for g in _groups() if str(g.get("chat_id", "")) == str(chat_id)), None)
@@ -482,10 +484,6 @@ class OaakethRuntime:
                                 "SELECT COUNT(DISTINCT telegram_id) FROM oaaketh_submissions WHERE session_id=$1",
                                 session_id,
                             ) or 0)
-                            await pool().execute(
-                                "UPDATE oaaketh_sessions SET status='completed',verification_error=COALESCE(verification_error,'Verification window expired; no sanctions applied') WHERE id=$1",
-                                session_id,
-                            )
                             if warning_topic_id and retry_count:
                                 await bot.send_message(
                                     chat_id,
@@ -494,6 +492,15 @@ class OaakethRuntime:
                                     "The 15-minute verification window expired. No one was penalized.",
                                     message_thread_id=warning_topic_id,
                                 )
+                            await pool().execute(
+                                "UPDATE oaaketh_sessions SET status='completed',verification_error=COALESCE(verification_error,'Verification window expired; no sanctions applied') WHERE id=$1",
+                                session_id,
+                            )
+                            await complete_scheduled_verification(session_id)
+                            await record_oaaketh_event(
+                                "session.verification_expired", "session", session_id,
+                                payload={"chat_id": chat_id, "unverified_participants": retry_count},
+                            )
                             self._verified_sessions.add(session_id)
                             self._retry_at.pop(session_id, None)
                             continue
@@ -522,13 +529,26 @@ class OaakethRuntime:
                             await bot.send_message(
                                 chat_id, "\n".join(lines), message_thread_id=warning_topic_id
                             )
+                        await complete_scheduled_verification(session_id)
+                        await record_oaaketh_event(
+                            "session.verified", "session", session_id,
+                            payload={
+                                "chat_id": chat_id,
+                                "passed": int(report.get("passed", 0)),
+                                "failed": int(report.get("failed", 0)),
+                                "participants": len(report.get("participants", [])),
+                            },
+                        )
                         self._verified_sessions.add(session_id)
                         self._retry_at.pop(session_id, None)
                     except asyncio.TimeoutError:
                         self._retry_at[session_id] = deadline
+                        await release_scheduled_verification(session_id, deadline)
                     except RuntimeError as exc:
                         logger.warning("[OAAKETH] Session %s verification will retry within its 15-minute window: %s", session_id, exc)
-                        self._retry_at[session_id] = min(now + timedelta(minutes=5), deadline)
+                        retry_at = min(now + timedelta(minutes=5), deadline)
+                        self._retry_at[session_id] = retry_at
+                        await release_scheduled_verification(session_id, retry_at)
                         try:
                             await bot.send_message(
                                 chat_id,
@@ -539,6 +559,9 @@ class OaakethRuntime:
                             logger.warning("[OAAKETH] Could not send verification retry notice", exc_info=True)
                     except Exception:
                         logger.exception("[OAAKETH] Scheduled verification failed for session %s", session_id)
+                        await release_scheduled_verification(
+                            session_id, min(now + timedelta(minutes=5), deadline)
+                        )
             except asyncio.CancelledError:
                 raise
             except Exception:
