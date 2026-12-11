@@ -597,7 +597,8 @@ def _groups_keyboard(action: str = "group") -> InlineKeyboardMarkup:
                 text=title,
                 callback_data=f"oaaketh:admin:{action}:{chat_id}",
                 style="success",
-            ))        if row:
+            ))
+        if row:
             rows.append(row)
     rows.append([
         InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success"),
