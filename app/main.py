@@ -27,6 +27,7 @@ from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker, volboo_service
 from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
+from .noyra_engage_broadcast import noyra_engage_broadcast_worker
 from .x_views_delivery import x_views_delivery_worker
 
 
@@ -94,6 +95,7 @@ raid_reader_task: asyncio.Task | None = None
 volboo_event_task: asyncio.Task | None = None
 weekend_broadcast_task: asyncio.Task | None = None
 feature_announcement_task: asyncio.Task | None = None
+noyra_engage_broadcast_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
@@ -381,7 +383,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task
 
     logger.info("Starting Noyra AI...")
 
@@ -516,6 +518,10 @@ async def lifespan(app: FastAPI):
         feature_announcement_worker(bot),
         name="noyra-feature-announcement",
     )
+    noyra_engage_broadcast_task = asyncio.create_task(
+        noyra_engage_broadcast_worker(bot),
+        name="noyra-engage-broadcast",
+    )
     x_views_delivery_task = asyncio.create_task(
         x_views_delivery_worker(bot),
         name="noyra-x-views-delivery",
@@ -625,6 +631,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Feature announcement task stopped with an error")
         feature_announcement_task = None
+
+        if noyra_engage_broadcast_task and not noyra_engage_broadcast_task.done():
+            noyra_engage_broadcast_task.cancel()
+            try:
+                await noyra_engage_broadcast_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Noyra Engage broadcast task stopped with an error")
+        noyra_engage_broadcast_task = None
 
         if x_views_delivery_task and not x_views_delivery_task.done():
             x_views_delivery_task.cancel()
