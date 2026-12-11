@@ -187,6 +187,18 @@ async def _notification_users():
 
 
 async def _schedule_one(telegram_id: int, kind: str, period_key: str, scheduled_at: datetime) -> None:
+    if kind == "views_total_recap":
+        # The launch recap must be promoted to "now" if an earlier rollout
+        # already created the same launch key with a randomized future time.
+        await pool().execute(
+            """INSERT INTO notification_schedules(telegram_id,notification_type,period_key,scheduled_at)
+               VALUES($1,$2,$3,$4)
+               ON CONFLICT(telegram_id,notification_type,period_key) DO UPDATE
+               SET scheduled_at=LEAST(notification_schedules.scheduled_at,EXCLUDED.scheduled_at)
+               WHERE notification_schedules.sent_at IS NULL""",
+            int(telegram_id), kind, period_key, scheduled_at,
+        )
+        return
     await pool().execute(
         """INSERT INTO notification_schedules(telegram_id,notification_type,period_key,scheduled_at)
            VALUES($1,$2,$3,$4) ON CONFLICT(telegram_id,notification_type,period_key) DO NOTHING""",
