@@ -2293,16 +2293,16 @@ async def paystack_close_checkout(call: CallbackQuery):
         if plan:
             is_admin = await role_for(call.from_user.id) == "admin"
             allowance_line = (
-                "Generation: <b>Unlimited while active</b>\\n"
+                "Generation: <b>Unlimited while active</b>\n"
                 if is_admin
-                else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\\n"
+                else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
             )
             price_text = format(Decimal(str(plan["price_usd"])).normalize(), "f")
             await call.message.edit_text(
-                f"<b>{html.escape(str(plan['name']))}</b>\\n"
-                f"Price: <b>\${price_text}</b>\\n"
+                f"<b>{html.escape(str(plan['name']))}</b>\n"
+                f"Price: <b>\${price_text}</b>\n"
                 + allowance_line
-                + f"Duration: <b>{int(plan['duration_days'])} days</b>\\n\\n"
+                + f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
                 + "Choose how you want to pay:",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -2315,7 +2315,7 @@ async def paystack_close_checkout(call: CallbackQuery):
             )
             return
         await call.message.edit_text(
-            "<b>Subscription checkout closed.</b>\\n\\nChoose a subscription plan to continue.",
+            "<b>Subscription checkout closed.</b>\n\nChoose a subscription plan to continue.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open"),
