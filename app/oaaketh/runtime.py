@@ -129,6 +129,92 @@ async def _publish_rules_topic(bot: Bot) -> None:
         logger.info("[OAAKETH] Saved Noyra rules message IDs to encrypted group settings")
 
 
+
+async def _publish_engagement_schedule_topic(bot: Bot) -> None:
+    """Publish the daily engagement schedule once, then keep it pinned in RULES."""
+    groups = _groups()
+    changed = False
+    schedule_text = (
+        "<b>NOYRA — DAILY ENGAGEMENT SCHEDULE</b>\\n\\n"
+        "Our engagement sessions run every day (UTC).\\n\\n"
+        "<b>S1 — Morning</b>\\n"
+        "08:00 – 11:30 UTC (09:00 AM – 12:30 PM WAT)\\n\\n"
+        "<b>S2 — Afternoon</b>\\n"
+        "12:30 – 18:00 UTC (01:30 PM – 07:00 PM WAT)\\n\\n"
+        "<b>Night Session</b>\\n"
+        "19:00 – 05:00 UTC (next day)\\n"
+        "(08:00 PM – 06:00 AM WAT)\\n\\n"
+        "<b>Link Submission</b>\\n"
+        "Submissions open for the first 5 minutes of each session:\\n\\n"
+        "• <b>S1:</b> 08:00 – 08:05 UTC (09:00 – 09:05 AM WAT)\\n"
+        "• <b>S2:</b> 12:30 – 12:35 UTC (01:30 – 01:35 PM WAT)\\n"
+        "• <b>Night:</b> 19:00 – 19:05 UTC (08:00 – 08:05 PM WAT)\\n\\n"
+        "Once submissions close, engagement continues until the session ends.\\n\\n"
+        "<b>Checking begins</b> at the end of each session.\\n\\n"
+        "Please follow the schedule and group guidelines."
+    )
+    for group in groups:
+        if not group.get("enabled", True):
+            continue
+        try:
+            chat_id = int(group.get("chat_id") or 0)
+            rules_topic = int((group.get("topics") or {}).get("rules") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not chat_id or rules_topic <= 0:
+            continue
+
+        try:
+            message_id = int(group.get("engagement_schedule_message_id") or 0)
+        except (TypeError, ValueError):
+            message_id = 0
+
+        if message_id <= 0:
+            try:
+                sent = await bot.send_message(
+                    chat_id=chat_id,
+                    text=schedule_text,
+                    message_thread_id=rules_topic,
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
+                message_id = int(sent.message_id)
+                group["engagement_schedule_message_id"] = message_id
+                changed = True
+                # Persist before pinning so a restart does not publish duplicates.
+                await set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(groups, separators=(",", ":")))
+                logger.info(
+                    "[OAAKETH] Noyra engagement schedule message %s published in RULES topic for group %s",
+                    message_id, chat_id,
+                )
+            except Exception:
+                logger.exception(
+                    "[OAAKETH] Could not publish the engagement schedule in RULES topic for group %s",
+                    chat_id,
+                )
+                continue
+
+        try:
+            await bot.pin_chat_message(
+                chat_id=chat_id,
+                message_id=message_id,
+                disable_notification=True,
+            )
+            logger.info(
+                "[OAAKETH] Noyra engagement schedule message %s pinned in RULES topic for group %s",
+                message_id, chat_id,
+            )
+        except Exception as exc:
+            if "MESSAGE_NOT_MODIFIED" in str(exc).upper() or "ALREADY PINNED" in str(exc).upper():
+                continue
+            logger.exception(
+                "[OAAKETH] Could not pin engagement schedule message %s in group %s. Check Pin Messages permission.",
+                message_id, chat_id,
+            )
+
+    if changed:
+        logger.info("[OAAKETH] Saved Noyra engagement schedule message IDs to encrypted group settings")
+
 def _daily_window(now: datetime) -> tuple[str, datetime, datetime, datetime] | None:
     now = now.astimezone(timezone.utc)
     day = now.date()
@@ -272,6 +358,7 @@ class OaakethRuntime:
         await self._stop_unlocked()
         try:
             await _publish_rules_topic(candidate)
+            await _publish_engagement_schedule_topic(candidate)
         except Exception:
             logger.exception("[OAAKETH] Rules topic publishing encountered an unexpected error")
         try:
