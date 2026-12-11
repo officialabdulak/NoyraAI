@@ -210,8 +210,6 @@ CREATE TABLE IF NOT EXISTS oaaketh_admins (
 );
 ALTER TABLE oaaketh_members ALTER COLUMN x_username DROP NOT NULL;
 ALTER TABLE oaaketh_members ADD COLUMN IF NOT EXISTS is_exempt BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE oaaketh_members ALTER COLUMN x_username DROP NOT NULL;
-ALTER TABLE oaaketh_members ADD COLUMN IF NOT EXISTS is_exempt BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE oaaketh_offenses DROP CONSTRAINT IF EXISTS oaaketh_offenses_action_check;
 UPDATE oaaketh_offenses SET action='mute_30d' WHERE action='kick';
 ALTER TABLE oaaketh_offenses ADD CONSTRAINT oaaketh_offenses_action_check CHECK (action IN ('mute_7d','mute_14d','mute_30d'));
@@ -558,6 +556,25 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
                        WHERE id=$1""",
                     session_id, int(admin_id), json.dumps(selected_ids),
                 )
+
+    eligible_participants = []
+    for member in participants:
+        try:
+            telegram_member = await bot.get_chat_member(chat_id=int(chat_id), user_id=int(member["telegram_id"]))
+            if str(telegram_member.status) in {"creator", "administrator"}:
+                await pool().execute(
+                    "UPDATE oaaketh_members SET is_exempt=TRUE,updated_at=NOW() WHERE chat_id=$1 AND telegram_id=$2",
+                    int(chat_id), int(member["telegram_id"]),
+                )
+                continue
+        except Exception:
+            logger.warning("[OAAKETH] Could not confirm Telegram role for %s in %s; excluding from sanctions", member["telegram_id"], chat_id, exc_info=True)
+            continue
+        eligible_participants.append(member)
+    participants = eligible_participants
+    if not participants:
+        await pool().execute("UPDATE oaaketh_sessions SET status='completed' WHERE id=$1", int(session_id))
+        return {"session_id": int(session_id), "checked_links": [{"tweet_id": str(row["tweet_id"]), "url": str(row["tweet_url"])} for row in checked_submissions], "participants": [], "passed": 0, "failed": 0}
 
     expected = {str(row["x_username"]).lower() for row in participants if row["x_username"]}
     if not expected:
