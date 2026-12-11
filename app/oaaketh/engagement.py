@@ -1356,7 +1356,7 @@ async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
            WHERE schedule_key IS NOT NULL AND status IN ('open','verification_failed','verifying')
              AND scheduled_end_at <= $1 AND verification_completed_at IS NULL
              AND (verification_retry_at IS NULL OR verification_retry_at <= $1)
-             AND (verification_claimed_at IS NULL OR verification_claimed_at + INTERVAL '10 minutes' < $1)
+             AND (verification_claimed_at IS NULL OR EXTRACT(EPOCH FROM ($1 - verification_claimed_at)) > 600)
            ORDER BY scheduled_end_at""",
         now,
     )
@@ -1368,7 +1368,7 @@ async def claim_daily_topic_open(session_id: int, now: datetime) -> bool:
         """UPDATE oaaketh_sessions SET daily_topic_open_claimed_at=$2
            WHERE id=$1 AND daily_topic_open_notice_sent_at IS NULL
              AND (daily_topic_open_claimed_at IS NULL
-                  OR daily_topic_open_claimed_at + INTERVAL '10 minutes' < $2)
+                  OR EXTRACT(EPOCH FROM ($2 - daily_topic_open_claimed_at)) > 600)
            RETURNING id""",
         int(session_id), now,
     )
@@ -1396,7 +1396,7 @@ async def claim_scheduled_verification(session_id: int, now: datetime) -> bool:
         """UPDATE oaaketh_sessions SET verification_claimed_at=$2
            WHERE id=$1 AND verification_completed_at IS NULL
              AND (verification_retry_at IS NULL OR verification_retry_at <= $2)
-             AND (verification_claimed_at IS NULL OR verification_claimed_at + INTERVAL '10 minutes' < $2)
+             AND (verification_claimed_at IS NULL OR EXTRACT(EPOCH FROM ($2 - verification_claimed_at)) > 600)
            RETURNING id""",
         int(session_id), now,
     )
