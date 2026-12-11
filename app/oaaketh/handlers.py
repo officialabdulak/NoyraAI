@@ -816,7 +816,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                     style="danger",
                 )])
         rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
-        body = "<b>Oaak.eth Admins</b>\\n\\n" + "\\n".join(
+        body = "<b>Oaak.eth Admins</b>\n\n" + "\n".join(
             f"{'Owner' if str(item['role']) == 'owner' else 'Admin'} · <code>{item['telegram_id']}</code>"
             for item in admins
         )
@@ -827,7 +827,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             return
         await _prompt_input(
             call, panel_key, "add_admin",
-            "<b>Add Oaak.eth Admin</b>\\n\\nSend the person's Telegram numeric user ID. Being a group admin alone does not grant bot access.",
+            "<b>Add Oaak.eth Admin</b>\n\nSend the person's Telegram numeric user ID. Being a group admin alone does not grant bot access.",
             _back_cancel_keyboard("oaaketh:admin:admins"),
         )
     elif data.startswith("oaaketh:admin:removeadmin:"):
@@ -843,7 +843,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             if str(item["role"]) == "admin":
                 rows.append([InlineKeyboardButton(text=f"Remove {item['telegram_id']}", callback_data=f"oaaketh:admin:removeadmin:{item['telegram_id']}", style="danger")])
         rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
-        body = "<b>Oaak.eth Admins</b>\\n\\n" + "\\n".join(
+        body = "<b>Oaak.eth Admins</b>\n\n" + "\n".join(
             f"{'Owner' if str(item['role']) == 'owner' else 'Admin'} · <code>{item['telegram_id']}</code>" for item in admins
         )
         await _edit_panel(call.bot, panel_key, body, InlineKeyboardMarkup(inline_keyboard=rows))
@@ -983,7 +983,7 @@ async def admin_input(message: Message) -> None:
             await engagement.add_oaaketh_admin(target_id, user_id)
             _ADMIN_PENDING.pop(user_id, None)
             await engagement.delete_oaaketh_admin_pending(user_id)
-            await _edit_panel(message.bot, panel_key, f"Admin added.\\n<code>{target_id}</code>", _admin_keyboard())
+            await _edit_panel(message.bot, panel_key, f"Admin added.\n<code>{target_id}</code>", _admin_keyboard())
         elif action in {"add", "edit_group"}:
             parts = [part.strip() for part in raw.split("|")]
             if len(parts) != 3:
