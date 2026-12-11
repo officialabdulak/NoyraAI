@@ -23,8 +23,8 @@ def test_each_member_is_checked_against_every_other_submitted_link_only():
     checks = {
         "alice-post": {"bob", "carol", "dave"},
         "bob-post": {"alice", "carol", "dave"},
-        "carol-post": {"alice", "bob"},
-        "dave-post": {"alice", "bob", "carol"},
+        "carol-post": {"alice", "bob", "dave"},
+        "dave-post": {"alice", "bob"},
     }
 
     results = build_member_verification_results(submissions, participants, checks)
