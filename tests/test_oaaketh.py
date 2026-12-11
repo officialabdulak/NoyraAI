@@ -464,7 +464,7 @@ def test_oaaketh_settings_include_vip_bot_and_vip_management_controls():
     keyboard = _settings_keyboard()
     labels = [button.text for row in keyboard.inline_keyboard for button in row]
 
-    assert labels == ["VIP Bot Token", "Test VIP Bot", "Manage VIPs", "Back"]
+    assert labels == ["VIP Bot Token", "Test VIP Bot", "Back"]
 
 
 def test_vip_bot_token_is_a_registered_encrypted_runtime_setting():
@@ -479,3 +479,26 @@ def test_vip_members_are_excluded_from_regular_link_collection():
 
     source = inspect.getsource(collect_links)
     assert "await engagement.is_oaaketh_vip(user.id)" in source
+
+
+def test_vip_bot_has_its_own_super_admin_vip_management_panel():
+    import inspect
+    from app.oaaketh.vip_runtime import _vip_start, _vip_admin_callbacks
+
+    start_source = inspect.getsource(_vip_start)
+    callback_source = inspect.getsource(_vip_admin_callbacks)
+
+    assert "get_settings().super_admin_ids" in start_source
+    assert "Manage VIPs" in inspect.getsource(__import__("app.oaaketh.vip_runtime", fromlist=["_vip_home_keyboard"])._vip_home_keyboard)
+    assert "get_settings().super_admin_ids" in callback_source
+    assert "oaakethvip:remove:" in callback_source
+
+
+def test_session_export_includes_vip_links_before_regular_member_links():
+    import inspect
+    from app.oaaketh.runtime import _session_submission_links
+
+    source = inspect.getsource(_session_submission_links)
+    assert "oaaketh_vip_submissions" in source
+    assert "oaaketh_submissions" in source
+    assert "source_order" in source
