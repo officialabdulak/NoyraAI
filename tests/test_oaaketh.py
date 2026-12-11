@@ -387,3 +387,17 @@ def test_daily_engage_open_notice_explains_active_submission_window():
         "S2 Engage session is now open. Submit your links within five minutes."
     )
 
+
+
+def test_recovery_window_starts_a_fresh_five_minutes_after_missed_opening():
+    from datetime import datetime, timedelta, timezone
+    from app.oaaketh.runtime import _session_open_text
+
+    scheduled_start = datetime(2026, 12, 11, 12, 30, tzinfo=timezone.utc)
+    recovered_at = datetime(2026, 12, 11, 12, 38, tzinfo=timezone.utc)
+    recovered_close = recovered_at + timedelta(minutes=5)
+
+    assert recovered_close == datetime(2026, 12, 11, 12, 43, tzinfo=timezone.utc)
+    assert _session_open_text("S2", scheduled_start, recovered_close, recovered_at) == (
+        "S2 Engage session is now open. Submit your links within five minutes."
+    )
