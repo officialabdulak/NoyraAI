@@ -536,7 +536,7 @@ async def list_owlet_quick_orders_for_rss_recovery(limit: int = 300) -> list[dic
 async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
     """Return non-terminal provider orders for an explicit status refresh."""
     rows = await pool().fetch(
-        """SELECT id,telegram_id,quantity,provider,provider_order_id,status,provider_response,delivery_type,completion_notified_at
+        """SELECT id,telegram_id,post_url,quantity,provider,provider_order_id,status,provider_response,delivery_type,completion_notified_at
            FROM x_views_orders
            WHERE provider_order_id IS NOT NULL
              AND status IN ('submitting','pending','processing','checking','in_progress','partial')
@@ -599,7 +599,7 @@ async def update_x_views_delivery_state(
 
 async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]:
     rows = await pool().fetch(
-        """SELECT id,telegram_id,quantity,delivery_type,status,completion_notified_at
+        """SELECT id,telegram_id,post_url,quantity,delivery_type,status,completion_notified_at
            FROM x_views_orders
            WHERE status='completed' AND completion_notified_at IS NULL
              AND (
