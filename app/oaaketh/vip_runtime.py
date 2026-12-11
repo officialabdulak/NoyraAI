@@ -5,6 +5,7 @@ import html
 import json
 import logging
 
+import httpx
 from aiogram import Bot, Dispatcher, F
 from aiogram.enums import ChatType
 from aiogram.filters import CommandStart
@@ -24,6 +25,61 @@ def _configured_groups() -> list[dict]:
         logger.error("[OAAKETH VIP] Group configuration is invalid JSON.")
         return []
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+async def _set_vip_tag(telegram_id: int, tag: str) -> tuple[int, list[str]]:
+    """Apply or clear the Telegram member tag through Oaak.eth in every enabled group."""
+    settings = get_settings()
+    token = str(settings.OAAKETH_BOT_TOKEN or "").strip()
+    if not settings.OAAKETH_BOT_ENABLED or not token:
+        return 0, ["Oaak.eth bot is not enabled or its token is missing."]
+
+    groups = []
+    for item in _configured_groups():
+        if not item.get("enabled", True):
+            continue
+        try:
+            chat_id = int(item.get("chat_id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if chat_id:
+            groups.append((chat_id, str(item.get("title") or chat_id)))
+
+    if not groups:
+        return 0, ["No enabled Oaak.eth groups are configured."]
+
+    applied = 0
+    errors: list[str] = []
+    endpoint = f"https://api.telegram.org/bot{token}/setChatMemberTag"
+    async with httpx.AsyncClient(timeout=15) as client:
+        for chat_id, title in groups:
+            try:
+                response = await client.post(
+                    endpoint,
+                    json={"chat_id": chat_id, "user_id": int(telegram_id), "tag": tag},
+                )
+                payload = response.json()
+                if response.is_success and payload.get("ok") is True:
+                    applied += 1
+                else:
+                    errors.append(f"{title}: {str(payload.get('description') or 'Telegram rejected the member tag.')[:180]}")
+            except Exception as exc:
+                logger.warning(
+                    "[OAAKETH VIP] Could not %s tag for user %s in group %s: %s",
+                    "apply" if tag else "clear", telegram_id, chat_id, exc,
+                )
+                errors.append(f"{title}: Telegram request failed.")
+    if errors:
+        logger.warning(
+            "[OAAKETH VIP] Member tag %r for user %s succeeded in %s/%s group(s): %s",
+            tag, telegram_id, applied, len(groups), "; ".join(errors),
+        )
+    else:
+        logger.info(
+            "[OAAKETH VIP] Member tag %r applied for user %s in %s group(s)",
+            tag, telegram_id, applied,
+        )
+    return applied, errors
 
 
 _VIP_PENDING: set[int] = set()
@@ -103,9 +159,17 @@ async def _vip_admin_callbacks(call: CallbackQuery) -> None:
     elif data.startswith("oaakethvip:remove:"):
         target_id = int(data.rsplit(":", 1)[1])
         removed = await engagement.remove_oaaketh_vip(target_id, int(call.from_user.id))
+        tag_note = ""
+        if removed:
+            cleared, errors = await _set_vip_tag(target_id, "")
+            tag_note = (
+                f"\nTelegram tag cleared in {cleared} group(s)."
+                if not errors else
+                "\nVIP access was removed, but the Telegram tag could not be cleared everywhere. Check Oaak.eth Manage Tags permission."
+            )
         vips = await engagement.list_oaaketh_vips()
         await call.message.edit_text(
-            ("VIP access removed.\n\n" if removed else "That account is not an active VIP.\n\n") + _vip_members_text(vips),
+            ("VIP access removed." + tag_note + "\n\n" if removed else "That account is not an active VIP.\n\n") + _vip_members_text(vips),
             parse_mode="HTML", reply_markup=_vip_members_keyboard(vips),
         )
     await call.answer()
@@ -134,13 +198,19 @@ async def _vip_admin_input(message: Message) -> None:
         await message.answer("VIP activation failed. Please try again.")
         return
     _VIP_PENDING.discard(int(message.from_user.id))
+    applied, tag_errors = await _set_vip_tag(target_id, "VIP")
     try:
         await message.delete()
     except Exception:
         logger.debug("[OAAKETH VIP] Could not delete Super Admin VIP ID message", exc_info=True)
     vips = await engagement.list_oaaketh_vips()
+    tag_note = (
+        f"\nVIP tag applied in {applied} group(s)."
+        if not tag_errors else
+        "\nVIP activated, but the group tag could not be applied everywhere. Make sure Oaak.eth is an admin with Manage Tags permission and the user is in the group."
+    )
     await message.answer(
-        f"VIP activated.\n\n{_vip_members_text(vips)}",
+        f"VIP activated.{tag_note}\n\n{_vip_members_text(vips)}",
         parse_mode="HTML",
         reply_markup=_vip_members_keyboard(vips),
     )
