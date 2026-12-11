@@ -888,7 +888,7 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
         deadline,
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Buy X Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
         InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
     ]])
     bot = BlockedUserCleanupBot(bot)
