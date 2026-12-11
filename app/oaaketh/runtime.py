@@ -28,7 +28,7 @@ async def _reopen_topic(bot: Bot, chat_id: int, topic_id: int) -> None:
     try:
         await bot.reopen_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
     except Exception as exc:
-        if "TOPIC_NOT_CLOSED" in str(exc).upper() or "NOT CLOSED" in str(exc).upper():
+        if "TOPIC_NOT_CLOSED" in str(exc).upper() or "NOT CLOSED" in str(exc).upper() or "TOPIC_NOT_MODIFIED" in str(exc).upper():
             return
         raise
 
@@ -36,7 +36,7 @@ async def _close_topic(bot: Bot, chat_id: int, topic_id: int) -> None:
     try:
         await bot.close_forum_topic(chat_id=chat_id, message_thread_id=topic_id)
     except Exception as exc:
-        if "TOPIC_ALREADY_CLOSED" in str(exc).upper() or "ALREADY CLOSED" in str(exc).upper():
+        if "TOPIC_ALREADY_CLOSED" in str(exc).upper() or "ALREADY CLOSED" in str(exc).upper() or "TOPIC_NOT_MODIFIED" in str(exc).upper():
             return
         raise
 
@@ -148,6 +148,7 @@ class OaakethRuntime:
         self._opened_sessions: set[int] = set()
         self._closed_sessions: set[int] = set()
         self._always_open_topics: set[tuple[int, int]] = set()
+        self._always_closed_topics: set[tuple[int, int]] = set()
         self._synced_groups: dict[int, str] = {}
         self._verified_sessions: set[int] = set()
         self._retry_at: dict[int, datetime] = {}
@@ -337,9 +338,10 @@ class OaakethRuntime:
                         approved_topic = int(topics.get("approved_done") or 0)
                     except (TypeError, ValueError):
                         approved_topic = 0
-                    if approved_topic > 0:
+                    if approved_topic > 0 and (chat_id, approved_topic) not in self._always_closed_topics:
                         try:
                             await _close_topic(bot, chat_id, approved_topic)
+                            self._always_closed_topics.add((chat_id, approved_topic))
                         except Exception:
                             logger.exception(
                                 "[OAAKETH] Could not keep Approved DONE topic %s closed in group %s",
@@ -513,6 +515,7 @@ class OaakethRuntime:
         self._opened_sessions.clear()
         self._closed_sessions.clear()
         self._always_open_topics.clear()
+        self._always_closed_topics.clear()
         self._synced_groups.clear()
         self._verified_sessions.clear()
         self._retry_at.clear()
