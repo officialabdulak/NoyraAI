@@ -1075,6 +1075,12 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
     # remain unavailable by expires_at; only clear a user's grant rows after the
     # post-expiry message is successfully delivered, so Telegram failures retry.
     period_key = deadline.isoformat()
+    await pool().execute(
+        """DELETE FROM notification_deliveries
+           WHERE notification_type='x_views_bonus_expired'
+             AND sent_at IS NULL AND created_at<$1""",
+        now - timedelta(minutes=10),
+    )
     recipients = await pool().fetch(
         """SELECT g.telegram_id,SUM(g.remaining_credits)::bigint AS bonus_credits
            FROM x_views_bonus_grants g
