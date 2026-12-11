@@ -134,25 +134,33 @@ async def _publish_engagement_schedule_topic(bot: Bot) -> None:
     """Publish the daily engagement schedule once, then keep it pinned in RULES."""
     groups = _groups()
     changed = False
-    schedule_text = (
-        "<b>NOYRA — DAILY ENGAGEMENT SCHEDULE</b>\n\n"
-        "Our engagement sessions run every day (UTC).\n\n"
-        "<b>S1 — Morning</b>\n"
-        "08:00 – 11:30 UTC (09:00 AM – 12:30 PM WAT)\n\n"
-        "<b>S2 — Afternoon</b>\n"
-        "12:30 – 18:00 UTC (01:30 PM – 07:00 PM WAT)\n\n"
-        "<b>Night Session</b>\n"
-        "19:00 – 05:00 UTC (next day)\n"
-        "(08:00 PM – 06:00 AM WAT)\n\n"
-        "<b>Link Submission</b>\n"
-        "Submissions open for the first 5 minutes of each session:\n\n"
-        "• <b>S1:</b> 08:00 – 08:05 UTC (09:00 – 09:05 AM WAT)\n"
-        "• <b>S2:</b> 12:30 – 12:35 UTC (01:30 – 01:35 PM WAT)\n"
-        "• <b>Night:</b> 19:00 – 19:05 UTC (08:00 – 08:05 PM WAT)\n\n"
-        "Once submissions close, engagement continues until the session ends.\n\n"
-        "<b>Checking begins</b> at the end of each session.\n\n"
-        "Please follow the schedule and group guidelines."
-    )
+    schedule_text = """<b>NOYRA — DAILY ENGAGEMENT SCHEDULE</b>
+
+Our engagement sessions run every day (UTC).
+
+<b>S1 — Morning</b>
+08:00 – 11:30 UTC (09:00 AM – 12:30 PM WAT)
+
+<b>S2 — Afternoon</b>
+12:30 – 18:00 UTC (01:30 PM – 07:00 PM WAT)
+
+<b>Night Session</b>
+19:00 – 05:00 UTC (next day)
+(08:00 PM – 06:00 AM WAT)
+
+<b>Link Submission</b>
+Submissions open for the first 5 minutes of each session:
+
+• <b>S1:</b> 08:00 – 08:05 UTC (09:00 – 09:05 AM WAT)
+• <b>S2:</b> 12:30 – 12:35 UTC (01:30 – 01:35 PM WAT)
+• <b>Night:</b> 19:00 – 19:05 UTC (08:00 – 08:05 PM WAT)
+
+Once submissions close, engagement continues until the session ends.
+
+<b>Checking begins</b> at the end of each session.
+
+Please follow the schedule and group guidelines."""
+
     for group in groups:
         if not group.get("enabled", True):
             continue
@@ -165,7 +173,7 @@ async def _publish_engagement_schedule_topic(bot: Bot) -> None:
             continue
 
         try:
-            message_id = int(group.get("engagement_schedule_message_id") or 0)
+            message_id = int(group.get("engagement_schedule_message_id_v2") or 0)
         except (TypeError, ValueError):
             message_id = 0
 
@@ -179,7 +187,7 @@ async def _publish_engagement_schedule_topic(bot: Bot) -> None:
                     disable_web_page_preview=True,
                 )
                 message_id = int(sent.message_id)
-                group["engagement_schedule_message_id"] = message_id
+                group["engagement_schedule_message_id_v2"] = message_id
                 changed = True
                 # Persist before pinning so a restart does not publish duplicates.
                 await set_encrypted_setting("OAAKETH_GROUPS_JSON", json.dumps(groups, separators=(",", ":")))
