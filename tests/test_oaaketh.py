@@ -307,7 +307,7 @@ def test_oaaketh_admin_panel_places_settings_below_group_and_admin_actions():
     from app.oaaketh.handlers import _admin_keyboard
 
     keyboard = _admin_keyboard()
-    assert [len(row) for row in keyboard.inline_keyboard] == [1, 2]
+    assert [len(row) for row in keyboard.inline_keyboard] == [2, 1]
     assert [button.text for button in keyboard.inline_keyboard[0]] == ["Manage Groups", "Add Admins"]
     assert keyboard.inline_keyboard[1][0].text == "Settings"
     assert all(button.style == "success" for row in keyboard.inline_keyboard for button in row)
