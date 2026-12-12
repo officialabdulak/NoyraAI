@@ -30670,7 +30670,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                               + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                               + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
                                       WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                                      ELSE 0 END),0))
+                                      ELSE 0 END),0)))
                                END AS paid
                    FROM credit_accounts ca
                    LEFT JOIN credit_pool_migration_audit audit
@@ -30780,7 +30780,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                               + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
                                               + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
                                       WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                                      ELSE 0 END),0))
+                                      ELSE 0 END),0)))
                                END AS paid
                    FROM credit_accounts ca
                    LEFT JOIN credit_pool_migration_audit audit
