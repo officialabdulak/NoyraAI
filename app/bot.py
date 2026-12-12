@@ -710,35 +710,36 @@ async def restore_durable_link_batches(bot) -> int:
                 *key,
             )
             continue
-        if entry["status"] == "processing":
-            # Reuse any accepted replies already committed to delivered_replies.
-            # This prevents a restart from silently discarding generated output.
+        if entry["status"] == "processing" or entry.get("resume_after_restart"):
+            # Restore interrupted work with the same familiar collection prompt.
+            # The count is shown; the submitted URLs remain private in storage.
             entry["resume_after_restart"] = True
             entry["status"] = "collecting"
-            if entry.get("prompt_message_id"):
-                try:
+            prompt_text = (
+                f"<b>{len(entry['links'])} link(s) collected.</b>\n\n"
+                "Send more links or documents, then press <b>Confirm</b> to start replies."
+            )
+            try:
+                if entry.get("prompt_message_id"):
                     await bot.edit_message_text(
                         chat_id=key[0],
                         message_id=entry["prompt_message_id"],
-                        text=(
-                            "<b>You have a saved batch waiting.</b>\n\n"
-                            "Confirm to continue the saved batch or Cancel to discard it."
-                        ),
+                        text=prompt_text,
                         parse_mode=ParseMode.HTML,
                         reply_markup=_link_batch_collection_keyboard(),
                         disable_web_page_preview=True,
                     )
-                except Exception:
-                    prompt = await bot.send_message(
-                        chat_id=key[0],
-                        text=(
-                            "<b>You have a saved batch waiting.</b>\n\n"
-                            "Confirm to continue the saved batch or Cancel to discard it."
-                        ),
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=_link_batch_collection_keyboard(),
-                    )
-                    entry["prompt_message_id"] = int(prompt.message_id)
+                else:
+                    raise RuntimeError("Saved batch has no confirmation prompt")
+            except Exception:
+                prompt = await bot.send_message(
+                    chat_id=key[0],
+                    text=prompt_text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_link_batch_collection_keyboard(),
+                    disable_web_page_preview=True,
+                )
+                entry["prompt_message_id"] = int(prompt.message_id)
             await _save_durable_link_batch(key, entry)
         _pending_link_batches[key] = entry
         restored += 1
@@ -11931,18 +11932,12 @@ async def _handle_link_batch(
             telegram_id,
             list(first_by_id),
         )
-        recovered_rows = (
+        recovered_replies = (
             await repository.get_user_delivered_replies(telegram_id, list(first_by_id))
-            if resume_after_restart else []
+            if resume_after_restart else {}
         )
-        # The repository helper returns a list of delivered-reply records.
-        # Convert it to the tweet_id -> record mapping used by the recovery
-        # path before checking set membership or accessing .values()/.get().
-        recovered_replies = {
-            str(row["tweet_id"]): row
-            for row in recovered_rows
-            if isinstance(row, dict) and row.get("tweet_id") is not None
-        }
+        # get_user_delivered_replies already returns a tweet_id -> record map.
+        # Keep its saved request IDs so retries reuse output and credit references.
         previously_generated.difference_update(recovered_replies.keys())
         for tweet_id in previously_generated:
             duplicate_reasons.setdefault(tweet_id, set()).add(
