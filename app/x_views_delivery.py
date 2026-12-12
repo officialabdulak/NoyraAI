@@ -54,6 +54,31 @@ def _completion_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
+async def _edit_original_order_status(bot, order: dict) -> None:
+    chat_id = int(order.get("order_chat_id") or order.get("telegram_id") or 0)
+    message_id = int(order.get("order_message_id") or 0)
+    order_id = str(order.get("id") or "")
+    if not chat_id or not message_id or not order_id:
+        return
+    quantity = int(order.get("quantity") or 0)
+    credits = int(order.get("credits") or 0)
+    body = (
+        "<b>Your X Views order has been Completed.</b>\\n\\n"
+        f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\\n"
+        f"Quantity: <b>{quantity:,} views</b>\\n"
+        f"Cost: <b>{credits:,} credits</b>\\n"
+        "Status: <b>Completed</b>"
+    )
+    await bot.edit_message_text(
+        body, chat_id=chat_id, message_id=message_id,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+        ]]),
+    )
+
+
 async def _notify_completed(bot, order: dict, delivery: str) -> None:
     order_id = str(order.get("id") or "")
     telegram_id = int(order.get("telegram_id") or 0)
@@ -83,6 +108,15 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
             "Enjoy your boosted reach!"
         )
     try:
+        try:
+            await _edit_original_order_status(bot, order)
+        except Exception:
+            logger.warning(
+                "[X_VIEWS] Could not edit original order message for %s; separate completion alert will still be sent",
+                order_id[:8], exc_info=True,
+            )
+        # This remains a separate completion alert; editing the original order
+        # status must never replace or suppress this notification.
         await bot.send_message(
             telegram_id, body, parse_mode=ParseMode.HTML,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
