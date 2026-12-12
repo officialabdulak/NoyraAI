@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import json
+from datetime import datetime, timezone
 
 from aiogram import F, Router
 from aiogram.filters import Command
@@ -10,6 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from .config import get_settings
 from .db import pool
+from .x_views_delivery import _submit_batch
 
 logger = logging.getLogger(__name__)
 router = Router(name="feature_vote")
@@ -266,4 +269,230 @@ async def send_feature_vote_command(message: Message) -> None:
         f"Sent: {result['sent']:,}\n"
         f"Failed: {result['failed']:,}\n"
         f"Skipped (already voted): {result['skipped']:,}"
+    )
+
+
+
+@router.message(Command("xviewsrebuy_stuck"))
+async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
+    """One-time, idempotent full-quantity replacement for the three approved legacy orders."""
+    telegram_id = int(message.from_user.id)
+    is_super_admin = telegram_id in get_settings().super_admin_ids
+    if not is_super_admin:
+        is_super_admin = await pool().fetchval(
+            "SELECT EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='super_admin')",
+            telegram_id,
+        )
+    if not is_super_admin:
+        await message.answer("This command is available to Super Admins only.")
+        return
+
+    replacements = {
+        "b6db2a61": 1_000,
+        "27c32585": 10_000,
+        "0b987353": 10_000,
+    }
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS x_views_replacement_attempts (
+            order_id UUID PRIMARY KEY REFERENCES x_views_orders(id) ON DELETE CASCADE,
+            original_provider TEXT,
+            original_provider_order_id TEXT,
+            replacement_provider TEXT,
+            replacement_provider_order_id TEXT,
+            provider_response JSONB,
+            status TEXT NOT NULL,
+            error TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+
+    status_message = await message.answer("Preparing the three approved replacement orders…")
+    results: list[str] = []
+
+    for short_id, expected_quantity in replacements.items():
+        reservation = None
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                order = await conn.fetchrow(
+                    """SELECT id, quantity, post_url, provider, provider_order_id,
+                              status, delivery_type, delivery_state
+                       FROM x_views_orders
+                       WHERE LEFT(REPLACE(id::text, '-', ''), 8)=$1
+                       FOR UPDATE""",
+                    short_id,
+                )
+                if not order:
+                    results.append(f"{short_id}: order not found")
+                    continue
+                order_id = order["id"]
+                if str(order["delivery_type"] or "").lower() != "slow":
+                    results.append(f"{short_id}: skipped (not a Slow Drip order)")
+                    continue
+                if int(order["quantity"] or 0) != expected_quantity:
+                    results.append(f"{short_id}: skipped (quantity mismatch)")
+                    continue
+                state = order["delivery_state"] or {}
+                if isinstance(state, str):
+                    try:
+                        state = json.loads(state)
+                    except Exception:
+                        state = {}
+                if not isinstance(state, dict):
+                    state = {}
+                if state.get("batches"):
+                    results.append(f"{short_id}: skipped (a batch schedule now exists)")
+                    continue
+                if str(order["status"] or "").lower() not in {
+                    "checking", "processing", "pending", "submitting", "in_progress"
+                }:
+                    results.append(f"{short_id}: skipped (status is {order['status']})")
+                    continue
+                inserted = await conn.fetchval(
+                    """INSERT INTO x_views_replacement_attempts(
+                           order_id, original_provider, original_provider_order_id, status
+                       ) VALUES($1,$2,$3,'submitting')
+                       ON CONFLICT(order_id) DO NOTHING
+                       RETURNING order_id""",
+                    order_id, order["provider"], order["provider_order_id"],
+                )
+                prior_attempt = None
+                if not inserted:
+                    prior_attempt = await conn.fetchrow(
+                        """SELECT status,replacement_provider,replacement_provider_order_id,
+                                  provider_response
+                           FROM x_views_replacement_attempts WHERE order_id=$1""",
+                        order_id,
+                    )
+                    if not prior_attempt or str(prior_attempt["status"]) != "provider_accepted" or not prior_attempt["replacement_provider_order_id"]:
+                        results.append(f"{short_id}: already attempted; no duplicate submission")
+                        continue
+                accepted_response = prior_attempt["provider_response"] if prior_attempt else None
+                if isinstance(accepted_response, str):
+                    try:
+                        accepted_response = json.loads(accepted_response)
+                    except Exception:
+                        accepted_response = {}
+                if not isinstance(accepted_response, dict):
+                    accepted_response = {}
+                reservation = {
+                    "id": str(order_id),
+                    "quantity": int(order["quantity"]),
+                    "post_url": str(order["post_url"] or ""),
+                    "provider": str(order["provider"] or "rss").lower(),
+                    "original_provider_order_id": str(order["provider_order_id"] or ""),
+                    "accepted_provider": str(prior_attempt["replacement_provider"]) if prior_attempt else None,
+                    "accepted_provider_order_id": str(prior_attempt["replacement_provider_order_id"]) if prior_attempt else None,
+                    "accepted_response": accepted_response,
+                }
+
+        if not reservation:
+            continue
+        if not reservation["post_url"]:
+            await pool().execute(
+                """UPDATE x_views_replacement_attempts
+                   SET status='manual_review',error='Missing post URL',updated_at=NOW()
+                   WHERE order_id=$1""",
+                reservation["id"],
+            )
+            results.append(f"{short_id}: manual review (missing post URL)")
+            continue
+
+        if reservation["accepted_provider_order_id"]:
+            submitted = (
+                reservation["accepted_provider"],
+                reservation["accepted_provider_order_id"],
+                reservation["accepted_response"] or {},
+            )
+        else:
+            try:
+                submitted = await _submit_batch(
+                    reservation["post_url"], reservation["quantity"], reservation["provider"]
+                )
+            except Exception as exc:
+                logger.exception("Replacement submission raised for Slow Drip order %s", short_id)
+                await pool().execute(
+                    """UPDATE x_views_replacement_attempts
+                       SET status='manual_review',error=$2,updated_at=NOW()
+                       WHERE order_id=$1""",
+                    reservation["id"], str(exc)[:500],
+                )
+                results.append(f"{short_id}: manual review (submission outcome uncertain)")
+                continue
+
+        # An accepted provider ID is reused above after a restart; never resubmit it.
+        if submitted is None:
+            await pool().execute(
+                """UPDATE x_views_replacement_attempts
+                   SET status='manual_review',
+                       error='Provider returned no confirmed replacement order ID',
+                       updated_at=NOW()
+                   WHERE order_id=$1""",
+                reservation["id"],
+            )
+            results.append(f"{short_id}: manual review (no confirmed provider order ID)")
+            continue
+
+        replacement_provider, replacement_provider_order_id, provider_response = submitted
+        # Persist the provider acceptance before touching the customer order row.
+        await pool().execute(
+            """UPDATE x_views_replacement_attempts
+               SET status='provider_accepted',replacement_provider=$2,
+                   replacement_provider_order_id=$3,provider_response=$4::jsonb,
+                   updated_at=NOW()
+               WHERE order_id=$1 AND status IN ('submitting','provider_accepted')""",
+            reservation["id"], replacement_provider, replacement_provider_order_id,
+            json.dumps(provider_response),
+        )
+
+        now = datetime.now(timezone.utc)
+        replacement_state = {
+            "total_views": reservation["quantity"],
+            "completed_views": 0,
+            "remaining_views": 0,
+            "initial_batch_quantity": reservation["quantity"],
+            "batch_plan": [reservation["quantity"]],
+            "remaining_batch_plan": [],
+            "next_batch_number": 2,
+            "replacement_of_legacy_order": True,
+            "previous_provider_order_id": reservation["original_provider_order_id"],
+            "batches": [{
+                "number": 1,
+                "quantity": reservation["quantity"],
+                "provider": replacement_provider,
+                "provider_order_id": replacement_provider_order_id,
+                "status": "processing",
+                "submitted_at": now.isoformat(),
+                "replacement": True,
+            }],
+        }
+        await pool().execute(
+            """UPDATE x_views_orders
+               SET delivery_state=$2::jsonb,status='processing',
+                   provider=$3,provider_order_id=$4,
+                   provider_response=$5::jsonb,delivery_next_batch_at=NULL,
+                   updated_at=NOW()
+               WHERE id=$1""",
+            reservation["id"], json.dumps(replacement_state), replacement_provider,
+            replacement_provider_order_id, json.dumps(provider_response),
+        )
+        await pool().execute(
+            """UPDATE x_views_replacement_attempts
+               SET status='recorded',updated_at=NOW()
+               WHERE order_id=$1 AND status='provider_accepted'""",
+            reservation["id"],
+        )
+        logger.warning(
+            "[X_VIEWS] Admin replacement submitted for legacy Slow Drip order %s quantity=%s provider=%s",
+            short_id, reservation["quantity"], replacement_provider,
+        )
+        results.append(
+            f"{short_id}: replacement submitted ({reservation['quantity']:,} views)"
+        )
+
+    await status_message.edit_text(
+        "<b>Slow Drip replacement results</b>\n\n"
+        + "\n".join(results)
+        + "\n\nOriginal provider jobs were not cancelled. Full-quantity replacements may result in extra views if an original batch already delivered.",
+        parse_mode="HTML",
     )
