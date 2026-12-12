@@ -1360,6 +1360,28 @@ async def _send_subscriber_allowance_catchup(bot) -> dict[str, int]:
     sent = failed = skipped = 0
     for row in subscribers:
         telegram_id = int(row["telegram_id"])
+        # Preserve idempotency for users already notified by the previous
+        # catch-up key before this deployment. Seed the shared key so the
+        # midnight worker also recognizes that today's notice was delivered.
+        legacy_catchup_sent = await pool().fetchval(
+            """SELECT EXISTS(
+                 SELECT 1 FROM notification_deliveries
+                 WHERE telegram_id=$1
+                   AND notification_type='subscriber_daily_allowance_catchup'
+                   AND period_key=$2 AND sent_at IS NOT NULL
+               )""",
+            telegram_id, today.isoformat(),
+        )
+        if legacy_catchup_sent:
+            await pool().execute(
+                """INSERT INTO notification_deliveries(
+                       telegram_id,notification_type,period_key,sent_at
+                   ) VALUES($1,'subscriber_daily_allowance',$2,NOW())
+                   ON CONFLICT DO NOTHING""",
+                telegram_id, today.isoformat(),
+            )
+            skipped += 1
+            continue
         claimed = await pool().fetchval(
             """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
                VALUES($1,'subscriber_daily_allowance',$2)
