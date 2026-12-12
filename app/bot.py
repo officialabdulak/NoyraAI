@@ -5327,6 +5327,7 @@ async def x_views_confirm(call: CallbackQuery):
             quantity=quantity, credits=credits,
             delivery_type=str(state.get("delivery") or "quick"),
             delivery_duration_seconds=int(state.get("duration_seconds") or 0) or None,
+            batch_plan=batch_plan if delivery == "slow" else None,
         )
     except Exception:
         logger.exception("[X_VIEWS] Could not reserve credits or create order")
@@ -5471,6 +5472,7 @@ async def x_views_confirm(call: CallbackQuery):
                 "total_views": quantity,
                 "remaining_views": quantity - provider_quantity,
                 "completed_views": 0,
+                "initial_batch_quantity": provider_quantity,
                 "batch_plan": batch_plan,
                 "remaining_batch_plan": batch_plan[1:],
                 "next_batch_number": 2,
