@@ -4208,7 +4208,7 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
             WHERE {status_clause}
             ORDER BY o.created_at DESC
             LIMIT $1 OFFSET $2""",
-        max(1, min(int(limit), 10)), max(0, int(offset)),
+        max(1, min(int(limit), 11)), max(0, int(offset)),
     )
     return [dict(row) for row in rows]
 
