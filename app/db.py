@@ -1330,6 +1330,8 @@ ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_finish_by TIMESTAMP
 ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_next_batch_at TIMESTAMPTZ;
 ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS delivery_state JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS completion_notified_at TIMESTAMPTZ;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS order_chat_id BIGINT;
+ALTER TABLE x_views_orders ADD COLUMN IF NOT EXISTS order_message_id BIGINT;
 CREATE INDEX IF NOT EXISTS ix_x_views_orders_slow_delivery
 ON x_views_orders(status,delivery_next_batch_at)
 WHERE delivery_type='slow' AND status IN ('pending','processing','in_progress','checking');
