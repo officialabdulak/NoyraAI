@@ -1191,7 +1191,7 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
     has_active_subscription = is_super_admin or bool(await subscriptions.get_subscription(telegram_id))
     rows = [
         [
-            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
             InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
         ],
     ]
@@ -4971,6 +4971,54 @@ async def _x_views_capture_input(message: Message) -> bool:
     return False
 
 
+def _x_boost_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="𝕏 Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success", text="𝕏 Likes", callback_data="xboost:likes"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="𝕏 Followers", callback_data="xboost:followers"),
+            InlineKeyboardButton(style="success", text="𝕏 Repost", callback_data="xboost:repost"),
+        ],
+        [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+    ])
+
+
+@router.callback_query(F.data == "xboost:open")
+async def x_boost_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>𝕏 Boost</b>\n\nBoost your 𝕏 with...",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_boost_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xboost:"))
+async def x_boost_unavailable(call: CallbackQuery):
+    service = call.data.rsplit(":", 1)[-1]
+    service_names = {
+        "likes": "𝕏 Likes",
+        "followers": "𝕏 Followers",
+        "repost": "𝕏 Repost",
+    }
+    service_name = service_names.get(service)
+    if not service_name:
+        await call.answer("That service is unavailable.", show_alert=True)
+        return
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.answer(
+        f"{service_name} is under development. Noyra AI will alert you when it's live.",
+        show_alert=True,
+    )
+
+
 @router.callback_query(F.data == "xviews:open")
 async def x_views_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
@@ -4988,7 +5036,7 @@ async def x_views_open(call: CallbackQuery):
             ],
             [
                 InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
-                InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
             ],
         ]),
     )
