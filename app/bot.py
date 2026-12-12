@@ -10778,7 +10778,7 @@ async def _queue_link_batch(
             reply_markup=_link_batch_collection_keyboard(),
             disable_web_page_preview=True,
         )
-entry["prompt"] = prompt
+        entry["prompt"] = prompt
         entry["prompt_message_id"] = int(prompt.message_id)
         await _save_durable_link_batch(key, entry)
 
