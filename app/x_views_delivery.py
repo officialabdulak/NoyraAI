@@ -4,6 +4,7 @@ import asyncio
 import html
 import logging
 import math
+import random
 from datetime import datetime, timedelta, timezone
 
 from aiogram.enums import ParseMode
@@ -18,6 +19,51 @@ logger = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = 60
 BATCH_INTERVAL = timedelta(minutes=90)
 FINISH_BUFFER = timedelta(minutes=45)
+MIN_BATCH_INTERVAL = timedelta(minutes=15)
+MAX_BATCHES_PER_ORDER = 480
+
+
+def _slow_drip_batch_interval_seconds(duration_seconds: int, batch_count: int) -> int:
+    """Spread planned batches across the usable delivery window."""
+    duration_seconds = max(7200, int(duration_seconds))
+    batch_count = max(1, int(batch_count))
+    finish_window = max(0, duration_seconds - int(FINISH_BUFFER.total_seconds()))
+    if batch_count <= 1:
+        return int(BATCH_INTERVAL.total_seconds())
+    interval = finish_window // (batch_count - 1)
+    return int(min(
+        BATCH_INTERVAL.total_seconds(),
+        max(MIN_BATCH_INTERVAL.total_seconds(), interval),
+    ))
+
+
+def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
+    """Create multiple reasonably-sized batches, even for short Slow Drip orders."""
+    total_views = max(100, int(total_views))
+    duration_seconds = max(7200, int(duration_seconds))
+    finish_window = max(0, duration_seconds - int(FINISH_BUFFER.total_seconds()))
+    max_batches_by_time = max(1, int(finish_window // MIN_BATCH_INTERVAL.total_seconds()) + 1)
+    desired_batches = max(1, (total_views + 249) // 250)
+    batch_count = min(
+        max_batches_by_time,
+        MAX_BATCHES_PER_ORDER,
+        desired_batches,
+        max(1, total_views // 100),
+    )
+    if batch_count <= 1:
+        return [total_views]
+    average = total_views / batch_count
+    remaining = total_views
+    plan: list[int] = []
+    for index in range(batch_count - 1):
+        slots_left = batch_count - index - 1
+        low = max(100, int(average * 0.75))
+        high = min(remaining - slots_left * 100, max(100, int(average * 1.25)))
+        amount = random.randint(low, high) if high >= low else max(100, remaining // (slots_left + 1))
+        plan.append(amount)
+        remaining -= amount
+    plan.append(remaining)
+    return plan
 
 
 def _normalize_provider_status(payload: dict) -> str:
@@ -296,7 +342,11 @@ async def _process_slow_order(bot, order: dict) -> None:
                 int(value) for value in (state.get("remaining_batch_plan") or []) if int(value) > 0
             ]
             state["next_batch_number"] = max(2, int(state.get("next_batch_number") or 2))
-            next_at = order.get("delivery_next_batch_at") or (submitted_at + BATCH_INTERVAL)
+            interval_seconds = int(state.get("batch_interval_seconds") or _slow_drip_batch_interval_seconds(
+                int(order.get("delivery_duration_seconds") or 7200),
+                len(saved_plan) if isinstance(saved_plan, list) and saved_plan else 1,
+            ))
+            next_at = order.get("delivery_next_batch_at") or (submitted_at + timedelta(seconds=interval_seconds))
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=state, status="processing",
                 provider_response=order.get("provider_response") or {},
@@ -405,10 +455,10 @@ async def _process_slow_order(bot, order: dict) -> None:
     finish_by = order.get("delivery_finish_by") or order.get("delivery_deadline_at")
     if finish_by and getattr(finish_by, "tzinfo", None) is None:
         finish_by = finish_by.replace(tzinfo=timezone.utc)
-    slots_left = max(1, int((finish_by - now).total_seconds() // BATCH_INTERVAL.total_seconds()) + 1) if finish_by else 1
-    merge_count = max(1, math.ceil(len(remaining_plan) / slots_left))
-    batch_quantity = sum(remaining_plan[:merge_count])
-    state["remaining_batch_plan"] = remaining_plan[merge_count:]
+    # Submit exactly one planned segment at a time. Merging segments when a
+    # provider batch finishes quickly defeats the customer's selected duration.
+    batch_quantity = remaining_plan[0]
+    state["remaining_batch_plan"] = remaining_plan[1:]
 
     submitted = await _submit_batch(str(order.get("post_url") or ""), batch_quantity, provider)
     if not submitted:
@@ -430,7 +480,11 @@ async def _process_slow_order(bot, order: dict) -> None:
     state["batches"] = batches
     state["remaining_views"] = max(0, remaining_views)
     state["last_submitted_at"] = now.isoformat()
-    next_due = min(now + BATCH_INTERVAL, finish_by - timedelta(minutes=30)) if finish_by else now + BATCH_INTERVAL
+    interval_seconds = int(state.get("batch_interval_seconds") or _slow_drip_batch_interval_seconds(
+        int(order.get("delivery_duration_seconds") or 7200),
+        len(state.get("batch_plan") or batches),
+    ))
+    next_due = min(now + timedelta(seconds=interval_seconds), finish_by) if finish_by else now + timedelta(seconds=interval_seconds)
     if next_due < now:
         next_due = now
     await repository.update_x_views_delivery_state(
