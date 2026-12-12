@@ -65,9 +65,12 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
         if post_url else "𝕏 Views"
     )
     if delivery == "quick":
+        quantity = int(order.get("quantity") or 0)
+        credits = int(order.get("credits") or 0)
         body = (
             "<b>Quick Drip Order Completed.</b>\n\n"
             f"Your {linked_views} order has been successfully completed.\n\n"
+            f"Views: {quantity:,} • Credits used: 💳 {credits:,}\n\n"
             "Enjoy your boosted reach!"
         )
     else:
