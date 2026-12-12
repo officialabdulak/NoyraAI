@@ -4216,23 +4216,45 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
 
 
 async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offset: int = 0) -> list[dict]:
-    """List X Views orders for Super Admin status pages with safe pagination."""
+    """List X Views orders for Super Admin status pages with safe pagination.
+
+    Slow Drip orders remain in Processing until their full requested quantity
+    has been delivered, even if an individual provider batch reports completed.
+    """
     order_filter = str(order_filter or "").strip().lower()
+    slow_incomplete_clause = """(
+        o.delivery_type='slow'
+        AND COALESCE(
+            (o.delivery_state->>'remaining_views')::bigint,
+            GREATEST(
+                o.quantity::bigint
+                - COALESCE((o.delivery_state->>'completed_views')::bigint, 0),
+                0
+            )
+        ) > 0
+    )"""
     if order_filter == "completed":
-        status_clause = "status IN ('completed','complete','success','successful','finished')"
+        status_clause = (
+            "o.status IN ('completed','complete','success','successful','finished') "
+            f"AND NOT {slow_incomplete_clause}"
+        )
     elif order_filter == "processing":
-        status_clause = "status IN ('submitting','pending','processing','checking','in_progress','in progress','partial','queued','awaiting')"
+        status_clause = (
+            "o.status IN ('submitting','pending','processing','checking','in_progress',"
+            "'in progress','partial','queued','awaiting') "
+            f"OR {slow_incomplete_clause}"
+        )
     else:
         raise ValueError("Unsupported X Views admin order filter.")
     rows = await pool().fetch(
         f"""SELECT o.id,o.telegram_id,o.post_url,o.quantity,o.credits,o.status,o.created_at,
-                   o.provider,o.provider_order_id,
+                   o.provider,o.provider_order_id,o.delivery_type,o.delivery_state,
                    COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
                    tp.username
             FROM x_views_orders o
             LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
             WHERE {status_clause}
-            ORDER BY o.created_at DESC
+            ORDER BY o.created_at DESC,o.id DESC
             LIMIT $1 OFFSET $2""",
         max(1, min(int(limit), 11)), max(0, int(offset)),
     )
