@@ -30637,7 +30637,8 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                    WHERE ua.role <> 'super_admin'
                ), paid_pool AS (
                    SELECT ca.telegram_id,
-                          LEAST(GREATEST(COALESCE(ca.balance,0),0),
+                          CASE WHEN audit.telegram_id IS NULL THEN NULL
+                               ELSE LEAST(GREATEST(COALESCE(ca.balance,0),0),
                                 GREATEST(0,
                                   COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
                                   + COALESCE(SUM(CASE
@@ -30670,13 +30671,13 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                               + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
                                       WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
                                       ELSE 0 END),0))
-                          ) AS paid
+                               END AS paid
                    FROM credit_accounts ca
                    LEFT JOIN credit_pool_migration_audit audit
                      ON audit.telegram_id=ca.telegram_id
                    LEFT JOIN credit_ledger cl
                      ON cl.telegram_id=ca.telegram_id AND cl.created_at>audit.migrated_at
-                   GROUP BY ca.telegram_id,ca.balance
+                   GROUP BY ca.telegram_id,ca.balance,audit.telegram_id,audit.migrated_at
                ), wallet AS (
                    SELECT al.*,
                           GREATEST(COALESCE(c.balance,0),0) AS wallet_balance,
@@ -30746,7 +30747,8 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                    WHERE ua.role <> 'super_admin'
                ), paid_pool AS (
                    SELECT ca.telegram_id,
-                          LEAST(GREATEST(COALESCE(ca.balance,0),0),
+                          CASE WHEN audit.telegram_id IS NULL THEN NULL
+                               ELSE LEAST(GREATEST(COALESCE(ca.balance,0),0),
                                 GREATEST(0,
                                   COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
                                   + COALESCE(SUM(CASE
@@ -30779,13 +30781,13 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                               + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
                                       WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
                                       ELSE 0 END),0))
-                          ) AS paid
+                               END AS paid
                    FROM credit_accounts ca
                    LEFT JOIN credit_pool_migration_audit audit
                      ON audit.telegram_id=ca.telegram_id
                    LEFT JOIN credit_ledger cl
                      ON cl.telegram_id=ca.telegram_id AND cl.created_at>audit.migrated_at
-                   GROUP BY ca.telegram_id,ca.balance
+                   GROUP BY ca.telegram_id,ca.balance,audit.telegram_id,audit.migrated_at
                ), wallet AS (
                    SELECT al.*,
                           GREATEST(COALESCE(c.balance,0),0) AS wallet_balance,
