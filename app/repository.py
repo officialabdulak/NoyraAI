@@ -556,6 +556,7 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
                   delivery_finish_by,delivery_next_batch_at,delivery_state,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE delivery_type='slow'
+             AND COALESCE(delivery_state->>'replacement_of_legacy_order','false') <> 'true'
              AND (
                  status IN ('submitting','pending','processing','checking','in_progress','partial')
                  OR (
