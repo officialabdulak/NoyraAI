@@ -5320,6 +5320,9 @@ async def x_views_confirm(call: CallbackQuery):
     quantity = int(state["quantity"])
     credits = int(state["credits"])
     post_url = str(state["url"])
+    delivery = str(state.get("delivery") or "quick")
+    duration_seconds = int(state.get("duration_seconds") or 0)
+    batch_plan = _slow_drip_batch_plan(quantity, duration_seconds) if delivery == "slow" else [quantity]
 
     try:
         order = await repository.create_x_views_order(
@@ -5327,6 +5330,7 @@ async def x_views_confirm(call: CallbackQuery):
             quantity=quantity, credits=credits,
             delivery_type=str(state.get("delivery") or "quick"),
             delivery_duration_seconds=int(state.get("duration_seconds") or 0) or None,
+            batch_plan=batch_plan if delivery == "slow" else None,
         )
     except Exception:
         logger.exception("[X_VIEWS] Could not reserve credits or create order")
@@ -5372,9 +5376,6 @@ async def x_views_confirm(call: CallbackQuery):
     await call.answer("Order processing")
 
     # Delivery choice selects the provider; provider identity stays internal.
-    delivery = str(state.get("delivery") or "quick")
-    duration_seconds = int(state.get("duration_seconds") or 0)
-    batch_plan = _slow_drip_batch_plan(quantity, duration_seconds) if delivery == "slow" else [quantity]
     provider_quantity = int(batch_plan[0])
     provider_name = "owlet" if delivery == "quick" else "rss"
     provider_order_id = None
@@ -5449,7 +5450,7 @@ async def x_views_confirm(call: CallbackQuery):
                 provider_response = {"message": str(exc)[:300], "uncertain": True}
             else:
                 try:
-                    result = await owlet_client.add_order(22178, post_url, quantity)
+                    result = await owlet_client.add_order(22178, post_url, provider_quantity)
                     provider_name = "owlet"
                     provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
                     provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
@@ -5471,6 +5472,7 @@ async def x_views_confirm(call: CallbackQuery):
                 "total_views": quantity,
                 "remaining_views": quantity - provider_quantity,
                 "completed_views": 0,
+                "initial_batch_quantity": provider_quantity,
                 "batch_plan": batch_plan,
                 "remaining_batch_plan": batch_plan[1:],
                 "next_batch_number": 2,

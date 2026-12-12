@@ -190,11 +190,70 @@ async def _process_slow_order(bot, order: dict) -> None:
             state = json.loads(state)
         except Exception:
             state = {}
-    if not isinstance(state, dict) or not state.get("batches"):
-        logger.warning("[X_VIEWS] Slow Drip order %s has no persisted batch schedule", order_id[:8])
-        return
+    if not isinstance(state, dict):
+        state = {}
 
     batches = list(state.get("batches") or [])
+    if not batches:
+        # The provider may have accepted the first batch immediately before a
+        # process restart. Rebuild its schedule from metadata persisted before
+        # submission; never place another provider order during this recovery.
+        provider_order_id = str(order.get("provider_order_id") or "").strip()
+        provider = str(order.get("provider") or "").lower()
+        saved_plan = state.get("batch_plan") or []
+        initial_quantity = int(
+            state.get("initial_batch_quantity")
+            or (saved_plan[0] if isinstance(saved_plan, list) and saved_plan else 0)
+            or 0
+        )
+        if provider_order_id and provider in {"rss", "owlet"} and initial_quantity > 0:
+            submitted_at = order.get("delivery_started_at") or datetime.now(timezone.utc)
+            if getattr(submitted_at, "tzinfo", None) is None:
+                submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+            total_views = int(state.get("total_views") or order.get("quantity") or 0)
+            if initial_quantity > total_views:
+                logger.error("[X_VIEWS] Invalid recovery quantity for order %s; refusing schedule reconstruction", order_id[:8])
+                return
+            batches = [{
+                "number": 1,
+                "quantity": initial_quantity,
+                "provider": provider,
+                "provider_order_id": provider_order_id,
+                "status": "processing",
+                "submitted_at": submitted_at.isoformat(),
+                "recovered_schedule": True,
+            }]
+            state["total_views"] = total_views
+            state["completed_views"] = max(0, int(state.get("completed_views") or 0))
+            state["remaining_views"] = max(
+                0, total_views - int(state["completed_views"]) - initial_quantity
+            )
+            state["batches"] = batches
+            state["remaining_batch_plan"] = [
+                int(value) for value in (state.get("remaining_batch_plan") or []) if int(value) > 0
+            ]
+            state["next_batch_number"] = max(2, int(state.get("next_batch_number") or 2))
+            next_at = order.get("delivery_next_batch_at") or (submitted_at + BATCH_INTERVAL)
+            await repository.update_x_views_delivery_state(
+                order_id, delivery_state=state, status="processing",
+                provider_response=order.get("provider_response") or {},
+                next_batch_at=next_at,
+            )
+            logger.warning("[X_VIEWS] Rebuilt missing first-batch schedule for order %s from persisted provider ID", order_id[:8])
+        else:
+            # Legacy orders created before pre-submission batch metadata existed
+            # cannot be safely re-submitted or assigned a guessed batch size.
+            await repository.update_x_views_delivery_state(
+                order_id, delivery_state=state, status="checking",
+                provider_response=order.get("provider_response") or {},
+                next_batch_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+            )
+            logger.error(
+                "[X_VIEWS] Slow Drip order %s needs manual batch reconciliation; missing safe recovery metadata",
+                order_id[:8],
+            )
+            return
+
     current = batches[-1]
     provider = str(current.get("provider") or order.get("provider") or "rss").lower()
     provider_order_id = str(current.get("provider_order_id") or order.get("provider_order_id") or "").strip()
