@@ -709,8 +709,8 @@ async def restore_durable_link_batches(bot) -> int:
                         chat_id=key[0],
                         message_id=entry["prompt_message_id"],
                         text=(
-                            "<b>Your batch was safely kept during a Noyra update.</b>\n\n"
-                            f"{len(entry['links'])} link(s) remain saved. Press <b>Confirm</b> to continue."
+                            "<b>You have a saved batch waiting.</b>\n\n"
+                            "Confirm to continue the saved batch or Cancel to discard it."
                         ),
                         parse_mode=ParseMode.HTML,
                         reply_markup=_link_batch_collection_keyboard(),
@@ -720,8 +720,8 @@ async def restore_durable_link_batches(bot) -> int:
                     prompt = await bot.send_message(
                         chat_id=key[0],
                         text=(
-                            "<b>Your batch was safely kept during a Noyra update.</b>\n\n"
-                            f"{len(entry['links'])} link(s) remain saved. Press <b>Confirm</b> to continue."
+                            "<b>You have a saved batch waiting.</b>\n\n"
+                            "Confirm to continue the saved batch or Cancel to discard it."
                         ),
                         parse_mode=ParseMode.HTML,
                         reply_markup=_link_batch_collection_keyboard(),
