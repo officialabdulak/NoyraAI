@@ -9382,7 +9382,7 @@ async def _handle_pending_admin_action(
             await message.answer(f"Could not save {label} API key. Please try again.")
             return True
         await message.answer(
-            f"<b>{label} API key saved encrypted.</b>\\n\\nIt is stored in Noyra AI's shared database. Oaak.eth settings are untouched.",
+            f"<b>{label} API key saved encrypted.</b>\n\nIt is stored in Noyra AI's shared database. Oaak.eth settings are untouched.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
         )
@@ -10333,7 +10333,7 @@ async def _send_recovery_alert_once(bot) -> None:
     entry = await _load_durable_link_batch(key)
     if not entry or not entry.get("links"):
         return
-    await bot.send_message(chat_id=key[0], text="<b>Reply Generation Fixed</b>\\n\\nYour saved 50 links are ready. Continue?", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Confirm", callback_data="recovery_alert:confirm"), InlineKeyboardButton(style="success", text="Cancel", callback_data="recovery_alert:cancel")]]), disable_web_page_preview=True)
+    await bot.send_message(chat_id=key[0], text="<b>Reply Generation Fixed</b>\n\nYour saved 50 links are ready. Continue?", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Confirm", callback_data="recovery_alert:confirm"), InlineKeyboardButton(style="success", text="Cancel", callback_data="recovery_alert:cancel")]]), disable_web_page_preview=True)
     await pool().execute("INSERT INTO reply_generation_recovery_alerts(telegram_id,sent_at,updated_at) VALUES($1,NOW(),NOW()) ON CONFLICT(telegram_id) DO UPDATE SET sent_at=COALESCE(reply_generation_recovery_alerts.sent_at,EXCLUDED.sent_at),updated_at=NOW()", target_id)
 
 def _link_batch_collection_keyboard() -> InlineKeyboardMarkup:
@@ -10826,7 +10826,7 @@ async def recovery_alert_action(call: CallbackQuery):
     await call.answer()
     try:
         for admin_id in get_settings().super_admin_ids:
-            await call.bot.send_message(admin_id, f"<b>Reply Generation Recovery</b>\\nUser: <code>{telegram_id}</code>\\nAction: <b>{action.title()}</b>\\nPlease verify generation status.", parse_mode=ParseMode.HTML)
+            await call.bot.send_message(admin_id, f"<b>Reply Generation Recovery</b>\nUser: <code>{telegram_id}</code>\nAction: <b>{action.title()}</b>\nPlease verify generation status.", parse_mode=ParseMode.HTML)
         await pool().execute("UPDATE reply_generation_recovery_alerts SET admin_alerted_at=NOW(),updated_at=NOW() WHERE telegram_id=$1", telegram_id)
     except Exception:
         logger.exception("Super Admin recovery alert failed")
