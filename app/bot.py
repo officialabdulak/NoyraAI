@@ -1756,11 +1756,14 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
         name = str(row.get("display_name") or "Unknown")
         username = str(row.get("username") or "").strip()
         handle = f" · @{html.escape(username)}" if username else ""
+        subscription_line = (
+            f" · <code>Sub: {int(row['subscription_remaining']):,}/{int(row['subscription_limit']):,}</code>"
+            if row["has_subscription"] else ""
+        )
         lines.append(
-            f"<b>{index}. {html.escape(name)}</b>{handle}\n\n"
+            f"<b>{index}. {html.escape(name)}</b>{handle}\\n\\n"
             f"<code>Bal: {int(row['available']):,}</code> · <code>P•C: {int(row['paid']):,}</code> · "
-            f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>"
-            f"{f' · <code>Sub: {int(row[\"subscription_remaining\"]):,}/{int(row[\"subscription_limit\"]):,}</code>' if row['has_subscription'] else ''}\\n"
+            f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>{subscription_line}\\n"
             f"<code>Noyra ID: {html.escape(str(row.get('user_id') or 'Pending'))}</code> · <code>TG: {int(row['telegram_id'])}</code>"
         )
         lines.append("")
