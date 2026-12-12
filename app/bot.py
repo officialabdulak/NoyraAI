@@ -1744,10 +1744,10 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
     lines = [
         "<b>All Users · Credit Overview</b>",
         "",
-        f"Registered accounts: <code>{total:,}</code>",
-        f"Available credits: <code>{page['total_available']:,}</code>",
-        f"P•C: <code>{page['total_paid']:,}</code> · G•C: <code>{page['total_bonus']:,}</code>",
-        f"Sub remaining: <code>{page['total_subscription']:,}</code> · Daily remaining: <code>{page['total_daily']:,}</code>",
+        f"<code>Registered accounts: {total:,}</code>",
+        f"<code>Available credits: {page['total_available']:,}</code>",
+        f"<code>P•C: {page['total_paid']:,}</code> · <code>G•C: {page['total_bonus']:,}</code>",
+        f"<code>Sub remaining: {page['total_subscription']:,}</code> · <code>Daily remaining: {page['total_daily']:,}</code>",
         "",
     ]
     if not rows:
@@ -1758,9 +1758,9 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
         handle = f" · @{html.escape(username)}" if username else ""
         lines.append(
             f"<b>{index}. {html.escape(name)}</b>{handle}\n\n"
-            f"Bal: <code>{int(row['available']):,}</code> · P•C: <code>{int(row['paid']):,}</code> · "
-            f"G•C: <code>{int(row['bonus']):,}</code> • Daily: <code>{int(row['daily']):,}/{int(row['daily_limit']):,}</code>\n"
-            f"Noyra ID: <code>{html.escape(str(row.get('user_id') or 'Pending'))}</code> · TG: <code>{int(row['telegram_id'])}</code>"
+            f"<code>Bal: {int(row['available']):,}</code> · <code>P•C: {int(row['paid']):,}</code> · "
+            f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>\n"
+            f"<code>Noyra ID: {html.escape(str(row.get('user_id') or 'Pending'))}</code> · <code>TG: {int(row['telegram_id'])}</code>"
         )
         lines.append("")
     text_body = "\n".join(lines).strip()
