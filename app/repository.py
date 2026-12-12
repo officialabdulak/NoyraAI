@@ -4160,6 +4160,7 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance+$2,
+                           purchased_balance=COALESCE(purchased_balance,0)+$2,
                            giftable_balance=LEAST(balance+$2,giftable_balance+$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
