@@ -275,7 +275,7 @@ async def send_feature_vote_command(message: Message) -> None:
 
 @router.message(Command("xviewsrebuy_stuck"))
 async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
-    """One-time, idempotent full-quantity replacement for the three approved legacy orders."""
+    """One-time, idempotent recovery for the remaining approved legacy Slow Drip order."""
     telegram_id = int(message.from_user.id)
     is_super_admin = telegram_id in get_settings().super_admin_ids
     if not is_super_admin:
@@ -287,9 +287,9 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
         await message.answer("This command is available to Super Admins only.")
         return
 
+    # The first two legacy orders already have accepted replacement batches.
+    # Keep this recovery command scoped to the one unresolved order only.
     replacements = {
-        "b6db2a61": 1_000,
-        "27c32585": 10_000,
         "0b987353": 10_000,
     }
     await pool().execute("""
@@ -306,8 +306,12 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    await pool().execute("""
+        ALTER TABLE x_views_replacement_attempts
+        ADD COLUMN IF NOT EXISTS recovery_retry_count INTEGER NOT NULL DEFAULT 0
+    """)
 
-    status_message = await message.answer("Preparing the three approved replacement orders…")
+    status_message = await message.answer("Preparing the remaining approved replacement order…")
     results: list[str] = []
 
     for short_id, expected_quantity in replacements.items():
@@ -360,7 +364,7 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                 if not inserted:
                     prior_attempt = await conn.fetchrow(
                         """SELECT status,replacement_provider,replacement_provider_order_id,
-                                  provider_response,error
+                                  provider_response,error,recovery_retry_count
                            FROM x_views_replacement_attempts WHERE order_id=$1""",
                         order_id,
                     )
@@ -369,15 +373,41 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                         continue
                     prior_status = str(prior_attempt["status"] or "")
                     prior_error = str(prior_attempt["error"] or "")
-                    if prior_status == "manual_review" and "name '_submit_rss_batch' is not defined" in prior_error:
-                        # Production logs prove this exact failure occurred before the RSS call.
-                        # It is the only manual-review state safe to retry automatically.
+                    retryable_rss_rejection = (
+                        prior_status == "manual_review"
+                        and "You have active order with this link. Please wait until order being completed." in prior_error
+                        and int(prior_attempt["recovery_retry_count"] or 0) == 0
+                    )
+                    if (
+                        prior_status == "manual_review"
+                        and "name '_submit_rss_batch' is not defined" in prior_error
+                    ):
+                        # This exact failure occurred before the RSS request was made.
                         await conn.execute(
                             """UPDATE x_views_replacement_attempts
                                SET status='submitting',error=NULL,updated_at=NOW()
                                WHERE order_id=$1 AND status='manual_review'""",
                             order_id,
                         )
+                        prior_attempt = None
+                    elif retryable_rss_rejection:
+                        # Permit exactly one controlled retry after the provider's
+                        # active-order rejection; consume the retry before calling RSS.
+                        retried = await conn.fetchval(
+                            """UPDATE x_views_replacement_attempts
+                               SET status='submitting',error=NULL,
+                                   recovery_retry_count=recovery_retry_count+1,
+                                   updated_at=NOW()
+                               WHERE order_id=$1 AND status='manual_review'
+                                 AND recovery_retry_count=0
+                                 AND error LIKE '%' || $2 || '%'
+                               RETURNING order_id""",
+                            order_id,
+                            "You have active order with this link. Please wait until order being completed.",
+                        )
+                        if not retried:
+                            results.append(f"{short_id}: retry already consumed; manual review required")
+                            continue
                         prior_attempt = None
                     elif prior_status != "provider_accepted" or not prior_attempt["replacement_provider_order_id"]:
                         results.append(f"{short_id}: already attempted; no duplicate submission")
