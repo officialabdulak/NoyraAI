@@ -1846,7 +1846,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             )
             status_text = html.escape(str(order.get("status") or "unknown").replace("_", " ").title())
             created_at = order.get("created_at")
-            date_value = created_at.strftime("%d %b · %H:%M UTC") if hasattr(created_at, "strftime") else str(created_at or "—")
+            date_value = (created_at + timedelta(hours=1)).strftime("%d %b · %I:%M %p").replace(" · 0", " · ", 1) if hasattr(created_at, "strftime") else str(created_at or "—")
             date_text = html.escape(date_value)
             post_url = html.escape(str(order.get("post_url") or ""), quote=True)
             order_id = html.escape(str(order.get("id") or "")[:8])
