@@ -3496,8 +3496,7 @@ def _effective_daily_allowance(
         return 200
     if subscription_allowance is not None and int(subscription_allowance) > 0:
         return min(500, int(subscription_allowance))
-    if whitelisted:
-        return 500
+    # Whitelist currently grants no daily-credit benefit; only active subscriptions do.
     return 5
 
 
@@ -3826,9 +3825,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
              THEN 500
-             WHEN EXISTS(SELECT 1 FROM subscription_whitelist w WHERE w.telegram_id=u.telegram_id AND w.enabled=TRUE)
-             THEN 500
-             ELSE LEAST(1000,COALESCE((
+              ELSE LEAST(1000,COALESCE((
                  SELECT s.daily_allowance
                  FROM user_subscriptions s
                  WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW()
@@ -4585,10 +4582,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                           WHERE s.telegram_id=ua.telegram_id
                                             AND s.status='active' AND s.expires_at>NOW())
                               THEN 5
-                              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w
-                                          WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
-                              THEN 500
-                              ELSE 5
+                               ELSE 5
                           END AS daily_limit,
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
@@ -4658,10 +4652,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                           WHERE s.telegram_id=ua.telegram_id
                                             AND s.status='active' AND s.expires_at>NOW())
                               THEN 5
-                              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w
-                                          WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
-                              THEN 500
-                              ELSE 5
+                               ELSE 5
                           END AS daily_limit,
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
@@ -30628,10 +30619,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                           WHERE s.telegram_id=ua.telegram_id
                                             AND s.status='active' AND s.expires_at>NOW())
                               THEN 5
-                              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w
-                                          WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
-                              THEN 500
-                              ELSE 5
+                               ELSE 5
                           END AS daily_limit,
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
@@ -30743,10 +30731,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                                           WHERE s.telegram_id=ua.telegram_id
                                             AND s.status='active' AND s.expires_at>NOW())
                               THEN 5
-                              WHEN EXISTS(SELECT 1 FROM subscription_whitelist w
-                                          WHERE w.telegram_id=ua.telegram_id AND w.enabled=TRUE)
-                              THEN 500
-                              ELSE 5
+                               ELSE 5
                           END AS daily_limit,
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
