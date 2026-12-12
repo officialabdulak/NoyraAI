@@ -4054,6 +4054,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
+                           purchased_balance=GREATEST(0,COALESCE(purchased_balance,0)-$2),
                            giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
@@ -30206,7 +30207,8 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                    ) VALUES($1,$2,$3,$4,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 int(telegram_id), amount, amount if is_purchased_credit else 0,
                 amount if transferable else 0,
@@ -30224,6 +30226,7 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
         raise ValueError("Choose lock or unlock.")
     async with pool().acquire() as conn:
         async with conn.transaction():
+            await _reconcile_purchased_balance(conn, telegram_id)
             row = await conn.fetchrow(
                 "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
@@ -30265,7 +30268,6 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
     """Deduct P•C only; G•C and subscription allowances are not admin-deduction targets."""
     async with pool().acquire() as conn:
         async with conn.transaction():
-            await _reconcile_purchased_balance(conn, telegram_id)
             await _reconcile_purchased_balance(conn, telegram_id)
             row = await conn.fetchrow(
                 "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
