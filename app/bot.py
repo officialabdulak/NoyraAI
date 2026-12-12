@@ -1753,7 +1753,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             lines.append(
                 f"<b>{index}.</b> {order_id} · {status_text}\n"
                 f"{buyer} • {int(order.get('quantity') or 0):,} views · 💳 {int(order.get('credits') or 0):,} credits\n"
-                f"{date_text} · <a href=\\\"{post_url}\\\">Open Tweet</a>"
+                f"{date_text} · <a href=\"{post_url}\">Open Tweet</a>"
             )
             lines.append("")
         if not orders:
