@@ -1710,7 +1710,7 @@ async def _show_super_admin_referral_overview(target, offset: int) -> None:
         lines.append(
             f"<b>{index}. {html.escape(name)}</b>{handle}\n"
             f"Referrals: <b>{int(row['referrals']):,}</b> · Rewards: <b>{int(row['rewards']):,}</b> credits\n"
-            f"<code>Noyra ID: {html.escape(str(row.get('user_id') or 'Pending'))}</code> · <code>TG: {int(row['telegram_id'])}</code>"
+            f"Noyra ID: <code>{html.escape(str(row.get('user_id') or 'Pending'))}</code> · TG: <code>{int(row['telegram_id'])}</code>"
         )
         lines.append("")
     campaign_settings = await referral_campaigns.get_campaign_settings()
@@ -1760,7 +1760,7 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
             f"<b>{index}. {html.escape(name)}</b>{handle}\n\n"
             f"<code>Bal: {int(row['available']):,}</code> · <code>P•C: {int(row['paid']):,}</code> · "
             f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>\n"
-            f"Noyra ID: <code>{html.escape(str(row.get('user_id') or 'Pending'))}</code> · TG: <code>{int(row['telegram_id'])}</code>"
+            f"<code>Noyra ID: {html.escape(str(row.get('user_id') or 'Pending'))}</code> · <code>TG: {int(row['telegram_id'])}</code>"
         )
         lines.append("")
     text_body = "\n".join(lines).strip()
