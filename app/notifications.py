@@ -96,57 +96,6 @@ async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
     return {"sent": sent, "failed": failed, "skipped": skipped}
 
 
-async def send_temporary_maintenance_broadcast(bot) -> dict[str, int]:
-    """Send the one-time temporary-maintenance notice after this deployment starts."""
-    bot = BlockedUserCleanupBot(bot)
-    period_key = "temporary-maintenance-2026-12-12"
-    users = await pool().fetch(
-        """SELECT telegram_id FROM user_accounts
-           WHERE account_status='active' ORDER BY telegram_id"""
-    )
-    message = (
-        "NOYRA AI — TEMPORARY MAINTENANCE\n\n"
-        "We're temporarily taking Noyra AI offline for system maintenance.\n\n"
-        "We'll be back as soon as maintenance is complete. Thank you for your patience."
-    )
-    sent = failed = skipped = 0
-    for row in users:
-        telegram_id = int(row["telegram_id"])
-        claimed = await pool().fetchval(
-            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
-               VALUES($1,'temporary_maintenance',$2)
-               ON CONFLICT DO NOTHING RETURNING telegram_id""",
-            telegram_id, period_key,
-        )
-        if claimed is None:
-            skipped += 1
-            continue
-        try:
-            await bot.send_message(telegram_id, message)
-            await pool().execute(
-                """UPDATE notification_deliveries SET sent_at=NOW()
-                   WHERE telegram_id=$1 AND notification_type='temporary_maintenance'
-                     AND period_key=$2""",
-                telegram_id, period_key,
-            )
-            sent += 1
-        except Exception:
-            failed += 1
-            logger.info("[NOTIFICATIONS] Temporary maintenance notice failed for %s", telegram_id, exc_info=True)
-            await pool().execute(
-                """DELETE FROM notification_deliveries
-                   WHERE telegram_id=$1 AND notification_type='temporary_maintenance'
-                     AND period_key=$2""",
-                telegram_id, period_key,
-            )
-        await asyncio.sleep(SEND_DELAY_SECONDS)
-    logger.info(
-        "[NOTIFICATIONS] Temporary maintenance broadcast finished sent=%s failed=%s skipped=%s",
-        sent, failed, skipped,
-    )
-    return {"sent": sent, "failed": failed, "skipped": skipped}
-
-
 async def send_maintenance_broadcast(bot, *, enabled: bool) -> dict[str, int]:
     """Notify all active accounts once for a maintenance-mode transition."""
     bot = BlockedUserCleanupBot(bot)
