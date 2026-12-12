@@ -1762,9 +1762,9 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
             if row["has_subscription"] else ""
         )
         lines.append(
-            f"<b>{index}. {html.escape(name)}</b>{handle}\\n\\n"
+            f"<b>{index}. {html.escape(name)}</b>{handle}\n\n"
             f"<code>Bal: {int(row['available']):,}</code> · <code>P•C: {int(row['paid']):,}</code> · "
-            f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>{subscription_line}\\n"
+            f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>{subscription_line}\n"
             f"<code>Noyra ID: {html.escape(str(row.get('user_id') or 'Pending'))}</code> · <code>TG: {int(row['telegram_id'])}</code>"
         )
         lines.append("")
