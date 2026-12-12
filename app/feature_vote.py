@@ -356,15 +356,26 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                        RETURNING order_id""",
                     order_id, order["provider"], order["provider_order_id"],
                 )
+                prior_attempt = None
                 if not inserted:
-                    results.append(f"{short_id}: already attempted; no duplicate submission")
-                    continue
+                    prior_attempt = await conn.fetchrow(
+                        """SELECT status,replacement_provider,replacement_provider_order_id,
+                                  provider_response
+                           FROM x_views_replacement_attempts WHERE order_id=$1""",
+                        order_id,
+                    )
+                    if not prior_attempt or str(prior_attempt["status"]) != "provider_accepted" or not prior_attempt["replacement_provider_order_id"]:
+                        results.append(f"{short_id}: already attempted; no duplicate submission")
+                        continue
                 reservation = {
                     "id": str(order_id),
                     "quantity": int(order["quantity"]),
                     "post_url": str(order["post_url"] or ""),
                     "provider": str(order["provider"] or "rss").lower(),
                     "original_provider_order_id": str(order["provider_order_id"] or ""),
+                    "accepted_provider": str(prior_attempt["replacement_provider"]) if prior_attempt else None,
+                    "accepted_provider_order_id": str(prior_attempt["replacement_provider_order_id"]) if prior_attempt else None,
+                    "accepted_response": dict(prior_attempt["provider_response"] or {}) if prior_attempt else None,
                 }
 
         if not reservation:
@@ -379,22 +390,32 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
             results.append(f"{short_id}: manual review (missing post URL)")
             continue
 
-        try:
-            submitted = await _submit_batch(
-                reservation["post_url"], reservation["quantity"], reservation["provider"]
+        if reservation["accepted_provider_order_id"]:
+            submitted = (
+                reservation["accepted_provider"],
+                reservation["accepted_provider_order_id"],
+                reservation["accepted_response"] or {},
             )
-        except Exception as exc:
-            logger.exception("Replacement submission raised for Slow Drip order %s", short_id)
-            await pool().execute(
-                """UPDATE x_views_replacement_attempts
-                   SET status='manual_review',error=$2,updated_at=NOW()
-                   WHERE order_id=$1""",
-                reservation["id"], str(exc)[:500],
-            )
-            results.append(f"{short_id}: manual review (submission outcome uncertain)")
-            continue
+        else:
+            try:
+                submitted = await _submit_batch(
+                    reservation["post_url"], reservation["quantity"], reservation["provider"]
+                )
+            except Exception as exc:
+                logger.exception("Replacement submission raised for Slow Drip order %s", short_id)
+                await pool().execute(
+                    """UPDATE x_views_replacement_attempts
+                       SET status='manual_review',error=$2,updated_at=NOW()
+                       WHERE order_id=$1""",
+                    reservation["id"], str(exc)[:500],
+                )
+                results.append(f"{short_id}: manual review (submission outcome uncertain)")
+                continue
 
-        if not submitted:
+        if False:
+            pass
+        # An accepted provider ID is reused above after a restart; never resubmit it.
+        if submitted is None:
             await pool().execute(
                 """UPDATE x_views_replacement_attempts
                    SET status='manual_review',
@@ -413,7 +434,7 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                SET status='provider_accepted',replacement_provider=$2,
                    replacement_provider_order_id=$3,provider_response=$4::jsonb,
                    updated_at=NOW()
-               WHERE order_id=$1 AND status='submitting'""",
+               WHERE order_id=$1 AND status IN ('submitting','provider_accepted')""",
             reservation["id"], replacement_provider, replacement_provider_order_id,
             json.dumps(provider_response),
         )
