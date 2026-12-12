@@ -1663,14 +1663,15 @@ async def _show_credits(target, telegram_id: int) -> None:
 
 
 SUPER_ADMIN_REPORT_PAGE_SIZE = 10
+SUPER_ADMIN_CREDIT_PAGE_SIZE = 5
 
 
-def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, has_next: bool, *, auto_enabled: bool = False) -> InlineKeyboardMarkup:
+def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, has_next: bool, *, auto_enabled: bool = False, page_size: int = SUPER_ADMIN_REPORT_PAGE_SIZE) -> InlineKeyboardMarkup:
     nav = []
     if has_previous:
-        nav.append(InlineKeyboardButton(style="success", text="← Previous", callback_data=f"super_report:{report}:{max(0, offset-SUPER_ADMIN_REPORT_PAGE_SIZE)}"))
+        nav.append(InlineKeyboardButton(style="success", text="← Previous", callback_data=f"super_report:{report}:{max(0, offset-page_size)}"))
     if has_next:
-        nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"super_report:{report}:{offset+SUPER_ADMIN_REPORT_PAGE_SIZE}"))
+        nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"super_report:{report}:{offset+page_size}"))
     rows = [nav] if nav else []
     if report == "referrals":
         rows.extend([
@@ -1737,7 +1738,7 @@ async def _show_super_admin_referral_overview(target, offset: int) -> None:
 
 
 async def _show_super_admin_credit_overview(target, offset: int) -> None:
-    page = await repository.get_super_admin_credit_overview(SUPER_ADMIN_REPORT_PAGE_SIZE, offset)
+    page = await repository.get_super_admin_credit_overview(SUPER_ADMIN_CREDIT_PAGE_SIZE, offset)
     total = int(page["total"])
     rows = page["items"]
     lines = [
@@ -1745,7 +1746,8 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
         "",
         f"Registered accounts: <b>{total:,}</b>",
         f"Available credits: <b>{page['total_available']:,}</b>",
-        f"Purchased / bonus: <b>{page['total_purchased']:,}</b> · Daily remaining: <b>{page['total_daily']:,}</b>",
+        f"P•C: <b>{page['total_paid']:,}</b> · G•C: <b>{page['total_bonus']:,}</b>",
+        f"Sub remaining: <b>{page['total_subscription']:,}</b> · Daily remaining: <b>{page['total_daily']:,}</b>",
         "",
     ]
     if not rows:
@@ -1754,14 +1756,24 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
         name = str(row.get("display_name") or "Unknown")
         username = str(row.get("username") or "").strip()
         handle = f" · @{html.escape(username)}" if username else ""
+        allowance_line = (
+            f"Sub: {int(row['subscription_remaining']):,}/{int(row['subscription_limit']):,} • "
+            f"Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}"
+            if row.get("has_subscription")
+            else f"Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}"
+        )
         lines.append(
             f"<b>{index}. {html.escape(name)}</b>{handle}\n"
-            f"Available: <b>{int(row['available']):,}</b> · Purchased: {int(row['purchased']):,} · Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}\n"
+            f"Bal: {int(row['available']):,} · P•C: {int(row['paid']):,} · G•C: {int(row['bonus']):,}\n"
+            f"{allowance_line}\n"
             f"Noyra ID: <code>{html.escape(str(row.get('user_id') or 'Pending'))}</code> · TG: <code>{int(row['telegram_id'])}</code>"
         )
         lines.append("")
     text_body = "\n".join(lines).strip()
-    markup = _super_admin_report_keyboard("credits", offset, offset > 0, offset + len(rows) < total)
+    markup = _super_admin_report_keyboard(
+        "credits", offset, offset > 0, offset + len(rows) < total,
+        page_size=SUPER_ADMIN_CREDIT_PAGE_SIZE,
+    )
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(text_body, parse_mode=ParseMode.HTML, reply_markup=markup)
     else:
