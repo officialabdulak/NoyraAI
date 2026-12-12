@@ -492,6 +492,17 @@ async def ensure_durable_batch_schema() -> None:
         ADD COLUMN IF NOT EXISTS delivered_chunk_count INTEGER NOT NULL DEFAULT 0
     """)
     await pool().execute("""
+        CREATE TABLE IF NOT EXISTS durable_link_batch_queue (
+            chat_id BIGINT NOT NULL,
+            telegram_id BIGINT NOT NULL,
+            role TEXT NOT NULL,
+            links JSONB NOT NULL DEFAULT '[]'::jsonb,
+            source_message_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (chat_id, telegram_id)
+        )
+    """)
+    await pool().execute("""
         CREATE TABLE IF NOT EXISTS durable_x_views_sessions (
             telegram_id BIGINT PRIMARY KEY,
             state JSONB NOT NULL,
@@ -597,6 +608,77 @@ async def _save_durable_link_batch(key: tuple[int, int], entry: dict) -> None:
         bool(entry.get("resume_after_restart")),
         int(entry.get("delivered_chunk_count") or 0),
     )
+
+
+async def _load_queued_link_batch(key: tuple[int, int]) -> dict | None:
+    row = await pool().fetchrow(
+        """SELECT role,links,source_message_ids
+           FROM durable_link_batch_queue WHERE chat_id=$1 AND telegram_id=$2""",
+        int(key[0]), int(key[1]),
+    )
+    if not row:
+        return None
+    return {
+        "role": str(row["role"]),
+        "links": [str(item) for item in _json_list(row["links"])],
+        "source_message_ids": [int(item) for item in _json_list(row["source_message_ids"])],
+    }
+
+
+async def _save_queued_link_batch(key: tuple[int, int], entry: dict) -> None:
+    await pool().execute(
+        """INSERT INTO durable_link_batch_queue(
+               chat_id,telegram_id,role,links,source_message_ids,updated_at
+           ) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,NOW())
+           ON CONFLICT(chat_id,telegram_id) DO UPDATE SET
+               role=EXCLUDED.role,links=EXCLUDED.links,
+               source_message_ids=EXCLUDED.source_message_ids,updated_at=NOW()""",
+        int(key[0]), int(key[1]), str(entry["role"]),
+        json.dumps(list(entry.get("links") or [])),
+        json.dumps([int(x) for x in entry.get("source_message_ids", [])]),
+    )
+
+
+async def _promote_queued_link_batch(bot, key: tuple[int, int]) -> bool:
+    """Move queued links into the active slot and ask the user to confirm them."""
+    async with _pending_link_batches_lock:
+        queued = await _load_queued_link_batch(key)
+        if not queued or not queued["links"]:
+            return False
+        current = await _load_durable_link_batch(key)
+        if current and current.get("links"):
+            return False
+        prompt = await bot.send_message(
+            chat_id=int(key[0]),
+            text=(
+                "<b>Your new links are ready!</b>\n\n"
+                f"{len(queued['links'])} link(s) have been collected. "
+                "Confirm to start generating replies or Cancel to discard them."
+            ),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_link_batch_collection_keyboard(),
+            disable_web_page_preview=True,
+        )
+        entry = {
+            "message": None,
+            "role": queued["role"],
+            "telegram_id": int(key[1]),
+            "links": list(queued["links"]),
+            "seen": set(queued["links"]),
+            "source_message_ids": list(queued["source_message_ids"]),
+            "status": "collecting",
+            "prompt": None,
+            "prompt_message_id": int(prompt.message_id),
+            "resume_after_restart": False,
+            "delivered_chunk_count": 0,
+        }
+        await _save_durable_link_batch(key, entry)
+        await pool().execute(
+            "DELETE FROM durable_link_batch_queue WHERE chat_id=$1 AND telegram_id=$2",
+            *key,
+        )
+        _pending_link_batches[key] = entry
+        return True
 
 
 async def restore_durable_link_batches(bot) -> int:
@@ -10544,9 +10626,48 @@ async def _queue_link_batch(
         if entry is None:
             entry = await _load_durable_link_batch(key)
         if entry is not None and entry.get("resume_after_restart"):
-            # The restored batch already has a persistent Confirm prompt.
-            # Ignore additional links until that batch is resumed and completed;
-            # do not repeat the recovery notice for every incoming message.
+            # Keep new links in a separate durable queue until the recovered
+            # batch is confirmed/cancelled and its slot becomes available.
+            queued = await _load_queued_link_batch(key) or {
+                "role": role, "links": [], "source_message_ids": [],
+            }
+            queued["role"] = role
+            queued_ids = set(queued["links"])
+            for link in links:
+                clean = str(link).strip()
+                if not clean or clean in queued_ids:
+                    continue
+                if len(queued["links"]) >= MAX_BATCH_LINKS:
+                    overflow += 1
+                    continue
+                queued_ids.add(clean)
+                queued["links"].append(clean)
+            message_id = int(message.message_id)
+            if message_id not in queued["source_message_ids"]:
+                queued["source_message_ids"].append(message_id)
+            await _save_queued_link_batch(key, queued)
+            queued_count = len(queued["links"])
+            prompt_id = entry.get("prompt_message_id")
+            if prompt_id:
+                try:
+                    await message.bot.edit_message_text(
+                        chat_id=message.chat.id,
+                        message_id=int(prompt_id),
+                        text=(
+                            "<b>You have a saved batch waiting.</b>\n\n"
+                            "Confirm to continue the saved batch or Cancel to discard it."
+                            + (
+                                f"\n\nYour new links are saved separately ({queued_count})."
+                                if queued_count else ""
+                            )
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_link_batch_collection_keyboard(),
+                        disable_web_page_preview=True,
+                    )
+                except Exception:
+                    logger.info("[BATCH] Could not refresh recovered batch prompt", exc_info=True)
+            await _save_durable_link_batch(key, entry)
             return
         if entry is None or entry.get("status") == "processing":
             entry = {
@@ -10699,7 +10820,12 @@ async def link_batch_action(call: CallbackQuery):
         await call.answer()
 
     if action == "cancel":
-        await call.message.edit_text("Batch cancelled. Your submitted links were not processed.")
+        promoted = await _promote_queued_link_batch(call.bot, key)
+        await call.message.edit_text(
+            "Saved batch cancelled. Your new links are ready below."
+            if promoted else
+            "Batch cancelled. Your submitted links were not processed."
+        )
         return
 
     if action == "add":
@@ -10791,6 +10917,10 @@ async def link_batch_action(call: CallbackQuery):
                 "DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2",
                 *key,
             )
+
+        # Only after the recovered batch has fully completed do queued links
+        # become the next active batch and receive their own Confirm prompt.
+        await _promote_queued_link_batch(call.bot, key)
 
         try:
             await call.message.delete()
