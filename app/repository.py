@@ -30819,11 +30819,8 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                 "subscription_limit": int(row["subscription_limit"] or 0),
                 "daily": int(row["daily"] or 0),
                 "daily_limit": int(row["daily_limit"] or 5),
-                "available": (
-                    int(row["wallet_balance"] or 0)
-                    + int(row["subscription_remaining"] or 0)
-                    + int(row["daily"] or 0)
-                ),
+                # Bal is the persistent wallet only: P•C + G•C. Sub and Daily are separate allowances.
+                "available": int(row["wallet_balance"] or 0),
             }
             for row in rows
         ],
