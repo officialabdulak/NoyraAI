@@ -4189,6 +4189,30 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
             return True
 
 
+async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offset: int = 0) -> list[dict]:
+    """List X Views orders for Super Admin status pages with safe pagination."""
+    order_filter = str(order_filter or "").strip().lower()
+    if order_filter == "completed":
+        status_clause = "status IN ('completed','complete','success','successful','finished')"
+    elif order_filter == "processing":
+        status_clause = "status IN ('submitting','pending','processing','checking','in_progress','in progress','partial','queued','awaiting')"
+    else:
+        raise ValueError("Unsupported X Views admin order filter.")
+    rows = await pool().fetch(
+        f"""SELECT o.id,o.telegram_id,o.post_url,o.quantity,o.credits,o.status,o.created_at,
+                   o.provider,o.provider_order_id,
+                   COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
+                   tp.username
+            FROM x_views_orders o
+            LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
+            WHERE {status_clause}
+            ORDER BY o.created_at DESC
+            LIMIT $1 OFFSET $2""",
+        max(1, min(int(limit), 10)), max(0, int(offset)),
+    )
+    return [dict(row) for row in rows]
+
+
 async def list_x_views_orders(telegram_id: int, limit: int = 10) -> list[dict]:
     rows = await pool().fetch(
         """SELECT id,quantity,credits,status,created_at,provider,provider_order_id,post_url,provider_response,delivery_type,delivery_state
