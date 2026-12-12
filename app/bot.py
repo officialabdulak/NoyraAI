@@ -1743,17 +1743,24 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         heading = "Completed" if order_filter == "completed" else "Processing"
         lines = [f"<b>{heading} · Page {orders_page + 1}</b>", ""]
         for index, order in enumerate(orders, orders_page * page_size + 1):
-            username = html.escape(str(order.get("username") or "").strip())
-            buyer = username or html.escape(str(order.get("display_name") or "Unknown"))
+            display_name = html.escape(str(order.get("display_name") or "Unknown"))
+            telegram_id = int(order.get("telegram_id") or 0)
+            buyer = (
+                f'<a href="tg://user?id={telegram_id}">{display_name}</a>'
+                if telegram_id else display_name
+            )
             status_text = html.escape(str(order.get("status") or "unknown").replace("_", " ").title())
             created_at = order.get("created_at")
-            date_text = created_at.strftime("%d %b · %H:%M UTC") if hasattr(created_at, "strftime") else html.escape(str(created_at or "—"))
+            date_value = created_at.strftime("%d %b · %H:%M UTC") if hasattr(created_at, "strftime") else str(created_at or "—")
+            date_text = html.escape(date_value)
             post_url = html.escape(str(order.get("post_url") or ""), quote=True)
             order_id = html.escape(str(order.get("id") or "")[:8])
+            quantity = int(order.get("quantity") or 0)
+            credits = int(order.get("credits") or 0)
             lines.append(
-                f"<b>{index}.</b> {order_id} · {status_text}\n"
-                f"{buyer} • {int(order.get('quantity') or 0):,} views · 💳 {int(order.get('credits') or 0):,} credits\n"
-                f"{date_text} · <a href=\"{post_url}\">Open Tweet</a>"
+                f"<b>{index}.</b> <code>{order_id}</code> · {status_text}\n"
+                f"{buyer} • <code>{quantity:,}</code> views · 💳 <code>{credits:,}</code> credits\n"
+                f"<code>{date_text}</code> · <a href=\"{post_url}\">Open Tweet</a>"
             )
             lines.append("")
         if not orders:
