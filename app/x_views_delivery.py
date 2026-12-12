@@ -163,6 +163,32 @@ async def _submit_batch(post_url: str, quantity: int, preferred_provider: str) -
     return None
 
 
+async def _submit_rss_batch(post_url: str, quantity: int) -> tuple[str, str, dict] | None:
+    """Submit a replacement through RSS only; never fall back to Owlet."""
+    try:
+        result = await rss_client.add_order(6451, post_url, int(quantity))
+    except RssError:
+        logger.exception("[X_VIEWS] RSS-only replacement submission failed")
+        raise
+    payload = result if isinstance(result, dict) else {"response": str(result)[:500]}
+    order_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+    if not order_id:
+        logger.warning("[X_VIEWS] RSS accepted replacement without returning an order ID")
+        return None
+    return "rss", order_id, payload
+
+
+def _is_legacy_slow_replacement(order: dict) -> bool:
+    state = order.get("delivery_state") or {}
+    if isinstance(state, str):
+        import json
+        try:
+            state = json.loads(state)
+        except Exception:
+            state = {}
+    return isinstance(state, dict) and bool(state.get("replacement_of_legacy_order"))
+
+
 async def _process_quick_order(bot, order: dict) -> None:
     provider = str(order.get("provider") or "").lower()
     provider_order_id = str(order.get("provider_order_id") or "").strip()
@@ -174,11 +200,37 @@ async def _process_quick_order(bot, order: dict) -> None:
     status = _normalize_provider_status(fresh)
     if status not in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
         return
-    await repository.update_x_views_order(
-        str(order["id"]), status=status, provider_response=fresh,
-    )
+    if status == "completed" and _is_legacy_slow_replacement(order):
+        # Run through the Quick Drip provider-status path while preserving the
+        # original Slow Drip identity and completion messaging for the customer.
+        quantity = int(order.get("quantity") or 0)
+        state = order.get("delivery_state") or {}
+        if isinstance(state, str):
+            import json
+            try:
+                state = json.loads(state)
+            except Exception:
+                state = {}
+        if not isinstance(state, dict):
+            state = {}
+        state.update({
+            "total_views": quantity,
+            "completed_views": quantity,
+            "remaining_views": 0,
+            "replacement_of_legacy_order": True,
+        })
+        await repository.update_x_views_delivery_state(
+            str(order["id"]), delivery_state=state, status="completed",
+            provider_response=fresh, clear_next_batch_at=True,
+        )
+    else:
+        await repository.update_x_views_order(
+            str(order["id"]), status=status, provider_response=fresh,
+        )
     if status == "completed" and not order.get("completion_notified_at"):
-        await _notify_completed(bot, order, "quick")
+        await _notify_completed(
+            bot, order, "slow" if _is_legacy_slow_replacement(order) else "quick"
+        )
 
 
 async def _process_slow_order(bot, order: dict) -> None:
@@ -458,7 +510,10 @@ async def x_views_delivery_worker(bot) -> None:
             orders = await repository.list_x_views_orders_needing_sync(limit=300)
             for order in orders:
                 try:
-                    if str(order.get("delivery_type") or "quick").lower() == "slow":
+                    if (
+                        str(order.get("delivery_type") or "quick").lower() == "slow"
+                        and not _is_legacy_slow_replacement(order)
+                    ):
                         continue
                     await _process_quick_order(bot, order)
                 except asyncio.CancelledError:
@@ -479,7 +534,10 @@ async def x_views_delivery_worker(bot) -> None:
                 try:
                     await _notify_completed(
                         bot, order,
-                        "slow" if str(order.get("delivery_type") or "quick").lower() == "slow" else "quick",
+                        "slow" if (
+                            str(order.get("delivery_type") or "quick").lower() == "slow"
+                            or _is_legacy_slow_replacement(order)
+                        ) else "quick",
                     )
                 except asyncio.CancelledError:
                     raise
