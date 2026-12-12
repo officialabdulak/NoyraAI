@@ -4593,13 +4593,18 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
                                    AND s.status='active' AND s.expires_at>NOW()) AS has_subscription,
-                          COALESCE((
-                              SELECT s.daily_allowance
-                              FROM user_subscriptions s
-                              WHERE s.telegram_id=ua.telegram_id
-                                AND s.status='active' AND s.expires_at>NOW()
-                              ORDER BY s.expires_at DESC LIMIT 1
-                          ),500) AS subscription_limit
+                          CASE WHEN EXISTS(SELECT 1 FROM user_subscriptions s
+                                       WHERE s.telegram_id=ua.telegram_id
+                                         AND s.status='active' AND s.expires_at>NOW())
+                               THEN COALESCE((
+                                   SELECT s.daily_allowance
+                                   FROM user_subscriptions s
+                                   WHERE s.telegram_id=ua.telegram_id
+                                     AND s.status='active' AND s.expires_at>NOW()
+                                   ORDER BY s.expires_at DESC LIMIT 1
+                               ),500)
+                               ELSE 0
+                          END AS subscription_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
                ), wallet AS (
@@ -4661,13 +4666,18 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
                                    AND s.status='active' AND s.expires_at>NOW()) AS has_subscription,
-                          COALESCE((
-                              SELECT s.daily_allowance
-                              FROM user_subscriptions s
-                              WHERE s.telegram_id=ua.telegram_id
-                                AND s.status='active' AND s.expires_at>NOW()
-                              ORDER BY s.expires_at DESC LIMIT 1
-                          ),500) AS subscription_limit
+                          CASE WHEN EXISTS(SELECT 1 FROM user_subscriptions s
+                                       WHERE s.telegram_id=ua.telegram_id
+                                         AND s.status='active' AND s.expires_at>NOW())
+                               THEN COALESCE((
+                                   SELECT s.daily_allowance
+                                   FROM user_subscriptions s
+                                   WHERE s.telegram_id=ua.telegram_id
+                                     AND s.status='active' AND s.expires_at>NOW()
+                                   ORDER BY s.expires_at DESC LIMIT 1
+                               ),500)
+                               ELSE 0
+                          END AS subscription_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
                ), wallet AS (
@@ -30626,13 +30636,18 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
                                    AND s.status='active' AND s.expires_at>NOW()) AS has_subscription,
-                          COALESCE((
-                              SELECT s.daily_allowance
-                              FROM user_subscriptions s
-                              WHERE s.telegram_id=ua.telegram_id
-                                AND s.status='active' AND s.expires_at>NOW()
-                              ORDER BY s.expires_at DESC LIMIT 1
-                          ),500) AS subscription_limit
+                          CASE WHEN EXISTS(SELECT 1 FROM user_subscriptions s
+                                       WHERE s.telegram_id=ua.telegram_id
+                                         AND s.status='active' AND s.expires_at>NOW())
+                               THEN COALESCE((
+                                   SELECT s.daily_allowance
+                                   FROM user_subscriptions s
+                                   WHERE s.telegram_id=ua.telegram_id
+                                     AND s.status='active' AND s.expires_at>NOW()
+                                   ORDER BY s.expires_at DESC LIMIT 1
+                               ),500)
+                               ELSE 0
+                          END AS subscription_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
                ), paid_pool AS (
@@ -30736,13 +30751,18 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           EXISTS(SELECT 1 FROM user_subscriptions s
                                  WHERE s.telegram_id=ua.telegram_id
                                    AND s.status='active' AND s.expires_at>NOW()) AS has_subscription,
-                          COALESCE((
-                              SELECT s.daily_allowance
-                              FROM user_subscriptions s
-                              WHERE s.telegram_id=ua.telegram_id
-                                AND s.status='active' AND s.expires_at>NOW()
-                              ORDER BY s.expires_at DESC LIMIT 1
-                          ),500) AS subscription_limit
+                          CASE WHEN EXISTS(SELECT 1 FROM user_subscriptions s
+                                       WHERE s.telegram_id=ua.telegram_id
+                                         AND s.status='active' AND s.expires_at>NOW())
+                               THEN COALESCE((
+                                   SELECT s.daily_allowance
+                                   FROM user_subscriptions s
+                                   WHERE s.telegram_id=ua.telegram_id
+                                     AND s.status='active' AND s.expires_at>NOW()
+                                   ORDER BY s.expires_at DESC LIMIT 1
+                               ),500)
+                               ELSE 0
+                          END AS subscription_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
                ), paid_pool AS (
