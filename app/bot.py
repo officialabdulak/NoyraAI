@@ -10672,25 +10672,44 @@ async def _queue_link_batch(
             await _save_queued_link_batch(key, queued)
             queued_count = len(queued["links"])
             prompt_id = entry.get("prompt_message_id")
+            prompt_text = (
+                "<b>You have a saved batch waiting.</b>\n\n"
+                "Confirm to continue the saved batch or Cancel to discard it."
+                + (
+                    f"\n\nYour new links are saved separately ({queued_count})."
+                    if queued_count else ""
+                )
+            )
+            prompt_refreshed = False
             if prompt_id:
                 try:
                     await message.bot.edit_message_text(
                         chat_id=message.chat.id,
                         message_id=int(prompt_id),
-                        text=(
-                            "<b>You have a saved batch waiting.</b>\n\n"
-                            "Confirm to continue the saved batch or Cancel to discard it."
-                            + (
-                                f"\n\nYour new links are saved separately ({queued_count})."
-                                if queued_count else ""
-                            )
-                        ),
+                        text=prompt_text,
                         parse_mode=ParseMode.HTML,
                         reply_markup=_link_batch_collection_keyboard(),
                         disable_web_page_preview=True,
                     )
+                    prompt_refreshed = True
                 except Exception:
-                    logger.info("[BATCH] Could not refresh recovered batch prompt", exc_info=True)
+                    logger.info(
+                        "[BATCH] Could not refresh recovered batch prompt; sending replacement",
+                        exc_info=True,
+                    )
+
+            # Never leave a durable queue without a visible Confirm/Cancel
+            # prompt. The old Telegram message may have been deleted or may
+            # no longer be editable, so create a replacement and persist it.
+            if not prompt_refreshed:
+                replacement_prompt = await message.bot.send_message(
+                    chat_id=message.chat.id,
+                    text=prompt_text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=_link_batch_collection_keyboard(),
+                    disable_web_page_preview=True,
+                )
+                entry["prompt_message_id"] = int(replacement_prompt.message_id)
             await _save_durable_link_batch(key, entry)
             return
         if entry is None or entry.get("status") == "processing":
