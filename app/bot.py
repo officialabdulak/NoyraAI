@@ -1712,7 +1712,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         return
     if action == "orders" and len(action_parts) == 2:
         await call.message.edit_text(
-            "<b>X Views Orders</b>\\n\\nChoose which orders to view:",
+            "<b>X Views Orders</b>\n\nChoose which orders to view:",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
@@ -1749,10 +1749,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             date_text = created_at.strftime("%Y-%m-%d %H:%M UTC") if hasattr(created_at, "strftime") else html.escape(str(created_at or "—"))
             post_url = html.escape(str(order.get("post_url") or ""))
             lines.append(
-                f"<b>{index}. Order {html.escape(str(order.get('id') or '')[:8])}</b> · {status_text}\\n"
-                f"Buyer: {display_name}{username} · TG <code>{int(order['telegram_id'])}</code>\\n"
-                f"Views: <b>{int(order.get('quantity') or 0):,}</b> · Credits: <b>{int(order.get('credits') or 0):,}</b>\\n"
-                f"Date: {date_text}\\n"
+                f"<b>{index}. Order {html.escape(str(order.get('id') or '')[:8])}</b> · {status_text}\n"
+                f"Buyer: {display_name}{username} · TG <code>{int(order['telegram_id'])}</code>\n"
+                f"Views: <b>{int(order.get('quantity') or 0):,}</b> · Credits: <b>{int(order.get('credits') or 0):,}</b>\n"
+                f"Date: {date_text}\n"
                 f"{post_url}"
             )
             lines.append("")
@@ -1773,7 +1773,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
         ])
         await call.message.edit_text(
-            "\\n".join(lines).rstrip(),
+            "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
             disable_web_page_preview=True,
