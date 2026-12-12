@@ -11878,11 +11878,19 @@ async def _handle_link_batch(
             telegram_id,
             list(first_by_id),
         )
-        recovered_replies = (
+        recovered_rows = (
             await repository.get_user_delivered_replies(telegram_id, list(first_by_id))
-            if resume_after_restart else {}
+            if resume_after_restart else []
         )
-        previously_generated.difference_update(recovered_replies)
+        # The repository helper returns a list of delivered-reply records.
+        # Convert it to the tweet_id -> record mapping used by the recovery
+        # path before checking set membership or accessing .values()/.get().
+        recovered_replies = {
+            str(row["tweet_id"]): row
+            for row in recovered_rows
+            if isinstance(row, dict) and row.get("tweet_id") is not None
+        }
+        previously_generated.difference_update(recovered_replies.keys())
         for tweet_id in previously_generated:
             duplicate_reasons.setdefault(tweet_id, set()).add(
                 "A reply was already generated for your account"
