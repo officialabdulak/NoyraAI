@@ -65,6 +65,7 @@ from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .rss import RssError, rss_client
+from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan
 from . import secure_config
 from .oaaketh.runtime import oaaketh_runtime
 
@@ -4795,32 +4796,6 @@ def _x_views_package_keyboard(delivery: str, rate: int) -> InlineKeyboardMarkup:
     ])
 
 
-def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
-    total_views = max(100, int(total_views))
-    duration_seconds = max(7200, int(duration_seconds))
-    finish_window = max(0, duration_seconds - 45 * 60)
-    time_slots = max(1, finish_window // (90 * 60) + 1)
-    desired_batches = max(1, (total_views + 249) // 250)
-    batch_count = min(int(time_slots), desired_batches, max(1, total_views // 100))
-    if batch_count <= 1:
-        return [total_views]
-    average = total_views / batch_count
-    remaining = total_views
-    plan = []
-    for index in range(batch_count - 1):
-        slots_left = batch_count - index - 1
-        low = max(100, int(average * 0.75))
-        high = min(remaining - slots_left * 100, max(100, int(average * 1.25)))
-        if high < low:
-            amount = max(100, remaining // (slots_left + 1))
-        else:
-            amount = random.randint(low, high)
-        plan.append(amount)
-        remaining -= amount
-    plan.append(remaining)
-    return plan
-
-
 def _x_views_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel")
@@ -5488,12 +5463,14 @@ async def x_views_confirm(call: CallbackQuery):
         )
         if delivery == "slow":
             started_at = datetime.now(timezone.utc)
+            interval_seconds = _slow_drip_batch_interval_seconds(duration_seconds, len(batch_plan))
             delivery_state = {
                 "total_views": quantity,
                 "remaining_views": quantity - provider_quantity,
                 "completed_views": 0,
                 "initial_batch_quantity": provider_quantity,
                 "batch_plan": batch_plan,
+                "batch_interval_seconds": interval_seconds,
                 "remaining_batch_plan": batch_plan[1:],
                 "next_batch_number": 2,
                 "batches": [{
@@ -5505,7 +5482,7 @@ async def x_views_confirm(call: CallbackQuery):
             }
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=delivery_state,
-                next_batch_at=started_at + timedelta(minutes=90),
+                next_batch_at=(order.get("delivery_started_at") or started_at) + timedelta(seconds=interval_seconds),
                 provider_response=provider_response or {},
             )
         status_text = (

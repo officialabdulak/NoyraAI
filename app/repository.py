@@ -3989,7 +3989,14 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
     started_at = datetime.now(timezone.utc) if delivery_type == "slow" else None
     deadline_at = started_at + timedelta(seconds=delivery_duration_seconds) if started_at else None
     finish_by = deadline_at - timedelta(minutes=45) if deadline_at else None
-    next_batch_at = started_at + timedelta(minutes=90) if started_at else None
+    batch_interval_seconds = None
+    if delivery_type == "slow":
+        finish_window_seconds = max(0, delivery_duration_seconds - 45 * 60)
+        if len(clean_batch_plan) > 1:
+            batch_interval_seconds = min(90 * 60, max(15 * 60, finish_window_seconds // (len(clean_batch_plan) - 1)))
+        else:
+            batch_interval_seconds = 90 * 60
+    next_batch_at = started_at + timedelta(seconds=batch_interval_seconds) if started_at else None
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
@@ -4117,6 +4124,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                     "completed_views": 0,
                     "initial_batch_quantity": clean_batch_plan[0] if clean_batch_plan else None,
                     "batch_plan": clean_batch_plan,
+                    "batch_interval_seconds": batch_interval_seconds,
                     "remaining_batch_plan": clean_batch_plan[1:] if clean_batch_plan else [],
                     "batches": [],
                     "next_batch_number": 1,
