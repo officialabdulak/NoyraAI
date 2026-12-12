@@ -32,6 +32,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton
 
 from .config import get_settings
 from .db import pool
+from .feature_vote import router as feature_vote_router
 
 from . import repository
 from . import raid_reader
@@ -13243,6 +13244,8 @@ def build_dispatcher() -> Dispatcher:
     dispatcher.message.outer_middleware(workflow_middleware)
     dispatcher.callback_query.outer_middleware(workflow_middleware)
     dispatcher.callback_query.outer_middleware(CallbackButtonSelectionMiddleware())
+    # Feature-vote handlers must precede the general message/callback handlers.
+    dispatcher.include_router(feature_vote_router)
     dispatcher.include_router(router)
 
     return dispatcher
