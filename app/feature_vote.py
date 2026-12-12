@@ -37,6 +37,12 @@ def _vote_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
+def _post_vote_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="My Dashboard", style="success", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(text="My Persona", style="success", callback_data="user_persona:open"),
+    ]])
+
 async def ensure_schema() -> None:
     await pool().execute("""
         CREATE TABLE IF NOT EXISTS noyra_feature_votes (
@@ -226,7 +232,11 @@ async def cast_feature_vote(call: CallbackQuery) -> None:
         )
 
     try:
-        await call.message.edit_text(YES_TEXT if vote == "yes" else NO_TEXT, parse_mode="HTML")
+        await call.message.edit_text(
+            YES_TEXT if vote == "yes" else NO_TEXT,
+            parse_mode="HTML",
+            reply_markup=_post_vote_keyboard(),
+        )
     except Exception:
         logger.exception("Could not edit feature vote message for Telegram user %s", user.id)
     await call.answer("Your vote has been recorded.")
