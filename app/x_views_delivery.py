@@ -15,7 +15,7 @@ from .rss import RssError, rss_client
 
 logger = logging.getLogger(__name__)
 
-POLL_INTERVAL_SECONDS = 2 * 60
+POLL_INTERVAL_SECONDS = 60
 BATCH_INTERVAL = timedelta(minutes=90)
 FINISH_BUFFER = timedelta(minutes=45)
 
@@ -388,7 +388,7 @@ async def recover_stuck_owlet_quick_orders(bot) -> dict:
 
 
 async def x_views_delivery_worker(bot) -> None:
-    """Refresh Quick Drip every 15 minutes and advance hidden Slow Drip batches."""
+    """Refresh X Views order status every minute and advance hidden Slow Drip batches."""
     recovery_checked = False
     while True:
         try:
