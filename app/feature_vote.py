@@ -412,8 +412,6 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                 results.append(f"{short_id}: manual review (submission outcome uncertain)")
                 continue
 
-        if False:
-            pass
         # An accepted provider ID is reused above after a restart; never resubmit it.
         if submitted is None:
             await pool().execute(
