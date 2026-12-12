@@ -189,6 +189,17 @@ def _is_legacy_slow_replacement(order: dict) -> bool:
     return isinstance(state, dict) and bool(state.get("replacement_of_legacy_order"))
 
 
+def _is_pending_legacy_replacement(order: dict) -> bool:
+    state = order.get("delivery_state") or {}
+    if isinstance(state, str):
+        import json
+        try:
+            state = json.loads(state)
+        except Exception:
+            state = {}
+    return isinstance(state, dict) and bool(state.get("replacement_pending_manual_review"))
+
+
 async def _process_quick_order(bot, order: dict) -> None:
     provider = str(order.get("provider") or "").lower()
     provider_order_id = str(order.get("provider_order_id") or "").strip()
@@ -524,6 +535,8 @@ async def x_views_delivery_worker(bot) -> None:
             slow_orders = await repository.list_active_slow_x_views_orders(limit=300)
             for order in slow_orders:
                 try:
+                    if _is_pending_legacy_replacement(order):
+                        continue
                     await _process_slow_order(bot, order)
                 except asyncio.CancelledError:
                     raise
