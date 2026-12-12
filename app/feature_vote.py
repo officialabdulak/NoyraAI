@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from .config import get_settings
+from .db import pool
+
+logger = logging.getLogger(__name__)
+router = Router(name="feature_vote")
+_broadcast_lock = asyncio.Lock()
+
+VOTE_TEXT = (
+    "<b>Help shape Noyra AI!</b>\n\n"
+    "Would you like us to add Likes and Followers Buying to Noyra AI?\n\n"
+    "Cast your vote below. Your feedback matters!"
+)
+YES_TEXT = (
+    "<b>Thanks for your support!</b>\n\n"
+    "Your feedback helps us decide what to bring next to Noyra AI."
+)
+NO_TEXT = (
+    "<b>Thanks for sharing your opinion!</b>\n\n"
+    "Your feedback helps us make Noyra AI better."
+)
+
+
+def _vote_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Yes", style="success", callback_data="feature_vote:yes"),
+        InlineKeyboardButton(text="No", style="danger", callback_data="feature_vote:no"),
+    ]])
+
+
+async def ensure_schema() -> None:
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS noyra_feature_votes (
+            telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+            vote TEXT NOT NULL CHECK (vote IN ('yes','no')),
+            display_name TEXT,
+            username TEXT,
+            voted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS noyra_feature_vote_deliveries (
+            telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+            sent_at TIMESTAMPTZ,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS noyra_feature_vote_admin_alerts (
+            telegram_id BIGINT NOT NULL REFERENCES noyra_feature_votes(telegram_id) ON DELETE CASCADE,
+            admin_id BIGINT NOT NULL,
+            sent_at TIMESTAMPTZ,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (telegram_id, admin_id)
+        )
+    """)
+
+
+async def _send_vote_to_user(active_bot, telegram_id: int) -> bool:
+    try:
+        await active_bot.send_message(
+            int(telegram_id),
+            VOTE_TEXT,
+            parse_mode="HTML",
+            reply_markup=_vote_keyboard(),
+            disable_web_page_preview=True,
+        )
+    except Exception as exc:
+        await pool().execute(
+            """INSERT INTO noyra_feature_vote_deliveries(telegram_id,attempts,last_error,updated_at)
+               VALUES($1,1,$2,NOW())
+               ON CONFLICT(telegram_id) DO UPDATE
+               SET attempts=noyra_feature_vote_deliveries.attempts+1,
+                   last_error=EXCLUDED.last_error,updated_at=NOW()""",
+            int(telegram_id), str(exc)[:500],
+        )
+        return False
+    await pool().execute(
+        """INSERT INTO noyra_feature_vote_deliveries(telegram_id,sent_at,attempts,last_error,updated_at)
+           VALUES($1,NOW(),1,NULL,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET sent_at=NOW(),attempts=noyra_feature_vote_deliveries.attempts+1,
+               last_error=NULL,updated_at=NOW()""",
+        int(telegram_id),
+    )
+    return True
+
+
+async def broadcast_vote(active_bot, *, resend: bool = False) -> dict[str, int]:
+    """Send to registered users; manual resend still excludes anyone who voted."""
+    async with _broadcast_lock:
+        if resend:
+            rows = await pool().fetch(
+                """SELECT ua.telegram_id
+                   FROM user_accounts ua
+                   LEFT JOIN noyra_feature_votes v ON v.telegram_id=ua.telegram_id
+                   WHERE LOWER(COALESCE(ua.account_status,'active'))='active'
+                     AND v.telegram_id IS NULL
+                   ORDER BY ua.telegram_id"""
+            )
+        else:
+            rows = await pool().fetch(
+                """SELECT ua.telegram_id
+                   FROM user_accounts ua
+                   LEFT JOIN noyra_feature_votes v ON v.telegram_id=ua.telegram_id
+                   LEFT JOIN noyra_feature_vote_deliveries d ON d.telegram_id=ua.telegram_id
+                   WHERE LOWER(COALESCE(ua.account_status,'active'))='active'
+                     AND v.telegram_id IS NULL AND d.sent_at IS NULL
+                   ORDER BY ua.telegram_id"""
+            )
+        sent = failed = skipped = 0
+        for row in rows:
+            telegram_id = int(row["telegram_id"])
+            ok = await _send_vote_to_user(active_bot, telegram_id)
+            if ok:
+                sent += 1
+            else:
+                failed += 1
+            await asyncio.sleep(0.05)
+        totals = await pool().fetchrow(
+            """SELECT
+                 (SELECT COUNT(*) FROM user_accounts WHERE LOWER(COALESCE(account_status,'active'))='active') AS registered,
+                 (SELECT COUNT(*) FROM noyra_feature_votes) AS voted"""
+        )
+        skipped = int(totals["voted"])
+        return {"sent": sent, "failed": failed, "skipped": skipped, "registered": int(totals["registered"])}
+
+
+async def _deliver_admin_vote_alerts(active_bot) -> int:
+    pending = await pool().fetch(
+        """SELECT a.telegram_id,a.admin_id,v.vote,v.display_name,v.username
+           FROM noyra_feature_vote_admin_alerts a
+           JOIN noyra_feature_votes v ON v.telegram_id=a.telegram_id
+           WHERE a.sent_at IS NULL AND (a.attempts=0 OR a.updated_at<=NOW()-INTERVAL '1 minute')
+           ORDER BY a.updated_at LIMIT 100"""
+    )
+    delivered = 0
+    for row in pending:
+        username = str(row["username"] or "").strip().lstrip("@")
+        display_name = str(row["display_name"] or "Telegram user").strip()
+        telegram_id = int(row["telegram_id"])
+        if username:
+            user_label = f'<a href="tg://user?id={telegram_id}">@{html.escape(username)}</a>'
+        else:
+            user_label = f'<a href="tg://user?id={telegram_id}">@{html.escape(display_name)}</a>'
+        alert = (
+            f"New Vote Received • Vote: {str(row['vote']).upper()}\n\n"
+            f"User: {user_label}\n\n"
+            f"Name: {html.escape(display_name)} • User ID: <code>{telegram_id}</code>"
+        )
+        try:
+            await active_bot.send_message(int(row["admin_id"]), alert, parse_mode="HTML")
+        except Exception as exc:
+            await pool().execute(
+                """UPDATE noyra_feature_vote_admin_alerts
+                   SET attempts=attempts+1,last_error=$3,updated_at=NOW()
+                   WHERE telegram_id=$1 AND admin_id=$2 AND sent_at IS NULL""",
+                telegram_id, int(row["admin_id"]), str(exc)[:500],
+            )
+        else:
+            await pool().execute(
+                """UPDATE noyra_feature_vote_admin_alerts
+                   SET sent_at=NOW(),last_error=NULL,updated_at=NOW()
+                   WHERE telegram_id=$1 AND admin_id=$2 AND sent_at IS NULL""",
+                telegram_id, int(row["admin_id"]),
+            )
+            delivered += 1
+    return delivered
+
+
+async def vote_broadcast_worker(active_bot) -> None:
+    """Automatically deliver once per user and retry failed sends/alerts after restarts."""
+    logger.info("Feature vote broadcast worker started")
+    while True:
+        try:
+            result = await broadcast_vote(active_bot, resend=False)
+            alerts = await _deliver_admin_vote_alerts(active_bot)
+            if result["sent"] or result["failed"] or alerts:
+                logger.info(
+                    "Feature vote delivery: sent=%s failed=%s voted_skipped=%s admin_alerts=%s",
+                    result["sent"], result["failed"], result["skipped"], alerts,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Feature vote broadcast pass failed")
+        await asyncio.sleep(30)
+
+
+@router.callback_query(F.data.in_({"feature_vote:yes", "feature_vote:no"}))
+async def cast_feature_vote(call: CallbackQuery) -> None:
+    user = call.from_user
+    vote = "yes" if call.data.endswith(":yes") else "no"
+    display_name = " ".join(part for part in [user.first_name, user.last_name] if part).strip()
+    username = user.username
+    inserted = await pool().fetchrow(
+        """INSERT INTO noyra_feature_votes(telegram_id,vote,display_name,username)
+           VALUES($1,$2,$3,$4)
+           ON CONFLICT(telegram_id) DO NOTHING
+           RETURNING telegram_id""",
+        int(user.id), vote, display_name or None, username,
+    )
+    if not inserted:
+        await call.answer("You've already voted.", show_alert=True)
+        return
+
+    for admin_id in get_settings().super_admin_ids:
+        await pool().execute(
+            """INSERT INTO noyra_feature_vote_admin_alerts(telegram_id,admin_id)
+               VALUES($1,$2) ON CONFLICT(telegram_id,admin_id) DO NOTHING""",
+            int(user.id), int(admin_id),
+        )
+
+    try:
+        await call.message.edit_text(YES_TEXT if vote == "yes" else NO_TEXT, parse_mode="HTML")
+    except Exception:
+        logger.exception("Could not edit feature vote message for Telegram user %s", user.id)
+    await call.answer("Your vote has been recorded.")
+
+
+@router.message(Command("sendvote"))
+async def send_feature_vote_command(message: Message) -> None:
+    telegram_id = int(message.from_user.id)
+    is_super_admin = telegram_id in get_settings().super_admin_ids
+    if not is_super_admin:
+        is_super_admin = await pool().fetchval(
+            "SELECT EXISTS(SELECT 1 FROM user_accounts WHERE telegram_id=$1 AND role='super_admin')",
+            telegram_id,
+        )
+    if not is_super_admin:
+        await message.answer("This command is available to Super Admins only.")
+        return
+
+    status = await message.answer("Preparing the voting broadcast…")
+    result = await broadcast_vote(message.bot, resend=True)
+    await status.edit_text(
+        "Voting broadcast completed.\n\n"
+        f"Sent: {result['sent']:,}\n"
+        f"Failed: {result['failed']:,}\n"
+        f"Skipped (already voted): {result['skipped']:,}"
+    )
