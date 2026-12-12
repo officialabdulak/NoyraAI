@@ -1733,29 +1733,26 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         if order_filter not in {"processing", "completed"}:
             await call.answer("Unknown order category.", show_alert=True)
             return
-        page_size = 10
+        page_size = 5
         orders = await repository.list_x_views_admin_orders(
             order_filter=order_filter, limit=page_size + 1, offset=orders_page * page_size
         )
         has_next = len(orders) > page_size
         orders = orders[:page_size]
-        heading = "🟢 Completed" if order_filter == "completed" else "🟠 Processing"
+        heading = "Completed" if order_filter == "completed" else "Processing"
         lines = [f"<b>{heading} · Page {orders_page + 1}</b>", ""]
         for index, order in enumerate(orders, orders_page * page_size + 1):
-            buyer = html.escape(str(order.get("display_name") or "Unknown"))
-            username = html.escape(str(order.get("username") or ""))
-            buyer_label = f"@{username}" if username else buyer
+            username = html.escape(str(order.get("username") or "").strip())
+            buyer = username or html.escape(str(order.get("display_name") or "Unknown"))
             status_text = html.escape(str(order.get("status") or "unknown").replace("_", " ").title())
             created_at = order.get("created_at")
             date_text = created_at.strftime("%d %b · %H:%M UTC") if hasattr(created_at, "strftime") else html.escape(str(created_at or "—"))
-            post_url = html.escape(str(order.get("post_url") or ""))
+            post_url = html.escape(str(order.get("post_url") or ""), quote=True)
             order_id = html.escape(str(order.get("id") or "")[:8])
             lines.append(
-                f"<b>{index}. #{order_id}</b> · {status_text}\n"
-                f"👤 {buyer} ({buyer_label})\n"
-                f"👁 {int(order.get('quantity') or 0):,} views  ·  💳 {int(order.get('credits') or 0):,} credits\n"
-                f"🕒 {date_text}\n"
-                f"<a href=\"{post_url}\">Open post ↗</a>"
+                f"<b>{index}.</b> {order_id} · {status_text}\\n"
+                f"{buyer} • {int(order.get('quantity') or 0):,} views · {int(order.get('credits') or 0):,} credits\\n"
+                f"{date_text} · <a href=\\\"{post_url}\\\">Open Tweet</a>"
             )
             lines.append("")
         if not orders:
