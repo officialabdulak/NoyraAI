@@ -1699,8 +1699,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             f"Bonus reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Orders", callback_data="xviews_admin:orders")],
-                [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
+                [
+                    InlineKeyboardButton(style="success", text="Orders", callback_data="xviews_admin:orders"),
+                    InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics"),
+                ],
                 [
                     InlineKeyboardButton(style="success", text="Regift Everyone", callback_data="xviews_admin:regift"),
                     InlineKeyboardButton(style="success", text="Bonus Settings", callback_data="xviews_admin:settings"),
