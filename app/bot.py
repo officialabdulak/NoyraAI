@@ -468,6 +468,16 @@ _pending_link_batches_lock = asyncio.Lock()
 # collection in Postgres so a Railway deployment cannot invalidate Confirm.
 async def ensure_durable_batch_schema() -> None:
     await pool().execute("""
+        CREATE TABLE IF NOT EXISTS reply_generation_recovery_alerts (
+            telegram_id BIGINT PRIMARY KEY,
+            sent_at TIMESTAMPTZ,
+            action TEXT,
+            action_at TIMESTAMPTZ,
+            admin_alerted_at TIMESTAMPTZ,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+    await pool().execute("""
         CREATE TABLE IF NOT EXISTS durable_link_batches (
             chat_id BIGINT NOT NULL,
             telegram_id BIGINT NOT NULL,
@@ -10311,6 +10321,21 @@ async def _send_retry_links(
 
 
 
+async def _send_recovery_alert_once(bot) -> None:
+    target_id = 6462668165
+    row = await pool().fetchrow("SELECT sent_at FROM reply_generation_recovery_alerts WHERE telegram_id=$1", target_id)
+    if row and row["sent_at"]:
+        return
+    rows = await pool().fetch("SELECT chat_id FROM durable_link_batches WHERE telegram_id=$1 ORDER BY updated_at DESC LIMIT 1", target_id)
+    if not rows:
+        return
+    key = (int(rows[0]["chat_id"]), target_id)
+    entry = await _load_durable_link_batch(key)
+    if not entry or not entry.get("links"):
+        return
+    await bot.send_message(chat_id=key[0], text="<b>Reply Generation Fixed</b>\\n\\nYour saved 50 links are ready. Continue?", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Confirm", callback_data="recovery_alert:confirm"), InlineKeyboardButton(style="success", text="Cancel", callback_data="recovery_alert:cancel")]]), disable_web_page_preview=True)
+    await pool().execute("INSERT INTO reply_generation_recovery_alerts(telegram_id,sent_at,updated_at) VALUES($1,NOW(),NOW()) ON CONFLICT(telegram_id) DO UPDATE SET sent_at=COALESCE(reply_generation_recovery_alerts.sent_at,EXCLUDED.sent_at),updated_at=NOW()", target_id)
+
 def _link_batch_collection_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="Confirm", callback_data="link_batch:confirm"),
@@ -10774,6 +10799,37 @@ async def _queue_link_batch(
                 f"{overflow} extra link(s) were not added."
             ),
         )
+
+@router.callback_query(F.data.startswith("recovery_alert:"))
+async def recovery_alert_action(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    if telegram_id != 6462668165:
+        await call.answer("This alert is not for your account.", show_alert=True)
+        return
+    action = call.data.split(":", 1)[1]
+    await pool().execute("UPDATE reply_generation_recovery_alerts SET action=$2,action_at=NOW(),updated_at=NOW() WHERE telegram_id=$1 AND action IS NULL", telegram_id, action)
+    if action == "cancel":
+        rows = await pool().fetch("SELECT chat_id FROM durable_link_batches WHERE telegram_id=$1", telegram_id)
+        for row in rows:
+            key = (int(row["chat_id"]), telegram_id)
+            _pending_link_batches.pop(key, None)
+            await pool().execute("DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2", *key)
+            await pool().execute("DELETE FROM durable_link_batch_queue WHERE chat_id=$1 AND telegram_id=$2", *key)
+        await call.message.edit_text("Batch cleared. You can start a fresh batch now.")
+    elif action == "confirm":
+        await call.message.edit_text("Recovery confirmed. Resuming your saved batch…")
+        call.data = "link_batch:confirm"
+        await link_batch_action(call)
+    else:
+        await call.answer("Unknown action.", show_alert=True)
+        return
+    await call.answer()
+    try:
+        for admin_id in get_settings().super_admin_ids:
+            await call.bot.send_message(admin_id, f"<b>Reply Generation Recovery</b>\\nUser: <code>{telegram_id}</code>\\nAction: <b>{action.title()}</b>\\nPlease verify generation status.", parse_mode=ParseMode.HTML)
+        await pool().execute("UPDATE reply_generation_recovery_alerts SET admin_alerted_at=NOW(),updated_at=NOW() WHERE telegram_id=$1", telegram_id)
+    except Exception:
+        logger.exception("Super Admin recovery alert failed")
 
 @router.callback_query(F.data.startswith("link_batch:"))
 async def link_batch_action(call: CallbackQuery):
