@@ -10680,36 +10680,30 @@ async def _queue_link_batch(
                     if queued_count else ""
                 )
             )
-            prompt_refreshed = False
+            # Always replace the previous prompt with a fresh message.
+            # Deletion is best-effort: Telegram may reject it (for example,
+            # when the message is too old), but that must never block the
+            # replacement prompt or leave the queued links without controls.
             if prompt_id:
                 try:
-                    await message.bot.edit_message_text(
+                    await message.bot.delete_message(
                         chat_id=message.chat.id,
                         message_id=int(prompt_id),
-                        text=prompt_text,
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=_link_batch_collection_keyboard(),
-                        disable_web_page_preview=True,
                     )
-                    prompt_refreshed = True
                 except Exception:
                     logger.info(
-                        "[BATCH] Could not refresh recovered batch prompt; sending replacement",
+                        "[BATCH] Could not delete previous recovered batch prompt; sending a fresh one",
                         exc_info=True,
                     )
 
-            # Never leave a durable queue without a visible Confirm/Cancel
-            # prompt. The old Telegram message may have been deleted or may
-            # no longer be editable, so create a replacement and persist it.
-            if not prompt_refreshed:
-                replacement_prompt = await message.bot.send_message(
-                    chat_id=message.chat.id,
-                    text=prompt_text,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_link_batch_collection_keyboard(),
-                    disable_web_page_preview=True,
-                )
-                entry["prompt_message_id"] = int(replacement_prompt.message_id)
+            replacement_prompt = await message.bot.send_message(
+                chat_id=message.chat.id,
+                text=prompt_text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=_link_batch_collection_keyboard(),
+                disable_web_page_preview=True,
+            )
+            entry["prompt_message_id"] = int(replacement_prompt.message_id)
             await _save_durable_link_batch(key, entry)
             return
         if entry is None or entry.get("status") == "processing":
@@ -10754,57 +10748,37 @@ async def _queue_link_batch(
         )
         previous_prompt = entry.get("prompt")
 
-        # Update the persisted prompt in place after a restart; otherwise use
-        # the current in-memory Message object for the same behavior.
-        prompt = None
+        # Always remove the previous collection prompt when possible, then
+        # send a fresh one after the updated link list has been assembled.
+        # If Telegram refuses deletion, keep the old message and still send
+        # a new prompt; never edit the previous message as a fallback.
+        previous_prompt_id = None
         if isinstance(previous_prompt, dict) and previous_prompt.get("message_id"):
-            try:
-                await message.bot.edit_message_text(
-                    chat_id=message.chat.id,
-                    message_id=int(previous_prompt["message_id"]),
-                    text=body,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_link_batch_collection_keyboard(),
-                    disable_web_page_preview=True,
-                )
-                prompt = previous_prompt
-            except Exception:
-                logger.info("[BATCH] Could not edit persisted collection prompt", exc_info=True)
-        elif previous_prompt is not None:
-            try:
-                await previous_prompt.delete()
-            except Exception:
-                logger.info("[BATCH] Could not delete previous collection prompt; trying to edit it", exc_info=True)
-                try:
-                    prompt = await previous_prompt.edit_text(
-                        body, parse_mode=ParseMode.HTML,
-                        reply_markup=_link_batch_collection_keyboard(),
-                        disable_web_page_preview=True,
-                    )
-                except Exception:
-                    logger.warning("[BATCH] Could not replace previous collection prompt", exc_info=True)
+            previous_prompt_id = int(previous_prompt["message_id"])
+        elif previous_prompt is not None and getattr(previous_prompt, "message_id", None):
+            previous_prompt_id = int(previous_prompt.message_id)
         elif entry.get("prompt_message_id"):
-            try:
-                await message.bot.edit_message_text(
-                    chat_id=message.chat.id,
-                    message_id=int(entry["prompt_message_id"]),
-                    text=body,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=_link_batch_collection_keyboard(),
-                    disable_web_page_preview=True,
-                )
-                prompt = {"message_id": int(entry["prompt_message_id"])}
-            except Exception:
-                logger.info("[BATCH] Persisted collection prompt is unavailable; creating a replacement", exc_info=True)
+            previous_prompt_id = int(entry["prompt_message_id"])
 
-        if prompt is None:
-            prompt = await message.bot.send_message(
-                chat_id=message.chat.id, text=body,
-                parse_mode=ParseMode.HTML,
-                reply_markup=_link_batch_collection_keyboard(),
-                disable_web_page_preview=True,
-            )
-        entry["prompt"] = prompt
+        if previous_prompt_id:
+            try:
+                await message.bot.delete_message(
+                    chat_id=message.chat.id,
+                    message_id=previous_prompt_id,
+                )
+            except Exception:
+                logger.info(
+                    "[BATCH] Could not delete previous collection prompt; sending a fresh one",
+                    exc_info=True,
+                )
+
+        prompt = await message.bot.send_message(
+            chat_id=message.chat.id, text=body,
+            parse_mode=ParseMode.HTML,
+            reply_markup=_link_batch_collection_keyboard(),
+            disable_web_page_preview=True,
+        )
+entry["prompt"] = prompt
         entry["prompt_message_id"] = int(prompt.message_id)
         await _save_durable_link_batch(key, entry)
 
