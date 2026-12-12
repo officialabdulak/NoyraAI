@@ -1699,6 +1699,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             f"Bonus reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Orders", callback_data="xviews_admin:orders")],
                 [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
                 [
                     InlineKeyboardButton(style="success", text="Regift Everyone", callback_data="xviews_admin:regift"),
@@ -1709,6 +1710,77 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         )
         await call.answer()
         return
+    if action == "orders" and len(action_parts) == 2:
+        await call.message.edit_text(
+            "<b>X Views Orders</b>\\n\\nChoose which orders to view:",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [
+                    InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xviews_admin:orders:processing:0"),
+                    InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xviews_admin:orders:completed:0"),
+                ],
+                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+            ]),
+        )
+        await call.answer()
+        return
+    if action == "orders" and len(action_parts) >= 3:
+        order_filter = action_parts[2].strip().lower()
+        try:
+            orders_page = max(0, int(action_parts[3])) if len(action_parts) > 3 else 0
+        except (TypeError, ValueError):
+            orders_page = 0
+        if order_filter not in {"processing", "completed"}:
+            await call.answer("Unknown order category.", show_alert=True)
+            return
+        page_size = 10
+        orders = await repository.list_x_views_admin_orders(
+            order_filter=order_filter, limit=page_size + 1, offset=orders_page * page_size
+        )
+        has_next = len(orders) > page_size
+        orders = orders[:page_size]
+        heading = "Completed Orders" if order_filter == "completed" else "Processing Orders"
+        lines = [f"<b>{heading} · Page {orders_page + 1}</b>", ""]
+        for index, order in enumerate(orders, orders_page * page_size + 1):
+            display_name = html.escape(str(order.get("display_name") or "Unknown"))
+            username = f" · @{html.escape(str(order['username']))}" if order.get("username") else ""
+            status_text = html.escape(str(order.get("status") or "unknown").replace("_", " ").title())
+            created_at = order.get("created_at")
+            date_text = created_at.strftime("%Y-%m-%d %H:%M UTC") if hasattr(created_at, "strftime") else html.escape(str(created_at or "—"))
+            post_url = html.escape(str(order.get("post_url") or ""))
+            lines.append(
+                f"<b>{index}. Order {html.escape(str(order.get('id') or '')[:8])}</b> · {status_text}\\n"
+                f"Buyer: {display_name}{username} · TG <code>{int(order['telegram_id'])}</code>\\n"
+                f"Views: <b>{int(order.get('quantity') or 0):,}</b> · Credits: <b>{int(order.get('credits') or 0):,}</b>\\n"
+                f"Date: {date_text}\\n"
+                f"{post_url}"
+            )
+            lines.append("")
+        if not orders:
+            lines.append("No orders found in this category.")
+        nav = []
+        if orders_page > 0:
+            nav.append(InlineKeyboardButton(style="success", text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page - 1}"))
+        if has_next:
+            nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page + 1}"))
+        keyboard_rows = [nav] if nav else []
+        keyboard_rows.extend([
+            [
+                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xviews_admin:orders:processing:0"),
+                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xviews_admin:orders:completed:0"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Orders", callback_data="xviews_admin:orders")],
+            [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+        ])
+        await call.message.edit_text(
+            "\\n".join(lines).rstrip(),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
+            disable_web_page_preview=True,
+        )
+        await call.answer()
+        return
+
     if action in {"analytics", "analytics_page"}:
         # Refresh provider statuses only when opening analytics, not on every page click.
         if action == "analytics":
