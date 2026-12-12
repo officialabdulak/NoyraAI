@@ -29,7 +29,7 @@ from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
 from .noyra_engage_broadcast import noyra_engage_broadcast_worker
 from .x_views_delivery import x_views_delivery_worker
-from .feature_vote import router as feature_vote_router, ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
+from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 
 
 settings = get_settings()
@@ -86,7 +86,6 @@ logger = logging.getLogger(__name__)
 
 bot: Bot | None = None
 dp = build_dispatcher()
-dp.include_router(feature_vote_router)
 
 polling_task: asyncio.Task | None = None
 notification_task: asyncio.Task | None = None
