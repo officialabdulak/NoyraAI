@@ -1135,7 +1135,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(style="success", text="Broadcast", callback_data="reply_admin:broadcast"),
             ],
             [
-                InlineKeyboardButton(style="success", text="X Views Panel", callback_data="xviews_admin:open"),
+                InlineKeyboardButton(style="success", text="𝕏 Boost Panel", callback_data="xviews_admin:open"),
             ],
             [
                 InlineKeyboardButton(style="success", text="← Main Dashboard", callback_data="user_dashboard:open"),
@@ -1797,7 +1797,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         summary = stats["summary"]
         settings = await repository.get_x_views_bonus_settings()
         await call.message.edit_text(
-            "<b>X Views Panel</b>\n\n"
+            "<b>𝕏 Boost Panel</b>\n\n"
             f"Orders: <b>{int(summary['orders']):,}</b> · Buyers: <b>{int(summary['buyers']):,}</b>\n"
             f"Views ordered: <b>{int(summary['views_ordered']):,}</b> · Credits spent: <b>{int(summary['credits_charged']):,}</b>\n"
             f"Bonus credits currently available: <b>{int(stats['bonus']['remaining']):,}</b>\n\n"
@@ -1993,7 +1993,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             ))
         keyboard_rows = [navigation] if navigation else []
         keyboard_rows.append([
-            InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")
+            InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
         ])
         await call.message.edit_text(
             "\n".join(lines).rstrip(),
@@ -2015,7 +2015,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 [InlineKeyboardButton(style="success", text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
                 [InlineKeyboardButton(style="success", text="Set Expiry Days", callback_data="xviews_admin:set_days")],
                 [InlineKeyboardButton(style="success", text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
-                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer()
@@ -2046,7 +2046,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 [InlineKeyboardButton(style="success", text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
                 [InlineKeyboardButton(style="success", text="Set Expiry Days", callback_data="xviews_admin:set_days")],
                 [InlineKeyboardButton(style="success", text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
-                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer("Bonus reminders setting updated.")
@@ -2091,7 +2091,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
-                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer("Bonus campaign awarded; notifications queued.")
