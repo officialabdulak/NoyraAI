@@ -5320,6 +5320,9 @@ async def x_views_confirm(call: CallbackQuery):
     quantity = int(state["quantity"])
     credits = int(state["credits"])
     post_url = str(state["url"])
+    delivery = str(state.get("delivery") or "quick")
+    duration_seconds = int(state.get("duration_seconds") or 0)
+    batch_plan = _slow_drip_batch_plan(quantity, duration_seconds) if delivery == "slow" else [quantity]
 
     try:
         order = await repository.create_x_views_order(
@@ -5373,9 +5376,6 @@ async def x_views_confirm(call: CallbackQuery):
     await call.answer("Order processing")
 
     # Delivery choice selects the provider; provider identity stays internal.
-    delivery = str(state.get("delivery") or "quick")
-    duration_seconds = int(state.get("duration_seconds") or 0)
-    batch_plan = _slow_drip_batch_plan(quantity, duration_seconds) if delivery == "slow" else [quantity]
     provider_quantity = int(batch_plan[0])
     provider_name = "owlet" if delivery == "quick" else "rss"
     provider_order_id = None
