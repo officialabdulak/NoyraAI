@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import FastAPI
 
 from .api import router as api_router
-from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts
+from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts, _send_recovery_alert_once
 from .config import get_settings
 from .secure_config import load_encrypted_settings
 from .db import close, connect, pool
@@ -436,6 +436,10 @@ async def lifespan(app: FastAPI):
         logger.exception("Could not recover missed recent Super Admin signup alerts")
     restored_batches = await restore_durable_link_batches(bot)
     logger.info("Restored %s durable link batch(es) after startup", restored_batches)
+    try:
+        await _send_recovery_alert_once(bot)
+    except Exception:
+        logger.exception("Could not send one-time reply generation recovery alert; will not interrupt startup")
     restored_x_views = await restore_durable_x_views_sessions(bot)
     logger.info("Restored %s durable X Views checkout session(s) after startup", restored_x_views)
     await ensure_referral_campaign_schema()
