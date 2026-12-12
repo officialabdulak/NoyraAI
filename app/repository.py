@@ -536,7 +536,7 @@ async def list_owlet_quick_orders_for_rss_recovery(limit: int = 300) -> list[dic
 async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
     """Return non-terminal provider orders for an explicit status refresh."""
     rows = await pool().fetch(
-        """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,status,provider_response,delivery_type,completion_notified_at
+        """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,status,provider_response,delivery_type,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE provider_order_id IS NOT NULL
              AND status IN ('submitting','pending','processing','checking','in_progress','partial')
@@ -553,7 +553,7 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
     rows = await pool().fetch(
         """SELECT id,telegram_id,post_url,quantity,credits,status,provider,provider_order_id,
                   provider_response,delivery_duration_seconds,delivery_started_at,delivery_deadline_at,
-                  delivery_finish_by,delivery_next_batch_at,delivery_state,completion_notified_at
+                  delivery_finish_by,delivery_next_batch_at,delivery_state,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE delivery_type='slow'
              AND (
@@ -599,7 +599,7 @@ async def update_x_views_delivery_state(
 
 async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]:
     rows = await pool().fetch(
-        """SELECT id,telegram_id,post_url,quantity,credits,delivery_type,status,completion_notified_at
+        """SELECT id,telegram_id,post_url,quantity,credits,delivery_type,status,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE status='completed' AND completion_notified_at IS NULL
              AND (
@@ -613,6 +613,15 @@ async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]
         max(1, min(int(limit), 500)),
     )
     return [dict(row) for row in rows]
+
+
+async def set_x_views_order_message_id(order_id: str, chat_id: int, message_id: int) -> None:
+    await pool().execute(
+        """UPDATE x_views_orders
+           SET order_chat_id=$2,order_message_id=$3,updated_at=NOW()
+           WHERE id=$1""",
+        uuid.UUID(str(order_id)), int(chat_id), int(message_id),
+    )
 
 
 async def mark_x_views_completion_notified(order_id: str) -> bool:
