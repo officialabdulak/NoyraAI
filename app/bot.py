@@ -1712,12 +1712,12 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         return
     if action == "orders" and len(action_parts) == 2:
         await call.message.edit_text(
-            "<b>📦 X Views Orders</b>\nSelect order status:",
+            "<b>𝕏 Views Orders</b>\nSelect order status:",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="🟠 Processing", callback_data="xviews_admin:orders:processing:0"),
-                    InlineKeyboardButton(style="success", text="🟢 Completed", callback_data="xviews_admin:orders:completed:0"),
+                    InlineKeyboardButton(style="success", text="Processing", callback_data="xviews_admin:orders:processing:0"),
+                    InlineKeyboardButton(style="success", text="Completed", callback_data="xviews_admin:orders:completed:0"),
                 ],
                 [InlineKeyboardButton(style="success", text="← Analytics", callback_data="xviews_admin:open")],
             ]),
@@ -1751,7 +1751,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             order_id = html.escape(str(order.get("id") or "")[:8])
             lines.append(
                 f"<b>{index}.</b> {order_id} · {status_text}\\n"
-                f"{buyer} • {int(order.get('quantity') or 0):,} views · {int(order.get('credits') or 0):,} credits\\n"
+                f"{buyer} • {int(order.get('quantity') or 0):,} views · 💳 {int(order.get('credits') or 0):,} credits\n"
                 f"{date_text} · <a href=\\\"{post_url}\\\">Open Tweet</a>"
             )
             lines.append("")
