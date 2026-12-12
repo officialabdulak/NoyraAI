@@ -7274,14 +7274,15 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
                 chat_id=int(recipient_id),
                 from_chat_id=int(pending["chat_id"]),
                 message_id=int(pending["message_id"]),
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(
-                        style="success",
-                        text="Buy 𝕏 Views" if pending.get("x_views_announcement") else "My Dashboard",
-                        callback_data="xviews:open" if pending.get("x_views_announcement") else "user_dashboard:open",
-                    ),
-                    InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
-                ]]),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [
+                        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+                        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    ] if pending.get("x_views_announcement") else [
+                        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
+                    ]
+                ]),
             )
             try:
                 await repository.record_admin_broadcast_delivery(
@@ -9669,11 +9670,8 @@ async def _handle_pending_admin_action(
             if not (message.text or message.caption or message.photo or message.video or message.document):
                 await message.answer("Send a text message, photo, video, or document (optionally with a caption).")
                 return True
-            broadcast_text = str(message.text or message.caption or "").lower()
-            is_x_views_announcement = (
-                "x views" in broadcast_text
-                and ("bonus credits" in broadcast_text or "boost your posts" in broadcast_text)
-            )
+            broadcast_text = str(message.text or message.caption or "").lower().replace("𝕏", "x")
+            is_x_views_announcement = "x views" in broadcast_text
             _pending_broadcasts[message.from_user.id] = {
                 "chat_id": int(message.chat.id),
                 "message_id": int(message.message_id),
