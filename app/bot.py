@@ -5450,7 +5450,7 @@ async def x_views_confirm(call: CallbackQuery):
                 provider_response = {"message": str(exc)[:300], "uncertain": True}
             else:
                 try:
-                    result = await owlet_client.add_order(22178, post_url, quantity)
+                    result = await owlet_client.add_order(22178, post_url, provider_quantity)
                     provider_name = "owlet"
                     provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
                     provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
