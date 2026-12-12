@@ -67,7 +67,7 @@ from .rss import RssError, rss_client
 from . import secure_config
 from .oaaketh.runtime import oaaketh_runtime
 
-from .notifications import send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
+from .notifications import send_comeback_broadcast, send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
 from . import subscriptions
 from .raid_reader import (
@@ -3456,6 +3456,33 @@ async def super_admin_subscription_prompt_send(message: Message):
         "<b>Subscription prompt broadcast finished</b>\n\n"
         f"Sent: <b>{result['sent']}</b>\n"
         f"Skipped: <b>{result['skipped']}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(Command("sendcomeback", ignore_case=True))
+async def super_admin_send_comeback(message: Message):
+    if await role_for(message.from_user.id) != "super_admin":
+        await message.answer("Admin access is required.")
+        return
+
+    await message.answer(
+        "Sending comeback notifications to users inactive for at least 3 days..."
+    )
+    try:
+        result = await send_comeback_broadcast(message.bot)
+    except Exception:
+        logger.exception("[NOTIFICATIONS] Manual comeback broadcast failed")
+        await message.answer(
+            "The comeback broadcast could not be completed. Check the service logs."
+        )
+        return
+
+    await message.answer(
+        "<b>Comeback broadcast finished</b>\n\n"
+        f"Sent: <b>{int(result.get('sent', 0))}</b>\n"
+        f"Failed: <b>{int(result.get('failed', 0))}</b>\n"
+        f"Skipped: <b>{int(result.get('skipped', 0))}</b>",
         parse_mode=ParseMode.HTML,
     )
 
