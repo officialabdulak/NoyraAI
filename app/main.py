@@ -18,7 +18,7 @@ from .secure_config import load_encrypted_settings
 from .db import close, connect, pool
 from .payments import payment_service
 from .paystack import paystack_service
-from .notifications import notification_worker, subscriber_allowance_reset_worker
+from .notifications import notification_worker, subscriber_allowance_reset_worker, send_temporary_maintenance_broadcast
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_admin_gifts, trial_expiry_worker)
 from .blocked_users import cleanup_historical_blocked_users
@@ -419,6 +419,11 @@ async def lifespan(app: FastAPI):
         from .secure_config import persist_bot_token
         await persist_bot_token(environment_bot_token)
     app.state.bot = bot
+    try:
+        maintenance_notice = await send_temporary_maintenance_broadcast(bot)
+        logger.info("Temporary maintenance announcement result: %s", maintenance_notice)
+    except Exception:
+        logger.exception("Temporary maintenance announcement failed; startup will continue")
     try:
         recovered = await paystack_service.notify_unnotified_paid_transactions(bot)
         if recovered:
