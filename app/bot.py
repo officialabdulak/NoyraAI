@@ -1712,7 +1712,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         return
     if action == "orders" and len(action_parts) == 2:
         await call.message.edit_text(
-            "<b>𝕏 Views Orders</b>\nSelect order status:",
+            "<b>𝕏 Views Orders</b>\n\nSelect order status:",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
@@ -1733,6 +1733,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         if order_filter not in {"processing", "completed"}:
             await call.answer("Unknown order category.", show_alert=True)
             return
+        await call.answer()
         page_size = 5
         orders = await repository.list_x_views_admin_orders(
             order_filter=order_filter, limit=page_size + 1, offset=orders_page * page_size
@@ -1750,7 +1751,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             post_url = html.escape(str(order.get("post_url") or ""), quote=True)
             order_id = html.escape(str(order.get("id") or "")[:8])
             lines.append(
-                f"<b>{index}.</b> {order_id} · {status_text}\\n"
+                f"<b>{index}.</b> {order_id} · {status_text}\n"
                 f"{buyer} • {int(order.get('quantity') or 0):,} views · 💳 {int(order.get('credits') or 0):,} credits\n"
                 f"{date_text} · <a href=\\\"{post_url}\\\">Open Tweet</a>"
             )
@@ -1770,7 +1771,6 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             ]),
             disable_web_page_preview=True,
         )
-        await call.answer()
         return
 
     if action in {"analytics", "analytics_page"}:
