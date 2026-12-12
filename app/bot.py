@@ -5418,6 +5418,14 @@ async def x_views_confirm(call: CallbackQuery):
         ]),
     )
 
+    if provider_order_id:
+        try:
+            await repository.set_x_views_order_message_id(
+                order_id, int(call.message.chat.id), int(call.message.message_id)
+            )
+        except Exception:
+            logger.exception("[X_VIEWS] Could not save original order message reference for %s", order_id[:8])
+
 
 
 
