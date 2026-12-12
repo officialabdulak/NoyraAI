@@ -4991,7 +4991,7 @@ async def x_boost_open(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>𝕏 Boost</b>\n\nBoost your 𝕏 with...",
+        "<b>𝕏 Boost</b>\n\nSelect the 𝕏 service you want. Boost your 𝕏 with...",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_boost_keyboard(),
     )
