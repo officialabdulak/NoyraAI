@@ -1712,7 +1712,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         return
     if action == "orders" and len(action_parts) == 2:
         await call.message.edit_text(
-            "<b>📦 X Views Orders</b>\\nSelect order status:",
+            "<b>📦 X Views Orders</b>\nSelect order status:",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
@@ -1751,10 +1751,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             post_url = html.escape(str(order.get("post_url") or ""))
             order_id = html.escape(str(order.get("id") or "")[:8])
             lines.append(
-                f"<b>{index}. #{order_id}</b> · {status_text}\\n"
-                f"👤 {buyer} ({buyer_label})\\n"
-                f"👁 {int(order.get('quantity') or 0):,} views  ·  💳 {int(order.get('credits') or 0):,} credits\\n"
-                f"🕒 {date_text}\\n"
+                f"<b>{index}. #{order_id}</b> · {status_text}\n"
+                f"👤 {buyer} ({buyer_label})\n"
+                f"👁 {int(order.get('quantity') or 0):,} views  ·  💳 {int(order.get('credits') or 0):,} credits\n"
+                f"🕒 {date_text}\n"
                 f"<a href=\"{post_url}\">Open post ↗</a>"
             )
             lines.append("")
@@ -1765,7 +1765,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="primary", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page + 1}") if has_next else InlineKeyboardButton(style="primary", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page}"),
         ]
         await call.message.edit_text(
-            "\\n".join(lines).rstrip(),
+            "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 nav,
