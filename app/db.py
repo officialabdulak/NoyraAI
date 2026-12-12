@@ -587,14 +587,14 @@ ALTER TABLE referral_commission_state
 ADD COLUMN IF NOT EXISTS commission_percent INTEGER NOT NULL DEFAULT 5
 CHECK (commission_percent IN (0,5,15));
 
--- Move every existing elevated-role referral from 25% to 15%.
--- Regular referrals remain at 5%; super-admin referrals remain at 0%.
+-- Normalize legacy elevated-role referral rates to 5%.
+-- Super-admin referrals remain at 0%.
 ALTER TABLE referral_commission_state
 DROP CONSTRAINT IF EXISTS referral_commission_state_commission_percent_check;
 
 -- Normalize legacy 25% rows before enforcing the new allowed rates.
 UPDATE referral_commission_state
-SET commission_percent=15,updated_at=NOW()
+SET commission_percent=5,updated_at=NOW()
 WHERE commission_percent=25;
 
 ALTER TABLE referral_commission_state
@@ -649,6 +649,12 @@ WHERE referrer_telegram_id=6720634884
       SELECT 1 FROM credit_ledger
       WHERE reference='referral-commission-rate-correction:6720634884:7005253210:2026-12-06'
   );
+
+-- All non-owner referral commission rates are now 5%, including legacy admin rates.
+-- Existing credited wallet rewards are preserved; only future accrual uses the new rate.
+UPDATE referral_commission_state
+SET commission_percent=5,updated_at=NOW()
+WHERE commission_percent=15;
 
 -- Daily free credits are separate from the permanent purchased / gifted wallet.
 CREATE TABLE IF NOT EXISTS daily_credit_allowances (
