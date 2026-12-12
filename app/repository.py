@@ -30282,9 +30282,12 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
             new_giftable = max(0, giftable - giftable_removed)
             await conn.execute(
                 """UPDATE credit_accounts
-                   SET balance=$2,giftable_balance=$3,updated_at=NOW()
+                   SET balance=$2,
+                       purchased_balance=GREATEST(0,COALESCE(purchased_balance,0)-$4),
+                       giftable_balance=$3,
+                       updated_at=NOW()
                    WHERE telegram_id=$1""",
-                int(telegram_id), new_balance, new_giftable,
+                int(telegram_id), new_balance, new_giftable, deducted,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
