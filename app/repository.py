@@ -30095,41 +30095,51 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             # the balance. Older credit writers updated balance but omitted
             # purchased_balance, which made valid P•C invisible to X Views.
             await conn.execute(
-                """UPDATE credit_accounts ca
-                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0,COALESCE(ca.purchased_balance,0),COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0),COALESCE((
-                       SELECT SUM(CASE
-                           WHEN cl.entry_type='credit' AND cl.amount>0
-                                AND (cl.reference LIKE 'payment:%'
-                                     OR cl.metadata->>'source'='admin_purchase'
-                                     OR cl.reference LIKE 'gift-claim:%')
-                               THEN cl.amount
-                           WHEN cl.entry_type='credit' AND cl.amount>0
-                                AND cl.metadata->>'source'='x_views_refund'
-                               THEN cl.amount
-                           WHEN cl.entry_type='credit' AND cl.amount>0
-                                AND cl.reference LIKE 'gift-reverse:%'
-                               THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                           WHEN cl.entry_type='debit' AND cl.amount<0
-                                AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
-                               THEN 0
-                           WHEN cl.entry_type='debit' AND cl.amount<0
-                                AND cl.metadata ? 'purchased_credits_used'
-                               THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                           WHEN cl.entry_type='debit' AND cl.amount<0
-                                AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                     OR cl.reference LIKE 'admin-credit-deduct:%'
-                                     OR cl.reference LIKE 'gift-send:%')
-                               THEN cl.amount
-                           WHEN cl.entry_type='debit' AND cl.amount<0
-                                AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                               THEN LEAST(0,cl.amount
-                                   + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                   + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                           WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                           ELSE 0 END)
-                       FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
+                """WITH paid_pool AS (
+                       SELECT a.telegram_id,
+                              GREATEST(0, COALESCE(a.paid_before,0) + COALESCE(SUM(CASE
+                                  WHEN cl.entry_type='credit' AND cl.amount>0
+                                       AND (cl.reference LIKE 'payment:%'
+                                            OR cl.metadata->>'source'='admin_purchase'
+                                            OR cl.reference LIKE 'gift-claim:%')
+                                      THEN cl.amount
+                                  WHEN cl.entry_type='credit' AND cl.amount>0
+                                       AND cl.metadata->>'source'='x_views_refund'
+                                      THEN cl.amount
+                                  WHEN cl.entry_type='credit' AND cl.amount>0
+                                       AND cl.reference LIKE 'gift-reverse:%'
+                                      THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                                  WHEN cl.entry_type='debit' AND cl.amount<0
+                                       AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                                      THEN 0
+                                  WHEN cl.entry_type='debit' AND cl.amount<0
+                                       AND cl.metadata ? 'purchased_credits_used'
+                                      THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                                  WHEN cl.entry_type='debit' AND cl.amount<0
+                                       AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                                            OR cl.reference LIKE 'admin-credit-deduct:%'
+                                            OR cl.reference LIKE 'gift-send:%')
+                                      THEN cl.amount
+                                  WHEN cl.entry_type='debit' AND cl.amount<0
+                                       AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
+                                      THEN LEAST(0,cl.amount
+                                          + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                                          + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                                  WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
+                                  ELSE 0 END),0)) AS paid_balance
+                       FROM credit_pool_migration_audit a
+                       LEFT JOIN credit_ledger cl
+                         ON cl.telegram_id=a.telegram_id AND cl.created_at>a.migrated_at
+                       GROUP BY a.telegram_id,a.paid_before
+                   )
+                   UPDATE credit_accounts ca
+                   SET purchased_balance=LEAST(
+                           GREATEST(COALESCE(ca.balance,0),0),
+                           GREATEST(0,COALESCE(pp.paid_balance,ca.purchased_balance,0))
+                       ),
                        updated_at=NOW()
-                   WHERE ca.telegram_id=$1""",
+                   FROM paid_pool pp
+                   WHERE ca.telegram_id=$1 AND pp.telegram_id=ca.telegram_id""",
                 int(telegram_id),
             )
             row = await conn.fetchrow(
