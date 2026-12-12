@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from .config import get_settings
 from .db import pool
-from .x_views_delivery import _submit_batch
+from .x_views_delivery import _submit_rss_batch
 
 logger = logging.getLogger(__name__)
 router = Router(name="feature_vote")
@@ -360,11 +360,26 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                 if not inserted:
                     prior_attempt = await conn.fetchrow(
                         """SELECT status,replacement_provider,replacement_provider_order_id,
-                                  provider_response
+                                  provider_response,error
                            FROM x_views_replacement_attempts WHERE order_id=$1""",
                         order_id,
                     )
-                    if not prior_attempt or str(prior_attempt["status"]) != "provider_accepted" or not prior_attempt["replacement_provider_order_id"]:
+                    if not prior_attempt:
+                        results.append(f"{short_id}: already attempted; no duplicate submission")
+                        continue
+                    prior_status = str(prior_attempt["status"] or "")
+                    prior_error = str(prior_attempt["error"] or "")
+                    if prior_status == "manual_review" and "name '_submit_rss_batch' is not defined" in prior_error:
+                        # Production logs prove this exact failure occurred before the RSS call.
+                        # It is the only manual-review state safe to retry automatically.
+                        await conn.execute(
+                            """UPDATE x_views_replacement_attempts
+                               SET status='submitting',error=NULL,updated_at=NOW()
+                               WHERE order_id=$1 AND status='manual_review'""",
+                            order_id,
+                        )
+                        prior_attempt = None
+                    elif prior_status != "provider_accepted" or not prior_attempt["replacement_provider_order_id"]:
                         results.append(f"{short_id}: already attempted; no duplicate submission")
                         continue
                 accepted_response = prior_attempt["provider_response"] if prior_attempt else None
@@ -388,6 +403,19 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
 
         if not reservation:
             continue
+
+        # Hold legacy Slow Drip scheduling while this approved replacement is
+        # pending; the old order has no recoverable batch plan.
+        await pool().execute(
+            """UPDATE x_views_orders
+               SET delivery_state=jsonb_set(
+                   COALESCE(delivery_state,'{}'::jsonb),
+                   '{replacement_pending_manual_review}','true'::jsonb,true
+               ),updated_at=NOW()
+               WHERE id=$1""",
+            reservation["id"],
+        )
+
         if not reservation["post_url"]:
             await pool().execute(
                 """UPDATE x_views_replacement_attempts
