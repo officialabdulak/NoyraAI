@@ -200,7 +200,12 @@ async def _process_slow_order(bot, order: dict) -> None:
         # submission; never place another provider order during this recovery.
         provider_order_id = str(order.get("provider_order_id") or "").strip()
         provider = str(order.get("provider") or "").lower()
-        initial_quantity = int(state.get("initial_batch_quantity") or 0)
+        saved_plan = state.get("batch_plan") or []
+        initial_quantity = int(
+            state.get("initial_batch_quantity")
+            or (saved_plan[0] if isinstance(saved_plan, list) and saved_plan else 0)
+            or 0
+        )
         if provider_order_id and provider in {"rss", "owlet"} and initial_quantity > 0:
             submitted_at = order.get("delivery_started_at") or datetime.now(timezone.utc)
             if getattr(submitted_at, "tzinfo", None) is None:
