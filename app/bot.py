@@ -1745,6 +1745,7 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
         "<b>All Users · Credit Overview</b>",
         "",
         f"<code>Registered accounts: {total:,}</code>",
+        f"<code>Wallet balance: {page['total_wallet']:,}</code>",
         f"<code>Available credits: {page['total_available']:,}</code>",
         f"<code>P•C: {page['total_paid']:,}</code> · <code>G•C: {page['total_bonus']:,}</code>",
         f"<code>Sub remaining: {page['total_subscription']:,}</code> · <code>Daily remaining: {page['total_daily']:,}</code>",
@@ -1761,9 +1762,9 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
             if row["has_subscription"] else ""
         )
         lines.append(
-            f"<b>{index}. {html.escape(name)}</b>{handle}\\n\\n"
+            f"<b>{index}. {html.escape(name)}</b>{handle}\n\n"
             f"<code>Bal: {int(row['available']):,}</code> · <code>P•C: {int(row['paid']):,}</code> · "
-            f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>{subscription_line}\\n"
+            f"<code>G•C: {int(row['bonus']):,}</code> • <code>Daily: {int(row['daily']):,}/{int(row['daily_limit']):,}</code>{subscription_line}\n"
             f"<code>Noyra ID: {html.escape(str(row.get('user_id') or 'Pending'))}</code> · <code>TG: {int(row['telegram_id'])}</code>"
         )
         lines.append("")
