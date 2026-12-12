@@ -1340,10 +1340,10 @@ async def _send_subscriber_allowance_catchup(bot) -> dict[str, int]:
     today = datetime.now(timezone.utc).date()
     subscribers = await pool().fetch(
         """SELECT us.telegram_id, us.daily_allowance,
-                  COALESCE(dca.remaining, us.daily_allowance) AS current_remaining
+                  dca.remaining AS current_remaining
            FROM user_subscriptions us
            JOIN user_accounts ua ON ua.telegram_id=us.telegram_id
-           LEFT JOIN daily_credit_allowances dca
+           JOIN daily_credit_allowances dca
              ON dca.telegram_id=us.telegram_id AND dca.allowance_date=$1
            WHERE us.status='active' AND us.expires_at>NOW()
              AND ua.account_status='active'
@@ -1362,7 +1362,7 @@ async def _send_subscriber_allowance_catchup(bot) -> dict[str, int]:
         telegram_id = int(row["telegram_id"])
         claimed = await pool().fetchval(
             """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
-               VALUES($1,'subscriber_daily_allowance_catchup',$2)
+               VALUES($1,'subscriber_daily_allowance',$2)
                ON CONFLICT DO NOTHING RETURNING telegram_id""",
             telegram_id, today.isoformat(),
         )
@@ -1380,7 +1380,7 @@ Enjoy your daily generations!"""
                                   reply_markup=keyboard)
             await pool().execute(
                 """UPDATE notification_deliveries SET sent_at=NOW()
-                   WHERE telegram_id=$1 AND notification_type='subscriber_daily_allowance_catchup'
+                   WHERE telegram_id=$1 AND notification_type='subscriber_daily_allowance'
                      AND period_key=$2""",
                 telegram_id, today.isoformat(),
             )
@@ -1390,7 +1390,7 @@ Enjoy your daily generations!"""
             logger.info("[SUBSCRIBER_ALLOWANCE] Catch-up notice failed for %s", telegram_id, exc_info=True)
             await pool().execute(
                 """DELETE FROM notification_deliveries
-                   WHERE telegram_id=$1 AND notification_type='subscriber_daily_allowance_catchup'
+                   WHERE telegram_id=$1 AND notification_type='subscriber_daily_allowance'
                      AND period_key=$2""",
                 telegram_id, today.isoformat(),
             )
