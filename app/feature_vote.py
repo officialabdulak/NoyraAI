@@ -119,6 +119,7 @@ async def broadcast_vote(active_bot, *, resend: bool = False) -> dict[str, int]:
                    LEFT JOIN noyra_feature_vote_deliveries d ON d.telegram_id=ua.telegram_id
                    WHERE LOWER(COALESCE(ua.account_status,'active'))='active'
                      AND v.telegram_id IS NULL AND d.sent_at IS NULL
+                     AND (d.telegram_id IS NULL OR d.updated_at<=NOW()-INTERVAL '1 minute')
                    ORDER BY ua.telegram_id"""
             )
         sent = failed = skipped = 0
@@ -133,7 +134,7 @@ async def broadcast_vote(active_bot, *, resend: bool = False) -> dict[str, int]:
         totals = await pool().fetchrow(
             """SELECT
                  (SELECT COUNT(*) FROM user_accounts WHERE LOWER(COALESCE(account_status,'active'))='active') AS registered,
-                 (SELECT COUNT(*) FROM noyra_feature_votes) AS voted"""
+                 (SELECT COUNT(*) FROM user_accounts ua JOIN noyra_feature_votes v ON v.telegram_id=ua.telegram_id WHERE ua.account_status='active') AS voted"""
         )
         skipped = int(totals["voted"])
         return {"sent": sent, "failed": failed, "skipped": skipped, "registered": int(totals["registered"])}
@@ -229,6 +230,10 @@ async def cast_feature_vote(call: CallbackQuery) -> None:
     except Exception:
         logger.exception("Could not edit feature vote message for Telegram user %s", user.id)
     await call.answer("Your vote has been recorded.")
+    try:
+        await _deliver_admin_vote_alerts(call.bot)
+    except Exception:
+        logger.exception("Could not immediately deliver Super Admin vote alerts for user %s", user.id)
 
 
 @router.message(Command("sendvote"))
