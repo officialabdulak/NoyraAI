@@ -367,6 +367,14 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                     if not prior_attempt or str(prior_attempt["status"]) != "provider_accepted" or not prior_attempt["replacement_provider_order_id"]:
                         results.append(f"{short_id}: already attempted; no duplicate submission")
                         continue
+                accepted_response = prior_attempt["provider_response"] if prior_attempt else None
+                if isinstance(accepted_response, str):
+                    try:
+                        accepted_response = json.loads(accepted_response)
+                    except Exception:
+                        accepted_response = {}
+                if not isinstance(accepted_response, dict):
+                    accepted_response = {}
                 reservation = {
                     "id": str(order_id),
                     "quantity": int(order["quantity"]),
@@ -375,7 +383,7 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
                     "original_provider_order_id": str(order["provider_order_id"] or ""),
                     "accepted_provider": str(prior_attempt["replacement_provider"]) if prior_attempt else None,
                     "accepted_provider_order_id": str(prior_attempt["replacement_provider_order_id"]) if prior_attempt else None,
-                    "accepted_response": dict(prior_attempt["provider_response"] or {}) if prior_attempt else None,
+                    "accepted_response": accepted_response,
                 }
 
         if not reservation:
