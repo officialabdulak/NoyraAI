@@ -1712,14 +1712,14 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         return
     if action == "orders" and len(action_parts) == 2:
         await call.message.edit_text(
-            "<b>X Views Orders</b>\n\nChoose which orders to view:",
+            "<b>📦 X Views Orders</b>\\nSelect order status:",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xviews_admin:orders:processing:0"),
-                    InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xviews_admin:orders:completed:0"),
+                    InlineKeyboardButton(style="success", text="🟠 Processing", callback_data="xviews_admin:orders:processing:0"),
+                    InlineKeyboardButton(style="success", text="🟢 Completed", callback_data="xviews_admin:orders:completed:0"),
                 ],
-                [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success", text="← Analytics", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer()
@@ -1739,43 +1739,38 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         )
         has_next = len(orders) > page_size
         orders = orders[:page_size]
-        heading = "Completed Orders" if order_filter == "completed" else "Processing Orders"
+        heading = "🟢 Completed" if order_filter == "completed" else "🟠 Processing"
         lines = [f"<b>{heading} · Page {orders_page + 1}</b>", ""]
         for index, order in enumerate(orders, orders_page * page_size + 1):
-            display_name = html.escape(str(order.get("display_name") or "Unknown"))
-            username = f" · @{html.escape(str(order['username']))}" if order.get("username") else ""
+            buyer = html.escape(str(order.get("display_name") or "Unknown"))
+            username = html.escape(str(order.get("username") or ""))
+            buyer_label = f"@{username}" if username else buyer
             status_text = html.escape(str(order.get("status") or "unknown").replace("_", " ").title())
             created_at = order.get("created_at")
-            date_text = created_at.strftime("%Y-%m-%d %H:%M UTC") if hasattr(created_at, "strftime") else html.escape(str(created_at or "—"))
+            date_text = created_at.strftime("%d %b · %H:%M UTC") if hasattr(created_at, "strftime") else html.escape(str(created_at or "—"))
             post_url = html.escape(str(order.get("post_url") or ""))
+            order_id = html.escape(str(order.get("id") or "")[:8])
             lines.append(
-                f"<b>{index}. Order {html.escape(str(order.get('id') or '')[:8])}</b> · {status_text}\n"
-                f"Buyer: {display_name}{username} · TG <code>{int(order['telegram_id'])}</code>\n"
-                f"Views: <b>{int(order.get('quantity') or 0):,}</b> · Credits: <b>{int(order.get('credits') or 0):,}</b>\n"
-                f"Date: {date_text}\n"
-                f"{post_url}"
+                f"<b>{index}. #{order_id}</b> · {status_text}\\n"
+                f"👤 {buyer} ({buyer_label})\\n"
+                f"👁 {int(order.get('quantity') or 0):,} views  ·  💳 {int(order.get('credits') or 0):,} credits\\n"
+                f"🕒 {date_text}\\n"
+                f"<a href=\"{post_url}\">Open post ↗</a>"
             )
             lines.append("")
         if not orders:
-            lines.append("No orders found in this category.")
-        nav = []
-        if orders_page > 0:
-            nav.append(InlineKeyboardButton(style="success", text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page - 1}"))
-        if has_next:
-            nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page + 1}"))
-        keyboard_rows = [nav] if nav else []
-        keyboard_rows.extend([
-            [
-                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xviews_admin:orders:processing:0"),
-                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xviews_admin:orders:completed:0"),
-            ],
-            [InlineKeyboardButton(style="success", text="← Orders", callback_data="xviews_admin:orders")],
-            [InlineKeyboardButton(style="success", text="← X Views Panel", callback_data="xviews_admin:open")],
-        ])
+            lines.append("No orders in this section yet.")
+        nav = [
+            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:{max(0, orders_page - 1)}") if orders_page > 0 else InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:0"),
+            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page + 1}") if has_next else InlineKeyboardButton(style="primary", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page}"),
+        ]
         await call.message.edit_text(
-            "\n".join(lines).rstrip(),
+            "\\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                nav,
+                [InlineKeyboardButton(style="success", text="← Order Status", callback_data="xviews_admin:orders")],
+            ]),
             disable_web_page_preview=True,
         )
         await call.answer()
