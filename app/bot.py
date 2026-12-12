@@ -1844,7 +1844,27 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 f'<a href="tg://user?id={telegram_id}">{display_name}</a>'
                 if telegram_id else display_name
             )
-            status_text = html.escape(str(order.get("status") or "unknown").replace("_", " ").title())
+            raw_status = str(order.get("status") or "unknown")
+            delivery_type = str(order.get("delivery_type") or "quick").lower()
+            delivery_state = order.get("delivery_state") or {}
+            if isinstance(delivery_state, str):
+                try:
+                    delivery_state = json.loads(delivery_state)
+                except (TypeError, ValueError):
+                    delivery_state = {}
+            remaining_views = delivery_state.get("remaining_views")
+            if remaining_views is None and delivery_type == "slow":
+                try:
+                    remaining_views = max(
+                        0,
+                        int(order.get("quantity") or 0)
+                        - int(delivery_state.get("completed_views") or 0),
+                    )
+                except (TypeError, ValueError):
+                    remaining_views = 0
+            if delivery_type == "slow" and int(remaining_views or 0) > 0:
+                raw_status = "processing"
+            status_text = html.escape(raw_status.replace("_", " ").title())
             created_at = order.get("created_at")
             date_value = (created_at + timedelta(hours=1)).strftime("%d %b · %I:%M %p").replace(" · 0", " · ", 1) if hasattr(created_at, "strftime") else str(created_at or "—")
             date_text = html.escape(date_value)
