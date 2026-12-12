@@ -4007,44 +4007,7 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                    VALUES($1,0,0,0,NOW()) ON CONFLICT(telegram_id) DO NOTHING""",
                 telegram_id,
             )
-            # Rebuild spendable P•C from its append-only ledger before reserving anything.
-            # giftable_balance is a transferability subset and is never added to P•C.
-            await conn.execute(
-                """UPDATE credit_accounts ca
-                   SET purchased_balance=LEAST(GREATEST(COALESCE(ca.balance,0),0), GREATEST(0,COALESCE(ca.purchased_balance,0),COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0),COALESCE((
-                           SELECT SUM(CASE
-                               WHEN cl.entry_type='credit' AND cl.amount>0
-                                    AND (cl.reference LIKE 'payment:%' OR cl.metadata->>'source'='admin_purchase'
-                                         OR cl.reference LIKE 'gift-claim:%')
-                                   THEN cl.amount
-                               WHEN cl.entry_type='credit' AND cl.amount>0
-                                    AND cl.metadata->>'source'='x_views_refund'
-                                   THEN cl.amount
-                               WHEN cl.entry_type='credit' AND cl.amount>0
-                                    AND cl.reference LIKE 'gift-reverse:%'
-                                   THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                               WHEN cl.entry_type='debit' AND cl.amount<0
-                                AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
-                               THEN 0
-                           WHEN cl.entry_type='debit' AND cl.amount<0
-                                    AND cl.metadata ? 'purchased_credits_used'
-                                   THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                               WHEN cl.entry_type='debit' AND cl.amount<0
-                                    AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                         OR cl.reference LIKE 'admin-credit-deduct:%'
-                                         OR cl.reference LIKE 'gift-send:%')
-                                   THEN cl.amount
-                               WHEN cl.entry_type='debit' AND cl.amount<0
-                                    AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                                   THEN LEAST(0, cl.amount
-                                       + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                       + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                               WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                               ELSE 0 END) FROM credit_ledger cl WHERE cl.telegram_id=ca.telegram_id),0))),
-                       updated_at=NOW()
-                   WHERE ca.telegram_id=$1""",
-                telegram_id,
-            )
+            await _reconcile_purchased_balance(conn, telegram_id)
             account = await conn.fetchrow(
                 "SELECT balance,giftable_balance,purchased_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 telegram_id,
@@ -4790,7 +4753,8 @@ async def set_payment_mode(enabled: bool) -> None:
 
 
 async def get_giftable_balance(telegram_id: int) -> int:
-    # Never expose transferable credits that exceed the user's actual purchased balance.
+    # Refresh the ledger-derived P•C cache before exposing transferable credits.
+    await get_credit_balances(telegram_id)
     row = await pool().fetchrow(
         """SELECT LEAST(GREATEST(COALESCE(giftable_balance,0),0),
                         GREATEST(COALESCE(purchased_balance,0),0),
@@ -5367,7 +5331,8 @@ async def add_purchase_credits(
                    VALUES($1,$2,$2,$2)
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 target_id, amount,
             )
@@ -30103,61 +30068,71 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         )
 
 
+async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
+    """Rebuild P•C from its migration baseline and immutable ledger; G•C is the wallet remainder."""
+    await conn.execute(
+        """WITH paid_pool AS (
+               SELECT a.telegram_id,
+                      GREATEST(0, COALESCE(a.paid_before,0) + COALESCE(SUM(CASE
+                          WHEN cl.entry_type='credit' AND cl.amount>0
+                               AND (cl.reference LIKE 'payment:%'
+                                    OR cl.metadata->>'source'='admin_purchase'
+                                    OR cl.reference LIKE 'gift-claim:%')
+                              THEN cl.amount
+                          WHEN cl.entry_type='credit' AND cl.amount>0
+                               AND cl.metadata->>'source'='x_views_refund'
+                              THEN cl.amount
+                          WHEN cl.entry_type='credit' AND cl.amount>0
+                               AND cl.reference LIKE 'gift-reverse:%'
+                              THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                          WHEN cl.entry_type='debit' AND cl.amount<0
+                               AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
+                              THEN 0
+                          WHEN cl.entry_type='debit' AND cl.amount<0
+                               AND cl.metadata ? 'purchased_credits_used'
+                              THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                          WHEN cl.entry_type='debit' AND cl.amount<0
+                               AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
+                                    OR cl.reference LIKE 'admin-credit-deduct:%'
+                                    OR cl.reference LIKE 'gift-send:%')
+                              THEN cl.amount
+                          WHEN cl.entry_type='debit' AND cl.amount<0
+                               AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
+                              THEN LEAST(0,cl.amount
+                                  + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                                  + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
+                          WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
+                          ELSE 0 END),0)) AS paid_balance
+               FROM credit_pool_migration_audit a
+               LEFT JOIN credit_ledger cl
+                 ON cl.telegram_id=a.telegram_id AND cl.created_at>a.migrated_at
+               WHERE a.telegram_id=$1
+               GROUP BY a.telegram_id,a.paid_before
+           )
+           UPDATE credit_accounts ca
+           SET purchased_balance=LEAST(
+                   GREATEST(COALESCE(ca.balance,0),0),
+                   GREATEST(0,COALESCE(pp.paid_balance,ca.purchased_balance,0))
+               ),
+               giftable_balance=LEAST(
+                   GREATEST(COALESCE(ca.giftable_balance,0),0),
+                   LEAST(
+                       GREATEST(COALESCE(ca.balance,0),0),
+                       GREATEST(0,COALESCE(pp.paid_balance,ca.purchased_balance,0))
+                   )
+               ),
+               updated_at=NOW()
+           FROM paid_pool pp
+           WHERE ca.telegram_id=$1 AND pp.telegram_id=ca.telegram_id""",
+        int(telegram_id),
+    )
+
+
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
     async with pool().acquire() as conn:
         async with conn.transaction():
             await _ensure_daily_allowance(conn, telegram_id)
-            # Reconcile spendable P•C from the append-only ledger before exposing
-            # the balance. Older credit writers updated balance but omitted
-            # purchased_balance, which made valid P•C invisible to X Views.
-            await conn.execute(
-                """WITH paid_pool AS (
-                       SELECT a.telegram_id,
-                              GREATEST(0, COALESCE(a.paid_before,0) + COALESCE(SUM(CASE
-                                  WHEN cl.entry_type='credit' AND cl.amount>0
-                                       AND (cl.reference LIKE 'payment:%'
-                                            OR cl.metadata->>'source'='admin_purchase'
-                                            OR cl.reference LIKE 'gift-claim:%')
-                                      THEN cl.amount
-                                  WHEN cl.entry_type='credit' AND cl.amount>0
-                                       AND cl.metadata->>'source'='x_views_refund'
-                                      THEN cl.amount
-                                  WHEN cl.entry_type='credit' AND cl.amount>0
-                                       AND cl.reference LIKE 'gift-reverse:%'
-                                      THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                                  WHEN cl.entry_type='debit' AND cl.amount<0
-                                       AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
-                                      THEN 0
-                                  WHEN cl.entry_type='debit' AND cl.amount<0
-                                       AND cl.metadata ? 'purchased_credits_used'
-                                      THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                                  WHEN cl.entry_type='debit' AND cl.amount<0
-                                       AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                            OR cl.reference LIKE 'admin-credit-deduct:%'
-                                            OR cl.reference LIKE 'gift-send:%')
-                                      THEN cl.amount
-                                  WHEN cl.entry_type='debit' AND cl.amount<0
-                                       AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                                      THEN LEAST(0,cl.amount
-                                          + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                          + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                                  WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                                  ELSE 0 END),0)) AS paid_balance
-                       FROM credit_pool_migration_audit a
-                       LEFT JOIN credit_ledger cl
-                         ON cl.telegram_id=a.telegram_id AND cl.created_at>a.migrated_at
-                       GROUP BY a.telegram_id,a.paid_before
-                   )
-                   UPDATE credit_accounts ca
-                   SET purchased_balance=LEAST(
-                           GREATEST(COALESCE(ca.balance,0),0),
-                           GREATEST(0,COALESCE(pp.paid_balance,ca.purchased_balance,0))
-                       ),
-                       updated_at=NOW()
-                   FROM paid_pool pp
-                   WHERE ca.telegram_id=$1 AND pp.telegram_id=ca.telegram_id""",
-                int(telegram_id),
-            )
+            await _reconcile_purchased_balance(conn, telegram_id)
             row = await conn.fetchrow(
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
@@ -30290,6 +30265,8 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
     """Deduct P•C only; G•C and subscription allowances are not admin-deduction targets."""
     async with pool().acquire() as conn:
         async with conn.transaction():
+            await _reconcile_purchased_balance(conn, telegram_id)
+            await _reconcile_purchased_balance(conn, telegram_id)
             row = await conn.fetchrow(
                 "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
@@ -30346,6 +30323,7 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
+            await _reconcile_purchased_balance(conn, telegram_id)
             account = await conn.fetchrow(
                 """SELECT balance,purchased_balance,giftable_balance
                    FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE""",
@@ -30384,10 +30362,11 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 await conn.execute(
                     """UPDATE credit_accounts
                        SET balance=balance-$2,
+                           purchased_balance=GREATEST(0,COALESCE(purchased_balance,0)-$4),
                            giftable_balance=GREATEST(0,giftable_balance-$3),
                            updated_at=NOW()
                        WHERE telegram_id=$1""",
-                    int(telegram_id), persistent_needed, giftable_used,
+                    int(telegram_id), persistent_needed, giftable_used, paid_used,
                 )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
@@ -30939,6 +30918,7 @@ async def create_credit_gift(
             )
             if not target:
                 raise ValueError("The recipient is not an active Noyra user.")
+            await _reconcile_purchased_balance(conn, sender)
             wallet = await conn.fetchrow(
                 "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 sender,
@@ -30955,6 +30935,7 @@ async def create_credit_gift(
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=balance-$2,
+                       purchased_balance=GREATEST(0,purchased_balance-$2),
                        giftable_balance=GREATEST(0,giftable_balance-$2),updated_at=NOW()
                    WHERE telegram_id=$1""",
                 sender, amount,
@@ -30964,6 +30945,7 @@ async def create_credit_gift(
                    VALUES($1,$2,'debit',$3,'Credit gift sent',$4::jsonb)""",
                 sender, -amount, f"gift-send:{gift_id}",
                 json.dumps({"source": "user_gift", "recipient_telegram_id": recipient,
+                            "purchased_credits_used": amount,
                             "giftable_credits_used": amount}),
             )
             await conn.execute(
@@ -30996,10 +30978,11 @@ async def claim_credit_gift(gift_id: str, recipient_telegram_id: int) -> dict | 
                 return {"status": "inactive", "amount": int(gift["amount"]),
                         "sender_telegram_id": int(gift["sender_telegram_id"])}
             await conn.execute(
-                """INSERT INTO credit_accounts(telegram_id,balance,giftable_balance,updated_at)
-                   VALUES($1,$2,$2,NOW())
+                """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
+                   VALUES($1,$2,$2,$2,NOW())
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
                        giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 recipient, int(gift["amount"]),
@@ -31035,6 +31018,7 @@ async def reverse_credit_gift(gift_id: str, sender_telegram_id: int) -> dict | N
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=balance+$2,
+                       purchased_balance=COALESCE(purchased_balance,0)+$2,
                        giftable_balance=giftable_balance+$2,updated_at=NOW()
                    WHERE telegram_id=$1""",
                 sender, amount,
@@ -31438,7 +31422,8 @@ async def add_purchase_credits(
                    VALUES($1,$2,$2,$2)
                    ON CONFLICT(telegram_id) DO UPDATE
                    SET balance=credit_accounts.balance+EXCLUDED.balance,
-                                              giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
+                       purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
+                       giftable_balance=credit_accounts.giftable_balance+EXCLUDED.giftable_balance,
                        updated_at=NOW()""",
                 target_id, amount,
             )
