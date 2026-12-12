@@ -3969,7 +3969,8 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
 
 async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str,
                                quantity: int, credits: int, delivery_type: str = "quick",
-                               delivery_duration_seconds: int | None = None) -> dict | None:
+                               delivery_duration_seconds: int | None = None,
+                               batch_plan: list[int] | None = None) -> dict | None:
     """Reserve eligible credits once for a Quick or scheduled multi-batch X Views order."""
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
     delivery_type = str(delivery_type or "quick").lower()
@@ -3978,6 +3979,12 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
     delivery_duration_seconds = int(delivery_duration_seconds or 0) if delivery_type == "slow" else None
     if delivery_type == "slow" and not 7200 <= delivery_duration_seconds <= 30 * 86400:
         raise ValueError("Slow Drip duration must be between 2 hours and 30 days.")
+    if delivery_type == "slow":
+        clean_batch_plan = [int(value) for value in (batch_plan or []) if int(value) > 0]
+        if not clean_batch_plan or sum(clean_batch_plan) != quantity:
+            raise ValueError("Slow Drip batch plan must cover the full order quantity.")
+    else:
+        clean_batch_plan = []
     started_at = datetime.now(timezone.utc) if delivery_type == "slow" else None
     deadline_at = started_at + timedelta(seconds=delivery_duration_seconds) if started_at else None
     finish_by = deadline_at - timedelta(minutes=45) if deadline_at else None
@@ -4103,7 +4110,16 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
                    ) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$14,$13::jsonb,'submitting') RETURNING *""",
                 order_id, telegram_id, post_url, quantity, credits, bonus_used, json.dumps(bonus_allocation),
                 delivery_type, delivery_duration_seconds, started_at, deadline_at, finish_by,
-                json.dumps({"total_views":quantity,"remaining_views":quantity,"batches":[],"next_batch_number":1}),
+                json.dumps({
+                    "total_views": quantity,
+                    "remaining_views": quantity,
+                    "completed_views": 0,
+                    "initial_batch_quantity": clean_batch_plan[0] if clean_batch_plan else None,
+                    "batch_plan": clean_batch_plan,
+                    "remaining_batch_plan": clean_batch_plan[1:] if clean_batch_plan else [],
+                    "batches": [],
+                    "next_batch_number": 1,
+                }),
                 next_batch_at,
             )
             return dict(row)
