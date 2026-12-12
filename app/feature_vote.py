@@ -406,8 +406,8 @@ async def rebuy_stuck_slow_drip_orders(message: Message) -> None:
             )
         else:
             try:
-                submitted = await _submit_batch(
-                    reservation["post_url"], reservation["quantity"], reservation["provider"]
+                submitted = await _submit_rss_batch(
+                    reservation["post_url"], reservation["quantity"]
                 )
             except Exception as exc:
                 logger.exception("Replacement submission raised for Slow Drip order %s", short_id)
