@@ -63,10 +63,10 @@ async def _edit_original_order_status(bot, order: dict) -> None:
     quantity = int(order.get("quantity") or 0)
     credits = int(order.get("credits") or 0)
     body = (
-        "<b>Your X Views order has been Completed.</b>\\n\\n"
-        f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\\n"
-        f"Quantity: <b>{quantity:,} views</b>\\n"
-        f"Cost: <b>{credits:,} credits</b>\\n"
+        "<b>Your X Views order has been Completed.</b>\n\n"
+        f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\n"
+        f"Quantity: <b>{quantity:,} views</b>\n"
+        f"Cost: <b>{credits:,} credits</b>\n"
         "Status: <b>Completed</b>"
     )
     await bot.edit_message_text(
