@@ -29,6 +29,7 @@ from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
 from .noyra_engage_broadcast import noyra_engage_broadcast_worker
 from .x_views_delivery import x_views_delivery_worker
+from .feature_vote import router as feature_vote_router, ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 
 
 settings = get_settings()
@@ -85,6 +86,7 @@ logger = logging.getLogger(__name__)
 
 bot: Bot | None = None
 dp = build_dispatcher()
+dp.include_router(feature_vote_router)
 
 polling_task: asyncio.Task | None = None
 notification_task: asyncio.Task | None = None
@@ -101,6 +103,7 @@ feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
 purchase_alert_task: asyncio.Task | None = None
 signup_alert_task: asyncio.Task | None = None
+feature_vote_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -112,6 +115,7 @@ async def _register_bot_commands_until_success() -> None:
         BotCommand(command="referral", description="Get your referral link and rewards"),
         BotCommand(command="gift", description="Gift transferable credits to a friend"),
         BotCommand(command="support", description="Contact Noyra Support"),
+        BotCommand(command="sendvote", description="Resend the feature vote to users who have not voted"),
     ]
     retry_delay = 15
     while True:
@@ -383,7 +387,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task
 
     logger.info("Starting Noyra AI...")
 
@@ -425,6 +429,7 @@ async def lifespan(app: FastAPI):
     payment_service.refresh_from_settings()
     await subscriptions.ensure_schema()
     await ensure_durable_batch_schema()
+    await ensure_feature_vote_schema()
     try:
         recovered_signups = await recover_recent_signup_admin_alerts(bot, limit=100)
         logger.info("Recovered missed recent Super Admin signup alerts: %s", recovered_signups)
@@ -479,6 +484,10 @@ async def lifespan(app: FastAPI):
     signup_alert_task = asyncio.create_task(
         signup_alert_recovery_worker(bot),
         name="noyra-signup-alert-recovery",
+    )
+    feature_vote_task = asyncio.create_task(
+        vote_broadcast_worker(bot),
+        name="noyra-feature-vote-broadcast",
     )
     command_registration_task = asyncio.create_task(
         _register_bot_commands_until_success(),
@@ -691,6 +700,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Signup alert recovery task stopped with an error")
         signup_alert_task = None
+
+        if feature_vote_task and not feature_vote_task.done():
+            feature_vote_task.cancel()
+            try:
+                await feature_vote_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Feature vote broadcast worker stopped with an error")
+        feature_vote_task = None
 
         try:
             if bot is not None:
