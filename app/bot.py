@@ -5557,117 +5557,165 @@ async def x_views_orders(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data.in_({"xviews:orders:processing", "xviews:orders:completed"}))
+@router.callback_query(F.data.startswith("xviews:orders:"))
 async def x_views_orders_filter(call: CallbackQuery):
-    order_filter = call.data.rsplit(":", 1)[-1]
-    await _render_x_views_orders(call, order_filter)
+    parts = call.data.split(":")
+    order_filter = parts[2].strip().lower() if len(parts) > 2 else ""
+    try:
+        page = max(0, int(parts[3])) if len(parts) > 3 else 0
+    except (TypeError, ValueError):
+        page = 0
+    if order_filter not in {"processing", "completed"}:
+        await call.answer("Unknown order category.", show_alert=True)
+        return
+    await _render_x_views_orders(call, order_filter, page=page)
 
 
-async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
+async def _x_views_order_progress(item: dict, *, refresh_provider: bool = False) -> dict:
+    quantity = max(0, int(item.get("quantity") or 0))
+    current_status = str(item.get("status") or "unknown").strip().lower()
+    provider_order_id = item.get("provider_order_id")
+    provider = item.get("provider")
+    provider_data = item.get("provider_response") or {}
+    if isinstance(provider_data, str):
+        try:
+            provider_data = json.loads(provider_data)
+        except (TypeError, ValueError):
+            provider_data = {}
+    if not isinstance(provider_data, dict):
+        provider_data = {}
+    delivery_type = str(item.get("delivery_type") or "quick").lower()
+    delivery_state = item.get("delivery_state") or {}
+    if isinstance(delivery_state, str):
+        try:
+            delivery_state = json.loads(delivery_state)
+        except (TypeError, ValueError):
+            delivery_state = {}
+    if not isinstance(delivery_state, dict):
+        delivery_state = {}
+
+    if (
+        refresh_provider and delivery_type != "slow"
+        and current_status in {"processing", "pending", "in_progress", "partial"}
+        and provider_order_id
+    ):
+        try:
+            fresh_data = (
+                await rss_client.order_status(str(provider_order_id))
+                if provider == "rss"
+                else await owlet_client.order_status(str(provider_order_id))
+            )
+            if isinstance(fresh_data, dict):
+                provider_data = fresh_data
+                raw_status = str(fresh_data.get("status") or current_status)
+                normalized = raw_status.strip().lower().replace(" ", "_").replace("-", "_")
+                if normalized == "canceled":
+                    normalized = "cancelled"
+                if normalized in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
+                    current_status = normalized
+                    await repository.update_x_views_order(
+                        str(item["id"]), status=current_status,
+                        provider_response=fresh_data,
+                    )
+        except (RssError, OwletError):
+            pass
+
+    provider_status = str(provider_data.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    is_cancelled = (
+        current_status in {"cancelled", "canceled"}
+        or (current_status == "refunded" and provider_status in {"cancelled", "canceled"})
+    )
+    remains_raw = provider_data.get("remains", provider_data.get("remaining", provider_data.get("remaining_views")))
+    try:
+        remaining = max(0, min(quantity, int(float(remains_raw)))) if remains_raw is not None else (
+            0 if current_status == "completed" else quantity
+        )
+    except (TypeError, ValueError, OverflowError):
+        remaining = 0 if current_status == "completed" else quantity
+    if delivery_type == "slow" and delivery_state:
+        delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
+        remaining = max(0, quantity - delivered)
+        if not is_cancelled:
+            current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
+    else:
+        delivered = max(0, quantity - remaining)
+    is_completed = is_cancelled or (remaining == 0 and delivered >= quantity)
+    return {
+        "quantity": quantity,
+        "credits": int(item.get("credits") or 0),
+        "delivered": delivered,
+        "remaining": remaining,
+        "is_cancelled": is_cancelled,
+        "is_completed": is_completed,
+        "display_status": "Cancelled" if is_cancelled else ("Completed" if is_completed else "Processing"),
+    }
+
+
+async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page: int = 0):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
-    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
+
+    # Classify the complete history before slicing so each status has its own
+    # independent 10-order pages and older orders never disappear.
+    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10000)
+    matching = []
+    for item in orders:
+        progress = await _x_views_order_progress(item)
+        if (order_filter == "completed" and progress["is_completed"]) or (
+            order_filter == "processing" and not progress["is_completed"]
+        ):
+            matching.append((item, progress))
+
+    page_size = 10
+    total_pages = max(1, (len(matching) + page_size - 1) // page_size)
+    page = min(max(0, int(page)), total_pages - 1)
+    page_items = matching[page * page_size:(page + 1) * page_size]
+    heading = "Completed Orders" if order_filter == "completed" else "Processing Orders"
+    lines = [f"<b>{heading}</b> · Page {page + 1}/{total_pages}"]
     valid_tweet_links = []
-    if orders:
-        lines = ["<b>Completed Orders</b>" if order_filter == "completed" else "<b>Processing Orders</b>"]
-        for item in orders:
-            quantity = max(0, int(item.get("quantity") or 0))
-            current_status = str(item["status"])
-            provider_order_id = item.get("provider_order_id")
-            provider = item.get("provider")
-            provider_data = item.get("provider_response") or {}
-            if isinstance(provider_data, str):
-                try:
-                    provider_data = json.loads(provider_data)
-                except (TypeError, ValueError):
-                    provider_data = {}
-            if not isinstance(provider_data, dict):
-                provider_data = {}
-            delivery_type = str(item.get("delivery_type") or "quick").lower()
-            delivery_state = item.get("delivery_state") or {}
-            if isinstance(delivery_state, str):
-                try:
-                    delivery_state = json.loads(delivery_state)
-                except (TypeError, ValueError):
-                    delivery_state = {}
-            if not isinstance(delivery_state, dict):
-                delivery_state = {}
-            if delivery_type != "slow" and current_status in {"processing", "pending", "in_progress", "partial"} and provider_order_id:
-                try:
-                    fresh_data = (
-                        await rss_client.order_status(str(provider_order_id))
-                        if provider == "rss"
-                        else await owlet_client.order_status(str(provider_order_id))
-                    )
-                    if isinstance(fresh_data, dict):
-                        provider_data = fresh_data
-                        raw_status = str(fresh_data.get("status") or current_status)
-                        normalized = raw_status.strip().lower().replace(" ", "_").replace("-", "_")
-                        if normalized == "canceled":
-                            normalized = "cancelled"
-                        if normalized in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
-                            current_status = normalized
-                            await repository.update_x_views_order(
-                                str(item["id"]), status=current_status,
-                                provider_response=fresh_data,
-                            )
-                except (RssError, OwletError):
-                    pass
-            provider_status = str(provider_data.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
-            is_cancelled = (
-                current_status in {"cancelled", "canceled"}
-                or (current_status == "refunded" and provider_status in {"cancelled", "canceled"})
-            )
-            remains_raw = provider_data.get("remains", provider_data.get("remaining", provider_data.get("remaining_views")))
-            try:
-                remaining = max(0, min(quantity, int(float(remains_raw)))) if remains_raw is not None else (
-                    0 if current_status == "completed" else quantity
-                )
-            except (TypeError, ValueError, OverflowError):
-                remaining = 0 if current_status == "completed" else quantity
-            if delivery_type == "slow" and delivery_state:
-                delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
-                remaining = max(0, quantity - delivered)
-                # Provider batch status may be completed while the overall
-                # Slow Drip order still has undelivered views. A cancellation
-                # is terminal and belongs in Completed with a Canceled label.
-                if not is_cancelled:
-                    current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
-            else:
-                delivered = max(0, quantity - remaining)
-            is_completed = is_cancelled or (remaining == 0 and delivered >= quantity)
-            if order_filter == "completed" and not is_completed:
-                continue
-            if order_filter == "processing" and is_completed:
-                continue
-            display_status = "Cancelled" if is_cancelled else ("Completed" if is_completed else "Processing")
-            short_id = str(item["id"])[:8].upper()
-            lines.append(
-                f"\n<code>{short_id}</code> · {quantity:,} views"
-                f" · {int(item['credits']):,} credits"
-                f"\nStatus: <b>{display_status}</b>"
-                f"\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
-            )
-            post_url = str(item.get("post_url") or "").strip()
-            if post_url.startswith(("https://x.com/", "https://twitter.com/")):
-                valid_tweet_links.append(post_url)
-        body = "\n".join(lines) if len(lines) > 1 else lines[0] + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
-    else:
-        heading = "<b>Completed Orders</b>" if order_filter == "completed" else "<b>Processing Orders</b>"
-        body = heading + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
+
+    for item, _ in page_items:
+        # Refresh only the ten visible Quick Drip orders, not the user's entire
+        # history, to avoid unnecessary provider API calls during pagination.
+        progress = await _x_views_order_progress(item, refresh_provider=True)
+        short_id = str(item["id"])[:8].upper()
+        lines.append(
+            f"\n<code>{short_id}</code> · {progress['quantity']:,} views"
+            f" · {progress['credits']:,} credits"
+            f"\nStatus: <b>{progress['display_status']}</b>"
+            f"\nDelivered: <b>{progress['delivered']:,}</b> · Remaining: <b>{progress['remaining']:,}</b>"
+        )
+        post_url = str(item.get("post_url") or "").strip()
+        if post_url.startswith(("https://x.com/", "https://twitter.com/")):
+            valid_tweet_links.append(post_url)
+
+    if not page_items:
+        lines.extend(["", "No completed orders yet." if order_filter == "completed" else "No orders in progress."])
+
     keyboard_rows = []
     if valid_tweet_links:
         keyboard_rows.append([
             InlineKeyboardButton(style="success", text="View Tweet", callback_data="xviews:tweets")
         ])
+    if total_pages > 1:
+        keyboard_rows.append([
+            InlineKeyboardButton(
+                style="primary", text="← Prev",
+                callback_data=f"xviews:orders:{order_filter}:{max(0, page - 1)}",
+            ),
+            InlineKeyboardButton(
+                style="primary", text="Next →",
+                callback_data=f"xviews:orders:{order_filter}:{min(total_pages - 1, page + 1)}",
+            ),
+        ])
     keyboard_rows.append([
         InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
     ])
     await call.message.edit_text(
-        body, parse_mode=ParseMode.HTML,
+        "\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
     await call.answer()
