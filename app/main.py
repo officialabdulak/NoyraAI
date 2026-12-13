@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import FastAPI
 
 from .api import router as api_router
-from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts, _send_recovery_alert_once
+from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once
 from .config import get_settings
 from .secure_config import load_encrypted_settings
 from .db import close, connect, pool
@@ -434,6 +434,11 @@ async def lifespan(app: FastAPI):
         logger.info("Recovered missed recent Super Admin signup alerts: %s", recovered_signups)
     except Exception:
         logger.exception("Could not recover missed recent Super Admin signup alerts")
+    try:
+        recovered_referrals = await recover_today_referral_signup_notifications(bot, limit=500)
+        logger.info("Delivered updated referral signup alerts for today's referrals: %s", recovered_referrals)
+    except Exception:
+        logger.exception("Could not deliver updated referral signup alerts for today's referrals")
     restored_batches = await restore_durable_link_batches(bot)
     logger.info("Restored %s durable link batch(es) after startup", restored_batches)
     try:
