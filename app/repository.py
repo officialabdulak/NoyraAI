@@ -30722,7 +30722,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                    GROUP BY ca.telegram_id,ca.balance,audit.telegram_id,audit.migrated_at
                ), wallet AS (
                    SELECT al.*,
-                          GREATEST(COALESCE(c.balance,0),0) AS wallet_balance,
+                          GREATEST(COALESCE(c.balance,0),0) + GREATEST(COALESCE(t.balance,0),0) AS wallet_balance,
                           LEAST(GREATEST(COALESCE(pp.paid,c.purchased_balance,0),0),
                                 GREATEST(COALESCE(c.balance,0),0)) AS paid,
                           CASE WHEN al.has_subscription
@@ -30735,6 +30735,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           END AS daily
                    FROM account_limits al
                    LEFT JOIN credit_accounts c ON c.telegram_id=al.telegram_id
+                   LEFT JOIN trial_credit_accounts t ON t.telegram_id=al.telegram_id AND t.expires_at>NOW()
                    LEFT JOIN paid_pool pp ON pp.telegram_id=al.telegram_id
                    LEFT JOIN daily_credit_allowances d
                      ON d.telegram_id=al.telegram_id
@@ -30834,7 +30835,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                    GROUP BY ca.telegram_id,ca.balance,audit.telegram_id,audit.migrated_at
                ), wallet AS (
                    SELECT al.*,
-                          GREATEST(COALESCE(c.balance,0),0) AS wallet_balance,
+                          GREATEST(COALESCE(c.balance,0),0) + GREATEST(COALESCE(t.balance,0),0) AS wallet_balance,
                           LEAST(GREATEST(COALESCE(pp.paid,c.purchased_balance,0),0),
                                 GREATEST(COALESCE(c.balance,0),0)) AS paid,
                           CASE WHEN al.has_subscription
@@ -30847,6 +30848,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           END AS daily
                    FROM account_limits al
                    LEFT JOIN credit_accounts c ON c.telegram_id=al.telegram_id
+                   LEFT JOIN trial_credit_accounts t ON t.telegram_id=al.telegram_id AND t.expires_at>NOW()
                    LEFT JOIN paid_pool pp ON pp.telegram_id=al.telegram_id
                    LEFT JOIN daily_credit_allowances d
                      ON d.telegram_id=al.telegram_id
