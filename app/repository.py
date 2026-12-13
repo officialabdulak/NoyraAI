@@ -539,7 +539,7 @@ async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
         """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,status,provider_response,delivery_type,delivery_state,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE provider_order_id IS NOT NULL
-             AND status IN ('submitting','pending','processing','checking','in_progress','partial')
+             AND status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled')
            ORDER BY updated_at ASC
            LIMIT $1""",
         max(1, min(int(limit), 500)),
@@ -558,7 +558,7 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
            WHERE delivery_type='slow'
              AND COALESCE(delivery_state->>'replacement_of_legacy_order','false') <> 'true'
              AND (
-                 status IN ('submitting','pending','processing','checking','in_progress','partial')
+                 status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled')
                  OR (
                      status='completed'
                      AND COALESCE((delivery_state->>'remaining_views')::bigint,0)>0
