@@ -5436,22 +5436,29 @@ async def x_views_orders(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data.in_({"xviews:orders:processing", "xviews:orders:completed"}))
+@router.callback_query(F.data.startswith("xviews:orders:"))
 async def x_views_orders_filter(call: CallbackQuery):
-    order_filter = call.data.rsplit(":", 1)[-1]
-    await _render_x_views_orders(call, order_filter)
+    parts = call.data.split(":")
+    if len(parts) < 3 or parts[2] not in {"processing", "completed"}:
+        await call.answer("That order page is unavailable.", show_alert=True)
+        return
+    try:
+        page = max(1, int(parts[3])) if len(parts) > 3 else 1
+    except (TypeError, ValueError):
+        page = 1
+    await _render_x_views_orders(call, parts[2], page=page)
 
 
-async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
+async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page: int = 1):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
-    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
-    valid_tweet_links = []
-    heading = "Completed" if order_filter == "completed" else "Processing"
-    lines = [f"<b>{heading} · Page 1</b>"]
+    # Load the complete order history before filtering and paging so no older
+    # orders disappear just because they fall outside the latest 20 records.
+    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10000)
+    matching_orders = []
     for item in orders:
         quantity = max(0, int(item.get("quantity") or 0))
         current_status = str(item["status"])
@@ -5508,7 +5515,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
         display_status = "Completed" if is_completed else "Processing"
         short_id = str(item["id"])[:8].upper()
         post_url = str(item.get("post_url") or "").strip()
-        author_match = re.match(r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([^/?#]+)", post_url, re.IGNORECASE)
+        author_match = re.match(r"https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([^/?#]+)", post_url, re.IGNORECASE)
         customer_name = author_match.group(1) if author_match else "Unknown"
         created_at = item.get("created_at")
         try:
@@ -5521,26 +5528,53 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
         except (AttributeError, TypeError, ValueError):
             date_label = "Date unavailable"
 
-        lines.append(
-            f"\n<code>{html.escape(short_id)}</code> · <code>{html.escape(display_status)}</code>"
-            f"\n<code>{html.escape(customer_name)}</code> • <code>{quantity:,}</code> views"
-            f" · <code>💳 {int(item['credits']):,}</code> credits"
-            f"\n<code>{html.escape(date_label)}</code>"
+        matching_orders.append(
+            f"<code>{html.escape(short_id)}</code> · <code>{html.escape(display_status)}</code>\\n"
+            f"<code>{html.escape(customer_name)}</code> • <code>{quantity:,}</code> views"
+            f" · <code>💳 {int(item['credits']):,}</code> credits\\n"
+            f"<code>{html.escape(date_label)}</code>"
             + (
                 f' · <a href="{html.escape(post_url, quote=True)}">Open Tweet</a>'
                 if post_url.startswith(("https://x.com/", "https://twitter.com/")) else ""
             )
         )
-    body = "\n".join(lines) if len(lines) > 1 else lines[0] + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
-    keyboard_rows = [[
+
+    page_size = 5
+    total_pages = max(1, (len(matching_orders) + page_size - 1) // page_size)
+    page = min(max(1, page), total_pages)
+    start = (page - 1) * page_size
+    page_orders = matching_orders[start:start + page_size]
+    heading = "Completed" if order_filter == "completed" else "Processing"
+    lines = [f"<b>{heading} · Page {page} of {total_pages}</b>"]
+    if page_orders:
+        lines.extend(page_orders)
+        body = "\\n\\n".join(lines)
+    else:
+        body = lines[0] + "\\n\\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
+
+    keyboard_rows = []
+    navigation = []
+    if page > 1:
+        navigation.append(InlineKeyboardButton(
+            style="success", text="← Previous",
+            callback_data=f"xviews:orders:{order_filter}:{page - 1}",
+        ))
+    if page < total_pages:
+        navigation.append(InlineKeyboardButton(
+            style="success", text="Next →",
+            callback_data=f"xviews:orders:{order_filter}:{page + 1}",
+        ))
+    if navigation:
+        keyboard_rows.append(navigation)
+    keyboard_rows.append([
         InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
-    ]]
+    ])
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
     await call.answer()
-
 
 
 @router.callback_query(F.data == "xviews:tweets")
