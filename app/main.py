@@ -24,7 +24,7 @@ from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
 from .raid_reader import raid_reader_worker
-from .x_dev_diagnostics import admin_router as x_dev_admin_router, x_dev_diagnostics_runtime
+from .x_dev_diagnostics import x_dev_diagnostics_runtime
 from .volboo import volboo_event_worker, volboo_service
 from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
@@ -87,7 +87,6 @@ logger = logging.getLogger(__name__)
 
 bot: Bot | None = None
 dp = build_dispatcher()
-dp.include_router(x_dev_admin_router)
 
 polling_task: asyncio.Task | None = None
 notification_task: asyncio.Task | None = None
