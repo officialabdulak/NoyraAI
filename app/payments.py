@@ -182,7 +182,7 @@ class PaymentService:
     def _decrypt_deposit_wallet_key(
         self, encrypted_value: str, expected_address: str
     ) -> tuple[str, bool]:
-        """Decrypt a wallet key, optionally using the one-time legacy key during safe rotation.
+        """Decrypt a wallet key, optionally using a configured legacy recovery key.
 
         Returns (private_key, used_previous_key). Never logs key material.
         """
