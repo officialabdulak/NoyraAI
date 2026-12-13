@@ -449,6 +449,11 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
 
     async def __call__(self, handler, event, data: dict):
         user = getattr(event, "from_user", None)
+        # X-link callbacks persist their own state in x_link_pending and do
+        # not use the generic workflow snapshot. Bypass its restore/checkpoint
+        # lock so the first Send tap is handled immediately.
+        if isinstance(event, CallbackQuery) and str(event.data or "").startswith("xlink:"):
+            return await handler(event, data)
         telegram_id = int(user.id) if user and getattr(user, "id", None) else None
         if telegram_id is None:
             return await handler(event, data)
@@ -480,6 +485,10 @@ class CallbackButtonSelectionMiddleware(BaseMiddleware):
     """Turn the pressed inline button blue while keeping other buttons green."""
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
+        # Do not edit the setup keyboard before processing X-link callbacks.
+        # The callback handler should own the first tap without an animation race.
+        if str(event.data or "").startswith("xlink:"):
+            return await handler(event, data)
         message = event.message
         markup = getattr(message, "reply_markup", None) if message else None
         if markup and event.data and hasattr(message, "edit_reply_markup"):
@@ -2986,12 +2995,6 @@ async def feedback_prompt_worker(bot) -> None:
         await asyncio.sleep(60)
 
 
-def _x_link_send_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Send", callback_data="xlink:send")
-    ]])
-
-
 def _x_link_confirm_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="Yes", callback_data="xlink:yes"),
@@ -3009,7 +3012,6 @@ async def _show_x_link_setup(message: Message, telegram_id: int | None = None) -
     prompt = await message.answer(
         _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
-        reply_markup=_x_link_send_keyboard(),
     )
     await x_identity.save_setup_prompt(
         int(telegram_id or message.from_user.id),
@@ -3037,10 +3039,12 @@ async def x_link_send(call: CallbackQuery):
     if role not in {"user", "admin"}:
         await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
         return
+    # Acknowledge Telegram immediately; do not make the user tap again
+    # while the database records the pending username-input state.
+    await call.answer("Send your X username in this chat.")
     await x_identity.begin_username_input(
         telegram_id, int(call.message.chat.id), int(call.message.message_id)
     )
-    await call.answer("Now send your X username in this chat.")
 
 
 @router.callback_query(F.data == "xlink:edit")
@@ -3054,7 +3058,6 @@ async def x_link_edit(call: CallbackQuery):
     await call.message.edit_text(
         _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
-        reply_markup=_x_link_send_keyboard(),
     )
     await x_identity.save_setup_prompt(
         telegram_id, int(call.message.chat.id), int(call.message.message_id)
@@ -3072,7 +3075,6 @@ async def x_link_confirm(call: CallbackQuery):
     if not username:
         await call.answer("Please enter your X username again.", show_alert=True)
         return
-    await call.answer()
     try:
         await call.message.edit_text(
             "Checking your X profile... please wait.",
@@ -3089,7 +3091,6 @@ async def x_link_confirm(call: CallbackQuery):
         await call.message.edit_text(
             f"{html.escape(str(exc))}\n\n{_X_LINK_SETUP_TEXT}",
             parse_mode=ParseMode.HTML,
-            reply_markup=_x_link_send_keyboard(),
         )
         await x_identity.save_setup_prompt(
             telegram_id, int(call.message.chat.id), int(call.message.message_id)
@@ -3102,7 +3103,6 @@ async def x_link_confirm(call: CallbackQuery):
             "I couldn't check your X profile right now. Please try linking again shortly.\n\n"
             + _X_LINK_SETUP_TEXT,
             parse_mode=ParseMode.HTML,
-            reply_markup=_x_link_send_keyboard(),
         )
         await x_identity.save_setup_prompt(
             telegram_id, int(call.message.chat.id), int(call.message.message_id)
@@ -13416,7 +13416,6 @@ async def generate_from_text(
                                 message_id=int(prompt_message_id),
                                 text=_X_LINK_SETUP_TEXT,
                                 parse_mode=ParseMode.HTML,
-                                reply_markup=_x_link_send_keyboard(),
                             )
                             await x_identity.save_setup_prompt(
                                 telegram_id, int(prompt_chat_id), int(prompt_message_id)
@@ -13440,7 +13439,6 @@ async def generate_from_text(
                                 + _X_LINK_SETUP_TEXT
                             ),
                             parse_mode=ParseMode.HTML,
-                            reply_markup=_x_link_send_keyboard(),
                         )
                         await x_identity.save_setup_prompt(
                             telegram_id, int(prompt_chat_id), int(prompt_message_id)
