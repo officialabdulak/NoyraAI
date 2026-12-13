@@ -5792,9 +5792,8 @@ async def x_views_confirm(call: CallbackQuery):
         if refunded:
             status_text = (
                 "❌ <b>X Views order failed.</b>\n\n"
-                f"Quantity: {quantity:,} views\n"
-                f"Cost: {credits:,} credits\n\n"
-                f"✅ <b>{credits:,} credits refunded</b> to your balance."
+                f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
+                f"✔ <b>{credits:,} credits refunded to your balance.</b>"
             )
         else:
             status_text = (
