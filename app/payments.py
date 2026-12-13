@@ -405,9 +405,9 @@ class PaymentService:
     async def audit_sweep_receipts(self) -> dict[str, Any]:
         """Read-only verification of stored sweep hashes against chain receipts and token logs."""
         rows = await pool().fetch(
-            """SELECT p.id AS payment_id,p.status AS payment_status,p.sweep_tx_hash,
+            """SELECT p.id AS payment_id,p.status AS payment_status,p.amount,p.sweep_tx_hash,
                       pi.deposit_address,pm.chain_id,pm.rpc_url,pm.network_name,
-                      pm.token_address,pm.token_symbol
+                      pm.token_address,pm.token_symbol,pm.token_decimals
                FROM payments p
                JOIN payment_intents pi ON pi.id=p.intent_id
                JOIN payment_methods pm ON pm.id=p.payment_method_id
@@ -428,6 +428,9 @@ class PaymentService:
                 "deposit_address": str(row["deposit_address"]),
                 "status": "missing_sweep_hash",
                 "matching_transfer_raw": "0",
+                "expected_transfer_raw": str(
+                    int(Decimal(str(row["amount"])) * (Decimal(10) ** int(row["token_decimals"])))
+                ),
             }
             if not item["sweep_tx_hash"]:
                 return item
@@ -458,7 +461,11 @@ class PaymentService:
                         and Web3.to_checksum_address(event["args"]["to"]) == treasury_address
                     )
                     item["matching_transfer_raw"] = str(matching_raw)
-                    item["status"] = "verified" if matching_raw > 0 else "missing_matching_transfer"
+                    expected_raw = int(item["expected_transfer_raw"])
+                    item["status"] = (
+                        "verified" if matching_raw >= expected_raw
+                        else "missing_matching_transfer"
+                    )
             except Exception as exc:
                 # Keep exception text out of the report; provider URLs can contain credentials.
                 logger.warning(
