@@ -644,9 +644,18 @@ async def mark_x_views_completion_notified(order_id: str) -> bool:
 async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
     """Return consistent X Views totals, separating active, completed, and refunded orders."""
     non_refunded_filter = """status NOT IN ('rejected','failed','refunded','cancelled','canceled')"""
-    completed_filter = """status IN ('completed','complete','success','successful','finished')"""
+    # Match the status page: slow-drip orders remain Processing until all
+    # requested views are delivered, even if the provider batch status is completed.
+    slow_incomplete_filter = """(
+        delivery_type='slow'
+        AND COALESCE(
+            (delivery_state->>'remaining_views')::bigint,
+            GREATEST(quantity::bigint-COALESCE((delivery_state->>'completed_views')::bigint,0),0)
+        ) > 0
+    )"""
+    completed_filter = """status IN ('completed','complete','success','successful','finished') AND NOT """ + slow_incomplete_filter
     failed_filter = """status IN ('rejected','failed','refunded','cancelled','canceled')"""
-    processing_filter = """status IN ('submitting','pending','processing','checking','in_progress','partial','queued','awaiting')"""
+    processing_filter = """status IN ('submitting','pending','processing','checking','in_progress','in progress','partial','queued','awaiting') OR """ + slow_incomplete_filter
 
     summary = await pool().fetchrow(
         f"""SELECT COUNT(*) FILTER (WHERE {non_refunded_filter}) AS orders,

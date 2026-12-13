@@ -59,8 +59,10 @@ def test_x_views_admin_analytics_counts_all_non_refunded_orders(monkeypatch):
     bonus_sql = next(query for query in fake_pool.fetchrow_queries if "WITH grant_totals" in query)
 
     assert "status NOT IN ('rejected','failed','refunded','cancelled','canceled')" in summary_sql
-    assert "COUNT(*) FILTER (WHERE status IN ('completed','complete','success','successful','finished')) AS completed" in summary_sql
-    assert "COUNT(*) FILTER (WHERE status IN ('submitting','pending','processing','checking','in_progress','partial','queued','awaiting')) AS pending" in summary_sql
+    assert "status IN ('completed','complete','success','successful','finished') AND NOT" in summary_sql
+    assert "status IN ('submitting','pending','processing','checking','in_progress','in progress','partial','queued','awaiting') OR" in summary_sql
+    assert "delivery_type='slow'" in summary_sql
+    assert "delivery_state->>'remaining_views'" in summary_sql
     assert "WHERE o.status NOT IN ('rejected','failed','refunded','cancelled','canceled')" in buyer_sql
     assert "FILTER (WHERE status NOT IN ('rejected','failed','refunded','cancelled','canceled'))" in bonus_sql
     assert result["summary"]["orders"] == 4
