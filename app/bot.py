@@ -3032,21 +3032,6 @@ class XIdentityGateMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
-@router.callback_query(F.data == "xlink:send")
-async def x_link_send(call: CallbackQuery):
-    telegram_id = int(call.from_user.id)
-    role = await role_for(telegram_id)
-    if role not in {"user", "admin"}:
-        await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
-        return
-    # Acknowledge Telegram immediately; do not make the user tap again
-    # while the database records the pending username-input state.
-    await call.answer("Send your X username in this chat.")
-    await x_identity.begin_username_input(
-        telegram_id, int(call.message.chat.id), int(call.message.message_id)
-    )
-
-
 @router.callback_query(F.data == "xlink:edit")
 async def x_link_edit(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
