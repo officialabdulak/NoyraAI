@@ -4250,14 +4250,53 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     return [dict(row) for row in rows]
 
 
-async def list_x_views_orders(telegram_id: int, limit: int = 10) -> list[dict]:
+async def list_x_views_orders(
+    telegram_id: int, limit: int = 10, offset: int = 0,
+    order_filter: str | None = None,
+) -> list[dict]:
+    terminal_completed = """(
+        status = 'completed'
+        OR status IN ('cancelled', 'canceled')
+        OR (
+            status = 'refunded'
+            AND LOWER(COALESCE(provider_response->>'status', '')) IN ('cancelled', 'canceled')
+        )
+    )"""
+    filter_sql = (
+        f" AND {terminal_completed}" if order_filter == "completed"
+        else f" AND NOT {terminal_completed}" if order_filter == "processing"
+        else ""
+    )
     rows = await pool().fetch(
-        """SELECT id,quantity,credits,status,created_at,provider,provider_order_id,post_url,provider_response,delivery_type,delivery_state
-           FROM x_views_orders WHERE telegram_id=$1
-           ORDER BY created_at DESC LIMIT $2""",
-        int(telegram_id), max(1, min(int(limit), 20)),
+        f"""SELECT id,quantity,credits,status,created_at,provider,provider_order_id,post_url,provider_response,delivery_type,delivery_state
+            FROM x_views_orders WHERE telegram_id=$1{filter_sql}
+            ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
+        int(telegram_id), max(1, min(int(limit), 20)), max(0, int(offset)),
     )
     return [dict(row) for row in rows]
+
+
+async def count_x_views_orders(
+    telegram_id: int, order_filter: str | None = None,
+) -> int:
+    terminal_completed = """(
+        status = 'completed'
+        OR status IN ('cancelled', 'canceled')
+        OR (
+            status = 'refunded'
+            AND LOWER(COALESCE(provider_response->>'status', '')) IN ('cancelled', 'canceled')
+        )
+    )"""
+    filter_sql = (
+        f" AND {terminal_completed}" if order_filter == "completed"
+        else f" AND NOT {terminal_completed}" if order_filter == "processing"
+        else ""
+    )
+    count = await pool().fetchval(
+        f"SELECT COUNT(*) FROM x_views_orders WHERE telegram_id=$1{filter_sql}",
+        int(telegram_id),
+    )
+    return int(count or 0)
 
 
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
