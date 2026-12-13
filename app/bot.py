@@ -837,6 +837,86 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
             logger.warning("[SIGNUP] Could not notify Super Admin %s for Telegram ID %s", admin_id, user.id, exc_info=True)
 
 
+async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
+    """Notify both sides after a first-time referral has been recorded and rewarded."""
+    referrer_id = onboarding.get("referrer_telegram_id")
+    if not referrer_id:
+        return
+
+    referrer_id = int(referrer_id)
+    signup_bonus = max(0, int(onboarding.get("signup_bonus") or 0))
+    referral_signup_bonus = max(0, int(onboarding.get("referral_signup_bonus") or 0))
+    referrer_reward = max(0, int(onboarding.get("referrer_reward") or 0))
+    referrer_role = str(onboarding.get("referrer_role") or "user").lower()
+
+    new_user_lines = [
+        "<b>Welcome to Noyra AI!</b>",
+        "",
+        "You joined using a referral link.",
+    ]
+    if signup_bonus:
+        new_user_lines.append(
+            f"<b>Signup reward:</b> {signup_bonus:,} trial credits have been added."
+        )
+    if referral_signup_bonus:
+        new_user_lines.append(
+            f"<b>Referral bonus:</b> {referral_signup_bonus:,} credits have been added."
+        )
+    new_user_lines.extend([
+        "",
+        "Your X Views signup bonus is separate from these credits.",
+    ])
+    new_user_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+    ]])
+    try:
+        await bot.send_message(
+            int(user.id), "\n".join(new_user_lines),
+            parse_mode=ParseMode.HTML, reply_markup=new_user_keyboard,
+        )
+    except Exception:
+        logger.warning(
+            "[REFERRAL] Could not notify new user %s about signup reward",
+            user.id, exc_info=True,
+        )
+
+    referrer_lines = [
+        "<b>New referral joined Noyra AI</b>",
+        "",
+        "Someone joined using your referral link.",
+    ]
+    if referrer_reward:
+        referrer_lines.append(
+            f"<b>+{referrer_reward:,} credits</b> have been added to your balance."
+        )
+        referrer_lines.append(
+            "You will also earn <b>5%</b> of this referral's successful credit purchases."
+        )
+    elif referrer_role == "admin":
+        referrer_lines.append(
+            "<b>25% purchase commission</b> applies to this referral's successful credit purchases."
+        )
+    elif referrer_role == "super_admin":
+        referrer_lines.append("The referral has been recorded successfully.")
+    else:
+        referrer_lines.append("Your referral has been recorded successfully.")
+    referrer_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+    ]])
+    try:
+        await bot.send_message(
+            referrer_id, "\n".join(referrer_lines),
+            parse_mode=ParseMode.HTML, reply_markup=referrer_keyboard,
+        )
+    except Exception:
+        logger.warning(
+            "[REFERRAL] Could not notify referrer %s about new user %s",
+            referrer_id, user.id, exc_info=True,
+        )
+
+
 async def recover_recent_signup_admin_alerts(bot, limit: int = 100) -> int:
     """Retry signup alerts missing for any currently configured Super Admin."""
     admin_ids = [int(admin_id) for admin_id in get_settings().super_admin_ids]
@@ -2803,6 +2883,14 @@ async def start_command(message: Message, command: CommandObject):
                 )
             except Exception:
                 logger.exception("[SIGNUP] New-user Super Admin alert failed for Telegram ID %s", user.id)
+
+            if onboarding.get("referrer_telegram_id"):
+                try:
+                    await _notify_referral_signup(
+                        bot=message.bot, user=user, onboarding=onboarding
+                    )
+                except Exception:
+                    logger.exception("[REFERRAL] Signup notification flow failed for Telegram ID %s", user.id)
     except Exception:
         # A referral/onboarding write must never prevent a user from opening
         # their dashboard.

@@ -4389,6 +4389,17 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
             if not inserted:
                 return {"is_new": False, "signup_bonus": 0, "referrer_reward": 0, "launch_position": None}
 
+            # Scope reward idempotency keys to this account lifecycle. Historical
+            # anonymized ledger rows remain intact when a Telegram account is
+            # deleted, so Telegram ID alone is not a safe unique reward key.
+            account_user_id = await conn.fetchval(
+                "SELECT user_id FROM user_accounts WHERE telegram_id=$1",
+                telegram_id,
+            )
+            if not account_user_id:
+                raise RuntimeError("New user account is missing its Noyra ID")
+            lifecycle_key = str(account_user_id)
+
             if referrer:
                 commission_percent = 25 if referrer_role == "admin" else 0 if referrer_role == "super_admin" else 5
                 await conn.execute(
@@ -4415,7 +4426,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     "UPDATE user_onboarding SET signup_bonus=$2 WHERE telegram_id=$1",
                     telegram_id, bonus,
                 )
-                ref = f"launch-signup:{telegram_id}"
+                ref = f"launch-signup:{telegram_id}:{lifecycle_key}"
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,$4,$5::jsonb)
@@ -4443,7 +4454,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
                        ON CONFLICT(reference) DO NOTHING RETURNING id""",
-                    telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}",
+                    telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}:{lifecycle_key}",
                     json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role}),
                 )
                 if credited:
@@ -4458,7 +4469,7 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
                        ON CONFLICT(reference) DO NOTHING RETURNING id""",
-                    referrer, f"referral-signup:{telegram_id}",
+                    referrer, f"referral-signup:{telegram_id}:{lifecycle_key}",
                     json.dumps({"referred_user_id": telegram_id}),
                 )
                 if credited:
