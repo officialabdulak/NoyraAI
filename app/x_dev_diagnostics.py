@@ -6,13 +6,17 @@ from typing import Any
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ParseMode
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from .config import get_settings
 from .secure_config import set_encrypted_setting
 
 logger = logging.getLogger(__name__)
+
+
+def _is_super_admin(user_id: int) -> bool:
+    return int(user_id) in get_settings().super_admin_ids
 
 
 class XDeveloperDiagnosticsRuntime:
