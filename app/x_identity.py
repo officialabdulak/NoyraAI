@@ -169,6 +169,7 @@ def _profile_author_id(reply: dict) -> str:
 
 async def _tweet_has_reply_from_user(
     tweet_id: str,
+    conversation_id: str,
     x_user_id: str,
     x_username: str,
     client: httpx.AsyncClient,
@@ -180,7 +181,7 @@ async def _tweet_has_reply_from_user(
     cursor = ""
     for _ in range(5):
         params = {
-            "query": f"conversation_id:{tweet_id} from:{x_username}",
+            "query": f"conversation_id:{conversation_id} from:{x_username}",
             "queryType": "Latest",
         }
         if cursor:
@@ -263,6 +264,37 @@ async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: dateti
         )
     return [str(row["tweet_id"]) for row in rows]
 
+async def _fetch_available_tweet_conversations(
+    tweet_ids: list[str],
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str,
+) -> dict[str, str]:
+    settings = get_settings()
+    endpoint = str(settings.TWITTERAPI_IO_TWEET_ENDPOINT or "/twitter/tweets").strip()
+    if not endpoint.startswith("/"):
+        endpoint = "/" + endpoint
+    conversations: dict[str, str] = {}
+    for offset in range(0, len(tweet_ids), 50):
+        batch = tweet_ids[offset:offset + 50]
+        response = await client.get(
+            f"{base_url}{endpoint}",
+            headers={"X-API-Key": api_key},
+            params={"tweet_ids": ",".join(batch)},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if str(payload.get("status", "success")).lower() != "success":
+            raise RuntimeError(str(payload.get("msg") or "Could not validate submitted tweet links"))
+        for tweet in payload.get("tweets") or []:
+            if not isinstance(tweet, dict):
+                continue
+            tweet_id = str(tweet.get("id") or "")
+            if tweet_id in batch:
+                conversations[tweet_id] = str(tweet.get("conversationId") or tweet_id)
+    return conversations
+
+
 async def _verify_sample(tweet_ids: list[str], x_user_id: str, x_username: str) -> dict:
     settings = get_settings()
     api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
@@ -272,18 +304,37 @@ async def _verify_sample(tweet_ids: list[str], x_user_id: str, x_username: str) 
     semaphore = asyncio.Semaphore(5)
     timeout = httpx.Timeout(25, connect=8)
     async with httpx.AsyncClient(timeout=timeout) as client:
+        available = await _fetch_available_tweet_conversations(tweet_ids, client, base_url, api_key)
+        eligible_ids = list(available)
+        if len(eligible_ids) < 10:
+            return {
+                "sample_size": len(eligible_ids),
+                "matches": 0,
+                "required": math.ceil(len(eligible_ids) * 0.90),
+                "passed": False,
+                "inconclusive": True,
+                "reason": "fewer_than_10_accessible_tweet_links",
+            }
+
         async def check(tweet_id: str):
             async with semaphore:
                 return await _tweet_has_reply_from_user(
-                    tweet_id, x_user_id, x_username, client, base_url, api_key
+                    tweet_id, available[tweet_id], x_user_id, x_username,
+                    client, base_url, api_key,
                 )
-        results = await asyncio.gather(*(check(tweet_id) for tweet_id in tweet_ids), return_exceptions=True)
+        results = await asyncio.gather(*(check(tweet_id) for tweet_id in eligible_ids), return_exceptions=True)
     errors = [item for item in results if isinstance(item, BaseException)]
     if errors:
-        raise RuntimeError(f"{len(errors)} of {len(tweet_ids)} X reply lookups failed; verification is inconclusive")
+        raise RuntimeError(f"{len(errors)} of {len(eligible_ids)} X reply searches failed; verification is inconclusive")
     matches = sum(1 for item in results if item is True)
-    required = math.ceil(len(tweet_ids) * 0.90)
-    return {"sample_size": len(tweet_ids), "matches": matches, "required": required, "passed": matches >= required}
+    required = math.ceil(len(eligible_ids) * 0.90)
+    return {
+        "sample_size": len(eligible_ids),
+        "unavailable_links": len(tweet_ids) - len(eligible_ids),
+        "matches": matches,
+        "required": required,
+        "passed": matches >= required,
+    }
 
 def _next_daily_check() -> datetime:
     now = datetime.now(timezone.utc)
@@ -379,6 +430,17 @@ async def _run_verification(bot, row: dict, *, initial: bool) -> None:
             "<b>Noyra X identity check inconclusive</b>\n\n"
             f"X account: @{username}\nTelegram ID: <code>{telegram_id}</code>\n"
             f"Reason: {html.escape(str(exc)[:500])}\n\nNo abuse decision was made.",
+        )
+        return
+
+    if result.get("inconclusive"):
+        await pool().execute(
+            """UPDATE x_linked_accounts
+               SET initial_check_pending=FALSE,verification_status='insufficient_sample',
+                   verification_baseline_at=NOW(),next_check_at=NULL,
+                   updated_at=NOW(),last_result=$2::jsonb
+               WHERE telegram_id=$1""",
+            telegram_id, json.dumps(result),
         )
         return
 
