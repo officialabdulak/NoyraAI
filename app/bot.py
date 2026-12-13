@@ -2072,10 +2072,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         for index, order in enumerate(orders, orders_page * page_size + 1):
             display_name = html.escape(str(order.get("display_name") or "Unknown"))
             telegram_id = int(order.get("telegram_id") or 0)
-            buyer = (
-                f'<a href="tg://user?id={telegram_id}">{display_name}</a>'
-                if telegram_id else display_name
-            )
+            customer_name = display_name
             raw_status = str(order.get("status") or "unknown")
             delivery_type = str(order.get("delivery_type") or "quick").lower()
             delivery_state = order.get("delivery_state") or {}
@@ -2105,8 +2102,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             quantity = int(order.get("quantity") or 0)
             credits = int(order.get("credits") or 0)
             lines.append(
-                f"<b>{index}.</b> <code>{order_id}</code> · {status_text}\n"
-                f"{buyer} • <code>{quantity:,}</code> views · 💳 <code>{credits:,}</code> credits\n"
+                f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\n"
+                f"<code>{customer_name}</code> • <code>{quantity:,}</code> views · <code>💳 {credits:,}</code> credits\n"
                 f"<code>{date_text}</code> · <a href=\"{post_url}\">Open Tweet</a>"
             )
             lines.append("")
@@ -5436,145 +5433,106 @@ async def x_views_orders(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data.startswith("xviews:orders:"))
+@router.callback_query(F.data.in_({"xviews:orders:processing", "xviews:orders:completed"}))
 async def x_views_orders_filter(call: CallbackQuery):
-    parts = call.data.split(":")
-    if len(parts) < 3 or parts[2] not in {"processing", "completed"}:
-        await call.answer("That order page is unavailable.", show_alert=True)
-        return
-    try:
-        page = max(1, int(parts[3])) if len(parts) > 3 else 1
-    except (TypeError, ValueError):
-        page = 1
-    await _render_x_views_orders(call, parts[2], page=page)
+    order_filter = call.data.rsplit(":", 1)[-1]
+    await _render_x_views_orders(call, order_filter)
 
 
-async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page: int = 1):
+async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
-    # Load the complete order history before filtering and paging so no older
-    # orders disappear just because they fall outside the latest 20 records.
-    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10000)
-    matching_orders = []
-    for item in orders:
-        quantity = max(0, int(item.get("quantity") or 0))
-        current_status = str(item["status"])
-        provider_order_id = item.get("provider_order_id")
-        provider = item.get("provider")
-        provider_data = item.get("provider_response") if isinstance(item.get("provider_response"), dict) else {}
-        delivery_type = str(item.get("delivery_type") or "quick").lower()
-        delivery_state = item.get("delivery_state") or {}
-        if isinstance(delivery_state, str):
-            try:
-                delivery_state = json.loads(delivery_state)
-            except (TypeError, ValueError):
+    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
+    valid_tweet_links = []
+    if orders:
+        lines = ["<b>Completed Orders</b>" if order_filter == "completed" else "<b>Processing Orders</b>"]
+        for item in orders:
+            quantity = max(0, int(item.get("quantity") or 0))
+            current_status = str(item["status"])
+            provider_order_id = item.get("provider_order_id")
+            provider = item.get("provider")
+            provider_data = item.get("provider_response") if isinstance(item.get("provider_response"), dict) else {}
+            delivery_type = str(item.get("delivery_type") or "quick").lower()
+            delivery_state = item.get("delivery_state") or {}
+            if isinstance(delivery_state, str):
+                try:
+                    delivery_state = json.loads(delivery_state)
+                except (TypeError, ValueError):
+                    delivery_state = {}
+            if not isinstance(delivery_state, dict):
                 delivery_state = {}
-        if not isinstance(delivery_state, dict):
-            delivery_state = {}
-        if delivery_type != "slow" and current_status in {"processing", "pending", "in_progress", "partial"} and provider_order_id:
+            if delivery_type != "slow" and current_status in {"processing", "pending", "in_progress", "partial"} and provider_order_id:
+                try:
+                    fresh_data = (
+                        await rss_client.order_status(str(provider_order_id))
+                        if provider == "rss"
+                        else await owlet_client.order_status(str(provider_order_id))
+                    )
+                    if isinstance(fresh_data, dict):
+                        provider_data = fresh_data
+                        raw_status = str(fresh_data.get("status") or current_status)
+                        normalized = raw_status.strip().lower().replace(" ", "_")
+                        if normalized in {"completed", "partial", "processing", "pending", "canceled", "cancelled", "failed", "in_progress"}:
+                            current_status = normalized
+                            await repository.update_x_views_order(
+                                str(item["id"]), status=current_status,
+                                provider_response=fresh_data,
+                            )
+                except (RssError, OwletError):
+                    pass
+            remains_raw = provider_data.get("remains", provider_data.get("remaining", provider_data.get("remaining_views")))
             try:
-                fresh_data = (
-                    await rss_client.order_status(str(provider_order_id))
-                    if provider == "rss"
-                    else await owlet_client.order_status(str(provider_order_id))
+                remaining = max(0, min(quantity, int(float(remains_raw)))) if remains_raw is not None else (
+                    0 if current_status == "completed" else quantity
                 )
-                if isinstance(fresh_data, dict):
-                    provider_data = fresh_data
-                    raw_status = str(fresh_data.get("status") or current_status)
-                    normalized = raw_status.strip().lower().replace(" ", "_")
-                    if normalized in {"completed", "partial", "processing", "pending", "canceled", "cancelled", "failed", "in_progress"}:
-                        current_status = normalized
-                        await repository.update_x_views_order(
-                            str(item["id"]), status=current_status,
-                            provider_response=fresh_data,
-                        )
-            except (RssError, OwletError):
-                pass
-        remains_raw = provider_data.get("remains", provider_data.get("remaining", provider_data.get("remaining_views")))
-        try:
-            remaining = max(0, min(quantity, int(float(remains_raw)))) if remains_raw is not None else (
-                0 if current_status == "completed" else quantity
+            except (TypeError, ValueError, OverflowError):
+                remaining = 0 if current_status == "completed" else quantity
+            if delivery_type == "slow" and delivery_state:
+                delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
+                remaining = max(0, quantity - delivered)
+                # Provider batch status may be completed while the overall
+                # Slow Drip order still has undelivered views. Show Processing
+                # until the full order quantity has actually been delivered.
+                current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
+            else:
+                delivered = max(0, quantity - remaining)
+            is_completed = remaining == 0 and delivered >= quantity
+            if order_filter == "completed" and not is_completed:
+                continue
+            if order_filter == "processing" and is_completed:
+                continue
+            display_status = "Completed" if is_completed else "Processing"
+            short_id = str(item["id"])[:8].upper()
+            lines.append(
+                f"\n<code>{short_id}</code> · {quantity:,} views"
+                f" · {int(item['credits']):,} credits"
+                f"\nStatus: <b>{display_status}</b>"
+                f"\nDelivered: <b>{delivered:,}</b> · Remaining: <b>{remaining:,}</b>"
             )
-        except (TypeError, ValueError, OverflowError):
-            remaining = 0 if current_status == "completed" else quantity
-        if delivery_type == "slow" and delivery_state:
-            delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
-            remaining = max(0, quantity - delivered)
-            current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
-        else:
-            delivered = max(0, quantity - remaining)
-        is_completed = remaining == 0 and delivered >= quantity
-        if order_filter == "completed" and not is_completed:
-            continue
-        if order_filter == "processing" and is_completed:
-            continue
-
-        display_status = "Completed" if is_completed else "Processing"
-        short_id = str(item["id"])[:8].upper()
-        post_url = str(item.get("post_url") or "").strip()
-        author_match = re.match(r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([^/?#]+)", post_url, re.IGNORECASE)
-        customer_name = author_match.group(1) if author_match else "Unknown"
-        created_at = item.get("created_at")
-        try:
-            if isinstance(created_at, str):
-                created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-            if created_at.tzinfo is None:
-                created_at = created_at.replace(tzinfo=timezone.utc)
-            created_at = created_at.astimezone(timezone(timedelta(hours=1)))
-            date_label = created_at.strftime("%d %b · %I:%M %p").replace(" 0", " ")
-        except (AttributeError, TypeError, ValueError):
-            date_label = "Date unavailable"
-
-        matching_orders.append(
-            f"<code>{html.escape(short_id)}</code> · <code>{html.escape(display_status)}</code>\n"
-            f"<code>{html.escape(customer_name)}</code> • <code>{quantity:,}</code> views"
-            f" · <code>💳 {int(item['credits']):,}</code> credits\n"
-            f"<code>{html.escape(date_label)}</code>"
-            + (
-                f' · <a href="{html.escape(post_url, quote=True)}">Open Tweet</a>'
-                if post_url.startswith(("https://x.com/", "https://twitter.com/")) else ""
-            )
-        )
-
-    page_size = 5
-    total_pages = max(1, (len(matching_orders) + page_size - 1) // page_size)
-    page = min(max(1, page), total_pages)
-    start = (page - 1) * page_size
-    page_orders = matching_orders[start:start + page_size]
-    heading = "Completed" if order_filter == "completed" else "Processing"
-    lines = [f"<b>{heading} · Page {page} of {total_pages}</b>"]
-    if page_orders:
-        lines.extend(page_orders)
-        body = "\n\n".join(lines)
+            post_url = str(item.get("post_url") or "").strip()
+            if post_url.startswith(("https://x.com/", "https://twitter.com/")):
+                valid_tweet_links.append(post_url)
+        body = "\n".join(lines) if len(lines) > 1 else lines[0] + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
     else:
-        body = lines[0] + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
-
+        heading = "<b>Completed Orders</b>" if order_filter == "completed" else "<b>Processing Orders</b>"
+        body = heading + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
     keyboard_rows = []
-    navigation = []
-    if page > 1:
-        navigation.append(InlineKeyboardButton(
-            style="success", text="← Previous",
-            callback_data=f"xviews:orders:{order_filter}:{page - 1}",
-        ))
-    if page < total_pages:
-        navigation.append(InlineKeyboardButton(
-            style="success", text="Next →",
-            callback_data=f"xviews:orders:{order_filter}:{page + 1}",
-        ))
-    if navigation:
-        keyboard_rows.append(navigation)
+    if valid_tweet_links:
+        keyboard_rows.append([
+            InlineKeyboardButton(style="success", text="View Tweet", callback_data="xviews:tweets")
+        ])
     keyboard_rows.append([
         InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
     ])
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
     )
     await call.answer()
+
 
 
 @router.callback_query(F.data == "xviews:tweets")
