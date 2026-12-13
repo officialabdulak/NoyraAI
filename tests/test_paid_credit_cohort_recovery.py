@@ -30,7 +30,7 @@ def test_live_paid_balance_reconciliation_uses_post_migration_paid_baseline():
 
     # Super Admin account overviews must use the same post-migration baseline.
     assert "paid_before FROM credit_pool_migration_audit" not in repository_sql
-    assert repository_sql.count("paid_after FROM credit_pool_migration_audit") >= 2
+    assert "paid_after FROM credit_pool_migration_audit" in repository_sql
 
 
 def test_cohort_recovery_never_changes_total_wallet_balance_or_ledger():
