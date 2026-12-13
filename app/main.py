@@ -22,7 +22,7 @@ from .notifications import notification_worker, subscriber_allowance_reset_worke
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_admin_gifts, trial_expiry_worker)
 from .blocked_users import cleanup_historical_blocked_users
-from . import subscriptions
+from . import subscriptions, x_identity
 from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker, volboo_service
 from .weekend_broadcast import weekend_broadcast_worker
@@ -103,6 +103,7 @@ paystack_checkout_cleanup_task: asyncio.Task | None = None
 purchase_alert_task: asyncio.Task | None = None
 signup_alert_task: asyncio.Task | None = None
 feature_vote_task: asyncio.Task | None = None
+x_identity_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -387,7 +388,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
 
     logger.info("Starting Noyra AI...")
 
@@ -426,6 +427,7 @@ async def lifespan(app: FastAPI):
         logger.exception('Could not recover previously paid Naira purchase notifications')
     payment_service.refresh_from_settings()
     await subscriptions.ensure_schema()
+    await x_identity.ensure_schema()
     await ensure_durable_batch_schema()
     await ensure_feature_vote_schema()
     try:
@@ -546,6 +548,11 @@ async def lifespan(app: FastAPI):
     feedback_prompt_task = asyncio.create_task(
         feedback_prompt_worker(bot),
         name="noyra-feedback-prompts",
+    )
+
+    x_identity_task = asyncio.create_task(
+        x_identity.x_identity_worker(bot),
+        name="noyra-x-identity-verification",
     )
 
     try:
@@ -677,6 +684,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Feedback prompt worker stopped with an error")
         feedback_prompt_task = None
+
+        if x_identity_task and not x_identity_task.done():
+            x_identity_task.cancel()
+            try:
+                await x_identity_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("X identity verification worker stopped with an error")
+        x_identity_task = None
 
         if paystack_checkout_cleanup_task and not paystack_checkout_cleanup_task.done():
             paystack_checkout_cleanup_task.cancel()
