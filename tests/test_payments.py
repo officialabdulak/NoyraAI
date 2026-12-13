@@ -407,7 +407,33 @@ def test_wallet_audit_flags_address_mismatch_without_changing_ciphertext(monkeyp
 
     assert result["legacy_wallets"]["address_mismatch"] == 1
     assert result["legacy_wallets"]["current_key_verified"] == 0
-    assert encrypted == Fernet(current_key).encrypt(account.key.hex().encode()).decode() or Fernet(current_key).decrypt(encrypted.encode()).decode() == account.key.hex()
+    assert Fernet(current_key).decrypt(encrypted.encode()).decode() == account.key.hex()
+
+
+
+def test_wallet_audit_reports_legacy_fallback_separately(monkeypatch):
+    current_key = Fernet.generate_key()
+    previous_key = Fernet.generate_key()
+    account = Account.create()
+    encrypted = Fernet(previous_key).encrypt(account.key.hex().encode()).decode()
+
+    class FakePool:
+        async def fetch(self, _query):
+            return [{"address": account.address, "encrypted_private_key": encrypted}]
+
+    service = PaymentService.__new__(PaymentService)
+    service.fernet = Fernet(current_key)
+    service.settings = SimpleNamespace(
+        WALLET_ENCRYPTION_KEY=current_key.decode(),
+        WALLET_ENCRYPTION_KEY_PREVIOUS=previous_key.decode(),
+    )
+    monkeypatch.setattr(payments_module, "pool", lambda: FakePool())
+
+    result = asyncio.run(service.audit_wallet_encryption())
+
+    assert result["legacy_wallets"]["previous_key_only"] == 1
+    assert result["legacy_wallets"]["current_key_verified"] == 0
+    assert result["legacy_wallets"]["wallets"][0]["key_source"] == "previous"
 
 
 def test_wallet_rotation_entrypoint_is_removed():
