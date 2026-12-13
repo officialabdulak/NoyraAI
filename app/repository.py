@@ -558,7 +558,7 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
            WHERE delivery_type='slow'
              AND COALESCE(delivery_state->>'replacement_of_legacy_order','false') <> 'true'
              AND (
-                 status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled')
+                 status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled','canceled')
                  OR (
                      status='completed'
                      AND COALESCE((delivery_state->>'remaining_views')::bigint,0)>0
