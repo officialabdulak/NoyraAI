@@ -12041,7 +12041,7 @@ async def _handle_link_batch(
         charged_resume_ids = (
             await repository.get_charged_reply_request_ids(
                 telegram_id,
-                [str(item["request_id"]) for item in recovered_replies.values()],
+                [str(item["request_id"]) for item in recovered_replies.values() if isinstance(item, dict) and item.get("request_id")],
             )
             if payment_mode and recovered_replies else set()
         )
