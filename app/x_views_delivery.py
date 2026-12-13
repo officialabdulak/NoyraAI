@@ -245,6 +245,45 @@ def _is_pending_legacy_replacement(order: dict) -> bool:
     return isinstance(state, dict) and bool(state.get("replacement_pending_manual_review"))
 
 
+async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
+    """Refund a terminally failed X Views order and notify its owner."""
+    order_id = str(order.get("id") or "")
+    telegram_id = int(order.get("telegram_id") or 0)
+    if not order_id or not telegram_id:
+        return
+    try:
+        refunded = await repository.refund_x_views_order(order_id, reason=reason)
+    except Exception:
+        logger.exception("[X_VIEWS] Refund failed for terminal order %s", order_id[:8])
+        return
+
+    quantity = int(order.get("quantity") or 0)
+    credits = int(order.get("credits") or 0)
+    if refunded:
+        body = (
+            "<b>❌ X Views order failed.</b>\n\n"
+            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
+            f"✔ <b>{credits:,} credits refunded to your balance.</b>"
+        )
+    else:
+        logger.warning("[X_VIEWS] Terminal order %s was not refunded; notifying customer for review", order_id[:8])
+        body = (
+            "<b>❌ X Views order failed.</b>\n\n"
+            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
+            "Your refund is being reviewed. Please contact support."
+        )
+    try:
+        await bot.send_message(
+            telegram_id, body, parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+            ]]),
+        )
+    except Exception:
+        logger.exception("[X_VIEWS] Refund alert could not be sent for order %s", order_id[:8])
+
+
 async def _process_quick_order(bot, order: dict) -> None:
     provider = str(order.get("provider") or "").lower()
     provider_order_id = str(order.get("provider_order_id") or "").strip()
@@ -254,7 +293,7 @@ async def _process_quick_order(bot, order: dict) -> None:
     if not fresh:
         return
     status = _normalize_provider_status(fresh)
-    if status not in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
+    if status not in {"completed", "partial", "processing", "pending", "cancelled", "failed", "rejected", "in_progress"}:
         return
     if status == "completed" and _is_legacy_slow_replacement(order):
         # Run through the Quick Drip provider-status path while preserving the
@@ -283,6 +322,11 @@ async def _process_quick_order(bot, order: dict) -> None:
         await repository.update_x_views_order(
             str(order["id"]), status=status, provider_response=fresh,
         )
+    if status in {"failed", "rejected"}:
+        await _notify_failed_order(
+            bot, order, reason=f"Provider reported terminal status: {status}"
+        )
+        return
     if status == "completed" and not order.get("completion_notified_at"):
         await _notify_completed(
             bot, order, "slow" if _is_legacy_slow_replacement(order) else "quick"
@@ -380,6 +424,15 @@ async def _process_slow_order(bot, order: dict) -> None:
         current["last_response"] = fresh
         current["status"] = status
         current["last_checked_at"] = datetime.now(timezone.utc).isoformat()
+        if status in {"failed", "rejected"}:
+            await repository.update_x_views_delivery_state(
+                order_id, delivery_state=state, status="failed",
+                provider_response=fresh, clear_next_batch_at=True,
+            )
+            await _notify_failed_order(
+                bot, order, reason=f"Slow Drip provider batch reported terminal status: {status}"
+            )
+            return
         if not _is_batch_complete(status, fresh):
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=state, status=status,
