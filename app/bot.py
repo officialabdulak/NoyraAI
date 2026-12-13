@@ -13449,23 +13449,54 @@ async def generate_from_text(
                         await _show_x_link_setup(message)
                     return
 
-                try:
-                    await message.delete()
-                except Exception:
-                    logger.debug("[X_IDENTITY] Could not delete submitted X username message", exc_info=True)
+                confirmation_text = (
+                    "<b>Link this X account?</b>\n\n"
+                    f"@{html.escape(clean_username)}"
+                )
+                confirmation_ready = False
                 if prompt_chat_id and prompt_message_id:
-                    await message.bot.edit_message_text(
-                        chat_id=int(prompt_chat_id),
-                        message_id=int(prompt_message_id),
-                        text=(
-                            "<b>Link this X account?</b>\n\n"
-                            f"@{html.escape(clean_username)}"
-                        ),
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=_x_link_confirm_keyboard(),
-                    )
-                else:
-                    await _show_x_link_setup(message)
+                    try:
+                        await message.bot.edit_message_text(
+                            chat_id=int(prompt_chat_id),
+                            message_id=int(prompt_message_id),
+                            text=confirmation_text,
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=_x_link_confirm_keyboard(),
+                        )
+                        confirmation_ready = True
+                    except Exception:
+                        logger.exception(
+                            "[X_IDENTITY] Could not edit setup prompt into confirmation for Telegram ID %s; sending fallback",
+                            telegram_id,
+                        )
+
+                # Never delete the user's username until a confirmation prompt
+                # with working Yes/Edit buttons is safely visible.
+                if not confirmation_ready:
+                    try:
+                        fallback = await message.answer(
+                            confirmation_text,
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=_x_link_confirm_keyboard(),
+                        )
+                        await x_identity.save_setup_prompt(
+                            telegram_id, int(fallback.chat.id), int(fallback.message_id)
+                        )
+                        confirmation_ready = True
+                    except Exception:
+                        logger.exception(
+                            "[X_IDENTITY] Could not send fallback confirmation for Telegram ID %s",
+                            telegram_id,
+                        )
+
+                if confirmation_ready:
+                    try:
+                        await message.delete()
+                    except Exception:
+                        logger.debug(
+                            "[X_IDENTITY] Could not delete submitted X username message",
+                            exc_info=True,
+                        )
                 return
             if pending_x and pending_x.get("x_username"):
                 try:
