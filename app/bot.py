@@ -3005,14 +3005,16 @@ _X_LINK_SETUP_TEXT = (
 )
 
 
-async def _show_x_link_setup(message: Message) -> None:
+async def _show_x_link_setup(message: Message, telegram_id: int | None = None) -> None:
     prompt = await message.answer(
         _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
         reply_markup=_x_link_send_keyboard(),
     )
     await x_identity.save_setup_prompt(
-        int(message.from_user.id), int(prompt.chat.id), int(prompt.message_id)
+        int(telegram_id or message.from_user.id),
+        int(prompt.chat.id),
+        int(prompt.message_id),
     )
 
 
