@@ -5468,11 +5468,12 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, page: i
     await _delete_durable_x_views_state(int(call.from_user.id))
     page = max(0, int(page))
     page_size = 10
-    total_orders = await repository.count_x_views_orders(int(call.from_user.id))
+    total_orders = await repository.count_x_views_orders(int(call.from_user.id), order_filter=order_filter)
     total_pages = max(1, (total_orders + page_size - 1) // page_size)
     page = min(page, total_pages - 1)
     orders = await repository.list_x_views_orders(
         int(call.from_user.id), limit=page_size, offset=page * page_size,
+        order_filter=order_filter,
     )
     valid_tweet_links = []
     if orders:
