@@ -3000,6 +3000,18 @@ async def _show_x_link_setup(message: Message) -> None:
     )
 
 
+class XIdentityGateMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        if isinstance(event, CallbackQuery) and not str(event.data or "").startswith("xlink:"):
+            telegram_id = int(event.from_user.id)
+            if await role_for(telegram_id) == "user" and not await x_identity.get_linked_account(telegram_id):
+                await event.answer("Link your X account to continue.", show_alert=True)
+                if event.message:
+                    await _show_x_link_setup(event.message)
+                return None
+        return await handler(event, data)
+
+
 @router.callback_query(F.data == "xlink:send")
 async def x_link_send(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
@@ -13930,6 +13942,7 @@ def build_dispatcher() -> Dispatcher:
     workflow_middleware = PersistentUserWorkflowMiddleware()
     dispatcher.message.outer_middleware(workflow_middleware)
     dispatcher.callback_query.outer_middleware(workflow_middleware)
+    dispatcher.callback_query.outer_middleware(XIdentityGateMiddleware())
     dispatcher.callback_query.outer_middleware(CallbackButtonSelectionMiddleware())
     # Feature-vote handlers must precede the general message/callback handlers.
     dispatcher.include_router(feature_vote_router)
