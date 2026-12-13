@@ -62,6 +62,22 @@ def normalize_username(value: str) -> str:
 async def ensure_schema() -> None:
     await pool().execute(SCHEMA)
 
+async def save_setup_prompt(
+    telegram_id: int, chat_id: int, prompt_message_id: int
+) -> None:
+    await pool().execute(
+        """INSERT INTO x_link_pending(
+             telegram_id,x_username,awaiting_username,prompt_chat_id,prompt_message_id
+           ) VALUES($1,'',FALSE,$2,$3)
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET x_username='',awaiting_username=FALSE,
+               prompt_chat_id=EXCLUDED.prompt_chat_id,
+               prompt_message_id=EXCLUDED.prompt_message_id,
+               updated_at=NOW()""",
+        int(telegram_id), int(chat_id), int(prompt_message_id),
+    )
+
+
 async def begin_username_input(
     telegram_id: int, chat_id: int, prompt_message_id: int
 ) -> None:
