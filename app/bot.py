@@ -2992,11 +2992,24 @@ def _x_link_send_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
+def _x_link_confirm_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Yes", callback_data="xlink:yes"),
+        InlineKeyboardButton(style="primary", text="Edit", callback_data="xlink:edit"),
+    ]])
+
+
+_X_LINK_SETUP_TEXT = (
+    "<b>Set up your Noyra AI persona</b>\n\n"
+    "Send your X username to link your account."
+)
+
+
 async def _show_x_link_setup(message: Message) -> None:
     await message.answer(
-        "<b>Set up your Noyra AI persona</b>\n\n"
-        "Send your X username to link your account.",
+        _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
+        reply_markup=_x_link_send_keyboard(),
     )
 
 
@@ -3019,9 +3032,37 @@ async def x_link_send(call: CallbackQuery):
     if role not in {"user", "admin"}:
         await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
         return
+    await x_identity.begin_username_input(
+        telegram_id, int(call.message.chat.id), int(call.message.message_id)
+    )
+    await call.answer("Now send your X username in this chat.")
+
+
+@router.callback_query(F.data == "xlink:edit")
+async def x_link_edit(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    if await role_for(telegram_id) not in {"user", "admin"}:
+        await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
+        return
+    await x_identity.clear_pending_username(telegram_id)
+    await call.answer("You can enter a different X username.")
+    await call.message.edit_text(
+        _X_LINK_SETUP_TEXT,
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_link_send_keyboard(),
+    )
+
+
+@router.callback_query(F.data == "xlink:yes")
+async def x_link_confirm(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    role = await role_for(telegram_id)
+    if role not in {"user", "admin"}:
+        await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
+        return
     username = await x_identity.claim_pending_username(telegram_id)
     if not username:
-        await call.answer("Send your X username first.", show_alert=True)
+        await call.answer("Please enter your X username again.", show_alert=True)
         return
     await call.answer()
     try:
@@ -3038,15 +3079,17 @@ async def x_link_send(call: CallbackQuery):
     except ValueError as exc:
         await x_identity.clear_pending_username(telegram_id)
         await call.message.edit_text(
-            f"{html.escape(str(exc))}\n\nSend your X username again.",
+            f"{html.escape(str(exc))}\n\nPlease enter your X username again.",
             parse_mode=ParseMode.HTML,
+            reply_markup=_x_link_send_keyboard(),
         )
         return
     except Exception:
         logger.exception("[X_IDENTITY] X profile linking failed for Telegram ID %s", telegram_id)
         await x_identity.clear_pending_username(telegram_id)
         await call.message.edit_text(
-            "I couldn't check your X profile right now. Please send your username again in a little while.",
+            "I couldn't check your X profile right now. Please try linking again shortly.",
+            reply_markup=_x_link_send_keyboard(),
         )
         return
 
