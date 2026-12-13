@@ -68,7 +68,6 @@ from .rss import RssError, rss_client
 from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan
 from . import secure_config
 from .oaaketh.runtime import oaaketh_runtime
-from .x_dev_diagnostics import x_dev_diagnostics_runtime
 
 from .notifications import send_comeback_broadcast, send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
@@ -9434,8 +9433,6 @@ async def reply_admin_status(
     raid_reader_credentials = reader_credentials_ready()
     oaaketh_settings = get_settings()
     oaaketh_token_saved = bool(str(oaaketh_settings.OAAKETH_BOT_TOKEN or "").strip())
-    xdev_token_saved = bool(str(oaaketh_settings.X_DEV_DIAGNOSTICS_BOT_TOKEN or "").strip())
-    xdev_runtime_status = (f"RUNNING · @{x_dev_diagnostics_runtime.username}" if x_dev_diagnostics_runtime.running else "STOPPED")
     oaaketh_runtime_status = (
         f"RUNNING · @{oaaketh_runtime.username}"
         if oaaketh_runtime.running and oaaketh_runtime.username
@@ -9449,7 +9446,6 @@ async def reply_admin_status(
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
         f"<b>Oaaketh System Bot:</b> {html.escape(oaaketh_runtime_status)} · Token {'saved' if oaaketh_token_saved else 'missing'}\n"
-        f"<b>Developer Diagnostics Bot:</b> {html.escape(xdev_runtime_status)} · Token {'saved' if xdev_token_saved else 'missing'}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
@@ -9481,9 +9477,6 @@ async def reply_admin_status(
         oaaketh_token_button = InlineKeyboardButton(
             style="success", text="Oaaketh Bot Token", callback_data="reply_admin:oaaketh_token"
         )
-        xdev_token_button = InlineKeyboardButton(
-            style="success", text="Developer Diagnostics Bot", callback_data="reply_admin:xdev_token"
-        )
         if generation_paused:
             rows.extend([
                 [
@@ -9496,7 +9489,6 @@ async def reply_admin_status(
                 ],
                 [reader_button],
                 [oaaketh_token_button],
-                [xdev_token_button],
                 [smm_button, smm_config_button],
                 [
                     InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
@@ -9513,7 +9505,6 @@ async def reply_admin_status(
             rows.extend([
                 [maintenance_button, reader_button],
                 [oaaketh_token_button],
-                [xdev_token_button],
                 [smm_button, smm_config_button],
                 [InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
                 [
@@ -9541,28 +9532,6 @@ async def reply_admin_status(
 
 
 
-
-
-@router.callback_query(F.data == "reply_admin:xdev_token")
-async def reply_admin_xdev_token(call: CallbackQuery):
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    if call.message.chat.type != "private":
-        await call.answer("Open the Super Admin panel in your private Noyra chat.", show_alert=True)
-        return
-    _pending_admin_actions[int(call.from_user.id)] = "xdev_diagnostics_bot_token"
-    await call.message.edit_text(
-        "<b>Developer Diagnostics Bot Token</b>\n\n"
-        "Send the Telegram bot token. Noyra will validate it with Telegram, "
-        "then encrypt it in the existing Neon runtime configuration and start "
-        "the isolated Super Admin-only diagnostics bot.\n\n"
-        "The existing Noyra and Oaak.eth bots remain unchanged if validation or secure saving fails. "
-        "Send /cancel to stop.",
-        parse_mode=ParseMode.HTML,
-        reply_markup=_back_to_admin_keyboard("reply_admin:status"),
-    )
-    await call.answer()
 
 
 @router.callback_query(F.data == "reply_admin:oaaketh_token")
@@ -9662,48 +9631,6 @@ async def _handle_pending_admin_action(
             f"X Views bonus setting updated: <b>{html.escape(label)}</b>.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("xviews_admin:settings"),
-        )
-        return True
-
-    if action == "xdev_diagnostics_bot_token":
-        if role != "super_admin":
-            _pending_admin_actions.pop(message.from_user.id, None)
-            return False
-        if message.chat.type != "private":
-            await message.answer("Send the diagnostics bot token only in your private Noyra chat.")
-            return True
-        if raw.lower() == "/cancel":
-            _pending_admin_actions.pop(message.from_user.id, None)
-            await message.answer("Developer diagnostics bot setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:status"))
-            return True
-        if len(raw) < 30 or len(raw) > 256 or ":" not in raw:
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            await message.answer("That token format looks invalid. Send it again or /cancel.")
-            return True
-        try:
-            await x_dev_diagnostics_runtime.replace_token(raw)
-        except Exception:
-            logger.error("[XDEV CONFIG] Replacement token failed; secret was not logged.")
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            await message.answer("Telegram could not validate or securely save that token. The previous diagnostics bot was left unchanged.")
-            return True
-        _pending_admin_actions.pop(message.from_user.id, None)
-        try:
-            await message.delete()
-        except Exception:
-            pass
-        await message.answer(
-            "<b>Developer diagnostics bot token saved securely.</b>\n\n"
-            f"Runtime: <b>{'RUNNING · @' + x_dev_diagnostics_runtime.username if x_dev_diagnostics_runtime.running and x_dev_diagnostics_runtime.username else 'STOPPED'}</b>\n"
-            "The token is encrypted in Neon. No Railway variable or new database is required.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=_back_to_admin_keyboard("reply_admin:status"),
         )
         return True
 
