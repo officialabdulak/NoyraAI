@@ -3004,7 +3004,7 @@ class XIdentityGateMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
         if isinstance(event, CallbackQuery) and not str(event.data or "").startswith("xlink:"):
             telegram_id = int(event.from_user.id)
-            if await role_for(telegram_id) == "user" and not await x_identity.get_linked_account(telegram_id):
+            if await role_for(telegram_id) in {"user", "admin"} and not await x_identity.get_linked_account(telegram_id):
                 await event.answer("Link your X account to continue.", show_alert=True)
                 if event.message:
                     await _show_x_link_setup(event.message)
@@ -3015,7 +3015,8 @@ class XIdentityGateMiddleware(BaseMiddleware):
 @router.callback_query(F.data == "xlink:send")
 async def x_link_send(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
-    if await role_for(telegram_id) != "user":
+    role = await role_for(telegram_id)
+    if role not in {"user", "admin"}:
         await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
         return
     username = await x_identity.claim_pending_username(telegram_id)
@@ -3078,16 +3079,23 @@ async def x_link_send(call: CallbackQuery):
         except Exception:
             logger.exception("[X_IDENTITY] Could not notify Super Admin %s about Telegram ID %s", admin_id, telegram_id)
 
-    body = await _user_dashboard_text(
-        telegram_id, _display_name_from_user(call.from_user)
-    )
-    keyboard = await _creator_home_keyboard(telegram_id)
-    await call.message.edit_text(
-        body,
-        parse_mode=ParseMode.HTML,
-        reply_markup=keyboard,
-        disable_web_page_preview=True,
-    )
+    if role == "admin":
+        await _render_admin_home(
+            call,
+            role=role,
+            welcome_name=_display_name_from_user(call.from_user),
+        )
+    else:
+        body = await _user_dashboard_text(
+            telegram_id, _display_name_from_user(call.from_user)
+        )
+        keyboard = await _creator_home_keyboard(telegram_id)
+        await call.message.edit_text(
+            body,
+            parse_mode=ParseMode.HTML,
+            reply_markup=keyboard,
+            disable_web_page_preview=True,
+        )
 
 
 @router.message(CommandStart())
@@ -3260,7 +3268,7 @@ async def start_command(message: Message, command: CommandObject):
         # their dashboard.
         logger.exception("[START] Onboarding registration failed for Telegram ID %s", user.id)
 
-    if role == "user" and not await x_identity.get_linked_account(int(user.id)):
+    if role in {"user", "admin"} and not await x_identity.get_linked_account(int(user.id)):
         await _show_x_link_setup(message)
         return
 
@@ -13334,7 +13342,7 @@ async def generate_from_text(
     # X linking is the only onboarding step before a normal user can access Noyra.
     if not is_reader_event and message.chat.type == ChatType.PRIVATE:
         current_role = await role_for(telegram_id)
-        if current_role == "user" and not await x_identity.get_linked_account(telegram_id):
+        if current_role in {"user", "admin"} and not await x_identity.get_linked_account(telegram_id):
             raw_username = (message.text or "").strip()
             if raw_username.lower() == "/cancel":
                 await _show_x_link_setup(message)
