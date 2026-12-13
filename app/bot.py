@@ -2992,11 +2992,29 @@ def _x_link_send_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
-async def _show_x_link_setup(message: Message) -> None:
-    await message.answer(
-        "<b>Set up your Noyra AI persona</b>\n\n"
-        "Send your X username to link your account.",
+def _x_link_confirm_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Yes", callback_data="xlink:yes"),
+        InlineKeyboardButton(style="primary", text="Edit", callback_data="xlink:edit"),
+    ]])
+
+
+_X_LINK_SETUP_TEXT = (
+    "<b>Set up your Noyra AI persona</b>\n\n"
+    "Send your X username to link your account."
+)
+
+
+async def _show_x_link_setup(message: Message, telegram_id: int | None = None) -> None:
+    prompt = await message.answer(
+        _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
+        reply_markup=_x_link_send_keyboard(),
+    )
+    await x_identity.save_setup_prompt(
+        int(telegram_id or message.from_user.id),
+        int(prompt.chat.id),
+        int(prompt.message_id),
     )
 
 
@@ -3019,9 +3037,40 @@ async def x_link_send(call: CallbackQuery):
     if role not in {"user", "admin"}:
         await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
         return
+    await x_identity.begin_username_input(
+        telegram_id, int(call.message.chat.id), int(call.message.message_id)
+    )
+    await call.answer("Now send your X username in this chat.")
+
+
+@router.callback_query(F.data == "xlink:edit")
+async def x_link_edit(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    if await role_for(telegram_id) not in {"user", "admin"}:
+        await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
+        return
+    await x_identity.clear_pending_username(telegram_id)
+    await call.answer("You can enter a different X username.")
+    await call.message.edit_text(
+        _X_LINK_SETUP_TEXT,
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_link_send_keyboard(),
+    )
+    await x_identity.save_setup_prompt(
+        telegram_id, int(call.message.chat.id), int(call.message.message_id)
+    )
+
+
+@router.callback_query(F.data == "xlink:yes")
+async def x_link_confirm(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    role = await role_for(telegram_id)
+    if role not in {"user", "admin"}:
+        await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
+        return
     username = await x_identity.claim_pending_username(telegram_id)
     if not username:
-        await call.answer("Send your X username first.", show_alert=True)
+        await call.answer("Please enter your X username again.", show_alert=True)
         return
     await call.answer()
     try:
@@ -3038,15 +3087,25 @@ async def x_link_send(call: CallbackQuery):
     except ValueError as exc:
         await x_identity.clear_pending_username(telegram_id)
         await call.message.edit_text(
-            f"{html.escape(str(exc))}\n\nSend your X username again.",
+            f"{html.escape(str(exc))}\n\n{_X_LINK_SETUP_TEXT}",
             parse_mode=ParseMode.HTML,
+            reply_markup=_x_link_send_keyboard(),
+        )
+        await x_identity.save_setup_prompt(
+            telegram_id, int(call.message.chat.id), int(call.message.message_id)
         )
         return
     except Exception:
         logger.exception("[X_IDENTITY] X profile linking failed for Telegram ID %s", telegram_id)
         await x_identity.clear_pending_username(telegram_id)
         await call.message.edit_text(
-            "I couldn't check your X profile right now. Please send your username again in a little while.",
+            "I couldn't check your X profile right now. Please try linking again shortly.\n\n"
+            + _X_LINK_SETUP_TEXT,
+            parse_mode=ParseMode.HTML,
+            reply_markup=_x_link_send_keyboard(),
+        )
+        await x_identity.save_setup_prompt(
+            telegram_id, int(call.message.chat.id), int(call.message.message_id)
         )
         return
 
@@ -13343,21 +13402,97 @@ async def generate_from_text(
     if not is_reader_event and message.chat.type == ChatType.PRIVATE:
         current_role = await role_for(telegram_id)
         if current_role in {"user", "admin"} and not await x_identity.get_linked_account(telegram_id):
-            raw_username = (message.text or "").strip()
-            if raw_username.lower() == "/cancel":
-                await _show_x_link_setup(message)
+            pending_x = await x_identity.get_pending_input_state(telegram_id)
+            if pending_x and pending_x.get("awaiting_username"):
+                raw_username = (message.text or "").strip()
+                prompt_chat_id = pending_x.get("prompt_chat_id")
+                prompt_message_id = pending_x.get("prompt_message_id")
+                try:
+                    if raw_username.lower() == "/cancel":
+                        await x_identity.clear_pending_username(telegram_id)
+                        if prompt_chat_id and prompt_message_id:
+                            await message.bot.edit_message_text(
+                                chat_id=int(prompt_chat_id),
+                                message_id=int(prompt_message_id),
+                                text=_X_LINK_SETUP_TEXT,
+                                parse_mode=ParseMode.HTML,
+                                reply_markup=_x_link_send_keyboard(),
+                            )
+                            await x_identity.save_setup_prompt(
+                                telegram_id, int(prompt_chat_id), int(prompt_message_id)
+                            )
+                        await message.delete()
+                        return
+                    clean_username = x_identity.normalize_username(raw_username)
+                    await x_identity.set_pending_username(telegram_id, clean_username)
+                except ValueError as exc:
+                    await x_identity.clear_pending_username(telegram_id)
+                    try:
+                        await message.delete()
+                    except Exception:
+                        logger.debug("[X_IDENTITY] Could not delete invalid username message", exc_info=True)
+                    if prompt_chat_id and prompt_message_id:
+                        await message.bot.edit_message_text(
+                            chat_id=int(prompt_chat_id),
+                            message_id=int(prompt_message_id),
+                            text=(
+                                f"{html.escape(str(exc))}\n\n"
+                                + _X_LINK_SETUP_TEXT
+                            ),
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=_x_link_send_keyboard(),
+                        )
+                        await x_identity.save_setup_prompt(
+                            telegram_id, int(prompt_chat_id), int(prompt_message_id)
+                        )
+                    else:
+                        await _show_x_link_setup(message)
+                    return
+
+                try:
+                    await message.delete()
+                except Exception:
+                    logger.debug("[X_IDENTITY] Could not delete submitted X username message", exc_info=True)
+                if prompt_chat_id and prompt_message_id:
+                    await message.bot.edit_message_text(
+                        chat_id=int(prompt_chat_id),
+                        message_id=int(prompt_message_id),
+                        text=(
+                            "<b>Link this X account?</b>\n\n"
+                            f"@{html.escape(clean_username)}"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_x_link_confirm_keyboard(),
+                    )
+                else:
+                    await _show_x_link_setup(message)
                 return
-            try:
-                await x_identity.set_pending_username(telegram_id, raw_username)
-                clean_username = await x_identity.get_pending_username(telegram_id)
-            except ValueError as exc:
-                await message.answer(str(exc) + " Send your X username again.")
+            if pending_x and pending_x.get("x_username"):
+                try:
+                    await message.delete()
+                except Exception:
+                    logger.debug("[X_IDENTITY] Could not delete message sent while awaiting confirmation", exc_info=True)
+                prompt_chat_id = pending_x.get("prompt_chat_id")
+                prompt_message_id = pending_x.get("prompt_message_id")
+                if prompt_chat_id and prompt_message_id:
+                    await message.bot.edit_message_text(
+                        chat_id=int(prompt_chat_id),
+                        message_id=int(prompt_message_id),
+                        text=(
+                            "<b>Link this X account?</b>\n\n"
+                            f"@{html.escape(str(pending_x['x_username']))}"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_x_link_confirm_keyboard(),
+                    )
                 return
-            await message.answer(
-                f"<b>Link this X account?</b>\n\n@{html.escape(str(clean_username))}\n\nTap Send to continue.",
-                parse_mode=ParseMode.HTML,
-                reply_markup=_x_link_send_keyboard(),
-            )
+            if pending_x:
+                try:
+                    await message.delete()
+                except Exception:
+                    logger.debug("[X_IDENTITY] Could not delete message sent before Send was tapped", exc_info=True)
+                return
+            await _show_x_link_setup(message)
             return
 
     if not is_reader_event and telegram_id in _pending_feedback:

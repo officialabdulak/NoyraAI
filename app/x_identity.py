@@ -39,9 +39,15 @@ WHERE next_check_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS x_link_pending (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
-    x_username TEXT NOT NULL,
+    x_username TEXT NOT NULL DEFAULT '',
+    awaiting_username BOOLEAN NOT NULL DEFAULT FALSE,
+    prompt_chat_id BIGINT,
+    prompt_message_id BIGINT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE x_link_pending ADD COLUMN IF NOT EXISTS awaiting_username BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE x_link_pending ADD COLUMN IF NOT EXISTS prompt_chat_id BIGINT;
+ALTER TABLE x_link_pending ADD COLUMN IF NOT EXISTS prompt_message_id BIGINT;
 """
 
 def normalize_username(value: str) -> str:
@@ -56,13 +62,53 @@ def normalize_username(value: str) -> str:
 async def ensure_schema() -> None:
     await pool().execute(SCHEMA)
 
+async def save_setup_prompt(
+    telegram_id: int, chat_id: int, prompt_message_id: int
+) -> None:
+    await pool().execute(
+        """INSERT INTO x_link_pending(
+             telegram_id,x_username,awaiting_username,prompt_chat_id,prompt_message_id
+           ) VALUES($1,'',FALSE,$2,$3)
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET x_username='',awaiting_username=FALSE,
+               prompt_chat_id=EXCLUDED.prompt_chat_id,
+               prompt_message_id=EXCLUDED.prompt_message_id,
+               updated_at=NOW()""",
+        int(telegram_id), int(chat_id), int(prompt_message_id),
+    )
+
+
+async def begin_username_input(
+    telegram_id: int, chat_id: int, prompt_message_id: int
+) -> None:
+    await pool().execute(
+        """INSERT INTO x_link_pending(
+             telegram_id,x_username,awaiting_username,prompt_chat_id,prompt_message_id
+           ) VALUES($1,'',TRUE,$2,$3)
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET x_username='',awaiting_username=TRUE,
+               prompt_chat_id=EXCLUDED.prompt_chat_id,
+               prompt_message_id=EXCLUDED.prompt_message_id,
+               updated_at=NOW()""",
+        int(telegram_id), int(chat_id), int(prompt_message_id),
+    )
+
+
+async def get_pending_input_state(telegram_id: int) -> dict | None:
+    row = await pool().fetchrow(
+        """SELECT x_username,awaiting_username,prompt_chat_id,prompt_message_id
+           FROM x_link_pending WHERE telegram_id=$1""",
+        int(telegram_id),
+    )
+    return dict(row) if row else None
+
+
 async def set_pending_username(telegram_id: int, username: str) -> None:
     clean = normalize_username(username)
     await pool().execute(
-        """INSERT INTO x_link_pending(telegram_id,x_username)
-           VALUES($1,$2)
-           ON CONFLICT(telegram_id) DO UPDATE
-           SET x_username=EXCLUDED.x_username,updated_at=NOW()""",
+        """UPDATE x_link_pending
+           SET x_username=$2,awaiting_username=FALSE,updated_at=NOW()
+           WHERE telegram_id=$1 AND awaiting_username=TRUE""",
         int(telegram_id), clean,
     )
 
