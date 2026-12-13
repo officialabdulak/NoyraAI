@@ -642,26 +642,32 @@ async def mark_x_views_completion_notified(order_id: str) -> bool:
 
 
 async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
+    delivered_filter = """status IN ('completed','complete','success','successful','finished')
+                       AND LOWER(COALESCE(provider_response->>'status','')) IN
+                           ('completed','complete','success','successful','finished')"""
     summary = await pool().fetchrow(
-        """SELECT COUNT(*) AS orders,
-                  COALESCE(SUM(quantity),0) AS views_ordered,
-                  COALESCE(SUM(credits),0) AS credits_charged,
-                  COUNT(*) FILTER (WHERE status IN ('completed','complete','success')) AS completed,
-                  COUNT(*) FILTER (WHERE status IN ('rejected','failed','refunded')) AS failed_or_refunded,
-                  COUNT(*) FILTER (WHERE status IN ('submitting','pending','processing','checking')) AS pending,
-                  COUNT(DISTINCT telegram_id) AS buyers
-           FROM x_views_orders"""
+        f"""SELECT COUNT(*) FILTER (WHERE {delivered_filter}) AS orders,
+                   COALESCE(SUM(quantity) FILTER (WHERE {delivered_filter}),0) AS views_ordered,
+                   COALESCE(SUM(credits) FILTER (WHERE {delivered_filter}),0) AS credits_charged,
+                   COUNT(*) FILTER (WHERE {delivered_filter}) AS completed,
+                   COUNT(*) FILTER (WHERE status IN ('rejected','failed','refunded','cancelled')) AS failed_or_refunded,
+                   COUNT(*) FILTER (WHERE status IN ('submitting','pending','processing','checking','in_progress','partial')) AS pending,
+                   COUNT(DISTINCT telegram_id) FILTER (WHERE {delivered_filter}) AS buyers
+            FROM x_views_orders"""
     )
     buyers = await pool().fetch(
-        """SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
-                  tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS views,
-                  COALESCE(SUM(o.credits),0) AS credits,
-                  MAX(o.created_at) AS last_order
-           FROM x_views_orders o
-           LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
-           GROUP BY o.telegram_id,tp.display_name,tp.username
-           ORDER BY SUM(o.credits) DESC,MAX(o.created_at) DESC
-           LIMIT $1 OFFSET $2""",
+        f"""SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
+                   tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS views,
+                   COALESCE(SUM(o.credits),0) AS credits,
+                   MAX(o.created_at) AS last_order
+            FROM x_views_orders o
+            LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
+            WHERE o.status IN ('completed','complete','success','successful','finished')
+              AND LOWER(COALESCE(o.provider_response->>'status','')) IN
+                  ('completed','complete','success','successful','finished')
+            GROUP BY o.telegram_id,tp.display_name,tp.username
+            ORDER BY SUM(o.credits) DESC,MAX(o.created_at) DESC
+            LIMIT $1 OFFSET $2""",
         max(1,min(int(limit),50)),max(0,int(offset)),
     )
     campaign = await pool().fetchrow(
@@ -669,19 +675,19 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
            FROM x_views_bonus_campaigns"""
     )
     bonus = await pool().fetchrow(
-        """WITH grant_totals AS (
-               SELECT COALESCE(SUM(bonus_credits),0) AS awarded,
-                      COALESCE(SUM(remaining_credits) FILTER (WHERE expires_at>NOW()),0) AS remaining,
-                      COUNT(DISTINCT telegram_id) FILTER (WHERE remaining_credits>0 AND expires_at>NOW()) AS users_with_bonus
-               FROM x_views_bonus_grants
-           ), order_totals AS (
-               SELECT COALESCE(SUM(x_views_bonus_credits_used)
-                   FILTER (WHERE status <> 'refunded'),0) AS spent
-               FROM x_views_orders
-           )
-           SELECT g.awarded,g.remaining,g.users_with_bonus,o.spent,
-                  GREATEST(g.awarded-o.spent-g.remaining,0) AS expired
-           FROM grant_totals g CROSS JOIN order_totals o"""
+        f"""WITH grant_totals AS (
+                SELECT COALESCE(SUM(bonus_credits),0) AS awarded,
+                       COALESCE(SUM(remaining_credits) FILTER (WHERE expires_at>NOW()),0) AS remaining,
+                       COUNT(DISTINCT telegram_id) FILTER (WHERE remaining_credits>0 AND expires_at>NOW()) AS users_with_bonus
+                FROM x_views_bonus_grants
+            ), order_totals AS (
+                SELECT COALESCE(SUM(x_views_bonus_credits_used)
+                    FILTER (WHERE {delivered_filter}),0) AS spent
+                FROM x_views_orders
+            )
+            SELECT g.awarded,g.remaining,g.users_with_bonus,o.spent,
+                   GREATEST(g.awarded-o.spent-g.remaining,0) AS expired
+            FROM grant_totals g CROSS JOIN order_totals o"""
     )
     return {"summary":dict(summary),"buyers":[dict(row) for row in buyers],
             "campaign":dict(campaign),"bonus":dict(bonus)}
