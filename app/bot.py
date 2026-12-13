@@ -884,14 +884,18 @@ async def _send_referral_signup_alert(
         joined_line,
     ]
     if referrer_reward > 0:
-        lines.append(f"<b>+{referrer_reward:,} credits</b> added to your balance.")
+        lines.extend([
+            "",
+            f"<b>+{referrer_reward:,} credits</b> added to your balance.",
+        ])
     if commission_percent > 0:
-        lines.append(
+        lines.extend([
+            "",
             f"You also earn <b>{commission_percent}% commission</b> "
-            "on their successful credit purchases."
-        )
+            "on their successful credit purchases.",
+        ])
     if referrer_reward <= 0 and commission_percent <= 0:
-        lines.append("The referral has been recorded successfully.")
+        lines.extend(["", "The referral has been recorded successfully."])
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open"),
