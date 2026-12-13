@@ -186,8 +186,8 @@ class XDeveloperDiagnosticsRuntime:
                 logger.warning("[XDEV] Polling stopped unexpectedly; retrying in %s seconds.", delay)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                logger.error("[XDEV] Polling failed (%s); retrying in %s seconds.", type(Exception).__name__, delay)
+            except Exception as exc:
+                logger.error("[XDEV] Polling failed (%s); retrying in %s seconds.", type(exc).__name__, delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
 
