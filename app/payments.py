@@ -2014,7 +2014,7 @@ class PaymentService:
             try:
                 await bot.send_message(
                     int(claimed["referrer_telegram_id"]),
-                    "🎉 <b>Referral commission received!</b>\\n\\n"
+                    "🎉 <b>Referral commission received!</b>\n\n"
                     f"+{int(claimed['commission']):,} credits ({int(claimed['commission_percent'])}%).",
                     parse_mode="HTML",
                 )
