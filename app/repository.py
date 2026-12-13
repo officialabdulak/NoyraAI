@@ -30329,8 +30329,11 @@ async def adjust_nontransferable_credits(telegram_id: int, action: str, amount: 
 
 
 async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
-                               admin_telegram_id: int) -> dict[str, int]:
-    """Deduct P•C only; G•C and subscription allowances are not admin-deduction targets."""
+                               admin_telegram_id: int, credit_pool: str = "pc") -> dict[str, int | str]:
+    """Deduct only the selected P•C or G•C pool, preserving the other pool."""
+    credit_pool = str(credit_pool or "pc").strip().lower()
+    if credit_pool not in {"pc", "gc"}:
+        raise ValueError("Choose P•C or G•C.")
     async with pool().acquire() as conn:
         async with conn.transaction():
             await _reconcile_purchased_balance(conn, telegram_id)
@@ -30338,18 +30341,29 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                 "SELECT balance,purchased_balance,giftable_balance FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
             )
-            balance = max(0, int(row["balance"])) if row else 0
-            paid_balance = min(balance, max(0, int(row["purchased_balance"]))) if row else 0
-            giftable = min(paid_balance, max(0, int(row["giftable_balance"]))) if row else 0
-            deducted = paid_balance if amount is None else int(amount)
+            if not row:
+                raise ValueError("User credit account was not found.")
+            balance = max(0, int(row["balance"] or 0))
+            purchased = min(balance, max(0, int(row["purchased_balance"] or 0)))
+            giftable = min(purchased, max(0, int(row["giftable_balance"] or 0)))
+            available = purchased if credit_pool == "pc" else balance - purchased
+            pool_label = "P•C" if credit_pool == "pc" else "G•C"
+            deducted = available if amount is None else int(amount)
             if deducted <= 0:
-                raise ValueError("There are no P•C credits to deduct.")
-            if deducted > paid_balance:
-                raise ValueError(f"User has only {paid_balance:,} P•C credits.")
-            non_giftable_paid = max(0, paid_balance - giftable)
-            giftable_removed = max(0, deducted - non_giftable_paid)
+                raise ValueError(f"There are no {pool_label} credits to deduct.")
+            if deducted > available:
+                raise ValueError(f"User has only {available:,} {pool_label} credits.")
+
             new_balance = balance - deducted
-            new_giftable = max(0, giftable - giftable_removed)
+            purchased_used = deducted if credit_pool == "pc" else 0
+            if credit_pool == "pc":
+                non_giftable_paid = max(0, purchased - giftable)
+                giftable_removed = max(0, deducted - non_giftable_paid)
+                new_giftable = max(0, giftable - giftable_removed)
+            else:
+                giftable_removed = 0
+                new_giftable = giftable
+
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=$2,
@@ -30357,18 +30371,18 @@ async def deduct_admin_credits(telegram_id: int, amount: int | None, *,
                        giftable_balance=$3,
                        updated_at=NOW()
                    WHERE telegram_id=$1""",
-                int(telegram_id), new_balance, new_giftable, deducted,
+                int(telegram_id), new_balance, new_giftable, purchased_used,
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
-                   VALUES($1,$2,'debit',$3,'Admin P•C deduction',$4::jsonb)""",
+                   VALUES($1,$2,'debit',$3,'Admin credit deduction',$4::jsonb)""",
                 int(telegram_id), -deducted, f"admin-credit-deduct:{uuid.uuid4().hex}",
                 json.dumps({"source":"admin_adjustment","admin_telegram_id":int(admin_telegram_id),
-                            "purchased_credits_used":deducted,
+                            "credit_pool":credit_pool,"purchased_credits_used":purchased_used,
                             "giftable_credits_removed":giftable_removed}),
             )
-    return {"amount":deducted,"balance":new_balance,"giftable_balance":new_giftable}
-
+    return {"amount":deducted,"balance":new_balance,"giftable_balance":new_giftable,
+            "purchased_balance":purchased-purchased_used,"credit_pool":credit_pool}
 
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                         description: str = "Successful reply generation") -> bool:
