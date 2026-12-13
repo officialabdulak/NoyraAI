@@ -110,14 +110,14 @@ async def _edit_original_order_status(
     quantity = int(order.get("quantity") or 0)
     credits = int(order.get("credits") or 0)
     body = (
-        f"<b>Your X Views order has been {html.escape(status)}.</b>\\n\\n"
-        f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\\n"
-        f"Quantity: <b>{quantity:,} views</b>\\n"
-        f"Cost: <b>{credits:,} credits</b>\\n"
+        f"<b>Your X Views order has been {html.escape(status)}.</b>\n\n"
+        f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\n"
+        f"Quantity: <b>{quantity:,} views</b>\n"
+        f"Cost: <b>{credits:,} credits</b>\n"
         f"Status: <b>{html.escape(status)}</b>"
     )
     if refund_note:
-        body += f"\\n\\n{html.escape(refund_note)}"
+        body += f"\n\n{html.escape(refund_note)}"
     await bot.edit_message_text(
         body, chat_id=chat_id, message_id=message_id,
         parse_mode=ParseMode.HTML,
@@ -292,15 +292,15 @@ async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
         )
     if refunded:
         body = (
-            f"<b>❌ X Views order {display_status.lower()}.</b>\\n\\n"
-            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\\n\\n"
+            f"<b>❌ X Views order {display_status.lower()}.</b>\n\n"
+            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
             f"✔ <b>{credits:,} credits refunded to your balance.</b>"
         )
     else:
         logger.warning("[X_VIEWS] Terminal order %s was not refunded; notifying customer for review", order_id[:8])
         body = (
-            f"<b>❌ X Views order {display_status.lower()}.</b>\\n\\n"
-            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\\n\\n"
+            f"<b>❌ X Views order {display_status.lower()}.</b>\n\n"
+            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
             "Your refund is being reviewed. Please contact support."
         )
     try:
