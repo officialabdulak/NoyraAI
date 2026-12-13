@@ -3085,7 +3085,7 @@ async def x_link_confirm(call: CallbackQuery):
             + _X_LINK_SETUP_TEXT,
             parse_mode=ParseMode.HTML,
         )
-        await x_identity.save_setup_prompt(
+        await x_identity.begin_username_input(
             telegram_id, int(call.message.chat.id), int(call.message.message_id)
         )
         return
