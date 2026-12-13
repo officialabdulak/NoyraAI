@@ -4475,13 +4475,25 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     telegram_id, referral_signup_bonus, f"referral-signup-bonus:{telegram_id}:{lifecycle_key}",
                     json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role}),
                 )
-                if credited:
-                    await conn.execute(
-                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
-                           ON CONFLICT(telegram_id) DO UPDATE
-                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
-                        telegram_id, referral_signup_bonus,
+                if not credited:
+                    recovery_ref = f"referral-signup-bonus:{telegram_id}:{lifecycle_key}:recovery"
+                    credited = await conn.fetchrow(
+                        """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                           VALUES($1,$2,'credit',$3,'Admin referral signup bonus',$4::jsonb)
+                           ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                        telegram_id, referral_signup_bonus, recovery_ref,
+                        json.dumps({"referrer_telegram_id": referrer, "referrer_role": referrer_role, "recovery": True}),
                     )
+                if not credited:
+                    raise RuntimeError(
+                        f"Could not create admin referral signup bonus for Telegram ID {telegram_id}"
+                    )
+                await conn.execute(
+                    """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,$2)
+                       ON CONFLICT(telegram_id) DO UPDATE
+                       SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                    telegram_id, referral_signup_bonus,
+                )
             elif referrer and referrer_role == "user":
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
