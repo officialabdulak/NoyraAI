@@ -195,7 +195,7 @@ async def one_time_wallet_key_audit(message: Message) -> None:
 
         async with pool().acquire() as conn:
             async with conn.transaction():
-                await conn.execute("SELECT pg_advisory_xact_lock(781204612)")
+                await conn.execute("SELECT pg_advisory_xact_lock(781204613)")
                 marker = await conn.fetchrow(
                     "SELECT completed_at FROM wallet_key_audit_once WHERE id=TRUE FOR UPDATE"
                 )
