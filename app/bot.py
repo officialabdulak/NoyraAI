@@ -553,6 +553,16 @@ async def ensure_durable_batch_schema() -> None:
             PRIMARY KEY (telegram_id, admin_telegram_id)
         )
     """)
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS referral_signup_notification_deliveries (
+            referred_telegram_id BIGINT PRIMARY KEY,
+            referrer_telegram_id BIGINT NOT NULL,
+            claimed_at TIMESTAMPTZ,
+            sent_at TIMESTAMPTZ,
+            last_error TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
     # Keep user-search prompts independent from the shared in-memory workflow
     # dictionaries, which are used by many unrelated admin/user conversations.
     await pool().execute("""
@@ -837,6 +847,85 @@ async def _notify_super_admin_new_signup(*, bot, user, onboarding: dict) -> None
             logger.warning("[SIGNUP] Could not notify Super Admin %s for Telegram ID %s", admin_id, user.id, exc_info=True)
 
 
+async def _send_referral_signup_alert(
+    *, bot, user, referrer_id: int, referrer_reward: int,
+    referrer_role: str, commission_percent: int, track_delivery: bool = True,
+) -> bool:
+    """Send one referral signup alert, with a database claim to prevent duplicates."""
+    referred_id = int(user.id)
+    referrer_id = int(referrer_id)
+    if track_delivery:
+        claim = await pool().fetchrow(
+            """INSERT INTO referral_signup_notification_deliveries(
+                   referred_telegram_id,referrer_telegram_id,claimed_at,updated_at
+               ) VALUES($1,$2,NOW(),NOW())
+               ON CONFLICT(referred_telegram_id) DO UPDATE
+               SET referrer_telegram_id=EXCLUDED.referrer_telegram_id,
+                   claimed_at=NOW(),last_error=NULL,updated_at=NOW()
+               WHERE referral_signup_notification_deliveries.sent_at IS NULL
+                 AND (referral_signup_notification_deliveries.claimed_at IS NULL
+                      OR referral_signup_notification_deliveries.claimed_at < NOW()-INTERVAL '5 minutes')
+               RETURNING referred_telegram_id""",
+            referred_id, referrer_id,
+        )
+        if not claim:
+            return False
+
+    username = str(getattr(user, "username", None) or "").strip().lstrip("@")
+    display_name = str(getattr(user, "first_name", None) or "A new user").strip()
+    joined_line = (
+        f"@{html.escape(username)} joined through your referral link."
+        if username else
+        f"{html.escape(display_name)} joined through your referral link."
+    )
+    lines = [
+        "🎉 <b>New referral joined Noyra AI!</b>",
+        "",
+        joined_line,
+    ]
+    if referrer_reward > 0:
+        lines.append(f"<b>+{referrer_reward:,} credits</b> added to your balance.")
+    if commission_percent > 0:
+        lines.append(
+            f"You also earn <b>{commission_percent}% commission</b> "
+            "on their successful credit purchases."
+        )
+    if referrer_reward <= 0 and commission_percent <= 0:
+        lines.append("The referral has been recorded successfully.")
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+    ]])
+    try:
+        await bot.send_message(
+            referrer_id, "\n".join(lines),
+            parse_mode=ParseMode.HTML, reply_markup=keyboard,
+        )
+    except Exception as exc:
+        if track_delivery:
+            await pool().execute(
+                """UPDATE referral_signup_notification_deliveries
+                   SET claimed_at=NULL,last_error=$2,updated_at=NOW()
+                   WHERE referred_telegram_id=$1 AND sent_at IS NULL""",
+                referred_id, str(exc)[:1000],
+            )
+        logger.warning(
+            "[REFERRAL] Could not notify referrer %s about new user %s",
+            referrer_id, referred_id, exc_info=True,
+        )
+        return False
+
+    if track_delivery:
+        await pool().execute(
+            """UPDATE referral_signup_notification_deliveries
+               SET sent_at=NOW(),claimed_at=NULL,last_error=NULL,updated_at=NOW()
+               WHERE referred_telegram_id=$1 AND referrer_telegram_id=$2""",
+            referred_id, referrer_id,
+        )
+    return True
+
+
 async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
     """Notify both sides after a first-time referral has been recorded and rewarded."""
     referrer_id = onboarding.get("referrer_telegram_id")
@@ -848,15 +937,16 @@ async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
     referral_signup_bonus = max(0, int(onboarding.get("referral_signup_bonus") or 0))
     referrer_reward = max(0, int(onboarding.get("referrer_reward") or 0))
     referrer_role = str(onboarding.get("referrer_role") or "user").lower()
+    commission_percent = 25 if referrer_role == "admin" else 0 if referrer_role == "super_admin" else 5
 
     new_user_lines = [
-        "<b>Welcome to Noyra AI!</b>",
+        "<b>Welcome to Noyra AI! 👋</b>",
         "",
-        "You joined using a referral link.",
+        "You joined through a referral link.",
     ]
     if signup_bonus:
         new_user_lines.append(
-            f"<b>Signup reward:</b> {signup_bonus:,} trial credits have been added."
+            f"<b>{signup_bonus:,} trial credits</b> have been added to your account."
         )
     if referral_signup_bonus:
         new_user_lines.append(
@@ -864,7 +954,7 @@ async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
         )
     new_user_lines.extend([
         "",
-        "Your X Views signup bonus is separate from these credits.",
+        "Your X Views signup bonus is separate.",
     ])
     new_user_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
@@ -881,40 +971,64 @@ async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
             user.id, exc_info=True,
         )
 
-    referrer_lines = [
-        "<b>New referral joined Noyra AI</b>",
-        "",
-        "Someone joined using your referral link.",
-    ]
-    if referrer_reward:
-        referrer_lines.append(
-            f"<b>+{referrer_reward:,} credits</b> have been added to your balance."
-        )
-        referrer_lines.append(
-            "You will also earn <b>5%</b> of this referral's successful credit purchases."
-        )
-    elif referrer_role == "admin":
-        referrer_lines.append(
-            "<b>25% purchase commission</b> applies to this referral's successful credit purchases."
-        )
-    elif referrer_role == "super_admin":
-        referrer_lines.append("The referral has been recorded successfully.")
-    else:
-        referrer_lines.append("Your referral has been recorded successfully.")
-    referrer_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open"),
-        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-    ]])
-    try:
-        await bot.send_message(
-            referrer_id, "\n".join(referrer_lines),
-            parse_mode=ParseMode.HTML, reply_markup=referrer_keyboard,
-        )
-    except Exception:
-        logger.warning(
-            "[REFERRAL] Could not notify referrer %s about new user %s",
-            referrer_id, user.id, exc_info=True,
-        )
+    await _send_referral_signup_alert(
+        bot=bot, user=user, referrer_id=referrer_id,
+        referrer_reward=referrer_reward, referrer_role=referrer_role,
+        commission_percent=commission_percent, track_delivery=True,
+    )
+
+
+async def recover_today_referral_signup_notifications(bot, limit: int = 500) -> int:
+    """Send the updated referral alert to referrals created today in Lagos time."""
+    rows = await pool().fetch(
+        """SELECT uo.telegram_id,uo.referred_by,tp.username,tp.display_name,
+                  referrer.role AS referrer_role,
+                  COALESCE(rc.commission_percent,
+                      CASE WHEN referrer.role='admin' THEN 25
+                           WHEN referrer.role='super_admin' THEN 0 ELSE 5 END
+                  ) AS commission_percent
+           FROM user_onboarding uo
+           JOIN user_accounts ua ON ua.telegram_id=uo.telegram_id
+                                AND ua.role='user' AND ua.account_status='active'
+           LEFT JOIN telegram_profiles tp ON tp.telegram_id=uo.telegram_id
+           LEFT JOIN user_accounts referrer ON referrer.telegram_id=uo.referred_by
+           LEFT JOIN referral_commission_state rc
+                  ON rc.referred_telegram_id=uo.telegram_id
+                 AND rc.referrer_telegram_id=uo.referred_by
+           WHERE uo.referred_by IS NOT NULL
+             AND uo.created_at >= (
+                 date_trunc('day',NOW() AT TIME ZONE 'Africa/Lagos')
+                 AT TIME ZONE 'Africa/Lagos'
+             )
+             AND uo.created_at < (
+                 (date_trunc('day',NOW() AT TIME ZONE 'Africa/Lagos') + INTERVAL '1 day')
+                 AT TIME ZONE 'Africa/Lagos'
+             )
+             AND NOT EXISTS (
+                 SELECT 1 FROM referral_signup_notification_deliveries d
+                 WHERE d.referred_telegram_id=uo.telegram_id AND d.sent_at IS NOT NULL
+             )
+           ORDER BY uo.created_at ASC LIMIT $1""",
+        max(1, min(int(limit), 1000)),
+    )
+    delivered = 0
+    for row in rows:
+        user = type("ReferralSignupUser", (), {
+            "id": int(row["telegram_id"]),
+            "username": row["username"],
+            "first_name": row["display_name"] or "A new user",
+        })()
+        role = str(row["referrer_role"] or "user").lower()
+        reward = 50 if role == "user" else 0
+        if await _send_referral_signup_alert(
+            bot=bot, user=user,
+            referrer_id=int(row["referred_by"]),
+            referrer_reward=reward, referrer_role=role,
+            commission_percent=int(row["commission_percent"] or 0),
+            track_delivery=True,
+        ):
+            delivered += 1
+    return delivered
 
 
 async def recover_recent_signup_admin_alerts(bot, limit: int = 100) -> int:
