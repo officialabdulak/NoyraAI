@@ -539,7 +539,7 @@ async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
         """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,status,provider_response,delivery_type,delivery_state,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE provider_order_id IS NOT NULL
-             AND status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled')
+             AND status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled','canceled')
            ORDER BY updated_at ASC
            LIMIT $1""",
         max(1, min(int(limit), 500)),
@@ -558,7 +558,7 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
            WHERE delivery_type='slow'
              AND COALESCE(delivery_state->>'replacement_of_legacy_order','false') <> 'true'
              AND (
-                 status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled')
+                 status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled','canceled')
                  OR (
                      status='completed'
                      AND COALESCE((delivery_state->>'remaining_views')::bigint,0)>0
@@ -650,7 +650,7 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
                    COALESCE(SUM(quantity) FILTER (WHERE {delivered_filter}),0) AS views_ordered,
                    COALESCE(SUM(credits) FILTER (WHERE {delivered_filter}),0) AS credits_charged,
                    COUNT(*) FILTER (WHERE {delivered_filter}) AS completed,
-                   COUNT(*) FILTER (WHERE status IN ('rejected','failed','refunded','cancelled')) AS failed_or_refunded,
+                   COUNT(*) FILTER (WHERE status IN ('rejected','failed','refunded','cancelled','canceled')) AS failed_or_refunded,
                    COUNT(*) FILTER (WHERE status IN ('submitting','pending','processing','checking','in_progress','partial')) AS pending,
                    COUNT(DISTINCT telegram_id) FILTER (WHERE {delivered_filter}) AS buyers
             FROM x_views_orders"""
@@ -4219,7 +4219,7 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     if order_filter == "completed":
         status_clause = (
             f"(o.status IN ('completed','complete','success','successful','finished') AND NOT {slow_incomplete_clause}) "
-            "OR o.status IN ('cancelled','refunded')"
+            "OR o.status IN ('cancelled','canceled','refunded')"
         )
     elif order_filter == "processing":
         status_clause = (
@@ -4232,7 +4232,7 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     rows = await pool().fetch(
         f"""SELECT o.id,o.telegram_id,o.post_url,o.quantity,o.credits,
                    CASE
-                       WHEN o.status='refunded' AND lower(o.provider_response->>'status')='canceled'
+                       WHEN o.status='refunded' AND lower(o.provider_response->>'status') IN ('canceled','cancelled')
                            THEN 'cancelled'
                        ELSE o.status
                    END AS status,

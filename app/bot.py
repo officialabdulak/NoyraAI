@@ -5478,8 +5478,10 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
                     if isinstance(fresh_data, dict):
                         provider_data = fresh_data
                         raw_status = str(fresh_data.get("status") or current_status)
-                        normalized = raw_status.strip().lower().replace(" ", "_")
-                        if normalized in {"completed", "partial", "processing", "pending", "canceled", "cancelled", "failed", "in_progress"}:
+                        normalized = raw_status.strip().lower().replace(" ", "_").replace("-", "_")
+                        if normalized == "canceled":
+                            normalized = "cancelled"
+                        if normalized in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
                             current_status = normalized
                             await repository.update_x_views_order(
                                 str(item["id"]), status=current_status,
