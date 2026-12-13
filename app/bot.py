@@ -890,6 +890,9 @@ async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
         referrer_lines.append(
             f"<b>+{referrer_reward:,} credits</b> have been added to your balance."
         )
+        referrer_lines.append(
+            "You will also earn <b>5%</b> of this referral's successful credit purchases."
+        )
     elif referrer_role == "admin":
         referrer_lines.append(
             "<b>25% purchase commission</b> applies to this referral's successful credit purchases."
