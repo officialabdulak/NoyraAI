@@ -3006,10 +3006,13 @@ _X_LINK_SETUP_TEXT = (
 
 
 async def _show_x_link_setup(message: Message) -> None:
-    await message.answer(
+    prompt = await message.answer(
         _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
         reply_markup=_x_link_send_keyboard(),
+    )
+    await x_identity.save_setup_prompt(
+        int(message.from_user.id), int(prompt.chat.id), int(prompt.message_id)
     )
 
 
@@ -3051,6 +3054,9 @@ async def x_link_edit(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=_x_link_send_keyboard(),
     )
+    await x_identity.save_setup_prompt(
+        telegram_id, int(call.message.chat.id), int(call.message.message_id)
+    )
 
 
 @router.callback_query(F.data == "xlink:yes")
@@ -3079,17 +3085,25 @@ async def x_link_confirm(call: CallbackQuery):
     except ValueError as exc:
         await x_identity.clear_pending_username(telegram_id)
         await call.message.edit_text(
-            f"{html.escape(str(exc))}\n\nPlease enter your X username again.",
+            f"{html.escape(str(exc))}\n\n{_X_LINK_SETUP_TEXT}",
             parse_mode=ParseMode.HTML,
             reply_markup=_x_link_send_keyboard(),
+        )
+        await x_identity.save_setup_prompt(
+            telegram_id, int(call.message.chat.id), int(call.message.message_id)
         )
         return
     except Exception:
         logger.exception("[X_IDENTITY] X profile linking failed for Telegram ID %s", telegram_id)
         await x_identity.clear_pending_username(telegram_id)
         await call.message.edit_text(
-            "I couldn't check your X profile right now. Please try linking again shortly.",
+            "I couldn't check your X profile right now. Please try linking again shortly.\n\n"
+            + _X_LINK_SETUP_TEXT,
+            parse_mode=ParseMode.HTML,
             reply_markup=_x_link_send_keyboard(),
+        )
+        await x_identity.save_setup_prompt(
+            telegram_id, int(call.message.chat.id), int(call.message.message_id)
         )
         return
 
@@ -13452,8 +13466,14 @@ async def generate_from_text(
                     pass
                 await message.answer("Please tap Yes to link this X account or Edit to change it.")
                 return
-            if not pending_x:
-                await _show_x_link_setup(message)
+            if pending_x:
+                try:
+                    await message.delete()
+                except Exception:
+                    logger.debug("[X_IDENTITY] Could not delete message sent before Send was tapped", exc_info=True)
+                await message.answer("Tap Send on your setup message first, then send your X username.")
+                return
+            await _show_x_link_setup(message)
             return
 
     if not is_reader_event and telegram_id in _pending_feedback:
