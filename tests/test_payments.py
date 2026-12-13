@@ -327,3 +327,69 @@ def test_subscription_intent_is_created_with_subscription_purpose(monkeypatch):
     assert captured["credits"] == 3000
     assert result["purpose"] == "subscription"
     assert result["plan_id"] == "standard_1m"
+
+
+def test_referral_commission_notification_retries_and_deduplicates(monkeypatch):
+    class FakePool:
+        def __init__(self):
+            self.claimed = False
+            self.sent = False
+            self.last_error = None
+
+        async def execute(self, sql, *args):
+            if "SET claimed_at=NULL,last_error=$2" in sql:
+                self.claimed = False
+                self.last_error = args[1]
+            elif "SET sent_at=NOW(),claimed_at=NULL,last_error=NULL" in sql:
+                self.sent = True
+                self.claimed = False
+                self.last_error = None
+            return "OK"
+
+        async def fetch(self, _sql, *_args):
+            return [] if self.sent else [{"reference": "referral-purchase:payment-123"}]
+
+        async def fetchrow(self, sql, *_args):
+            if "RETURNING referrer_telegram_id,commission,commission_percent" not in sql:
+                return None
+            if self.sent or self.claimed:
+                return None
+            self.claimed = True
+            return {
+                "referrer_telegram_id": 987654,
+                "commission": 50,
+                "commission_percent": 5,
+            }
+
+    class FakeBot:
+        def __init__(self):
+            self.messages = []
+            self.fail_once = True
+
+        async def send_message(self, telegram_id, message, **kwargs):
+            if self.fail_once:
+                self.fail_once = False
+                raise RuntimeError("Telegram temporarily unavailable")
+            self.messages.append((telegram_id, message, kwargs))
+
+    fake_pool = FakePool()
+    bot = FakeBot()
+    service = PaymentService.__new__(PaymentService)
+    monkeypatch.setattr(payments_module, "pool", lambda: fake_pool)
+
+    first = asyncio.run(service.notify_unalerted_referral_commissions(bot))
+    assert first == 0
+    assert fake_pool.sent is False
+    assert fake_pool.claimed is False
+    assert "temporarily unavailable" in fake_pool.last_error
+
+    second = asyncio.run(service.notify_unalerted_referral_commissions(bot))
+    assert second == 1
+    assert fake_pool.sent is True
+    assert len(bot.messages) == 1
+    assert bot.messages[0][0] == 987654
+    assert "+50 credits (5%)." in bot.messages[0][1]
+
+    third = asyncio.run(service.notify_unalerted_referral_commissions(bot))
+    assert third == 0
+    assert len(bot.messages) == 1

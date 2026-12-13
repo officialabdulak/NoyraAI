@@ -1424,6 +1424,15 @@ class PaymentService:
                                 """,
                                 referrer_id, commission,
                             )
+                            await conn.execute(
+                                """INSERT INTO referral_commission_notification_deliveries(
+                                       reference,referrer_telegram_id,referred_telegram_id,
+                                       commission,commission_percent
+                                   ) VALUES($1,$2,$3,$4,$5)
+                                   ON CONFLICT(reference) DO NOTHING""",
+                                f"referral-purchase:{tx_hash}", referrer_id, referred_id,
+                                commission, int(commission_state["commission_percent"]),
+                            )
                             commission_notice = {
                                 "referrer_telegram_id": referrer_id,
                                 "commission": commission,
@@ -1832,6 +1841,19 @@ class PaymentService:
             ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ,
             ADD COLUMN IF NOT EXISTS user_notification_claimed_at TIMESTAMPTZ,
             ADD COLUMN IF NOT EXISTS user_notification_sent_at TIMESTAMPTZ""")
+        await pool().execute("""CREATE TABLE IF NOT EXISTS referral_commission_notification_deliveries (
+            reference TEXT PRIMARY KEY,
+            referrer_telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+            referred_telegram_id BIGINT NOT NULL,
+            commission BIGINT NOT NULL CHECK (commission > 0),
+            commission_percent INTEGER NOT NULL CHECK (commission_percent >= 0),
+            claimed_at TIMESTAMPTZ,
+            sent_at TIMESTAMPTZ,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )""")
 
     async def notify_user_for_payment(self, payment_id: int, bot) -> bool:
         """Send one idempotent purchase confirmation after a verified sweep."""
@@ -1964,6 +1986,55 @@ class PaymentService:
             return True
         await pool().execute("UPDATE payments SET admin_notification_claimed_at=NULL WHERE id=$1", int(payment_id))
         return False
+
+    async def notify_unalerted_referral_commissions(self, bot) -> int:
+        """Deliver credited referral commissions with durable claims and automatic retries."""
+        if bot is None:
+            return 0
+        await self.ensure_admin_notification_schema()
+        rows = await pool().fetch(
+            """SELECT reference FROM referral_commission_notification_deliveries
+               WHERE sent_at IS NULL
+                 AND (claimed_at IS NULL OR claimed_at < NOW()-INTERVAL '5 minutes')
+               ORDER BY created_at,reference LIMIT 100"""
+        )
+        sent = 0
+        for row in rows:
+            reference = str(row["reference"])
+            claimed = await pool().fetchrow(
+                """UPDATE referral_commission_notification_deliveries
+                   SET claimed_at=NOW(),attempts=attempts+1,updated_at=NOW()
+                   WHERE reference=$1 AND sent_at IS NULL
+                     AND (claimed_at IS NULL OR claimed_at < NOW()-INTERVAL '5 minutes')
+                   RETURNING referrer_telegram_id,commission,commission_percent""",
+                reference,
+            )
+            if not claimed:
+                continue
+            try:
+                await bot.send_message(
+                    int(claimed["referrer_telegram_id"]),
+                    "🎉 <b>Referral commission received!</b>\n\n"
+                    f"+{int(claimed['commission']):,} credits ({int(claimed['commission_percent'])}%).",
+                    parse_mode="HTML",
+                )
+            except Exception as exc:
+                await pool().execute(
+                    """UPDATE referral_commission_notification_deliveries
+                       SET claimed_at=NULL,last_error=$2,updated_at=NOW()
+                       WHERE reference=$1 AND sent_at IS NULL""",
+                    reference, str(exc)[:500],
+                )
+                logger.warning("Referral commission notification failed for %s; it will retry", reference, exc_info=True)
+            else:
+                await pool().execute(
+                    """UPDATE referral_commission_notification_deliveries
+                       SET sent_at=NOW(),claimed_at=NULL,last_error=NULL,updated_at=NOW()
+                       WHERE reference=$1 AND sent_at IS NULL""",
+                    reference,
+                )
+                sent += 1
+        return sent
 
     async def notify_unalerted_swept_payments(self, bot) -> int:
         await self.ensure_admin_notification_schema()

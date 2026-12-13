@@ -690,8 +690,11 @@ class PaystackService:
         if str(row["status"]) == "paid":
             notified = await self._notify_paid_transaction(row, bot)
             admin_notified = await self._notify_super_admin_paid(row, bot)
+            referral_commissions = await payment_service.notify_unalerted_referral_commissions(bot)
             return {"processed": True, "duplicate": True, "notification_sent": notified,
-                    "admin_notification_sent": admin_notified, "telegram_id": int(row["telegram_id"])}
+                    "admin_notification_sent": admin_notified,
+                    "referral_commissions_notified": referral_commissions,
+                    "telegram_id": int(row["telegram_id"])}
 
         verified = await self._verified_transaction(reference)
         expected_kobo = int(row["amount_kobo"])
@@ -744,9 +747,11 @@ class PaystackService:
         current = await pool().fetchrow("SELECT * FROM paystack_transactions WHERE reference=$1", reference)
         notified = await self._notify_paid_transaction(current, bot)
         admin_notified = await self._notify_super_admin_paid(current, bot)
+        referral_commissions = await payment_service.notify_unalerted_referral_commissions(bot)
         return {
             "processed": True, "duplicate": already_paid, "notification_sent": notified,
             "admin_notification_sent": admin_notified,
+            "referral_commissions_notified": referral_commissions,
             "telegram_id": telegram_id, "credits": 0 if activated_subscription else credits,
             "subscription": activated_subscription, "amount_ngn": str(amount_ngn),
         }

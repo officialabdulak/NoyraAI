@@ -4304,14 +4304,9 @@ async def credits_check_payment(call: CallbackQuery):
             commission_info = result.get("referral_commission")
             if commission_info:
                 try:
-                    await call.bot.send_message(
-                        int(commission_info["referrer_telegram_id"]),
-                        "🎉 <b>Referral commission received!</b>\n\n"
-                        f"+{int(commission_info['commission']):,} credits ({int(commission_info['percent'])}%).",
-                        parse_mode=ParseMode.HTML,
-                    )
+                    await payment_service.notify_unalerted_referral_commissions(call.bot)
                 except Exception:
-                    logger.warning("[REFERRAL] Payment commission notification failed", exc_info=True)
+                    logger.warning("[REFERRAL] Crypto Pay commission notification pass failed; background retry remains active", exc_info=True)
             try:
                 tx_hash = str(result.get("tx_hash") or "").strip()
                 if tx_hash:

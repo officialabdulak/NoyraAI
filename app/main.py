@@ -370,12 +370,13 @@ async def purchase_alert_worker(active_bot) -> None:
             paystack_users = await paystack_service.notify_unnotified_paid_transactions(active_bot)
             crypto_admin = await payment_service.notify_unalerted_swept_payments(active_bot)
             crypto_users = await payment_service.notify_unnotified_swept_payments(active_bot)
+            referral_commissions = await payment_service.notify_unalerted_referral_commissions(active_bot)
             volboo_admin = await volboo_service.notify_unalerted_processed_events(active_bot)
-            total = paystack_admin + paystack_users + crypto_admin + crypto_users + volboo_admin
+            total = paystack_admin + paystack_users + crypto_admin + crypto_users + referral_commissions + volboo_admin
             if total:
                 logger.info(
-                    "Purchase notifications delivered: Paystack admin=%s user=%s; Crypto admin=%s user=%s; Volboo admin=%s",
-                    paystack_admin, paystack_users, crypto_admin, crypto_users, volboo_admin,
+                    "Purchase notifications delivered: Paystack admin=%s user=%s; Crypto admin=%s user=%s; referral commissions=%s; Volboo admin=%s",
+                    paystack_admin, paystack_users, crypto_admin, crypto_users, referral_commissions, volboo_admin,
                 )
         except asyncio.CancelledError:
             raise
@@ -399,6 +400,7 @@ async def lifespan(app: FastAPI):
         wallet_rotation["rotated"], wallet_rotation["reencrypted"], wallet_rotation["locked"],
     )
     await paystack_service.ensure_schema()
+    await payment_service.ensure_admin_notification_schema()
     _configure_logging()
     if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
         raise RuntimeError(
