@@ -30189,6 +30189,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                 """
                 SELECT COALESCE(c.balance,0) AS purchased,
                        LEAST(GREATEST(COALESCE(c.purchased_balance,0),0),GREATEST(COALESCE(c.balance,0),0)) AS purchase_eligible,
+                       COALESCE(t.balance,0) AS trial,
                        COALESCE(d.remaining,CASE WHEN u.role='admin'
                            OR EXISTS(SELECT 1 FROM reply_admins ra WHERE ra.telegram_id=u.telegram_id AND ra.active=TRUE)
                            OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
@@ -30206,6 +30207,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                        FALSE AS unlimited
                 FROM user_accounts u
                 LEFT JOIN credit_accounts c ON c.telegram_id=u.telegram_id
+                LEFT JOIN trial_credit_accounts t ON t.telegram_id=u.telegram_id AND t.expires_at>NOW()
                 LEFT JOIN daily_credit_allowances d ON d.telegram_id=u.telegram_id
                 WHERE u.telegram_id=$1
                 """,
@@ -30213,13 +30215,14 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
             )
     persistent = int(row["purchased"]) if row else 0
     paid = int(row["purchase_eligible"]) if row else 0
+    trial = max(0, int(row["trial"]) if row else 0)
     daily_limit = int(row["daily_limit"]) if row else 5
     daily = min(max(0, int(row["daily"]) if row else 0), daily_limit)
     return {"daily": daily, "daily_limit": daily_limit,
-            "purchased": persistent, "paid": paid,
+            "purchased": persistent, "paid": paid, "trial": trial,
             "bonus": max(0, persistent - paid),
             "purchase_eligible": paid,
-            "total": daily + persistent, "unlimited": False}
+            "total": daily + persistent + trial, "unlimited": False}
 
 
 async def get_credit_balance(telegram_id: int) -> int:
