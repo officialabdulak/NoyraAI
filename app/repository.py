@@ -4427,16 +4427,34 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     telegram_id, bonus,
                 )
                 ref = f"launch-signup:{telegram_id}:{lifecycle_key}"
+                trial_metadata = json.dumps({
+                    "source": "signup_trial",
+                    "launch_position": position,
+                    "expires_at": (datetime.now(timezone.utc) + timedelta(days=14)).isoformat(),
+                })
                 credited = await conn.fetchrow(
                     """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
                        VALUES($1,$2,'credit',$3,$4,$5::jsonb)
                        ON CONFLICT(reference) DO NOTHING RETURNING id""",
-                    telegram_id, bonus, ref, f"Signup trial reward #{position}",
-                    json.dumps({"source": "signup_trial", "launch_position": position,
-                                "expires_at": (datetime.now(timezone.utc) + timedelta(days=14)).isoformat()}),
+                    telegram_id, bonus, ref, f"Signup trial reward #{position}", trial_metadata,
                 )
-                if credited:
-                    await conn.execute(
+                if not credited:
+                    # A previous account lifecycle may have left an anonymized row
+                    # with a colliding reference. Never silently report a reward
+                    # that was not actually credited.
+                    recovery_ref = f"{ref}:recovery"
+                    credited = await conn.fetchrow(
+                        """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                           VALUES($1,$2,'credit',$3,$4,$5::jsonb)
+                           ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                        telegram_id, bonus, recovery_ref,
+                        f"Signup trial reward #{position}", trial_metadata,
+                    )
+                if not credited:
+                    raise RuntimeError(
+                        f"Could not create signup trial ledger entry for Telegram ID {telegram_id}"
+                    )
+                await conn.execute(
                         """INSERT INTO trial_credit_accounts(telegram_id,balance,expires_at,updated_at)
                            VALUES($1,$2,NOW()+INTERVAL '14 days',NOW())
                            ON CONFLICT(telegram_id) DO UPDATE
@@ -4472,14 +4490,26 @@ async def register_user_onboarding(telegram_id: int, *, referrer_telegram_id: in
                     referrer, f"referral-signup:{telegram_id}:{lifecycle_key}",
                     json.dumps({"referred_user_id": telegram_id}),
                 )
-                if credited:
-                    await conn.execute(
-                        """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
-                           ON CONFLICT(telegram_id) DO UPDATE
-                           SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
-                        referrer,
+                if not credited:
+                    recovery_ref = f"referral-signup:{telegram_id}:{lifecycle_key}:recovery"
+                    credited = await conn.fetchrow(
+                        """INSERT INTO credit_ledger(telegram_id,amount,entry_type,reference,description,metadata)
+                           VALUES($1,50,'credit',$2,'Referral signup reward',$3::jsonb)
+                           ON CONFLICT(reference) DO NOTHING RETURNING id""",
+                        referrer, recovery_ref,
+                        json.dumps({"referred_user_id": telegram_id, "recovery": True}),
                     )
-                    referrer_reward = 50
+                if not credited:
+                    raise RuntimeError(
+                        f"Could not create referral reward for referrer {referrer}"
+                    )
+                await conn.execute(
+                    """INSERT INTO credit_accounts(telegram_id,balance) VALUES($1,50)
+                       ON CONFLICT(telegram_id) DO UPDATE
+                       SET balance=credit_accounts.balance+EXCLUDED.balance,updated_at=NOW()""",
+                    referrer,
+                )
+                referrer_reward = 50
 
     return {
         "is_new": True,
