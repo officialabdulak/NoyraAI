@@ -9686,7 +9686,7 @@ async def _handle_pending_admin_action(
         try:
             await x_dev_diagnostics_runtime.replace_token(raw)
         except Exception:
-            logger.exception("[XDEV CONFIG] Replacement token failed; secret was not logged.")
+            logger.error("[XDEV CONFIG] Replacement token failed; secret was not logged.")
             try:
                 await message.delete()
             except Exception:
