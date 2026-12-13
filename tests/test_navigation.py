@@ -1,6 +1,6 @@
 import inspect
 
-from app import bot
+from app import bot, repository
 
 
 def _back_button(markup):
@@ -80,3 +80,15 @@ def test_super_admin_dd_flow_requires_explicit_paid_or_gift_pool_choice():
     assert 'F.data.startswith("reply_admin:adj_dd_pool:")' in source
     assert 'mode in {"dd_pc", "dd_gc"}' in source
     assert 'credit_pool=selected_pool' in source
+
+
+
+def test_runtime_admin_deduction_uses_selected_credit_pool():
+    signature = inspect.signature(repository.deduct_admin_credits)
+    source = inspect.getsource(repository.deduct_admin_credits)
+    assert "credit_pool" in signature.parameters
+    assert 'credit_pool not in {"pc", "gc"}' in source
+    assert "purchased_balance" in source
+    assert '"credit_pool":credit_pool' in source
+    assert 'credit_pool == "pc"' in source
+    assert 'credit_pool == "pc"' in source
