@@ -13386,21 +13386,74 @@ async def generate_from_text(
     if not is_reader_event and message.chat.type == ChatType.PRIVATE:
         current_role = await role_for(telegram_id)
         if current_role in {"user", "admin"} and not await x_identity.get_linked_account(telegram_id):
-            raw_username = (message.text or "").strip()
-            if raw_username.lower() == "/cancel":
+            pending_x = await x_identity.get_pending_input_state(telegram_id)
+            if pending_x and pending_x.get("awaiting_username"):
+                raw_username = (message.text or "").strip()
+                prompt_chat_id = pending_x.get("prompt_chat_id")
+                prompt_message_id = pending_x.get("prompt_message_id")
+                try:
+                    if raw_username.lower() == "/cancel":
+                        await x_identity.clear_pending_username(telegram_id)
+                        if prompt_chat_id and prompt_message_id:
+                            await message.bot.edit_message_text(
+                                chat_id=int(prompt_chat_id),
+                                message_id=int(prompt_message_id),
+                                text=_X_LINK_SETUP_TEXT,
+                                parse_mode=ParseMode.HTML,
+                                reply_markup=_x_link_send_keyboard(),
+                            )
+                        await message.delete()
+                        return
+                    clean_username = x_identity.normalize_username(raw_username)
+                    await x_identity.set_pending_username(telegram_id, clean_username)
+                except ValueError as exc:
+                    await x_identity.clear_pending_username(telegram_id)
+                    try:
+                        await message.delete()
+                    except Exception:
+                        logger.debug("[X_IDENTITY] Could not delete invalid username message", exc_info=True)
+                    if prompt_chat_id and prompt_message_id:
+                        await message.bot.edit_message_text(
+                            chat_id=int(prompt_chat_id),
+                            message_id=int(prompt_message_id),
+                            text=(
+                                f"{html.escape(str(exc))}\n\n"
+                                + _X_LINK_SETUP_TEXT
+                            ),
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=_x_link_send_keyboard(),
+                        )
+                    else:
+                        await _show_x_link_setup(message)
+                    return
+
+                try:
+                    await message.delete()
+                except Exception:
+                    logger.debug("[X_IDENTITY] Could not delete submitted X username message", exc_info=True)
+                if prompt_chat_id and prompt_message_id:
+                    await message.bot.edit_message_text(
+                        chat_id=int(prompt_chat_id),
+                        message_id=int(prompt_message_id),
+                        text=(
+                            "<b>Link this X account?</b>\n\n"
+                            f"@{html.escape(clean_username)}"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_x_link_confirm_keyboard(),
+                    )
+                else:
+                    await _show_x_link_setup(message)
+                return
+            if pending_x and pending_x.get("x_username"):
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                await message.answer("Please tap Yes to link this X account or Edit to change it.")
+                return
+            if not pending_x:
                 await _show_x_link_setup(message)
-                return
-            try:
-                await x_identity.set_pending_username(telegram_id, raw_username)
-                clean_username = await x_identity.get_pending_username(telegram_id)
-            except ValueError as exc:
-                await message.answer(str(exc) + " Send your X username again.")
-                return
-            await message.answer(
-                f"<b>Link this X account?</b>\n\n@{html.escape(str(clean_username))}\n\nTap Send to continue.",
-                parse_mode=ParseMode.HTML,
-                reply_markup=_x_link_send_keyboard(),
-            )
             return
 
     if not is_reader_event and telegram_id in _pending_feedback:
