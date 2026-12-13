@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import json
 import math
+import re
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -47,7 +49,7 @@ def normalize_username(value: str) -> str:
     if value.startswith("https://x.com/") or value.startswith("https://twitter.com/"):
         value = value.split("/", 3)[-1].split("?", 1)[0]
     value = value.strip().lstrip("@")
-    if not value or len(value) > 15 or not value.replace("_", "").isalnum():
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", value):
         raise ValueError("Send a valid X username, without spaces.")
     return value
 
@@ -187,8 +189,8 @@ async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: dateti
         rows = await pool().fetch(
             """SELECT tweet_id FROM (
                  SELECT DISTINCT tweet_id FROM delivered_replies
-                 WHERE telegram_id=$1 AND created_at>=NOW()-INTERVAL '3 days'
-               ) recent
+                 WHERE telegram_id=$1
+               ) history
                ORDER BY random() LIMIT 100""",
             int(telegram_id),
         )
@@ -199,7 +201,6 @@ async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: dateti
                  FROM delivered_replies dr
                  JOIN credit_ledger cl ON cl.reference='reply:'||dr.request_id
                  WHERE dr.telegram_id=$1
-                   AND dr.created_at>=NOW()-INTERVAL '3 days'
                    AND dr.created_at>COALESCE($2::timestamptz,'epoch'::timestamptz)
                    AND COALESCE((cl.metadata->>'subscription_credits_used')::int,0)>0
                ) recent
@@ -251,6 +252,33 @@ async def _run_verification(bot, row: dict, *, initial: bool) -> None:
         telegram_id,
     )
     try:
+        if initial:
+            recent_activity = await pool().fetchval(
+                """SELECT EXISTS(SELECT 1 FROM delivered_replies
+                   WHERE telegram_id=$1 AND created_at>=NOW()-INTERVAL '3 days')""",
+                telegram_id,
+            )
+        else:
+            recent_activity = await pool().fetchval(
+                """SELECT EXISTS(
+                     SELECT 1 FROM delivered_replies dr
+                     JOIN credit_ledger cl ON cl.reference='reply:'||dr.request_id
+                     WHERE dr.telegram_id=$1
+                       AND dr.created_at>=NOW()-INTERVAL '3 days'
+                       AND COALESCE((cl.metadata->>'subscription_credits_used')::int,0)>0
+                   )""",
+                telegram_id,
+            )
+        if not recent_activity:
+            await pool().execute(
+                """UPDATE x_linked_accounts
+                   SET initial_check_pending=FALSE,verification_status='inactive_skipped',
+                       verification_baseline_at=NOW(),updated_at=NOW(),
+                       last_result='{"reason":"no_replies_in_last_3_days"}'::jsonb
+                   WHERE telegram_id=$1""",
+                telegram_id,
+            )
+            return
         tweet_ids = await _sample_tweet_ids(telegram_id, initial=initial, baseline=baseline)
         if not tweet_ids:
             await pool().execute(
@@ -269,7 +297,7 @@ async def _run_verification(bot, row: dict, *, initial: bool) -> None:
                        verification_baseline_at=NOW(),updated_at=NOW(),
                        last_result=$2::jsonb
                    WHERE telegram_id=$1""",
-                telegram_id, __import__("json").dumps({"sample_size": len(tweet_ids), "reason": "fewer_than_10_recent_links"}),
+                telegram_id, json.dumps({"sample_size": len(tweet_ids), "reason": "fewer_than_10_recent_links"}),
             )
             return
         result = await _verify_sample(tweet_ids, x_user_id)
