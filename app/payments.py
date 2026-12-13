@@ -402,6 +402,85 @@ class PaymentService:
                 })
         return report
 
+    async def audit_sweep_receipts(self) -> dict[str, Any]:
+        """Read-only verification of stored sweep hashes against chain receipts and token logs."""
+        rows = await pool().fetch(
+            """SELECT p.id AS payment_id,p.status AS payment_status,p.sweep_tx_hash,
+                      pi.deposit_address,pm.chain_id,pm.rpc_url,pm.network_name,
+                      pm.token_address,pm.token_symbol
+               FROM payments p
+               JOIN payment_intents pi ON pi.id=p.intent_id
+               JOIN payment_methods pm ON pm.id=p.payment_method_id
+               ORDER BY p.created_at,p.id"""
+        )
+        treasury = str(get_settings().TREASURY_ADDRESS or "").strip()
+        treasury_valid = bool(treasury and Web3.is_address(treasury))
+        treasury_address = Web3.to_checksum_address(treasury) if treasury_valid else None
+        semaphore = asyncio.Semaphore(3)
+
+        async def verify_row(row: Any) -> dict[str, Any]:
+            item = {
+                "payment_id": int(row["payment_id"]),
+                "payment_status": str(row["payment_status"]),
+                "sweep_tx_hash": str(row["sweep_tx_hash"] or ""),
+                "chain_id": int(row["chain_id"]),
+                "network": str(row["network_name"]),
+                "deposit_address": str(row["deposit_address"]),
+                "status": "missing_sweep_hash",
+                "matching_transfer_raw": "0",
+            }
+            if not item["sweep_tx_hash"]:
+                return item
+            if not treasury_valid:
+                item["status"] = "treasury_unconfigured"
+                return item
+            try:
+                async with semaphore:
+                    method = dict(row)
+                    w3 = await self._web3_for_method(method)
+                    receipt = await asyncio.to_thread(
+                        w3.eth.get_transaction_receipt, item["sweep_tx_hash"]
+                    )
+                    if int(receipt.get("status", 0)) != 1:
+                        item["status"] = "failed_receipt"
+                        return item
+                    contract_address = Web3.to_checksum_address(str(row["token_address"]))
+                    deposit_address = Web3.to_checksum_address(str(row["deposit_address"]))
+                    contract = w3.eth.contract(address=contract_address, abi=TRANSFER_ABI)
+                    events = await asyncio.to_thread(
+                        lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
+                    )
+                    matching_raw = sum(
+                        int(event["args"]["value"])
+                        for event in events
+                        if Web3.to_checksum_address(event["address"]) == contract_address
+                        and Web3.to_checksum_address(event["args"]["from"]) == deposit_address
+                        and Web3.to_checksum_address(event["args"]["to"]) == treasury_address
+                    )
+                    item["matching_transfer_raw"] = str(matching_raw)
+                    item["status"] = "verified" if matching_raw > 0 else "missing_matching_transfer"
+            except Exception as exc:
+                # Keep exception text out of the report; provider URLs can contain credentials.
+                logger.warning(
+                    "Read-only sweep receipt audit could not verify payment %s on chain %s (%s).",
+                    item["payment_id"], item["chain_id"], type(exc).__name__,
+                )
+                item["status"] = "rpc_unavailable_or_unreadable"
+            return item
+
+        details = await asyncio.gather(*(verify_row(row) for row in rows))
+        counts = {
+            "total": len(details),
+            "verified": sum(item["status"] == "verified" for item in details),
+            "failed_receipt": sum(item["status"] == "failed_receipt" for item in details),
+            "missing_matching_transfer": sum(item["status"] == "missing_matching_transfer" for item in details),
+            "rpc_unavailable_or_unreadable": sum(item["status"] == "rpc_unavailable_or_unreadable" for item in details),
+            "missing_sweep_hash": sum(item["status"] == "missing_sweep_hash" for item in details),
+            "treasury_unconfigured": sum(item["status"] == "treasury_unconfigured" for item in details),
+            "details": details,
+        }
+        return counts
+
     async def ensure_deposit_wallet(self, telegram_id: int) -> str:
         """Return the user's active new-generation wallet, creating it once if absent."""
         fernet = self._require_encryption()
