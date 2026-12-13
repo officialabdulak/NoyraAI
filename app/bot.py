@@ -2103,7 +2103,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             credits = int(order.get("credits") or 0)
             lines.append(
                 f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\n"
-                f"<code>{customer_name}</code> • <code>{quantity:,}</code> views · <code>💳 {credits:,}</code> credits\n"
+                f"<code>{customer_name}</code> • <code>{quantity:,}</code> views · <code>💳 {credits:,}</code> <code>credits</code>\n"
                 f"<code>{date_text}</code> · <a href=\"{post_url}\">Open Tweet</a>"
             )
             lines.append("")
