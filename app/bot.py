@@ -872,7 +872,7 @@ async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
     ]])
     try:
         await bot.send_message(
-            int(user.id), "\\n".join(new_user_lines),
+            int(user.id), "\n".join(new_user_lines),
             parse_mode=ParseMode.HTML, reply_markup=new_user_keyboard,
         )
     except Exception:
@@ -904,7 +904,7 @@ async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
     ]])
     try:
         await bot.send_message(
-            referrer_id, "\\n".join(referrer_lines),
+            referrer_id, "\n".join(referrer_lines),
             parse_mode=ParseMode.HTML, reply_markup=referrer_keyboard,
         )
     except Exception:
@@ -2878,12 +2878,16 @@ async def start_command(message: Message, command: CommandObject):
                 await _notify_super_admin_new_signup(
                     bot=message.bot, user=user, onboarding=onboarding
                 )
-                if onboarding.get("referrer_telegram_id"):
+            except Exception:
+                logger.exception("[SIGNUP] New-user Super Admin alert failed for Telegram ID %s", user.id)
+
+            if onboarding.get("referrer_telegram_id"):
+                try:
                     await _notify_referral_signup(
                         bot=message.bot, user=user, onboarding=onboarding
                     )
-            except Exception:
-                logger.exception("[SIGNUP] New-user Super Admin alert failed for Telegram ID %s", user.id)
+                except Exception:
+                    logger.exception("[REFERRAL] Signup notification flow failed for Telegram ID %s", user.id)
     except Exception:
         # A referral/onboarding write must never prevent a user from opening
         # their dashboard.
