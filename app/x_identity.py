@@ -68,9 +68,9 @@ async def save_setup_prompt(
     await pool().execute(
         """INSERT INTO x_link_pending(
              telegram_id,x_username,awaiting_username,prompt_chat_id,prompt_message_id
-           ) VALUES($1,'',FALSE,$2,$3)
+           ) VALUES($1,'',TRUE,$2,$3)
            ON CONFLICT(telegram_id) DO UPDATE
-           SET x_username='',awaiting_username=FALSE,
+           SET x_username='',awaiting_username=TRUE,
                prompt_chat_id=EXCLUDED.prompt_chat_id,
                prompt_message_id=EXCLUDED.prompt_message_id,
                updated_at=NOW()""",
