@@ -5440,19 +5440,44 @@ async def x_views_orders(call: CallbackQuery):
 @router.callback_query(F.data.in_({"xviews:orders:processing", "xviews:orders:completed"}))
 async def x_views_orders_filter(call: CallbackQuery):
     order_filter = call.data.rsplit(":", 1)[-1]
-    await _render_x_views_orders(call, order_filter)
+    await _render_x_views_orders(call, order_filter, page=0)
 
 
-async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
+@router.callback_query(F.data.startswith("xviews:orders:page:"))
+async def x_views_orders_page(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    try:
+        _, _, _, order_filter, page_raw = call.data.split(":")
+        page = max(0, int(page_raw))
+    except (TypeError, ValueError):
+        await call.answer("That page is unavailable.", show_alert=True)
+        return
+    if order_filter not in {"processing", "completed"}:
+        await call.answer("That order list is unavailable.", show_alert=True)
+        return
+    await _render_x_views_orders(call, order_filter, page=page)
+
+
+async def _render_x_views_orders(call: CallbackQuery, order_filter: str, page: int = 0):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
-    orders = await repository.list_x_views_orders(int(call.from_user.id), limit=20)
+    page = max(0, int(page))
+    page_size = 10
+    total_orders = await repository.count_x_views_orders(int(call.from_user.id))
+    total_pages = max(1, (total_orders + page_size - 1) // page_size)
+    page = min(page, total_pages - 1)
+    orders = await repository.list_x_views_orders(
+        int(call.from_user.id), limit=page_size, offset=page * page_size,
+    )
     valid_tweet_links = []
     if orders:
-        lines = ["<b>Completed Orders</b>" if order_filter == "completed" else "<b>Processing Orders</b>"]
+        heading = "Completed Orders" if order_filter == "completed" else "Processing Orders"
+        lines = [f"<b>{heading}</b> · Page {page + 1}/{total_pages}"]
         for item in orders:
             quantity = max(0, int(item.get("quantity") or 0))
             current_status = str(item["status"])
@@ -5543,6 +5568,20 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
         keyboard_rows.append([
             InlineKeyboardButton(style="success", text="View Tweet", callback_data="xviews:tweets")
         ])
+    if total_pages > 1:
+        pagination_row = []
+        if page > 0:
+            pagination_row.append(InlineKeyboardButton(
+                style="success", text="← Previous",
+                callback_data=f"xviews:orders:page:{order_filter}:{page - 1}",
+            ))
+        if page + 1 < total_pages:
+            pagination_row.append(InlineKeyboardButton(
+                style="success", text="Next →",
+                callback_data=f"xviews:orders:page:{order_filter}:{page + 1}",
+            ))
+        if pagination_row:
+            keyboard_rows.append(pagination_row)
     keyboard_rows.append([
         InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
     ])
