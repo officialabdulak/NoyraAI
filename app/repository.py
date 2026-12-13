@@ -4276,6 +4276,13 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                 return int(prior["telegram_id"]) == int(telegram_id)
 
             await _ensure_daily_allowance(conn, telegram_id)
+            active_subscription = await conn.fetchval(
+                """SELECT EXISTS(
+                     SELECT 1 FROM user_subscriptions
+                     WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
+                   )""",
+                int(telegram_id),
+            )
             daily = await conn.fetchrow(
                 "SELECT remaining FROM daily_credit_allowances WHERE telegram_id=$1 FOR UPDATE",
                 int(telegram_id),
@@ -4344,6 +4351,8 @@ async def debit_credits(telegram_id: int, amount: int, *, reference: str,
                     "trial_credits_used": trial_used,
                     "purchased_credits_used": permanent_needed,
                     "giftable_credits_used": giftable_used,
+                    # Daily allowance is the subscription pool only while a paid subscription is active.
+                    "subscription_credits_used": daily_used if active_subscription else 0,
                 }),
             )
     return True
