@@ -99,7 +99,9 @@ def _completion_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
-async def _edit_original_order_status(bot, order: dict) -> None:
+async def _edit_original_order_status(
+    bot, order: dict, *, status: str = "Completed", refund_note: str | None = None,
+) -> None:
     chat_id = int(order.get("order_chat_id") or order.get("telegram_id") or 0)
     message_id = int(order.get("order_message_id") or 0)
     order_id = str(order.get("id") or "")
@@ -108,12 +110,14 @@ async def _edit_original_order_status(bot, order: dict) -> None:
     quantity = int(order.get("quantity") or 0)
     credits = int(order.get("credits") or 0)
     body = (
-        "<b>Your X Views order has been Completed.</b>\n\n"
+        f"<b>Your X Views order has been {html.escape(status)}.</b>\n\n"
         f"Order ID: <code>{html.escape(order_id[:8].upper())}</code>\n"
         f"Quantity: <b>{quantity:,} views</b>\n"
         f"Cost: <b>{credits:,} credits</b>\n"
-        "Status: <b>Completed</b>"
+        f"Status: <b>{html.escape(status)}</b>"
     )
+    if refund_note:
+        body += f"\n\n{html.escape(refund_note)}"
     await bot.edit_message_text(
         body, chat_id=chat_id, message_id=message_id,
         parse_mode=ParseMode.HTML,
@@ -246,7 +250,7 @@ def _is_pending_legacy_replacement(order: dict) -> bool:
 
 
 async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
-    """Refund a terminally failed X Views order and notify its owner."""
+    """Refund a terminally failed or cancelled X Views order and notify its owner."""
     order_id = str(order.get("id") or "")
     telegram_id = int(order.get("telegram_id") or 0)
     if not order_id or not telegram_id:
@@ -259,16 +263,43 @@ async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
 
     quantity = int(order.get("quantity") or 0)
     credits = int(order.get("credits") or 0)
+    reason_lower = str(reason or "").lower()
+    provider_response = order.get("provider_response") or {}
+    if isinstance(provider_response, str):
+        import json
+        try:
+            provider_response = json.loads(provider_response)
+        except (TypeError, ValueError):
+            provider_response = {}
+    provider_status = str(provider_response.get("status") or "").strip().lower().replace(" ", "_")
+    is_cancelled = (
+        "cancelled" in reason_lower or "canceled" in reason_lower
+        or provider_status in {"cancelled", "canceled"}
+    )
+    display_status = "Canceled" if is_cancelled else "Failed"
+    refund_note = (
+        f"{credits:,} credits were refunded to your balance."
+        if refunded else "Your refund is being reviewed. Please contact support."
+    )
+    try:
+        await _edit_original_order_status(
+            bot, order, status=display_status, refund_note=refund_note,
+        )
+    except Exception:
+        logger.warning(
+            "[X_VIEWS] Could not edit original order message for %s",
+            order_id[:8], exc_info=True,
+        )
     if refunded:
         body = (
-            "<b>❌ X Views order failed.</b>\n\n"
+            f"<b>❌ X Views order {display_status.lower()}.</b>\n\n"
             f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
             f"✔ <b>{credits:,} credits refunded to your balance.</b>"
         )
     else:
         logger.warning("[X_VIEWS] Terminal order %s was not refunded; notifying customer for review", order_id[:8])
         body = (
-            "<b>❌ X Views order failed.</b>\n\n"
+            f"<b>❌ X Views order {display_status.lower()}.</b>\n\n"
             f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
             "Your refund is being reviewed. Please contact support."
         )

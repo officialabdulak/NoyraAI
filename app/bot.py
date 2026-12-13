@@ -2091,7 +2091,11 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                     )
                 except (TypeError, ValueError):
                     remaining_views = 0
-            if delivery_type == "slow" and int(remaining_views or 0) > 0:
+            if (
+                delivery_type == "slow"
+                and int(remaining_views or 0) > 0
+                and raw_status not in {"cancelled", "canceled", "refunded"}
+            ):
                 raw_status = "processing"
             status_text = html.escape(raw_status.replace("_", " ").title())
             created_at = order.get("created_at")
@@ -5483,6 +5487,11 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
                             )
                 except (RssError, OwletError):
                     pass
+            provider_status = str(provider_data.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+            is_cancelled = (
+                current_status in {"cancelled", "canceled"}
+                or (current_status == "refunded" and provider_status in {"cancelled", "canceled"})
+            )
             remains_raw = provider_data.get("remains", provider_data.get("remaining", provider_data.get("remaining_views")))
             try:
                 remaining = max(0, min(quantity, int(float(remains_raw)))) if remains_raw is not None else (
@@ -5494,17 +5503,18 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
                 delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
                 remaining = max(0, quantity - delivered)
                 # Provider batch status may be completed while the overall
-                # Slow Drip order still has undelivered views. Show Processing
-                # until the full order quantity has actually been delivered.
-                current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
+                # Slow Drip order still has undelivered views. A cancellation
+                # is terminal and belongs in Completed with a Canceled label.
+                if not is_cancelled:
+                    current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
             else:
                 delivered = max(0, quantity - remaining)
-            is_completed = remaining == 0 and delivered >= quantity
+            is_completed = is_cancelled or (remaining == 0 and delivered >= quantity)
             if order_filter == "completed" and not is_completed:
                 continue
             if order_filter == "processing" and is_completed:
                 continue
-            display_status = "Completed" if is_completed else "Processing"
+            display_status = "Canceled" if is_cancelled else ("Completed" if is_completed else "Processing")
             short_id = str(item["id"])[:8].upper()
             lines.append(
                 f"\n<code>{short_id}</code> · {quantity:,} views"
