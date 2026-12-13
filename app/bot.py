@@ -3013,7 +3013,7 @@ async def _show_x_link_setup(message: Message, telegram_id: int | None = None) -
         _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
     )
-    await x_identity.save_setup_prompt(
+    await x_identity.begin_username_input(
         int(telegram_id or message.from_user.id),
         int(prompt.chat.id),
         int(prompt.message_id),
@@ -3038,13 +3038,9 @@ async def x_link_edit(call: CallbackQuery):
     if await role_for(telegram_id) not in {"user", "admin"}:
         await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
         return
-    await x_identity.clear_pending_username(telegram_id)
-    await call.answer("You can enter a different X username.")
-    await call.message.edit_text(
-        _X_LINK_SETUP_TEXT,
-        parse_mode=ParseMode.HTML,
-    )
-    await x_identity.save_setup_prompt(
+    await call.answer("Send your new X username in this chat.")
+    await call.message.edit_text(_X_LINK_SETUP_TEXT, parse_mode=ParseMode.HTML)
+    await x_identity.begin_username_input(
         telegram_id, int(call.message.chat.id), int(call.message.message_id)
     )
 
@@ -3077,7 +3073,7 @@ async def x_link_confirm(call: CallbackQuery):
             f"{html.escape(str(exc))}\n\n{_X_LINK_SETUP_TEXT}",
             parse_mode=ParseMode.HTML,
         )
-        await x_identity.save_setup_prompt(
+        await x_identity.begin_username_input(
             telegram_id, int(call.message.chat.id), int(call.message.message_id)
         )
         return
@@ -13402,7 +13398,7 @@ async def generate_from_text(
                                 text=_X_LINK_SETUP_TEXT,
                                 parse_mode=ParseMode.HTML,
                             )
-                            await x_identity.save_setup_prompt(
+                            await x_identity.begin_username_input(
                                 telegram_id, int(prompt_chat_id), int(prompt_message_id)
                             )
                         await message.delete()
@@ -13425,7 +13421,7 @@ async def generate_from_text(
                             ),
                             parse_mode=ParseMode.HTML,
                         )
-                        await x_identity.save_setup_prompt(
+                        await x_identity.begin_username_input(
                             telegram_id, int(prompt_chat_id), int(prompt_message_id)
                         )
                     else:
