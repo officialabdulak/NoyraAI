@@ -9,9 +9,8 @@ def test_paid_credit_reconciliation_uses_post_migration_audit_baseline():
     # Startup, wallet display, and X Views checkout must use that post-migration
     # baseline so later G•C credits cannot be absorbed into P•C.
     assert "paid_after FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id" in db_sql
-    assert repository_sql.count(
-        "paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id"
-    ) >= 2
+    assert "paid_after FROM credit_pool_migration_audit" in repository_sql
+    assert "paid_before FROM credit_pool_migration_audit" not in repository_sql
 
 
 def test_migration_audit_snapshot_is_not_rewritten():
