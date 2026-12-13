@@ -5515,7 +5515,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
         display_status = "Completed" if is_completed else "Processing"
         short_id = str(item["id"])[:8].upper()
         post_url = str(item.get("post_url") or "").strip()
-        author_match = re.match(r"https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([^/?#]+)", post_url, re.IGNORECASE)
+        author_match = re.match(r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([^/?#]+)", post_url, re.IGNORECASE)
         customer_name = author_match.group(1) if author_match else "Unknown"
         created_at = item.get("created_at")
         try:
@@ -5529,9 +5529,9 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
             date_label = "Date unavailable"
 
         matching_orders.append(
-            f"<code>{html.escape(short_id)}</code> · <code>{html.escape(display_status)}</code>\\n"
+            f"<code>{html.escape(short_id)}</code> · <code>{html.escape(display_status)}</code>\n"
             f"<code>{html.escape(customer_name)}</code> • <code>{quantity:,}</code> views"
-            f" · <code>💳 {int(item['credits']):,}</code> credits\\n"
+            f" · <code>💳 {int(item['credits']):,}</code> credits\n"
             f"<code>{html.escape(date_label)}</code>"
             + (
                 f' · <a href="{html.escape(post_url, quote=True)}">Open Tweet</a>'
@@ -5548,9 +5548,9 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
     lines = [f"<b>{heading} · Page {page} of {total_pages}</b>"]
     if page_orders:
         lines.extend(page_orders)
-        body = "\\n\\n".join(lines)
+        body = "\n\n".join(lines)
     else:
-        body = lines[0] + "\\n\\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
+        body = lines[0] + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
 
     keyboard_rows = []
     navigation = []
