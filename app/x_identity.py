@@ -72,6 +72,13 @@ async def get_pending_username(telegram_id: int) -> str | None:
         int(telegram_id),
     )
 
+async def claim_pending_username(telegram_id: int) -> str | None:
+    return await pool().fetchval(
+        "DELETE FROM x_link_pending WHERE telegram_id=$1 RETURNING x_username",
+        int(telegram_id),
+    )
+
+
 async def clear_pending_username(telegram_id: int) -> None:
     await pool().execute("DELETE FROM x_link_pending WHERE telegram_id=$1", int(telegram_id))
 
