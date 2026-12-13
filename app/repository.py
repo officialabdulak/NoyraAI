@@ -4212,9 +4212,8 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     )"""
     if order_filter == "completed":
         status_clause = (
-            "(o.status IN ('completed','complete','success','successful','finished') "
-            "OR o.status IN ('cancelled','refunded')) "
-            f"AND NOT {slow_incomplete_clause}"
+            f"(o.status IN ('completed','complete','success','successful','finished') AND NOT {slow_incomplete_clause}) "
+            "OR o.status IN ('cancelled','refunded')"
         )
     elif order_filter == "processing":
         status_clause = (
