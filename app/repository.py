@@ -539,7 +539,7 @@ async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
         """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,status,provider_response,delivery_type,delivery_state,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE provider_order_id IS NOT NULL
-             AND status IN ('submitting','pending','processing','checking','in_progress','partial')
+             AND status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled')
            ORDER BY updated_at ASC
            LIMIT $1""",
         max(1, min(int(limit), 500)),
@@ -558,7 +558,7 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
            WHERE delivery_type='slow'
              AND COALESCE(delivery_state->>'replacement_of_legacy_order','false') <> 'true'
              AND (
-                 status IN ('submitting','pending','processing','checking','in_progress','partial')
+                 status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled')
                  OR (
                      status='completed'
                      AND COALESCE((delivery_state->>'remaining_views')::bigint,0)>0
@@ -4127,7 +4127,7 @@ async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
             )
             if not order or order["status"] == "refunded":
                 return False
-            if order["status"] not in {"rejected", "failed"}:
+            if order["status"] not in {"rejected", "failed", "cancelled"}:
                 return False
 
             bonus_used = int(order.get("x_views_bonus_credits_used") or 0)
@@ -4212,7 +4212,8 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     )"""
     if order_filter == "completed":
         status_clause = (
-            "o.status IN ('completed','complete','success','successful','finished') "
+            "(o.status IN ('completed','complete','success','successful','finished') "
+            "OR o.status IN ('cancelled','refunded')) "
             f"AND NOT {slow_incomplete_clause}"
         )
     elif order_filter == "processing":
@@ -4224,7 +4225,13 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     else:
         raise ValueError("Unsupported X Views admin order filter.")
     rows = await pool().fetch(
-        f"""SELECT o.id,o.telegram_id,o.post_url,o.quantity,o.credits,o.status,o.created_at,
+        f"""SELECT o.id,o.telegram_id,o.post_url,o.quantity,o.credits,
+                   CASE
+                       WHEN o.status='refunded' AND lower(o.provider_response->>'status')='canceled'
+                           THEN 'cancelled'
+                       ELSE o.status
+                   END AS status,
+                   o.created_at,
                    o.provider,o.provider_order_id,o.delivery_type,o.delivery_state,
                    COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
                    tp.username

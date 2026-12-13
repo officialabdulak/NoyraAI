@@ -322,7 +322,7 @@ async def _process_quick_order(bot, order: dict) -> None:
         await repository.update_x_views_order(
             str(order["id"]), status=status, provider_response=fresh,
         )
-    if status in {"failed", "rejected"}:
+    if status in {"failed", "rejected", "cancelled"}:
         await _notify_failed_order(
             bot, order, reason=f"Provider reported terminal status: {status}"
         )
@@ -424,7 +424,7 @@ async def _process_slow_order(bot, order: dict) -> None:
         current["last_response"] = fresh
         current["status"] = status
         current["last_checked_at"] = datetime.now(timezone.utc).isoformat()
-        if status in {"failed", "rejected"}:
+        if status in {"failed", "rejected", "cancelled"}:
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=state, status="failed",
                 provider_response=fresh, clear_next_batch_at=True,
