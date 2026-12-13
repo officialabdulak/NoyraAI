@@ -5458,7 +5458,14 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
             current_status = str(item["status"])
             provider_order_id = item.get("provider_order_id")
             provider = item.get("provider")
-            provider_data = item.get("provider_response") if isinstance(item.get("provider_response"), dict) else {}
+            provider_data = item.get("provider_response") or {}
+            if isinstance(provider_data, str):
+                try:
+                    provider_data = json.loads(provider_data)
+                except (TypeError, ValueError):
+                    provider_data = {}
+            if not isinstance(provider_data, dict):
+                provider_data = {}
             delivery_type = str(item.get("delivery_type") or "quick").lower()
             delivery_state = item.get("delivery_state") or {}
             if isinstance(delivery_state, str):
@@ -5516,7 +5523,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
                 continue
             if order_filter == "processing" and is_completed:
                 continue
-            display_status = "Canceled" if is_cancelled else ("Completed" if is_completed else "Processing")
+            display_status = "Cancelled" if is_cancelled else ("Completed" if is_completed else "Processing")
             short_id = str(item["id"])[:8].upper()
             lines.append(
                 f"\n<code>{short_id}</code> · {quantity:,} views"
