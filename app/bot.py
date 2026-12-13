@@ -3018,7 +3018,7 @@ async def x_link_send(call: CallbackQuery):
     if await role_for(telegram_id) != "user":
         await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
         return
-    username = await x_identity.get_pending_username(telegram_id)
+    username = await x_identity.claim_pending_username(telegram_id)
     if not username:
         await call.answer("Send your X username first.", show_alert=True)
         return
