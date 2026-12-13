@@ -9496,7 +9496,6 @@ async def reply_admin_status(
                 [reader_button],
                 [oaaketh_token_button],
                 [xdev_token_button],
-                [xdev_token_button],
                 [smm_button, smm_config_button],
                 [
                     InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
@@ -9513,6 +9512,7 @@ async def reply_admin_status(
             rows.extend([
                 [maintenance_button, reader_button],
                 [oaaketh_token_button],
+                [xdev_token_button],
                 [smm_button, smm_config_button],
                 [InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
                 [
@@ -9552,10 +9552,10 @@ async def reply_admin_xdev_token(call: CallbackQuery):
         return
     _pending_admin_actions[int(call.from_user.id)] = "xdev_diagnostics_bot_token"
     await call.message.edit_text(
-        "<b>Developer Diagnostics Bot Token</b>\\n\\n"
+        "<b>Developer Diagnostics Bot Token</b>\n\n"
         "Send the Telegram bot token. Noyra will validate it with Telegram, "
         "then encrypt it in the existing Neon runtime configuration and start "
-        "the isolated Super Admin-only diagnostics bot.\\n\\n"
+        "the isolated Super Admin-only diagnostics bot.\n\n"
         "The existing Noyra and Oaak.eth bots remain unchanged if validation or secure saving fails. "
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
@@ -9698,8 +9698,8 @@ async def _handle_pending_admin_action(
         except Exception:
             pass
         await message.answer(
-            "<b>Developer diagnostics bot token saved securely.</b>\\n\\n"
-            f"Runtime: <b>{'RUNNING · @' + x_dev_diagnostics_runtime.username if x_dev_diagnostics_runtime.running and x_dev_diagnostics_runtime.username else 'STOPPED'}</b>\\n"
+            "<b>Developer diagnostics bot token saved securely.</b>\n\n"
+            f"Runtime: <b>{'RUNNING · @' + x_dev_diagnostics_runtime.username if x_dev_diagnostics_runtime.running and x_dev_diagnostics_runtime.username else 'STOPPED'}</b>\n"
             "The token is encrypted in Neon. No Railway variable or new database is required.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
