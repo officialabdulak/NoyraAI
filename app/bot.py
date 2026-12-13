@@ -2995,12 +2995,6 @@ async def feedback_prompt_worker(bot) -> None:
         await asyncio.sleep(60)
 
 
-def _x_link_send_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Send", callback_data="xlink:send")
-    ]])
-
-
 def _x_link_confirm_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="Yes", callback_data="xlink:yes"),
@@ -3018,7 +3012,6 @@ async def _show_x_link_setup(message: Message, telegram_id: int | None = None) -
     prompt = await message.answer(
         _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
-        reply_markup=_x_link_send_keyboard(),
     )
     await x_identity.save_setup_prompt(
         int(telegram_id or message.from_user.id),
@@ -3065,7 +3058,6 @@ async def x_link_edit(call: CallbackQuery):
     await call.message.edit_text(
         _X_LINK_SETUP_TEXT,
         parse_mode=ParseMode.HTML,
-        reply_markup=_x_link_send_keyboard(),
     )
     await x_identity.save_setup_prompt(
         telegram_id, int(call.message.chat.id), int(call.message.message_id)
@@ -3099,7 +3091,6 @@ async def x_link_confirm(call: CallbackQuery):
         await call.message.edit_text(
             f"{html.escape(str(exc))}\n\n{_X_LINK_SETUP_TEXT}",
             parse_mode=ParseMode.HTML,
-            reply_markup=_x_link_send_keyboard(),
         )
         await x_identity.save_setup_prompt(
             telegram_id, int(call.message.chat.id), int(call.message.message_id)
@@ -3112,7 +3103,6 @@ async def x_link_confirm(call: CallbackQuery):
             "I couldn't check your X profile right now. Please try linking again shortly.\n\n"
             + _X_LINK_SETUP_TEXT,
             parse_mode=ParseMode.HTML,
-            reply_markup=_x_link_send_keyboard(),
         )
         await x_identity.save_setup_prompt(
             telegram_id, int(call.message.chat.id), int(call.message.message_id)
@@ -13426,7 +13416,6 @@ async def generate_from_text(
                                 message_id=int(prompt_message_id),
                                 text=_X_LINK_SETUP_TEXT,
                                 parse_mode=ParseMode.HTML,
-                                reply_markup=_x_link_send_keyboard(),
                             )
                             await x_identity.save_setup_prompt(
                                 telegram_id, int(prompt_chat_id), int(prompt_message_id)
@@ -13450,7 +13439,6 @@ async def generate_from_text(
                                 + _X_LINK_SETUP_TEXT
                             ),
                             parse_mode=ParseMode.HTML,
-                            reply_markup=_x_link_send_keyboard(),
                         )
                         await x_identity.save_setup_prompt(
                             telegram_id, int(prompt_chat_id), int(prompt_message_id)
