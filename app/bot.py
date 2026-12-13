@@ -5508,7 +5508,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
         display_status = "Completed" if is_completed else "Processing"
         short_id = str(item["id"])[:8].upper()
         post_url = str(item.get("post_url") or "").strip()
-        author_match = re.match(r"https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([^/?#]+)", post_url, re.IGNORECASE)
+        author_match = re.match(r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([^/?#]+)", post_url, re.IGNORECASE)
         customer_name = author_match.group(1) if author_match else "Unknown"
         created_at = item.get("created_at")
         try:
@@ -5522,16 +5522,16 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str):
             date_label = "Date unavailable"
 
         lines.append(
-            f"\\n<code>{html.escape(short_id)}</code> · <code>{html.escape(display_status)}</code>"
-            f"\\n<code>{html.escape(customer_name)}</code> • <code>{quantity:,}</code> views"
+            f"\n<code>{html.escape(short_id)}</code> · <code>{html.escape(display_status)}</code>"
+            f"\n<code>{html.escape(customer_name)}</code> • <code>{quantity:,}</code> views"
             f" · <code>💳 {int(item['credits']):,}</code> credits"
-            f"\\n<code>{html.escape(date_label)}</code>"
+            f"\n<code>{html.escape(date_label)}</code>"
             + (
                 f' · <a href="{html.escape(post_url, quote=True)}">Open Tweet</a>'
                 if post_url.startswith(("https://x.com/", "https://twitter.com/")) else ""
             )
         )
-    body = "\\n".join(lines) if len(lines) > 1 else lines[0] + "\\n\\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
+    body = "\n".join(lines) if len(lines) > 1 else lines[0] + "\n\n" + ("No completed orders yet." if order_filter == "completed" else "No orders in progress.")
     keyboard_rows = [[
         InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
     ]]
