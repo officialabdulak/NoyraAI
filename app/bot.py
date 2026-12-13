@@ -5659,7 +5659,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
     await _delete_durable_x_views_state(int(call.from_user.id))
 
     # Classify the complete history before slicing so each status has its own
-    # independent 10-order pages and older orders never disappear.
+    # independent 5-order pages and older orders never disappear.
     orders = await repository.list_x_views_orders(int(call.from_user.id), limit=10000)
     matching = []
     for item in orders:
@@ -5669,7 +5669,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
         ):
             matching.append((item, progress))
 
-    page_size = 10
+    page_size = 5
     total_pages = max(1, (len(matching) + page_size - 1) // page_size)
     page = min(max(0, int(page)), total_pages - 1)
     page_items = matching[page * page_size:(page + 1) * page_size]
