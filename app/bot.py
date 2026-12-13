@@ -4306,7 +4306,7 @@ async def credits_check_payment(call: CallbackQuery):
                 try:
                     await call.bot.send_message(
                         int(commission_info["referrer_telegram_id"]),
-                        "🎉 <b>Referral commission received!</b>\n"
+                        "🎉 <b>Referral commission received!</b>\n\n"
                         f"+{int(commission_info['commission']):,} credits ({int(commission_info['percent'])}%).",
                         parse_mode=ParseMode.HTML,
                     )
@@ -7330,7 +7330,7 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
         try:
             await call.bot.send_message(
                 referrer_id,
-                "🎉 <b>Referral commission received!</b>\n"
+                "🎉 <b>Referral commission received!</b>\n\n"
                 f"+{int(commission_info['commission']):,} credits ({int(commission_info['percent'])}%).",
                 parse_mode=ParseMode.HTML,
             )
