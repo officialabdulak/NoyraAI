@@ -257,17 +257,21 @@ async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
         logger.exception("[X_VIEWS] Refund failed for terminal order %s", order_id[:8])
         return
 
-    if not refunded:
-        logger.warning("[X_VIEWS] Terminal order %s was not refunded; leaving for review", order_id[:8])
-        return
-
     quantity = int(order.get("quantity") or 0)
     credits = int(order.get("credits") or 0)
-    body = (
-        "<b>❌ X Views order failed.</b>\n\n"
-        f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
-        f"✔ <b>{credits:,} credits refunded to your balance.</b>"
-    )
+    if refunded:
+        body = (
+            "<b>❌ X Views order failed.</b>\n\n"
+            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
+            f"✔ <b>{credits:,} credits refunded to your balance.</b>"
+        )
+    else:
+        logger.warning("[X_VIEWS] Terminal order %s was not refunded; notifying customer for review", order_id[:8])
+        body = (
+            "<b>❌ X Views order failed.</b>\n\n"
+            f"Quantity: {quantity:,} views • Cost: {credits:,} credits\n\n"
+            "Your refund is being reviewed. Please contact support."
+        )
     try:
         await bot.send_message(
             telegram_id, body, parse_mode=ParseMode.HTML,
@@ -289,7 +293,7 @@ async def _process_quick_order(bot, order: dict) -> None:
     if not fresh:
         return
     status = _normalize_provider_status(fresh)
-    if status not in {"completed", "partial", "processing", "pending", "cancelled", "failed", "in_progress"}:
+    if status not in {"completed", "partial", "processing", "pending", "cancelled", "failed", "rejected", "in_progress"}:
         return
     if status == "completed" and _is_legacy_slow_replacement(order):
         # Run through the Quick Drip provider-status path while preserving the
