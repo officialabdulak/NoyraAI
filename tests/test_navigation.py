@@ -71,3 +71,12 @@ def test_super_admin_dashboard_has_standalone_revenue_button_and_route():
     assert 'text="← Back", callback_data="super_admin:system"' in source
     assert 'f"{crypto_total:,.2f}"' in source
     assert 'InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),\n            InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")' in source
+
+
+def test_super_admin_dd_flow_requires_explicit_paid_or_gift_pool_choice():
+    source = inspect.getsource(bot)
+    assert 'callback_data="reply_admin:adj_dd_pool:pc"' in source
+    assert 'callback_data="reply_admin:adj_dd_pool:gc"' in source
+    assert 'F.data.startswith("reply_admin:adj_dd_pool:")' in source
+    assert 'mode in {"dd_pc", "dd_gc"}' in source
+    assert 'credit_pool=selected_pool' in source

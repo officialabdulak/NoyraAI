@@ -7152,21 +7152,62 @@ async def reply_admin_adjust_choice(call: CallbackQuery):
     if not pending:
         await call.answer("Adjustment session expired. Open the user profile again.", show_alert=True)
         return
-    mode = "nt" if call.data.endswith("adj_nt") else "dd"
-    pending["adjust_mode"] = mode
+    if call.data == "reply_admin:adj_dd":
+        await call.message.edit_text(
+            "<b>Deduct Credits</b>\n\n"
+            "Choose which credit balance to deduct. Only the selected balance will be reduced.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [
+                    InlineKeyboardButton(style="success", text="P•C", callback_data="reply_admin:adj_dd_pool:pc"),
+                    InlineKeyboardButton(style="success", text="G•C", callback_data="reply_admin:adj_dd_pool:gc"),
+                ],
+                [InlineKeyboardButton(style="success", text="← Back", callback_data=f"reply_admin:adj_user:{pending['target_id']}")],
+            ]),
+        )
+        await call.answer()
+        return
+    pending["adjust_mode"] = "nt"
     _pending_admin_actions[call.from_user.id] = "adj_input"
     await _save_user_workflow_state(int(call.from_user.id))
     name = html.escape(str(pending["user"].get("display_name") or pending["target_id"]))
     prompt = (
         "Enter an amount to lock, <code>All</code> to lock all transferable credits, "
         "or <code>Unlock</code> to make credits transferable."
-        if mode == "nt" else
-        "Enter the amount to deduct, or <code>All</code> to deduct the entire purchased credit balance."
     )
     await call.message.edit_text(
-        f"<b>{'NT Credit' if mode == 'nt' else 'DD Credit'}</b>\n\nUser: {name}\n\n{prompt}\n\nSend /cancel to stop.",
+        f"<b>NT Credit</b>\n\nUser: {name}\n\n{prompt}\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=_back_to_admin_keyboard(f'reply_admin:user:{pending["target_id"]}'),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:adj_dd_pool:"))
+async def reply_admin_adjust_dd_pool(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    pending = _pending_credit_gifts.get(call.from_user.id)
+    if not pending:
+        await call.answer("Adjustment session expired. Open the user profile again.", show_alert=True)
+        return
+    pool = call.data.rsplit(":", 1)[-1].lower()
+    if pool not in {"pc", "gc"}:
+        await call.answer("Invalid credit balance.", show_alert=True)
+        return
+    pending["adjust_mode"] = f"dd_{pool}"
+    _pending_admin_actions[call.from_user.id] = "adj_input"
+    await _save_user_workflow_state(int(call.from_user.id))
+    name = html.escape(str(pending["user"].get("display_name") or pending["target_id"]))
+    label = "P•C · Paid Credits" if pool == "pc" else "G•C · Gift Credits"
+    prompt = (
+        f"Enter the amount to deduct from {label}, or <code>All</code> to deduct that entire balance."
+    )
+    await call.message.edit_text(
+        f"<b>{label} Deduction</b>\n\nUser: {name}\n\n{prompt}\n\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_back_to_admin_keyboard(f"reply_admin:adj_user:{pending['target_id']}"),
     )
     await call.answer()
 
@@ -9867,17 +9908,23 @@ async def _handle_pending_admin_action(
                     else:
                         await message.answer("Send a positive whole number, All, Unlock, or /cancel.")
                         return True
-                elif mode == "dd":
+                elif mode in {"dd_pc", "dd_gc"}:
+                    selected_pool = "pc" if mode == "dd_pc" else "gc"
+                    pool_label = "P•C" if selected_pool == "pc" else "G•C"
                     if command == "all":
-                        result = await repository.deduct_admin_credits(target_id, None,
-                            admin_telegram_id=message.from_user.id)
+                        result = await repository.deduct_admin_credits(
+                            target_id, None, admin_telegram_id=message.from_user.id,
+                            credit_pool=selected_pool,
+                        )
                     elif raw.isdigit() and int(raw) > 0:
-                        result = await repository.deduct_admin_credits(target_id, int(raw),
-                            admin_telegram_id=message.from_user.id)
+                        result = await repository.deduct_admin_credits(
+                            target_id, int(raw), admin_telegram_id=message.from_user.id,
+                            credit_pool=selected_pool,
+                        )
                     else:
                         await message.answer("Send a positive whole number, All, or /cancel.")
                         return True
-                    detail = f"Deducted {result['amount']:,} credits."
+                    detail = f"Deducted {result['amount']:,} {pool_label} credits."
                 else:
                     await message.answer("Invalid adjustment. Start again from the user profile.")
                     return True
