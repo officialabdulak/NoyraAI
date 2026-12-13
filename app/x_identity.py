@@ -225,7 +225,13 @@ async def _tweet_has_reply_from_user(
     # Filter at the API so we only download replies from this handle, then
     # confirm the stable numeric X user ID locally.
     cursor = ""
-    for _ in range(5):
+    seen_tweet_ids: set[str] = set()
+    # Search replies through cursor pagination instead of stopping after the
+    # first five pages. A busy conversation can bury the user's reply deeper.
+    # If the provider still has more pages after this safety cap, return an
+    # inconclusive error rather than incorrectly counting this tweet as a miss.
+    max_pages = 100
+    for page_number in range(max_pages):
         params = {
             "query": f"conversation_id:{conversation_id} from:{x_username}",
             "queryType": "Latest",
@@ -241,22 +247,31 @@ async def _tweet_has_reply_from_user(
         payload = response.json()
         if str(payload.get("status", "success")).lower() != "success":
             raise RuntimeError(str(payload.get("msg") or "X reply search failed"))
-        for tweet in payload.get("tweets") or []:
-            if not isinstance(tweet, dict) or _profile_author_id(tweet) != str(x_user_id):
+        tweets = payload.get("tweets") or []
+        if not tweets:
+            return False
+        for tweet in tweets:
+            if not isinstance(tweet, dict):
+                continue
+            result_id = str(tweet.get("id") or "")
+            if result_id in seen_tweet_ids:
+                continue
+            seen_tweet_ids.add(result_id)
+            if _profile_author_id(tweet) != str(x_user_id):
                 continue
             reply_to_id = str(tweet.get("inReplyToId") or tweet.get("in_reply_to_status_id_str") or "")
-            conversation_id = str(tweet.get("conversationId") or tweet.get("conversation_id") or "")
+            result_conversation_id = str(tweet.get("conversationId") or tweet.get("conversation_id") or "")
             is_reply = bool(tweet.get("isReply") or reply_to_id)
-            belongs_to_conversation = conversation_id == str(tweet_id) or reply_to_id == str(tweet_id)
-            if is_reply and belongs_to_conversation and str(tweet.get("id") or "") != str(tweet_id):
+            belongs_to_conversation = result_conversation_id == str(tweet_id) or reply_to_id == str(tweet_id)
+            if is_reply and belongs_to_conversation and result_id != str(tweet_id):
                 return True
         if not payload.get("has_next_page"):
             return False
         next_cursor = str(payload.get("next_cursor") or "")
         if not next_cursor or next_cursor == cursor:
-            return False
+            raise RuntimeError("X reply search pagination returned an invalid cursor")
         cursor = next_cursor
-    raise RuntimeError("X reply search exceeded the safe pagination limit")
+    raise RuntimeError("X reply search reached the 100-page safety cap; verification is inconclusive")
 
 
 async def fetch_current_x_username(x_user_id: str) -> str:
