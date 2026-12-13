@@ -30682,7 +30682,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           CASE WHEN audit.telegram_id IS NULL THEN NULL
                                ELSE LEAST(GREATEST(COALESCE(ca.balance,0),0),
                                 GREATEST(0,
-                                  COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
+                                  COALESCE((SELECT paid_after FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
                                   + COALESCE(SUM(CASE
                                       WHEN cl.entry_type='credit' AND cl.amount>0
                                            AND (cl.reference LIKE 'payment:%'
@@ -30795,7 +30795,7 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           CASE WHEN audit.telegram_id IS NULL THEN NULL
                                ELSE LEAST(GREATEST(COALESCE(ca.balance,0),0),
                                 GREATEST(0,
-                                  COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
+                                  COALESCE((SELECT paid_after FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
                                   + COALESCE(SUM(CASE
                                       WHEN cl.entry_type='credit' AND cl.amount>0
                                            AND (cl.reference LIKE 'payment:%'
