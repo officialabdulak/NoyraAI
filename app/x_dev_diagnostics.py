@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 from typing import Any
 
@@ -75,7 +76,7 @@ class XDeveloperDiagnosticsRuntime:
                 identity = await candidate.get_me(request_timeout=10)
             except Exception:
                 await candidate.session.close()
-                logger.exception("[XDEV] Saved diagnostics bot token could not be validated.")
+                logger.error("[XDEV] Saved diagnostics bot token could not be validated.")
                 return False
             return await self._activate_unlocked(candidate, identity)
 
@@ -89,7 +90,7 @@ class XDeveloperDiagnosticsRuntime:
             await candidate.delete_webhook(drop_pending_updates=False)
             await candidate.set_my_commands([])
         except Exception:
-            logger.exception("[XDEV] Diagnostics bot setup was incomplete; polling will still start.")
+            logger.error("[XDEV] Diagnostics bot setup was incomplete; polling will still start.")
         self._bot = candidate
         self._dispatcher = dispatcher
         self._username = identity.username
@@ -132,7 +133,7 @@ class XDeveloperDiagnosticsRuntime:
                 body = (
                     "<b>TwitterAPI.io Configuration</b>\n\n"
                     f"API key: <b>{'Configured' if configured else 'Missing'}</b>\n"
-                    f"Base URL: <code>{settings.TWITTERAPI_IO_BASE_URL}</code>\n"
+                    f"Base URL: <code>{html.escape(str(settings.TWITTERAPI_IO_BASE_URL))}</code>\n"
                     "Write endpoints: <b>Disabled</b>\n"
                     "Account credentials and session storage: <b>Not enabled</b>\n\n"
                     "A read-only API endpoint check will be added after its exact "
@@ -186,7 +187,7 @@ class XDeveloperDiagnosticsRuntime:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("[XDEV] Polling failed; retrying in %s seconds.", delay)
+                logger.error("[XDEV] Polling failed (%s); retrying in %s seconds.", type(Exception).__name__, delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
 
@@ -207,12 +208,12 @@ class XDeveloperDiagnosticsRuntime:
             except asyncio.CancelledError:
                 pass
             except Exception:
-                logger.exception("[XDEV] Diagnostics polling task stopped with an error.")
+                logger.error("[XDEV] Diagnostics polling task stopped with an error.")
         if bot:
             try:
                 await bot.session.close()
             except Exception:
-                logger.exception("[XDEV] Could not close diagnostics bot session.")
+                logger.error("[XDEV] Could not close diagnostics bot session.")
 
 
 x_dev_diagnostics_runtime = XDeveloperDiagnosticsRuntime()
