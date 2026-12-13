@@ -136,6 +136,8 @@ async def one_time_wallet_key_audit(message: Message) -> None:
 
     try:
         audit = await payment_service.audit_wallet_encryption()
+        sweep_audit = await payment_service.audit_sweep_receipts()
+        full_report = {"wallets": audit, "sweeps": sweep_audit}
         key_row = await pool().fetchrow(
             """SELECT encrypted_value,encryption_version,updated_at
                FROM noyra_runtime_config WHERE setting_key='WALLET_ENCRYPTION_KEY'"""
@@ -158,14 +160,24 @@ async def one_time_wallet_key_audit(message: Message) -> None:
             "<b>One-Time Wallet Encryption Audit</b>\n\n"
             f"Current key fingerprint: <code>{html.escape(audit['key_fingerprint'])}</code>\n"
             + "\n".join(html.escape(line) for line in sections)
+            + "\n"
+            + html.escape(
+                f"Sweep receipts: {sweep_audit['total']} total · "
+                f"{sweep_audit['verified']} verified · "
+                f"{sweep_audit['failed_receipt']} failed · "
+                f"{sweep_audit['missing_matching_transfer']} missing transfer · "
+                f"{sweep_audit['rpc_unavailable_or_unreadable']} RPC unavailable · "
+                f"{sweep_audit['missing_sweep_hash']} missing hash · "
+                f"{sweep_audit['treasury_unconfigured']} treasury not configured"
+            )
             + "\n\nNo wallet records were changed. No transaction was signed or broadcast. "
               "No funds were moved.\n\n"
               "This checker will now be permanently locked after the backup files are delivered."
         )
 
         audit_file = {
-            "audit": audit,
-            "note": "Read-only audit. No private keys are included.",
+            "report": full_report,
+            "note": "Read-only wallet and sweep audit. No private keys are included.",
         }
         backup_file = {
             "format": "noyra-encrypted-runtime-setting-backup-v1",
@@ -212,7 +224,7 @@ async def one_time_wallet_key_audit(message: Message) -> None:
                     """UPDATE wallet_key_audit_once
                        SET completed_at=NOW(),executed_by=$1,result=$2::jsonb
                        WHERE id=TRUE AND completed_at IS NULL""",
-                    telegram_id, json.dumps(audit, ensure_ascii=False),
+                    telegram_id, json.dumps(full_report, ensure_ascii=False),
                 )
     except Exception:
         logger.exception("One-time wallet encryption audit failed for Super Admin %s", telegram_id)
