@@ -642,17 +642,20 @@ async def mark_x_views_completion_notified(order_id: str) -> bool:
 
 
 async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
-    delivered_filter = """status IN ('completed','complete','success','successful','finished')
-                       AND LOWER(COALESCE(provider_response->>'status','')) IN
-                           ('completed','complete','success','successful','finished')"""
+    """Return consistent X Views totals, separating active, completed, and refunded orders."""
+    non_refunded_filter = """status NOT IN ('rejected','failed','refunded','cancelled','canceled')"""
+    completed_filter = """status IN ('completed','complete','success','successful','finished')"""
+    failed_filter = """status IN ('rejected','failed','refunded','cancelled','canceled')"""
+    processing_filter = """status IN ('submitting','pending','processing','checking','in_progress','partial','queued','awaiting')"""
+
     summary = await pool().fetchrow(
-        f"""SELECT COUNT(*) FILTER (WHERE {delivered_filter}) AS orders,
-                   COALESCE(SUM(quantity) FILTER (WHERE {delivered_filter}),0) AS views_ordered,
-                   COALESCE(SUM(credits) FILTER (WHERE {delivered_filter}),0) AS credits_charged,
-                   COUNT(*) FILTER (WHERE {delivered_filter}) AS completed,
-                   COUNT(*) FILTER (WHERE status IN ('rejected','failed','refunded','cancelled','canceled')) AS failed_or_refunded,
-                   COUNT(*) FILTER (WHERE status IN ('submitting','pending','processing','checking','in_progress','partial')) AS pending,
-                   COUNT(DISTINCT telegram_id) FILTER (WHERE {delivered_filter}) AS buyers
+        f"""SELECT COUNT(*) FILTER (WHERE {non_refunded_filter}) AS orders,
+                   COALESCE(SUM(quantity) FILTER (WHERE {non_refunded_filter}),0) AS views_ordered,
+                   COALESCE(SUM(credits) FILTER (WHERE {non_refunded_filter}),0) AS credits_charged,
+                   COUNT(*) FILTER (WHERE {completed_filter}) AS completed,
+                   COUNT(*) FILTER (WHERE {failed_filter}) AS failed_or_refunded,
+                   COUNT(*) FILTER (WHERE {processing_filter}) AS pending,
+                   COUNT(DISTINCT telegram_id) FILTER (WHERE {non_refunded_filter}) AS buyers
             FROM x_views_orders"""
     )
     buyers = await pool().fetch(
@@ -662,9 +665,7 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
                    MAX(o.created_at) AS last_order
             FROM x_views_orders o
             LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
-            WHERE o.status IN ('completed','complete','success','successful','finished')
-              AND LOWER(COALESCE(o.provider_response->>'status','')) IN
-                  ('completed','complete','success','successful','finished')
+            WHERE {non_refunded_filter.replace('status', 'o.status')}
             GROUP BY o.telegram_id,tp.display_name,tp.username
             ORDER BY SUM(o.credits) DESC,MAX(o.created_at) DESC
             LIMIT $1 OFFSET $2""",
@@ -682,7 +683,7 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
                 FROM x_views_bonus_grants
             ), order_totals AS (
                 SELECT COALESCE(SUM(x_views_bonus_credits_used)
-                    FILTER (WHERE {delivered_filter}),0) AS spent
+                    FILTER (WHERE {non_refunded_filter}),0) AS spent
                 FROM x_views_orders
             )
             SELECT g.awarded,g.remaining,g.users_with_bonus,o.spent,
