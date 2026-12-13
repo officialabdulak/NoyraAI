@@ -167,21 +167,41 @@ def _profile_author_id(reply: dict) -> str:
     )
     return str(value).strip()
 
-async def _tweet_has_reply_from_user(tweet_id: str, x_user_id: str, client: httpx.AsyncClient, base_url: str, api_key: str) -> bool:
+async def _tweet_has_reply_from_user(
+    tweet_id: str,
+    x_user_id: str,
+    x_username: str,
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str,
+) -> bool:
+    # Filter at the API so we only download replies from this handle, then
+    # confirm the stable numeric X user ID locally.
     cursor = ""
-    for _ in range(100):
+    for _ in range(5):
+        params = {
+            "query": f"conversation_id:{tweet_id} from:{x_username}",
+            "queryType": "Latest",
+        }
+        if cursor:
+            params["cursor"] = cursor
         response = await client.get(
-            f"{base_url}/twitter/tweet/replies",
+            f"{base_url}/twitter/tweet/advanced_search",
             headers={"X-API-Key": api_key},
-            params={"tweetId": str(tweet_id), "cursor": cursor},
+            params=params,
         )
         response.raise_for_status()
         payload = response.json()
         if str(payload.get("status", "success")).lower() != "success":
-            raise RuntimeError(str(payload.get("msg") or "X replies lookup failed"))
-        replies = payload.get("tweets") or []
-        for reply in replies:
-            if isinstance(reply, dict) and _profile_author_id(reply) == str(x_user_id):
+            raise RuntimeError(str(payload.get("msg") or "X reply search failed"))
+        for tweet in payload.get("tweets") or []:
+            if not isinstance(tweet, dict) or _profile_author_id(tweet) != str(x_user_id):
+                continue
+            reply_to_id = str(tweet.get("inReplyToId") or tweet.get("in_reply_to_status_id_str") or "")
+            conversation_id = str(tweet.get("conversationId") or tweet.get("conversation_id") or "")
+            is_reply = bool(tweet.get("isReply") or reply_to_id)
+            belongs_to_conversation = conversation_id == str(tweet_id) or reply_to_id == str(tweet_id)
+            if is_reply and belongs_to_conversation and str(tweet.get("id") or "") != str(tweet_id):
                 return True
         if not payload.get("has_next_page"):
             return False
@@ -189,7 +209,34 @@ async def _tweet_has_reply_from_user(tweet_id: str, x_user_id: str, client: http
         if not next_cursor or next_cursor == cursor:
             return False
         cursor = next_cursor
-    raise RuntimeError("X replies lookup exceeded the safe pagination limit")
+    raise RuntimeError("X reply search exceeded the safe pagination limit")
+
+
+async def fetch_current_x_username(x_user_id: str) -> str:
+    settings = get_settings()
+    api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
+    base_url = str(settings.TWITTERAPI_IO_BASE_URL or "https://api.twitterapi.io").strip().rstrip("/")
+    if not api_key:
+        raise RuntimeError("TwitterAPI.io API key is not configured")
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
+        response = await client.get(
+            f"{base_url}/twitter/user/batch_info_by_ids",
+            headers={"X-API-Key": api_key},
+            params={"userIds": str(x_user_id)},
+        )
+        response.raise_for_status()
+        payload = response.json()
+    if str(payload.get("status", "success")).lower() != "success":
+        raise RuntimeError(str(payload.get("msg") or "Could not refresh linked X profile"))
+    users = payload.get("users") or []
+    if not users and isinstance(payload.get("data"), dict):
+        users = payload["data"].get("users") or []
+    for user in users:
+        if isinstance(user, dict) and str(user.get("id") or "") == str(x_user_id):
+            username = str(user.get("userName") or "").strip().lstrip("@")
+            if username:
+                return username
+    raise RuntimeError("Linked X account could not be resolved by its stable user ID")
 
 async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: datetime | None) -> list[str]:
     if initial:
@@ -216,7 +263,7 @@ async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: dateti
         )
     return [str(row["tweet_id"]) for row in rows]
 
-async def _verify_sample(tweet_ids: list[str], x_user_id: str) -> dict:
+async def _verify_sample(tweet_ids: list[str], x_user_id: str, x_username: str) -> dict:
     settings = get_settings()
     api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
     base_url = str(settings.TWITTERAPI_IO_BASE_URL or "https://api.twitterapi.io").strip().rstrip("/")
@@ -227,7 +274,9 @@ async def _verify_sample(tweet_ids: list[str], x_user_id: str) -> dict:
     async with httpx.AsyncClient(timeout=timeout) as client:
         async def check(tweet_id: str):
             async with semaphore:
-                return await _tweet_has_reply_from_user(tweet_id, x_user_id, client, base_url, api_key)
+                return await _tweet_has_reply_from_user(
+                    tweet_id, x_user_id, x_username, client, base_url, api_key
+                )
         results = await asyncio.gather(*(check(tweet_id) for tweet_id in tweet_ids), return_exceptions=True)
     errors = [item for item in results if isinstance(item, BaseException)]
     if errors:
@@ -307,7 +356,13 @@ async def _run_verification(bot, row: dict, *, initial: bool) -> None:
                 telegram_id, json.dumps({"sample_size": len(tweet_ids), "reason": "fewer_than_10_recent_links"}),
             )
             return
-        result = await _verify_sample(tweet_ids, x_user_id)
+        current_username = await fetch_current_x_username(x_user_id)
+        await pool().execute(
+            "UPDATE x_linked_accounts SET x_username=$2,updated_at=NOW() WHERE telegram_id=$1",
+            telegram_id, current_username,
+        )
+        username = html.escape(current_username)
+        result = await _verify_sample(tweet_ids, x_user_id, current_username)
     except Exception as exc:
         logger.warning("[X_IDENTITY] Verification inconclusive for Telegram ID %s: %s", telegram_id, exc, exc_info=True)
         await pool().execute(
