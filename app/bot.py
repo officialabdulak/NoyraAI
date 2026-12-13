@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from aiogram import BaseMiddleware, Dispatcher, F, Router
 
-from aiogram.enums import ParseMode
+from aiogram.enums import ChatType, ParseMode
 
 from aiogram.filters import Command, CommandObject, CommandStart
 
@@ -112,6 +112,126 @@ def _maintenance_navigation_keyboard() -> InlineKeyboardMarkup:
 logger = logging.getLogger(__name__)
 
 router = Router()
+
+
+@router.message(Command("walletkeyaudit"))
+async def one_time_wallet_key_audit(message: Message) -> None:
+    """Super Admin-only, private-chat, one-time wallet audit and encrypted-key backup."""
+    if not message.from_user:
+        return
+    telegram_id = int(message.from_user.id)
+    if telegram_id not in get_settings().super_admin_ids:
+        await message.answer("Super Admin access is required.")
+        return
+    if message.chat.type != ChatType.PRIVATE:
+        await message.answer("Run this command in the Noyra bot's private chat.")
+        return
+
+    # A completed audit is intentionally silent forever after its first successful run.
+    already_completed = await pool().fetchval(
+        "SELECT completed_at IS NOT NULL FROM wallet_key_audit_once WHERE id=TRUE"
+    )
+    if already_completed:
+        return
+
+    try:
+        audit = await payment_service.audit_wallet_encryption()
+        sweep_audit = await payment_service.audit_sweep_receipts()
+        full_report = {"wallets": audit, "sweeps": sweep_audit}
+        key_row = await pool().fetchrow(
+            """SELECT encrypted_value,encryption_version,updated_at
+               FROM noyra_runtime_config WHERE setting_key='WALLET_ENCRYPTION_KEY'"""
+        )
+        if not key_row or not str(key_row["encrypted_value"] or "").strip():
+            raise PaymentError("The encrypted wallet-key backup record is missing.")
+
+        sections = []
+        for label, key in (("Legacy wallets", "legacy_wallets"),
+                           ("Generated wallets", "generated_wallets")):
+            data = audit[key]
+            sections.append(
+                f"{label}: {data['total']} total · "
+                f"{data['current_key_verified']} current-key verified · "
+                f"{data['previous_key_only']} previous-key only · "
+                f"{data['undecryptable']} undecryptable · "
+                f"{data['address_mismatch']} address mismatch"
+            )
+        summary = (
+            "<b>One-Time Wallet Encryption Audit</b>\n\n"
+            f"Current key fingerprint: <code>{html.escape(audit['key_fingerprint'])}</code>\n"
+            + "\n".join(html.escape(line) for line in sections)
+            + "\n"
+            + html.escape(
+                f"Sweep receipts: {sweep_audit['total']} total · "
+                f"{sweep_audit['verified']} verified · "
+                f"{sweep_audit['failed_receipt']} failed · "
+                f"{sweep_audit['missing_matching_transfer']} missing transfer · "
+                f"{sweep_audit['rpc_unavailable_or_unreadable']} RPC unavailable · "
+                f"{sweep_audit['missing_sweep_hash']} missing hash · "
+                f"{sweep_audit['treasury_unconfigured']} treasury not configured"
+            )
+            + "\n\nNo wallet records were changed. No transaction was signed or broadcast. "
+              "No funds were moved.\n\n"
+              "This checker will now be permanently locked after the backup files are delivered."
+        )
+
+        audit_file = {
+            "report": full_report,
+            "note": "Read-only wallet and sweep audit. No private keys are included.",
+        }
+        backup_file = {
+            "format": "noyra-encrypted-runtime-setting-backup-v1",
+            "setting_key": "WALLET_ENCRYPTION_KEY",
+            "encryption_version": int(key_row["encryption_version"]),
+            "updated_at": str(key_row["updated_at"]),
+            "key_fingerprint_sha256": audit["key_fingerprint"],
+            "encrypted_value": str(key_row["encrypted_value"]),
+            "important": (
+                "This is encrypted database ciphertext, not the plaintext wallet key. "
+                "Restoration also requires the exact NOYRA_MASTER_KEY. Back up that master "
+                "key separately in a secure offline location. Never store both together."
+            ),
+        }
+
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(781204613)")
+                marker = await conn.fetchrow(
+                    "SELECT completed_at FROM wallet_key_audit_once WHERE id=TRUE FOR UPDATE"
+                )
+                if marker and marker["completed_at"] is not None:
+                    return
+
+                await message.answer(summary, parse_mode=ParseMode.HTML)
+                await message.answer_document(
+                    BufferedInputFile(
+                        json.dumps(audit_file, indent=2, ensure_ascii=False).encode("utf-8"),
+                        filename="noyra-wallet-audit-report.json",
+                    ),
+                    caption="Full wallet-by-wallet verification report. No private keys included.",
+                )
+                await message.answer_document(
+                    BufferedInputFile(
+                        json.dumps(backup_file, indent=2, ensure_ascii=False).encode("utf-8"),
+                        filename="noyra-encrypted-wallet-key-backup.json",
+                    ),
+                    caption=(
+                        "Encrypted wallet-key backup. Keep it private. "
+                        "It cannot be decrypted without your exact NOYRA_MASTER_KEY."
+                    ),
+                )
+                await conn.execute(
+                    """UPDATE wallet_key_audit_once
+                       SET completed_at=NOW(),executed_by=$1,result=$2::jsonb
+                       WHERE id=TRUE AND completed_at IS NULL""",
+                    telegram_id, json.dumps(full_report, ensure_ascii=False),
+                )
+    except Exception:
+        logger.exception("One-time wallet encryption audit failed for Super Admin %s", telegram_id)
+        await message.answer(
+            "The wallet audit or encrypted backup delivery could not be completed. "
+            "The one-time command remains available; no wallet or key was changed."
+        )
 
 
 

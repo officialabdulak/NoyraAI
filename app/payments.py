@@ -153,36 +153,6 @@ def referral_commission_due(
     return max(0, earned_total - max(0, int(commission_credited_before)))
 
 
-def _reencrypt_wallet_ciphertexts(
-    wallet_rows: list[dict[str, Any]],
-    old_fernet: Fernet,
-    new_fernet: Fernet,
-) -> tuple[list[tuple[str, str]], list[str]]:
-    """Re-encrypt decryptable legacy wallets without changing their addresses."""
-    updates: list[tuple[str, str]] = []
-    locked_addresses: list[str] = []
-    for row in wallet_rows:
-        address = str(row["address"])
-        encrypted = str(row["encrypted_private_key"])
-        try:
-            private_key = old_fernet.decrypt(encrypted.encode()).decode()
-        except InvalidToken:
-            locked_addresses.append(address)
-            continue
-        try:
-            derived_address = Account.from_key(private_key).address
-        except Exception:
-            raise PaymentError(
-                "A legacy deposit wallet decrypted to an invalid private key; rotation was aborted."
-            ) from None
-        if derived_address.lower() != address.lower():
-            raise PaymentError(
-                "A legacy deposit wallet key/address mismatch was found; rotation was aborted."
-            )
-        updates.append((address, new_fernet.encrypt(private_key.encode()).decode()))
-    return updates, locked_addresses
-
-
 class PaymentService:
     """Noyra's EVM stablecoin checkout and verified-crediting service.
 
@@ -212,7 +182,7 @@ class PaymentService:
     def _decrypt_deposit_wallet_key(
         self, encrypted_value: str, expected_address: str
     ) -> tuple[str, bool]:
-        """Decrypt a wallet key, optionally using the one-time legacy key during safe rotation.
+        """Decrypt a wallet key, optionally using a configured legacy recovery key.
 
         Returns (private_key, used_previous_key). Never logs key material.
         """
@@ -360,126 +330,163 @@ class PaymentService:
         result = await pool().execute("DELETE FROM payment_methods WHERE id=$1", int(method_id))
         return result.endswith("1")
 
-    async def rotate_wallet_encryption_key_once(self) -> dict[str, int | bool]:
-        """Rotate the Fernet key once, preserving every decryptable legacy wallet."""
-        settings = get_settings()
-        old_key = str(settings.WALLET_ENCRYPTION_KEY or "").strip()
-        if not old_key:
-            raise PaymentError("Wallet encryption is not configured; safe key rotation cannot run.")
-        try:
-            old_fernet = Fernet(old_key.encode())
-        except Exception:
-            raise PaymentError("The configured wallet encryption key is invalid; rotation was aborted.") from None
+    async def audit_wallet_encryption(self) -> dict[str, Any]:
+        """Read-only audit of every stored wallet ciphertext against its public address.
 
-        new_key = Fernet.generate_key()
-        new_fernet = Fernet(new_key)
-        active_key = old_key
-        rotation_result: dict[str, int | bool] = {"rotated": False, "reencrypted": 0, "locked": 0}
+        The current permanent key is tested first. A configured legacy fallback is
+        reported separately and is never used to rewrite or migrate a wallet.
+        """
+        current_fernet = self._require_encryption()
+        current_key = str(self.settings.WALLET_ENCRYPTION_KEY or "").strip()
+        previous_key = str(
+            getattr(self.settings, "WALLET_ENCRYPTION_KEY_PREVIOUS", "") or ""
+        ).strip()
+        previous_fernet = None
+        if previous_key:
+            try:
+                previous_fernet = Fernet(previous_key.encode())
+            except Exception:
+                previous_fernet = None
 
-        async with pool().acquire() as conn:
-            async with conn.transaction():
-                await conn.execute("SELECT pg_advisory_xact_lock(781204611)")
-                marker = await conn.fetchrow(
-                    "SELECT completed_at,reencrypted_wallets,locked_wallets,key_fingerprint "
-                    "FROM wallet_encryption_rotation WHERE id=TRUE FOR UPDATE"
-                )
-                if marker and marker["completed_at"] is not None:
-                    from .secure_config import _cipher, _decrypt
-                    stored_key_row = await conn.fetchrow(
-                        "SELECT encrypted_value FROM noyra_runtime_config "
-                        "WHERE setting_key='WALLET_ENCRYPTION_KEY'"
-                    )
-                    if not stored_key_row:
-                        raise PaymentError(
-                            "The encrypted wallet key is missing; wallet data was not changed."
-                        )
-                    active_key = str(_decrypt(
-                        _cipher(), "WALLET_ENCRYPTION_KEY", str(stored_key_row["encrypted_value"])
-                    )).strip()
-                    expected_fingerprint = hashlib.sha256(active_key.encode("utf-8")).hexdigest()
-                    if not marker["key_fingerprint"] or marker["key_fingerprint"] != expected_fingerprint:
-                        raise PaymentError(
-                            "The encrypted wallet key does not match its rotation fingerprint. "
-                            "Restore a verified database backup before restarting; wallet data was not changed."
-                        )
-                    rotation_result = {
-                        "rotated": False,
-                        "reencrypted": int(marker["reencrypted_wallets"]),
-                        "locked": int(marker["locked_wallets"]),
-                    }
-                else:
-                    rows = await conn.fetch(
-                        """SELECT address,encrypted_private_key,created_at
-                           FROM user_payment_wallets ORDER BY created_at FOR UPDATE"""
-                    )
-                    row_dicts = [dict(row) for row in rows]
-                    updates, locked_addresses = _reencrypt_wallet_ciphertexts(
-                        row_dicts, old_fernet, new_fernet
-                    )
-                    # Exactly one pre-December legacy wallet was previously audited
-                    # as encrypted with an unavailable key. Never silently accept a
-                    # newly-created or additional undecryptable wallet.
-                    cutoff = datetime(2026, 12, 3, tzinfo=timezone.utc)
-                    locked_rows = [
-                        row for row in row_dicts
-                        if str(row["address"]).lower() in {
-                            address.lower() for address in locked_addresses
-                        }
-                    ]
-                    if len(locked_rows) > 1 or any(row["created_at"] >= cutoff for row in locked_rows):
-                        raise PaymentError(
-                            "Unexpected undecryptable wallet records were found; no key or wallet data was changed."
-                        )
-
-                    for address, encrypted_value in updates:
-                        await conn.execute(
-                            """UPDATE user_payment_wallets
-                               SET encrypted_private_key=$2
-                               WHERE address=$1""",
-                            address, encrypted_value,
-                        )
-
-                    # Persist the new key in the same transaction as wallet re-encryption.
-                    # The master key remains the independent encryption root.
-                    from .secure_config import _cipher, _encrypt
-                    encrypted_setting = _encrypt(
-                        _cipher(), "WALLET_ENCRYPTION_KEY", new_key.decode("ascii")
-                    )
-                    await conn.execute(
-                        """INSERT INTO noyra_runtime_config(setting_key,encrypted_value,updated_at)
-                           VALUES('WALLET_ENCRYPTION_KEY',$1,NOW())
-                           ON CONFLICT(setting_key) DO UPDATE
-                           SET encrypted_value=EXCLUDED.encrypted_value,updated_at=NOW()""",
-                        encrypted_setting,
-                    )
-                    await conn.execute(
-                        """INSERT INTO wallet_encryption_rotation(
-                               id,completed_at,reencrypted_wallets,locked_wallets,key_fingerprint
-                           ) VALUES(TRUE,NOW(),$1,$2,$3)
-                           ON CONFLICT(id) DO UPDATE SET
-                               completed_at=EXCLUDED.completed_at,
-                               reencrypted_wallets=EXCLUDED.reencrypted_wallets,
-                               locked_wallets=EXCLUDED.locked_wallets,
-                               key_fingerprint=EXCLUDED.key_fingerprint""",
-                        len(updates), len(locked_addresses),
-                        hashlib.sha256(new_key).hexdigest(),
-                    )
-                    rotation_result = {
-                        "rotated": True,
-                        "reencrypted": len(updates),
-                        "locked": len(locked_addresses),
-                    }
-
-        # Update the shared Settings object only after the database transaction commits.
-        settings.__dict__["WALLET_ENCRYPTION_KEY"] = new_key.decode("ascii") if rotation_result["rotated"] else active_key
-        if rotation_result["rotated"]:
-            settings.__dict__["WALLET_ENCRYPTION_KEY_PREVIOUS"] = ""
-        self.refresh_from_settings()
-        logger.info(
-            "Wallet encryption rotation status: rotated=%s reencrypted=%s locked=%s; key material was not logged.",
-            rotation_result["rotated"], rotation_result["reencrypted"], rotation_result["locked"],
+        report: dict[str, Any] = {
+            "key_fingerprint": hashlib.sha256(current_key.encode("utf-8")).hexdigest(),
+            "legacy_wallets": {"total": 0, "current_key_verified": 0, "previous_key_only": 0,
+                               "undecryptable": 0, "address_mismatch": 0, "wallets": []},
+            "generated_wallets": {"total": 0, "current_key_verified": 0, "previous_key_only": 0,
+                                  "undecryptable": 0, "address_mismatch": 0, "wallets": []},
+        }
+        tables = (
+            ("legacy_wallets", "user_payment_wallets"),
+            ("generated_wallets", "user_payment_wallet_generations"),
         )
-        return rotation_result
+        for report_key, table_name in tables:
+            rows = await pool().fetch(
+                f"SELECT address, encrypted_private_key FROM {table_name} ORDER BY created_at"
+            )
+            section = report[report_key]
+            section["total"] = len(rows)
+            for row in rows:
+                address = str(row["address"])
+                encrypted_value = str(row["encrypted_private_key"])
+                source = "current"
+                private_key = None
+                try:
+                    private_key = current_fernet.decrypt(encrypted_value.encode()).decode()
+                except InvalidToken:
+                    source = "unavailable"
+                    if previous_fernet is not None:
+                        try:
+                            private_key = previous_fernet.decrypt(encrypted_value.encode()).decode()
+                            source = "previous"
+                        except InvalidToken:
+                            pass
+
+                status = "undecryptable"
+                if private_key is not None:
+                    try:
+                        derived_address = Account.from_key(private_key).address
+                    except Exception:
+                        status = "undecryptable"
+                    else:
+                        if derived_address.lower() != address.lower():
+                            status = "address_mismatch"
+                        elif source == "current":
+                            status = "current_key_verified"
+                        else:
+                            status = "previous_key_only"
+                section[status] += 1
+                section["wallets"].append({
+                    "address": address,
+                    "status": status,
+                    "key_source": source if private_key is not None else "none",
+                })
+        return report
+
+    async def audit_sweep_receipts(self) -> dict[str, Any]:
+        """Read-only verification of stored sweep hashes against chain receipts and token logs."""
+        rows = await pool().fetch(
+            """SELECT p.id AS payment_id,p.status AS payment_status,p.amount,p.sweep_tx_hash,
+                      pi.deposit_address,pm.chain_id,pm.rpc_url,pm.network_name,
+                      pm.token_address,pm.token_symbol,pm.token_decimals
+               FROM payments p
+               JOIN payment_intents pi ON pi.id=p.intent_id
+               JOIN payment_methods pm ON pm.id=p.payment_method_id
+               ORDER BY p.created_at,p.id"""
+        )
+        treasury = str(get_settings().TREASURY_ADDRESS or "").strip()
+        treasury_valid = bool(treasury and Web3.is_address(treasury))
+        treasury_address = Web3.to_checksum_address(treasury) if treasury_valid else None
+        semaphore = asyncio.Semaphore(3)
+
+        async def verify_row(row: Any) -> dict[str, Any]:
+            item = {
+                "payment_id": int(row["payment_id"]),
+                "payment_status": str(row["payment_status"]),
+                "sweep_tx_hash": str(row["sweep_tx_hash"] or ""),
+                "chain_id": int(row["chain_id"]),
+                "network": str(row["network_name"]),
+                "deposit_address": str(row["deposit_address"]),
+                "status": "missing_sweep_hash",
+                "matching_transfer_raw": "0",
+                "expected_transfer_raw": str(
+                    int(Decimal(str(row["amount"])) * (Decimal(10) ** int(row["token_decimals"])))
+                ),
+            }
+            if not item["sweep_tx_hash"]:
+                return item
+            if not treasury_valid:
+                item["status"] = "treasury_unconfigured"
+                return item
+            try:
+                async with semaphore:
+                    method = dict(row)
+                    w3 = await self._web3_for_method(method)
+                    receipt = await asyncio.to_thread(
+                        w3.eth.get_transaction_receipt, item["sweep_tx_hash"]
+                    )
+                    if int(receipt.get("status", 0)) != 1:
+                        item["status"] = "failed_receipt"
+                        return item
+                    contract_address = Web3.to_checksum_address(str(row["token_address"]))
+                    deposit_address = Web3.to_checksum_address(str(row["deposit_address"]))
+                    contract = w3.eth.contract(address=contract_address, abi=TRANSFER_ABI)
+                    events = await asyncio.to_thread(
+                        lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
+                    )
+                    matching_raw = sum(
+                        int(event["args"]["value"])
+                        for event in events
+                        if Web3.to_checksum_address(event["address"]) == contract_address
+                        and Web3.to_checksum_address(event["args"]["from"]) == deposit_address
+                        and Web3.to_checksum_address(event["args"]["to"]) == treasury_address
+                    )
+                    item["matching_transfer_raw"] = str(matching_raw)
+                    expected_raw = int(item["expected_transfer_raw"])
+                    item["status"] = (
+                        "verified" if matching_raw >= expected_raw
+                        else "missing_matching_transfer"
+                    )
+            except Exception as exc:
+                # Keep exception text out of the report; provider URLs can contain credentials.
+                logger.warning(
+                    "Read-only sweep receipt audit could not verify payment %s on chain %s (%s).",
+                    item["payment_id"], item["chain_id"], type(exc).__name__,
+                )
+                item["status"] = "rpc_unavailable_or_unreadable"
+            return item
+
+        details = await asyncio.gather(*(verify_row(row) for row in rows))
+        counts = {
+            "total": len(details),
+            "verified": sum(item["status"] == "verified" for item in details),
+            "failed_receipt": sum(item["status"] == "failed_receipt" for item in details),
+            "missing_matching_transfer": sum(item["status"] == "missing_matching_transfer" for item in details),
+            "rpc_unavailable_or_unreadable": sum(item["status"] == "rpc_unavailable_or_unreadable" for item in details),
+            "missing_sweep_hash": sum(item["status"] == "missing_sweep_hash" for item in details),
+            "treasury_unconfigured": sum(item["status"] == "treasury_unconfigured" for item in details),
+            "details": details,
+        }
+        return counts
 
     async def ensure_deposit_wallet(self, telegram_id: int) -> str:
         """Return the user's active new-generation wallet, creating it once if absent."""

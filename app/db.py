@@ -478,6 +478,14 @@ CREATE TABLE IF NOT EXISTS wallet_encryption_rotation (
 );
 ALTER TABLE wallet_encryption_rotation
 ADD COLUMN IF NOT EXISTS key_fingerprint TEXT;
+-- One-time Super Admin wallet-key audit and encrypted-backup delivery marker.
+CREATE TABLE IF NOT EXISTS wallet_key_audit_once (
+    id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+    completed_at TIMESTAMPTZ,
+    executed_by BIGINT,
+    result JSONB
+);
+INSERT INTO wallet_key_audit_once(id) VALUES(TRUE) ON CONFLICT(id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS payment_intents (
     id UUID PRIMARY KEY,
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
