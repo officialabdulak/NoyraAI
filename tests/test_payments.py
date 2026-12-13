@@ -438,3 +438,73 @@ def test_wallet_audit_reports_legacy_fallback_separately(monkeypatch):
 
 def test_wallet_rotation_entrypoint_is_removed():
     assert not hasattr(PaymentService, "rotate_wallet_encryption_key_once")
+
+
+def test_sweep_audit_checks_receipt_and_matching_transfer_amount(monkeypatch):
+    from decimal import Decimal
+
+    treasury = "0x00000000000000000000000000000000000000A1"
+    deposit = "0x00000000000000000000000000000000000000A2"
+    token = "0x00000000000000000000000000000000000000A3"
+    rows = [
+        {
+            "payment_id": 1, "payment_status": "swept", "amount": Decimal("1"),
+            "sweep_tx_hash": "0x" + "1" * 64, "deposit_address": deposit,
+            "chain_id": 56, "rpc_url": "https://rpc.example", "network_name": "BNB",
+            "token_address": token, "token_symbol": "USDT", "token_decimals": 6,
+        },
+        {
+            "payment_id": 2, "payment_status": "swept", "amount": Decimal("1"),
+            "sweep_tx_hash": "0x" + "2" * 64, "deposit_address": deposit,
+            "chain_id": 56, "rpc_url": "https://rpc.example", "network_name": "BNB",
+            "token_address": token, "token_symbol": "USDT", "token_decimals": 6,
+        },
+        {
+            "payment_id": 3, "payment_status": "sweep_pending", "amount": Decimal("1"),
+            "sweep_tx_hash": None, "deposit_address": deposit,
+            "chain_id": 56, "rpc_url": "https://rpc.example", "network_name": "BNB",
+            "token_address": token, "token_symbol": "USDT", "token_decimals": 6,
+        },
+    ]
+
+    class FakePool:
+        async def fetch(self, _query):
+            return rows
+
+    class FakeTransferEvent:
+        def process_receipt(self, receipt, errors):
+            value = 1_000_000 if receipt["tx"] == rows[0]["sweep_tx_hash"] else 500_000
+            return [{
+                "address": token,
+                "args": {"from": deposit, "to": treasury, "value": value},
+            }]
+
+    class FakeContract:
+        events = SimpleNamespace(Transfer=lambda: FakeTransferEvent())
+
+    class FakeEth:
+        def get_transaction_receipt(self, tx_hash):
+            return {"status": 1, "tx": tx_hash}
+
+        def contract(self, **_kwargs):
+            return FakeContract()
+
+    fake_web3 = SimpleNamespace(eth=FakeEth())
+    service = PaymentService.__new__(PaymentService)
+
+    async def fake_web3_for_method(_method):
+        return fake_web3
+
+    monkeypatch.setattr(service, "_web3_for_method", fake_web3_for_method)
+    monkeypatch.setattr(payments_module, "pool", lambda: FakePool())
+    monkeypatch.setattr(
+        payments_module, "get_settings",
+        lambda: SimpleNamespace(TREASURY_ADDRESS=treasury),
+    )
+
+    result = asyncio.run(service.audit_sweep_receipts())
+
+    assert result["total"] == 3
+    assert result["verified"] == 1
+    assert result["missing_matching_transfer"] == 1
+    assert result["missing_sweep_hash"] == 1
