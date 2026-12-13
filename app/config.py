@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     BOT_TOKEN: str = ""
     # Independent Oaaketh engagement-group bot. Its token is stored only in encrypted Neon runtime config.
     OAAKETH_BOT_TOKEN: str = ""
+    # Isolated Super Admin-only developer diagnostics bot; encrypted in Neon.
+    X_DEV_DIAGNOSTICS_BOT_TOKEN: str = ""
     OAAKETH_BOT_ENABLED: bool = False
     # Independent VIP submission bot; stored only in encrypted runtime config.
     OAAKETH_VIP_BOT_TOKEN: str = ""

@@ -24,6 +24,7 @@ from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions
 from .raid_reader import raid_reader_worker
+from .x_dev_diagnostics import x_dev_diagnostics_runtime
 from .volboo import volboo_event_worker, volboo_service
 from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
@@ -394,6 +395,10 @@ async def lifespan(app: FastAPI):
     await connect(settings.DATABASE_URL)
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
+    try:
+        await x_dev_diagnostics_runtime.start_if_configured()
+    except Exception:
+        logger.error("[XDEV] Diagnostics bot could not start; Noyra startup will continue.")
     wallet_rotation = await payment_service.rotate_wallet_encryption_key_once()
     logger.info(
         "Crypto wallet migration completed: rotated=%s, re-encrypted=%s, locked=%s",
@@ -720,6 +725,11 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Feature vote broadcast worker stopped with an error")
         feature_vote_task = None
+
+        try:
+            await x_dev_diagnostics_runtime.stop()
+        except Exception:
+            logger.exception("[XDEV] Diagnostics bot shutdown encountered an error.")
 
         try:
             if bot is not None:
