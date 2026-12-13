@@ -146,7 +146,7 @@ async def save_link(telegram_id: int, profile: dict, *, subscriber: bool) -> lis
     )
     return [int(row["telegram_id"]) for row in rows]
 
-async def _profile_author_id(reply: dict) -> str:
+def _profile_author_id(reply: dict) -> str:
     author = reply.get("author") or reply.get("user") or reply.get("user_info") or {}
     value = (
         reply.get("authorId") or reply.get("author_id") or reply.get("userId")
@@ -185,20 +185,24 @@ async def _tweet_has_reply_from_user(tweet_id: str, x_user_id: str, client: http
 async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: datetime | None) -> list[str]:
     if initial:
         rows = await pool().fetch(
-            """SELECT DISTINCT tweet_id FROM delivered_replies
-               WHERE telegram_id=$1 AND created_at>=NOW()-INTERVAL '3 days'
+            """SELECT tweet_id FROM (
+                 SELECT DISTINCT tweet_id FROM delivered_replies
+                 WHERE telegram_id=$1 AND created_at>=NOW()-INTERVAL '3 days'
+               ) recent
                ORDER BY random() LIMIT 100""",
             int(telegram_id),
         )
     else:
         rows = await pool().fetch(
-            """SELECT DISTINCT dr.tweet_id
-               FROM delivered_replies dr
-               JOIN credit_ledger cl ON cl.reference='reply:'||dr.request_id
-               WHERE dr.telegram_id=$1
-                 AND dr.created_at>=NOW()-INTERVAL '3 days'
-                 AND dr.created_at>COALESCE($2::timestamptz,'epoch'::timestamptz)
-                 AND COALESCE((cl.metadata->>'subscription_credits_used')::int,0)>0
+            """SELECT tweet_id FROM (
+                 SELECT DISTINCT dr.tweet_id
+                 FROM delivered_replies dr
+                 JOIN credit_ledger cl ON cl.reference='reply:'||dr.request_id
+                 WHERE dr.telegram_id=$1
+                   AND dr.created_at>=NOW()-INTERVAL '3 days'
+                   AND dr.created_at>COALESCE($2::timestamptz,'epoch'::timestamptz)
+                   AND COALESCE((cl.metadata->>'subscription_credits_used')::int,0)>0
+               ) recent
                ORDER BY random() LIMIT 100""",
             int(telegram_id), baseline,
         )
