@@ -13418,6 +13418,9 @@ async def generate_from_text(
                                 parse_mode=ParseMode.HTML,
                                 reply_markup=_x_link_send_keyboard(),
                             )
+                            await x_identity.save_setup_prompt(
+                                telegram_id, int(prompt_chat_id), int(prompt_message_id)
+                            )
                         await message.delete()
                         return
                     clean_username = x_identity.normalize_username(raw_username)
@@ -13438,6 +13441,9 @@ async def generate_from_text(
                             ),
                             parse_mode=ParseMode.HTML,
                             reply_markup=_x_link_send_keyboard(),
+                        )
+                        await x_identity.save_setup_prompt(
+                            telegram_id, int(prompt_chat_id), int(prompt_message_id)
                         )
                     else:
                         await _show_x_link_setup(message)
@@ -13465,15 +13471,26 @@ async def generate_from_text(
                 try:
                     await message.delete()
                 except Exception:
-                    pass
-                await message.answer("Please tap Yes to link this X account or Edit to change it.")
+                    logger.debug("[X_IDENTITY] Could not delete message sent while awaiting confirmation", exc_info=True)
+                prompt_chat_id = pending_x.get("prompt_chat_id")
+                prompt_message_id = pending_x.get("prompt_message_id")
+                if prompt_chat_id and prompt_message_id:
+                    await message.bot.edit_message_text(
+                        chat_id=int(prompt_chat_id),
+                        message_id=int(prompt_message_id),
+                        text=(
+                            "<b>Link this X account?</b>\n\n"
+                            f"@{html.escape(str(pending_x['x_username']))}"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=_x_link_confirm_keyboard(),
+                    )
                 return
             if pending_x:
                 try:
                     await message.delete()
                 except Exception:
                     logger.debug("[X_IDENTITY] Could not delete message sent before Send was tapped", exc_info=True)
-                await message.answer("Tap Send on your setup message first, then send your X username.")
                 return
             await _show_x_link_setup(message)
             return
