@@ -818,7 +818,7 @@ ON CONFLICT(telegram_id) DO NOTHING;
 UPDATE credit_accounts ca
 SET purchased_balance = LEAST(
     GREATEST(COALESCE(ca.balance,0),0),
-    GREATEST(0, COALESCE(ca.purchased_balance,0), COALESCE((SELECT paid_before FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0), COALESCE((
+    GREATEST(0, COALESCE(ca.purchased_balance,0), COALESCE((SELECT paid_after FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0), COALESCE((
         SELECT SUM(
             CASE
                 WHEN cl.entry_type='credit' AND cl.amount>0
@@ -871,7 +871,7 @@ SET purchased_balance = LEAST(
     GREATEST(
         0,
         COALESCE(ca.purchased_balance,0),
-        COALESCE((SELECT a.paid_before FROM credit_pool_migration_audit a
+        COALESCE((SELECT a.paid_after FROM credit_pool_migration_audit a
                   WHERE a.telegram_id=ca.telegram_id),0),
         COALESCE((
             SELECT SUM(
