@@ -11988,8 +11988,18 @@ async def _handle_link_batch(
             await repository.get_user_delivered_replies(telegram_id, list(first_by_id))
             if resume_after_restart else {}
         )
-        # get_user_delivered_replies already returns a tweet_id -> record map.
-        # Keep its saved request IDs so retries reuse output and credit references.
+        # Older repository versions returned a list of records, while newer
+        # versions return a tweet_id -> record map. Normalize both shapes here
+        # so Confirm/resume never crashes when recovery data comes back as a list.
+        if isinstance(recovered_replies, list):
+            recovered_replies = {
+                str(item.get("tweet_id")): item
+                for item in recovered_replies
+                if isinstance(item, dict) and item.get("tweet_id")
+            }
+        elif not isinstance(recovered_replies, dict):
+            recovered_replies = {}
+        # Keep saved request IDs so retries reuse output and credit references.
         previously_generated.difference_update(recovered_replies.keys())
         for tweet_id in previously_generated:
             duplicate_reasons.setdefault(tweet_id, set()).add(
