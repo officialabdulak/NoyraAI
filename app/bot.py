@@ -1702,6 +1702,27 @@ def _credits_purchase_keyboard(*, allow_gifting: bool = True, allow_purchase: bo
 async def _show_credits(target, telegram_id: int) -> None:
     role = await role_for(telegram_id)
     balances = await repository.get_credit_balances(telegram_id)
+    # Temporary production diagnostic: log only the database hostname and the
+    # account's raw trial row, never the connection string or credentials.
+    try:
+        database_url = str(get_settings().DATABASE_URL or "")
+        database_host = database_url.split("@", 1)[-1].split("/", 1)[0].split("?", 1)[0]
+        async with pool().acquire() as conn:
+            db_probe = await conn.fetchrow(
+                """SELECT current_database() AS database_name,
+                          current_user AS database_role,
+                          (SELECT balance FROM trial_credit_accounts WHERE telegram_id=$1) AS raw_trial_balance,
+                          (SELECT expires_at>NOW() FROM trial_credit_accounts WHERE telegram_id=$1) AS trial_active""",
+                int(telegram_id),
+            )
+        logger.warning(
+            "[CREDITS_DB_DIAG] telegram_id=%s trial_display=%s database=%s role=%s host=%s raw_trial=%s active=%s",
+            telegram_id, balances.get("trial"), db_probe["database_name"],
+            db_probe["database_role"], database_host,
+            db_probe["raw_trial_balance"], db_probe["trial_active"],
+        )
+    except Exception:
+        logger.exception("[CREDITS_DB_DIAG] Diagnostic probe failed for telegram_id=%s", telegram_id)
     daily_label = "Subscription credits" if int(balances["daily_limit"]) == 500 else ("Daily allowance" if role == "admin" else "Daily free")
     cost = await repository.get_reply_credit_cost(telegram_id, role)
     giftable_balance = await repository.get_giftable_balance(telegram_id)
