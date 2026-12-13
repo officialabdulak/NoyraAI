@@ -4,7 +4,6 @@ import asyncio
 import logging
 from typing import Any
 
-import httpx
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
@@ -14,94 +13,6 @@ from .config import get_settings
 from .secure_config import set_encrypted_setting
 
 logger = logging.getLogger(__name__)
-
-admin_router = Router()
-_pending_token_admins: set[int] = set()
-
-
-def _is_super_admin(user_id: int) -> bool:
-    return int(user_id) in get_settings().super_admin_ids
-
-
-def _main_admin_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Cancel", callback_data="xdev_admin:cancel"),
-    ]])
-
-
-@admin_router.message(Command("xdevtoken"))
-async def begin_xdev_token_setup(message: Message) -> None:
-    if not message.from_user or not _is_super_admin(message.from_user.id):
-        return
-    if message.chat.type != "private":
-        await message.answer("Use this command in your private Noyra chat.")
-        return
-    _pending_token_admins.add(int(message.from_user.id))
-    await message.answer(
-        "<b>Developer Diagnostics Bot Token</b>\n\n"
-        "Send the new Telegram bot token. It will be validated with Telegram "
-        "and encrypted in the existing Neon runtime configuration.\n\n"
-        "The token will not be logged. Send /cancel to stop.",
-        parse_mode=ParseMode.HTML,
-    )
-
-
-@admin_router.message(F.text)
-async def receive_xdev_token(message: Message) -> None:
-    if not message.from_user:
-        return
-    user_id = int(message.from_user.id)
-    if user_id not in _pending_token_admins:
-        return
-    if not _is_super_admin(user_id) or message.chat.type != "private":
-        _pending_token_admins.discard(user_id)
-        return
-
-    raw = (message.text or "").strip()
-    if raw.lower() == "/cancel":
-        _pending_token_admins.discard(user_id)
-        await message.answer("Developer diagnostics bot setup cancelled.")
-        return
-    if len(raw) < 30 or len(raw) > 256 or ":" not in raw:
-        try:
-            await message.delete()
-        except Exception:
-            pass
-        await message.answer("That token format looks invalid. Send it again or /cancel.")
-        return
-
-    try:
-        await x_dev_diagnostics_runtime.replace_token(raw)
-    except Exception:
-        logger.exception("[XDEV] Token validation or secure save failed; token value was not logged.")
-        try:
-            await message.delete()
-        except Exception:
-            pass
-        await message.answer(
-            "Telegram could not validate or securely save that token. "
-            "The previous diagnostics bot configuration was left unchanged."
-        )
-        return
-
-    _pending_token_admins.discard(user_id)
-    try:
-        await message.delete()
-    except Exception:
-        pass
-    await message.answer(
-        "<b>Developer diagnostics bot token saved.</b>\n\n"
-        "Telegram validated the token and it was encrypted in Neon. "
-        "No Railway variable or new database is required.",
-        parse_mode=ParseMode.HTML,
-    )
-
-
-@admin_router.callback_query(F.data == "xdev_admin:cancel")
-async def cancel_xdev_token_setup(call: CallbackQuery) -> None:
-    if call.from_user and _is_super_admin(call.from_user.id):
-        _pending_token_admins.discard(int(call.from_user.id))
-    await call.answer("Cancelled.", show_alert=False)
 
 
 class XDeveloperDiagnosticsRuntime:
