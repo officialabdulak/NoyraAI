@@ -30129,7 +30129,7 @@ async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
     await conn.execute(
         """WITH paid_pool AS (
                SELECT a.telegram_id,
-                      GREATEST(0, COALESCE(a.paid_before,0) + COALESCE(SUM(CASE
+                      GREATEST(0, COALESCE(a.paid_after,0) + COALESCE(SUM(CASE
                           WHEN cl.entry_type='credit' AND cl.amount>0
                                AND (cl.reference LIKE 'payment:%'
                                     OR cl.metadata->>'source'='admin_purchase'
@@ -30163,7 +30163,7 @@ async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
                LEFT JOIN credit_ledger cl
                  ON cl.telegram_id=a.telegram_id AND cl.created_at>a.migrated_at
                WHERE a.telegram_id=$1
-               GROUP BY a.telegram_id,a.paid_before
+               GROUP BY a.telegram_id,a.paid_after
            )
            UPDATE credit_accounts ca
            SET purchased_balance=LEAST(
