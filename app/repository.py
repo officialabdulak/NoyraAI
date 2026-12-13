@@ -4250,14 +4250,24 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     return [dict(row) for row in rows]
 
 
-async def list_x_views_orders(telegram_id: int, limit: int = 10) -> list[dict]:
+async def list_x_views_orders(
+    telegram_id: int, limit: int = 10, offset: int = 0,
+) -> list[dict]:
     rows = await pool().fetch(
         """SELECT id,quantity,credits,status,created_at,provider,provider_order_id,post_url,provider_response,delivery_type,delivery_state
            FROM x_views_orders WHERE telegram_id=$1
-           ORDER BY created_at DESC LIMIT $2""",
-        int(telegram_id), max(1, min(int(limit), 20)),
+           ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
+        int(telegram_id), max(1, min(int(limit), 20)), max(0, int(offset)),
     )
     return [dict(row) for row in rows]
+
+
+async def count_x_views_orders(telegram_id: int) -> int:
+    count = await pool().fetchval(
+        "SELECT COUNT(*) FROM x_views_orders WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    return int(count or 0)
 
 
 async def debit_credits(telegram_id: int, amount: int, *, reference: str,
