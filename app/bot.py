@@ -13450,7 +13450,7 @@ async def generate_from_text(
                     return
 
                 confirmation_text = (
-                    "<b>Link this X account?</b>\\n\\n"
+                    "<b>Link this X account?</b>\n\n"
                     f"@{html.escape(clean_username)}"
                 )
                 confirmation_ready = False
