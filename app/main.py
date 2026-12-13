@@ -398,7 +398,7 @@ async def lifespan(app: FastAPI):
     try:
         await x_dev_diagnostics_runtime.start_if_configured()
     except Exception:
-        logger.exception("[XDEV] Diagnostics bot could not start; Noyra startup will continue.")
+        logger.error("[XDEV] Diagnostics bot could not start; Noyra startup will continue.")
     wallet_rotation = await payment_service.rotate_wallet_encryption_key_once()
     logger.info(
         "Crypto wallet migration completed: rotated=%s, re-encrypted=%s, locked=%s",
