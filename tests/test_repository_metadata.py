@@ -22,3 +22,47 @@ def test_decode_json_object_safely_handles_invalid_or_non_object_values():
     assert _decode_json_object("not-json") == {}
     assert _decode_json_object('["not", "an", "object"]') == {}
     assert _decode_json_object(None) == {}
+
+
+def test_x_views_admin_analytics_counts_all_non_refunded_orders(monkeypatch):
+    import asyncio
+
+    from app import repository
+
+    class FakePool:
+        def __init__(self):
+            self.fetchrow_queries = []
+            self.fetch_queries = []
+
+        async def fetchrow(self, query, *args):
+            self.fetchrow_queries.append(query)
+            if "WITH grant_totals" in query:
+                return {"awarded": 100, "remaining": 10, "users_with_bonus": 2, "spent": 60, "expired": 30}
+            if "FROM x_views_bonus_campaigns" in query:
+                return {"campaigns": 2, "total_awarded_users": 8}
+            return {
+                "orders": 4, "views_ordered": 4000, "credits_charged": 40,
+                "completed": 3, "failed_or_refunded": 1, "pending": 1, "buyers": 2,
+            }
+
+        async def fetch(self, query, *args):
+            self.fetch_queries.append(query)
+            return []
+
+    fake_pool = FakePool()
+    monkeypatch.setattr(repository, "pool", lambda: fake_pool)
+
+    result = asyncio.run(repository.get_x_views_admin_analytics(limit=5, offset=0))
+
+    summary_sql = fake_pool.fetchrow_queries[0]
+    buyer_sql = fake_pool.fetch_queries[0]
+    bonus_sql = next(query for query in fake_pool.fetchrow_queries if "WITH grant_totals" in query)
+
+    assert "status NOT IN ('rejected','failed','refunded','cancelled','canceled')" in summary_sql
+    assert "COUNT(*) FILTER (WHERE status IN ('completed','complete','success','successful','finished')) AS completed" in summary_sql
+    assert "COUNT(*) FILTER (WHERE status IN ('submitting','pending','processing','checking','in_progress','partial','queued','awaiting')) AS pending" in summary_sql
+    assert "WHERE o.status NOT IN ('rejected','failed','refunded','cancelled','canceled')" in buyer_sql
+    assert "FILTER (WHERE status NOT IN ('rejected','failed','refunded','cancelled','canceled'))" in bonus_sql
+    assert result["summary"]["orders"] == 4
+    assert result["summary"]["completed"] == 3
+    assert result["summary"]["pending"] == 1

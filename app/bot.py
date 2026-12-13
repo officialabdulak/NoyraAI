@@ -2305,7 +2305,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "",
             f"Views ordered: <b>{int(summary['views_ordered']):,}</b> • Credits spent: <b>{int(summary['credits_charged']):,}</b>",
             "",
-            f"Completed: <b>{int(summary['completed']):,}</b> · Pending: <b>{int(summary['pending']):,}</b>",
+            f"Completed: <b>{int(summary['completed']):,}</b> · Processing: <b>{int(summary['pending']):,}</b>",
             "",
             f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b> • <b>Bonus campaigns</b>",
             "",
