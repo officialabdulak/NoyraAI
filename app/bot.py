@@ -2072,10 +2072,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         for index, order in enumerate(orders, orders_page * page_size + 1):
             display_name = html.escape(str(order.get("display_name") or "Unknown"))
             telegram_id = int(order.get("telegram_id") or 0)
-            buyer = (
-                f'<a href="tg://user?id={telegram_id}">{display_name}</a>'
-                if telegram_id else display_name
-            )
+            customer_name = display_name
             raw_status = str(order.get("status") or "unknown")
             delivery_type = str(order.get("delivery_type") or "quick").lower()
             delivery_state = order.get("delivery_state") or {}
@@ -2105,8 +2102,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             quantity = int(order.get("quantity") or 0)
             credits = int(order.get("credits") or 0)
             lines.append(
-                f"<b>{index}.</b> <code>{order_id}</code> · {status_text}\n"
-                f"{buyer} • <code>{quantity:,}</code> views · 💳 <code>{credits:,}</code> credits\n"
+                f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\n"
+                f"<code>{customer_name}</code> • <code>{quantity:,}</code> views · <code>💳 {credits:,}</code> credits\n"
                 f"<code>{date_text}</code> · <a href=\"{post_url}\">Open Tweet</a>"
             )
             lines.append("")
