@@ -71,7 +71,7 @@ from .oaaketh.runtime import oaaketh_runtime
 
 from .notifications import send_comeback_broadcast, send_generation_resumed_broadcast, send_maintenance_broadcast, send_x_views_bonus_notice
 from . import referral_campaigns
-from . import subscriptions
+from . import subscriptions, x_identity
 from .raid_reader import (
     ReaderPasswordRequired, begin_reader_login, finish_reader_login,
     cancel_reader_login, reader_credentials_ready,
@@ -2986,6 +2986,98 @@ async def feedback_prompt_worker(bot) -> None:
         await asyncio.sleep(60)
 
 
+def _x_link_send_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Send", callback_data="xlink:send")
+    ]])
+
+
+async def _show_x_link_setup(message: Message) -> None:
+    await message.answer(
+        "<b>Set up your Noyra AI persona</b>\n\n"
+        "Send your X username to link your account.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.callback_query(F.data == "xlink:send")
+async def x_link_send(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    if await role_for(telegram_id) != "user":
+        await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
+        return
+    username = await x_identity.get_pending_username(telegram_id)
+    if not username:
+        await call.answer("Send your X username first.", show_alert=True)
+        return
+    await call.answer()
+    try:
+        await call.message.edit_text(
+            "Checking your X profile... please wait.",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        logger.exception("[X_IDENTITY] Could not show profile-check status for %s", telegram_id)
+    try:
+        profile = await x_identity.fetch_x_profile(username)
+        subscriber = await x_identity.has_active_subscription(telegram_id)
+        duplicate_ids = await x_identity.save_link(telegram_id, profile, subscriber=subscriber)
+    except ValueError as exc:
+        await x_identity.clear_pending_username(telegram_id)
+        await call.message.edit_text(
+            f"{html.escape(str(exc))}\n\nSend your X username again.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    except Exception:
+        logger.exception("[X_IDENTITY] X profile linking failed for Telegram ID %s", telegram_id)
+        await x_identity.clear_pending_username(telegram_id)
+        await call.message.edit_text(
+            "I couldn't check your X profile right now. Please send your username again in a little while.",
+        )
+        return
+
+    telegram_username = (
+        f"@{html.escape(str(call.from_user.username))}"
+        if call.from_user.username else "Not set"
+    )
+    duplicate_note = (
+        "\n\n<b>Same X account already linked to:</b> "
+        + ", ".join(f"<code>{value}</code>" for value in duplicate_ids)
+        if duplicate_ids else ""
+    )
+    admin_notice = (
+        "<b>New Noyra X account linked</b>\n\n"
+        f"<b>Name:</b> {html.escape(_display_name_from_user(call.from_user))}\n"
+        f"<b>Telegram:</b> {telegram_username}\n"
+        f"<b>Telegram ID:</b> <code>{telegram_id}</code>\n"
+        f"<b>X account:</b> <a href=\"https://x.com/{html.escape(profile['x_username'], quote=True)}\">@{html.escape(profile['x_username'])}</a>\n"
+        f"<b>X user ID:</b> <code>{html.escape(profile['x_user_id'])}</code>\n"
+        f"<b>Active subscription:</b> {'Yes' if subscriber else 'No'}"
+        f"{duplicate_note}"
+    )
+    for admin_id in sorted(get_settings().super_admin_ids):
+        try:
+            await call.bot.send_message(
+                int(admin_id), admin_notice,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            logger.exception("[X_IDENTITY] Could not notify Super Admin %s about Telegram ID %s", admin_id, telegram_id)
+
+    body = await _user_dashboard_text(
+        telegram_id, _display_name_from_user(call.from_user)
+    )
+    keyboard = await _creator_home_keyboard(telegram_id)
+    await call.message.edit_text(
+        body,
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
+
+
 @router.message(CommandStart())
 async def start_command(message: Message, command: CommandObject):
     """Open the correct Noyra home screen and process first-time referral links."""
@@ -3155,6 +3247,10 @@ async def start_command(message: Message, command: CommandObject):
         # A referral/onboarding write must never prevent a user from opening
         # their dashboard.
         logger.exception("[START] Onboarding registration failed for Telegram ID %s", user.id)
+
+    if role == "user" and not await x_identity.get_linked_account(int(user.id)):
+        await _show_x_link_setup(message)
+        return
 
     display_name = _display_name_from_user(user)
     if role == "user":
@@ -13222,6 +13318,27 @@ async def generate_from_text(
     telegram_id = int(message.from_user.id)
     reader_text = (message.text or message.caption or "").strip()
     is_reader_event = reader_text.startswith(RAID_READER_MESSAGE_PREFIX)
+
+    # X linking is the only onboarding step before a normal user can access Noyra.
+    if not is_reader_event and message.chat.type == ChatType.PRIVATE:
+        current_role = await role_for(telegram_id)
+        if current_role == "user" and not await x_identity.get_linked_account(telegram_id):
+            raw_username = (message.text or "").strip()
+            if raw_username.lower() == "/cancel":
+                await _show_x_link_setup(message)
+                return
+            try:
+                await x_identity.set_pending_username(telegram_id, raw_username)
+                clean_username = await x_identity.get_pending_username(telegram_id)
+            except ValueError as exc:
+                await message.answer(str(exc) + " Send your X username again.")
+                return
+            await message.answer(
+                f"<b>Link this X account?</b>\n\n@{html.escape(str(clean_username))}\n\nTap Send to continue.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=_x_link_send_keyboard(),
+            )
+            return
 
     if not is_reader_event and telegram_id in _pending_feedback:
         feedback_text = str(message.text or "").strip()
