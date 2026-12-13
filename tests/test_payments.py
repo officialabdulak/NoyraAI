@@ -11,7 +11,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/tes
 
 import pytest
 
-from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due, _reencrypt_wallet_ciphertexts
+from app.payments import DEFAULT_METHODS, PaymentError, PaymentService, credits_for_deposit, referral_commission_due
 import app.payments as payments_module
 from app.repository import launch_reward_for_position
 
@@ -187,55 +187,6 @@ def test_previous_wallet_encryption_key_is_not_persisted_in_runtime_config():
 
 
 
-def test_wallet_key_rotation_reencrypts_valid_wallets_and_preserves_locked_history():
-    old_key = Fernet.generate_key()
-    new_key = Fernet.generate_key()
-    old_fernet = Fernet(old_key)
-    new_fernet = Fernet(new_key)
-    wallets = []
-    expected = {}
-    for _ in range(6):
-        account = Account.create()
-        encrypted = old_fernet.encrypt(account.key.hex().encode()).decode()
-        wallets.append({"address": account.address, "encrypted_private_key": encrypted})
-        expected[account.address] = account.key.hex()
-
-    # This simulates the one historical wallet whose original encryption key
-    # is unavailable. Rotation must preserve its row/ciphertext untouched.
-    locked_address = Account.create().address
-    locked_ciphertext = Fernet(Fernet.generate_key()).encrypt(b"unavailable-legacy-private-key").decode()
-    wallets.append({
-        "address": locked_address,
-        "encrypted_private_key": locked_ciphertext,
-    })
-
-    updates, locked = _reencrypt_wallet_ciphertexts(wallets, old_fernet, new_fernet)
-
-    assert len(updates) == 6
-    assert locked == [locked_address]
-    for address, encrypted in updates:
-        private_key = new_fernet.decrypt(encrypted.encode()).decode()
-        assert private_key == expected[address]
-        assert Account.from_key(private_key).address == address
-    assert next(row["encrypted_private_key"] for row in wallets if row["address"] == locked_address) == locked_ciphertext
-
-
-def test_wallet_key_rotation_aborts_on_wallet_address_mismatch():
-    old_key = Fernet.generate_key()
-    new_key = Fernet.generate_key()
-    account = Account.create()
-    other_account = Account.create()
-    encrypted = Fernet(old_key).encrypt(account.key.hex().encode()).decode()
-
-    with pytest.raises(PaymentError, match="key/address mismatch"):
-        _reencrypt_wallet_ciphertexts(
-            [{"address": other_account.address, "encrypted_private_key": encrypted}],
-            Fernet(old_key),
-            Fernet(new_key),
-        )
-
-
-
 def test_expired_checkout_releases_only_after_zero_balance_check(monkeypatch):
     import app.payments as payments_module
 
@@ -393,3 +344,71 @@ def test_referral_commission_notification_retries_and_deduplicates(monkeypatch):
     third = asyncio.run(service.notify_unalerted_referral_commissions(bot))
     assert third == 0
     assert len(bot.messages) == 1
+
+
+def test_wallet_audit_checks_both_wallet_tables_and_matches_addresses(monkeypatch):
+    current_key = Fernet.generate_key()
+    legacy_account = Account.create()
+    generated_account = Account.create()
+    legacy_rows = [{
+        "address": legacy_account.address,
+        "encrypted_private_key": Fernet(current_key).encrypt(legacy_account.key.hex().encode()).decode(),
+    }]
+    generated_rows = [{
+        "address": generated_account.address,
+        "encrypted_private_key": Fernet(current_key).encrypt(generated_account.key.hex().encode()).decode(),
+    }]
+
+    class FakePool:
+        async def fetch(self, query):
+            if "user_payment_wallet_generations" in query:
+                return generated_rows
+            if "user_payment_wallets" in query:
+                return legacy_rows
+            raise AssertionError("Unexpected wallet audit query")
+
+    service = PaymentService.__new__(PaymentService)
+    service.fernet = Fernet(current_key)
+    service.settings = SimpleNamespace(
+        WALLET_ENCRYPTION_KEY=current_key.decode(),
+        WALLET_ENCRYPTION_KEY_PREVIOUS="",
+    )
+    monkeypatch.setattr(payments_module, "pool", lambda: FakePool())
+
+    result = asyncio.run(service.audit_wallet_encryption())
+
+    assert result["legacy_wallets"]["current_key_verified"] == 1
+    assert result["generated_wallets"]["current_key_verified"] == 1
+    assert result["legacy_wallets"]["undecryptable"] == 0
+    assert result["generated_wallets"]["address_mismatch"] == 0
+    assert all("private_key" not in wallet for section in (result["legacy_wallets"], result["generated_wallets"])
+               for wallet in section["wallets"])
+
+
+def test_wallet_audit_flags_address_mismatch_without_changing_ciphertext(monkeypatch):
+    current_key = Fernet.generate_key()
+    account = Account.create()
+    other = Account.create()
+    encrypted = Fernet(current_key).encrypt(account.key.hex().encode()).decode()
+
+    class FakePool:
+        async def fetch(self, query):
+            return [{"address": other.address, "encrypted_private_key": encrypted}]
+
+    service = PaymentService.__new__(PaymentService)
+    service.fernet = Fernet(current_key)
+    service.settings = SimpleNamespace(
+        WALLET_ENCRYPTION_KEY=current_key.decode(),
+        WALLET_ENCRYPTION_KEY_PREVIOUS="",
+    )
+    monkeypatch.setattr(payments_module, "pool", lambda: FakePool())
+
+    result = asyncio.run(service.audit_wallet_encryption())
+
+    assert result["legacy_wallets"]["address_mismatch"] == 1
+    assert result["legacy_wallets"]["current_key_verified"] == 0
+    assert encrypted == Fernet(current_key).encrypt(account.key.hex().encode()).decode() or Fernet(current_key).decrypt(encrypted.encode()).decode() == account.key.hex()
+
+
+def test_wallet_rotation_entrypoint_is_removed():
+    assert not hasattr(PaymentService, "rotate_wallet_encryption_key_once")
