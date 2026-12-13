@@ -449,6 +449,11 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
 
     async def __call__(self, handler, event, data: dict):
         user = getattr(event, "from_user", None)
+        # X-link callbacks persist their own state in x_link_pending and do
+        # not use the generic workflow snapshot. Bypass its restore/checkpoint
+        # lock so the first Send tap is handled immediately.
+        if isinstance(event, CallbackQuery) and str(event.data or "").startswith("xlink:"):
+            return await handler(event, data)
         telegram_id = int(user.id) if user and getattr(user, "id", None) else None
         if telegram_id is None:
             return await handler(event, data)
@@ -480,6 +485,10 @@ class CallbackButtonSelectionMiddleware(BaseMiddleware):
     """Turn the pressed inline button blue while keeping other buttons green."""
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
+        # Do not edit the setup keyboard before processing X-link callbacks.
+        # The callback handler should own the first tap without an animation race.
+        if str(event.data or "").startswith("xlink:"):
+            return await handler(event, data)
         message = event.message
         markup = getattr(message, "reply_markup", None) if message else None
         if markup and event.data and hasattr(message, "edit_reply_markup"):
@@ -3037,10 +3046,12 @@ async def x_link_send(call: CallbackQuery):
     if role not in {"user", "admin"}:
         await call.answer("This setup is only available to Noyra user accounts.", show_alert=True)
         return
+    # Acknowledge Telegram immediately; do not make the user tap again
+    # while the database records the pending username-input state.
+    await call.answer("Send your X username in this chat.")
     await x_identity.begin_username_input(
         telegram_id, int(call.message.chat.id), int(call.message.message_id)
     )
-    await call.answer("Now send your X username in this chat.")
 
 
 @router.callback_query(F.data == "xlink:edit")
@@ -3072,7 +3083,6 @@ async def x_link_confirm(call: CallbackQuery):
     if not username:
         await call.answer("Please enter your X username again.", show_alert=True)
         return
-    await call.answer()
     try:
         await call.message.edit_text(
             "Checking your X profile... please wait.",
