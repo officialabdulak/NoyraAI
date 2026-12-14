@@ -9556,13 +9556,14 @@ async def the_owlet_control_open(call: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
             [InlineKeyboardButton(style="success", text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
+            [InlineKeyboardButton(style="success", text="Fetch X Likes Services", callback_data="theowlet:likes")],
             [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
         ]),
     )
     await call.answer()
 
 
-@router.callback_query(F.data.in_({"theowlet:services", "theowlet:bookmarks"}))
+@router.callback_query(F.data.in_({"theowlet:services", "theowlet:bookmarks", "theowlet:likes"}))
 async def the_owlet_services(call: CallbackQuery):
     if not _is_smm_super_admin(call.from_user.id):
         await call.answer("Super Admin access only.", show_alert=True)
@@ -9572,14 +9573,22 @@ async def the_owlet_services(call: CallbackQuery):
         # Fetch the full provider catalogue, then display either all X/Twitter services or bookmarks only.
         services = await the_owlet_client.services()
         bookmarks_only = call.data == "theowlet:bookmarks"
+        likes_only = call.data == "theowlet:likes"
         x_services = [
             service for service in services
             if (
                 re.search(r"\b(?:twitter|tweet|tweets|retweet|retweets|X)\b", str(service.get("name", "")), re.IGNORECASE)
-                and (not bookmarks_only or re.search(r"\bbookmarks?\b", str(service.get("name", "")), re.IGNORECASE))
+                and (
+                    (not bookmarks_only or re.search(r"\bbookmarks?\b", str(service.get("name", "")), re.IGNORECASE))
+                    and (not likes_only or re.search(r"\blikes?\b", str(service.get("name", "")), re.IGNORECASE))
+                )
             )
         ]
-        catalogue_title = "X Bookmarks Services" if bookmarks_only else "X / Twitter Services"
+        catalogue_title = (
+            "X Bookmarks Services" if bookmarks_only
+            else "X Likes Services" if likes_only
+            else "X / Twitter Services"
+        )
         header = [
             f"The Owlet · {catalogue_title}",
             f"Matched {len(x_services)} services from {len(services)} total provider services.",
