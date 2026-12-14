@@ -68,3 +68,44 @@ def test_x_views_admin_analytics_counts_all_non_refunded_orders(monkeypatch):
     assert result["summary"]["orders"] == 4
     assert result["summary"]["completed"] == 3
     assert result["summary"]["pending"] == 1
+
+
+
+def test_x_boost_service_admin_analytics_uses_only_supported_tables(monkeypatch):
+    import asyncio
+    import pytest
+    from app import repository
+
+    class FakePool:
+        def __init__(self):
+            self.fetchrow_queries = []
+            self.fetch_queries = []
+
+        async def fetchrow(self, query, *args):
+            self.fetchrow_queries.append(query)
+            return {
+                "orders": 3, "quantity_ordered": 350, "credits_charged": 4200,
+                "completed": 2, "failed_or_refunded": 1, "pending": 1, "buyers": 2,
+            }
+
+        async def fetch(self, query, *args):
+            self.fetch_queries.append((query, args))
+            return [{"telegram_id": 123, "display_name": "Buyer", "username": "buyer",
+                     "orders": 2, "quantity": 300, "credits": 3600, "last_order": None}]
+
+    fake_pool = FakePool()
+    monkeypatch.setattr(repository, "pool", lambda: fake_pool)
+
+    for service, table in (
+        ("likes", "x_likes_orders"),
+        ("repost", "x_repost_orders"),
+        ("bookmarks", "x_bookmarks_orders"),
+    ):
+        result = asyncio.run(repository.get_x_boost_service_admin_analytics(service, limit=5, offset=0))
+        assert f"FROM {table}" in fake_pool.fetchrow_queries[-1]
+        assert f"FROM {table} o" in fake_pool.fetch_queries[-1][0]
+        assert result["summary"]["orders"] == 3
+        assert result["buyers"][0]["telegram_id"] == 123
+
+    with pytest.raises(ValueError):
+        asyncio.run(repository.get_x_boost_service_admin_analytics("followers"))
