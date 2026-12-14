@@ -7830,10 +7830,12 @@ async def super_revenue_subscribers(call: CallbackQuery):
         await call.answer("Super Admin access is required.",show_alert=True); return
     try: page=max(0,int(str(call.data).rsplit(":",1)[1]))
     except (TypeError,ValueError): page=0
-    rows=await pool().fetch("""SELECT s.telegram_id,COALESCE(t.display_name,'Noyra User') name,t.username,
-        s.plan_name,s.status,s.expires_at FROM user_subscriptions s
-        LEFT JOIN telegram_profiles t ON t.telegram_id=s.telegram_id
-        ORDER BY s.created_at DESC,s.id DESC LIMIT 8 OFFSET $1""",page*8)
+    rows=await pool().fetch("""SELECT * FROM (
+        SELECT DISTINCT ON (s.telegram_id) s.telegram_id,COALESCE(t.display_name,'Noyra User') name,
+          t.username,s.plan_name,s.status,s.expires_at
+        FROM user_subscriptions s LEFT JOIN telegram_profiles t ON t.telegram_id=s.telegram_id
+        ORDER BY s.telegram_id,s.created_at DESC,s.id DESC
+        ) latest ORDER BY expires_at DESC LIMIT 8 OFFSET $1""",page*8)
     body=["<b>Noyra AI · Subscribers</b>","","<i>Subscription records and status.</i>",""]
     buttons=[]
     for r in rows:
