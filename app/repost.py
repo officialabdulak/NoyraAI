@@ -222,7 +222,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     refunded = status == "refunded"
     if not refunded:
         refunded = await refund_order(order_id, reason=str(order.get("failure_reason") or "Provider failed"))
-    cancelled = status == "cancelled"
+    cancelled = status == "cancelled" or "cancelled" in str(order.get("failure_reason") or "").lower()
     title = "𝕏 Repost Order Cancelled" if cancelled else "𝕏 Repost Order Failed"
     intro = "Your order was cancelled by the provider." if cancelled else "Unfortunately, your repost order could not be completed."
     if refunded:
@@ -291,7 +291,10 @@ async def repost_delivery_worker(bot) -> None:
                                   "finished": "completed", "canceled": "cancelled", "in_process": "processing",
                                   "inprogress": "in_progress"}.get(raw_status, raw_status)
                     if normalized in {"completed", "processing", "pending", "in_progress", "partial", "failed", "rejected", "cancelled"}:
-                        await update_order(order_id, status=normalized, provider_response=response)
+                        await update_order(
+                            order_id, status=normalized, provider_response=response,
+                            failure_reason=(f"Provider status: {normalized}" if normalized in {"failed", "rejected", "cancelled"} else None),
+                        )
                 except RssError:
                     logger.info("[REPOST] Provider status check unavailable for %s", order_id[:8])
         except asyncio.CancelledError:
