@@ -888,7 +888,7 @@ SET purchased_balance = LEAST(
                          AND (cl.reference LIKE 'payment:%'
                               OR cl.metadata->>'source'='admin_purchase'
                               OR cl.reference LIKE 'gift-claim:%'
-                              OR cl.metadata->>'source' IN ('x_views_refund','x_repost_refund'))
+                              OR cl.metadata->>'source' IN ('x_views_refund','x_repost_refund','x_likes_refund'))
                         THEN cl.amount
                     WHEN cl.entry_type='credit' AND cl.amount>0
                          AND cl.reference LIKE 'gift-reverse:%'
