@@ -7751,8 +7751,8 @@ async def super_revenue_buyers(call: CallbackQuery):
     body = ("<b>Noyra AI · Buyers</b>\n\n<i>Users who purchased credits or subscribed.</i>\n\n"
             f"<b>Credit Buyers:</b> {int(credits or 0):,}\n<b>Subscribers:</b> {int(subs or 0):,}")
     await _revenue_render(call, body, _revenue_keyboard(
-        [InlineKeyboardButton(style="success", text="Credit Buyers", callback_data="revenue:credit_buyers:0")],
-        [InlineKeyboardButton(style="success", text="Subscribers", callback_data="revenue:subscribers:0")]))
+        [InlineKeyboardButton(style="success", text="Credit Buyers", callback_data="revenue:credit_buyers:0"),
+         InlineKeyboardButton(style="success", text="Subscribers", callback_data="revenue:subscribers:0")]))
 
 
 @router.callback_query(F.data.startswith("revenue:credit_buyers:"))
