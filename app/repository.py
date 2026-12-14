@@ -4260,7 +4260,7 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
     return [dict(row) for row in rows]
 
 
-def list_x_views_orders(telegram_id: int, limit: int = 10000) -> list[dict]:
+async def list_x_views_orders(telegram_id: int, limit: int = 10000) -> list[dict]:
     """Return a user's full order history for status-aware client pagination."""
     rows = await pool().fetch(
         """SELECT id,quantity,credits,status,created_at,provider,provider_order_id,post_url,provider_response,delivery_type,delivery_state
