@@ -5806,10 +5806,28 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+
+    # Callbacks pass the full service namespace (xrepost/xbookmarks). Normalize
+    # it once and reject unknown values so one service can never fall through
+    # to the other service's order table.
+    service_key = str(service or "").strip().lower()
+    if service_key in {"repost", "xrepost"}:
+        module = x_repost
+        service_key = "xrepost"
+        service_name = "𝕏 Repost"
+        unit_name = "reposts"
+        buy_again = "repost"
+    elif service_key in {"bookmarks", "xbookmarks"}:
+        module = x_bookmarks
+        service_key = "xbookmarks"
+        service_name = "𝕏 Bookmarks"
+        unit_name = "bookmarks"
+        buy_again = "bookmarks"
+    else:
+        await call.answer("Unknown order service.", show_alert=True)
+        return
+
     telegram_id = int(call.from_user.id)
-    module = x_repost if service == "repost" else x_bookmarks
-    service_name = "𝕏 Repost" if service == "repost" else "𝕏 Bookmarks"
-    unit_name = "reposts" if service == "repost" else "bookmarks"
     orders = await module.list_orders(telegram_id, limit=10000)
     completed_statuses = {"completed", "refunded"}
     matching = [
@@ -5826,9 +5844,9 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
     for order in page_items:
         status = str(order.get("status") or "unknown").replace("_", " ").title()
         lines.append(
-            f"\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\n"
-            f"<code>Quantity: {int(order['quantity']):,} {unit_name}</code>\n"
-            f"<code>Credits: {int(order['credits']):,}</code>\n"
+            f"\\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\\n"
+            f"<code>Quantity: {int(order['quantity']):,} {unit_name}</code>\\n"
+            f"<code>Credits: {int(order['credits']):,}</code>\\n"
             f"<code>Status: {html.escape(status)}</code>"
         )
     if not page_items:
@@ -5836,17 +5854,17 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
     keyboard_rows = []
     if total_pages > 1:
         keyboard_rows.append([
-            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"{service}:orders:{order_filter}:{max(0, page - 1)}"),
-            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{service}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
+            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"{service_key}:orders:{order_filter}:{max(0, page - 1)}"),
+            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{service_key}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
         ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data=f"{service}:orders")
+        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data=f"{service_key}:orders")
     ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="Buy Again", callback_data=f"xboost:{'repost' if service == 'xrepost' else 'bookmarks'}"),
+        InlineKeyboardButton(style="success", text="Buy Again", callback_data=f"xboost:{buy_again}"),
         InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
     ])
-    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
+    await call.message.edit_text("\\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows))
     await call.answer()
 
