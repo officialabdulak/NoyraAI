@@ -5700,8 +5700,8 @@ async def x_bookmarks_confirm(call: CallbackQuery):
         submitted_body = (
             "<b>𝕏 Bookmarks Order Submitted</b>\n\n"
             "Your order has been successfully submitted!\n\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
-            f"Post: <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n\n"
+            f"Post: <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\n\n"
             f"Quantity: <b>{quantity:,} bookmarks</b>\n"
             f"Credits used: <b>💳 {credits:,} credits</b>\n\n"
             "<b>Order Status: Processing</b>\n\n"
@@ -6104,8 +6104,8 @@ async def x_repost_confirm(call: CallbackQuery):
         submitted_body = (
             "<b>𝕏 Repost Order Submitted</b>\n\n"
             "Your order has been successfully submitted!\n\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
-            f"Post: <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n\n"
+            f"Post: <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\n\n"
             f"Quantity: <b>{quantity:,} reposts</b>\n"
             f"Credits used: <b>💳 {credits:,} credits</b>\n\n"
             "<b>Order Status: Processing</b>\n\n"
