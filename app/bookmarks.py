@@ -33,11 +33,15 @@ async def ensure_schema() -> None:
             failure_reason TEXT,
             completed_notified_at TIMESTAMPTZ,
             failure_notified_at TIMESTAMPTZ,
+            customer_message_chat_id BIGINT,
+            customer_message_id BIGINT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
     await pool().execute("""ALTER TABLE x_bookmarks_orders ADD COLUMN IF NOT EXISTS failure_notified_at TIMESTAMPTZ""")
+    await pool().execute("""ALTER TABLE x_bookmarks_orders ADD COLUMN IF NOT EXISTS customer_message_chat_id BIGINT""")
+    await pool().execute("""ALTER TABLE x_bookmarks_orders ADD COLUMN IF NOT EXISTS customer_message_id BIGINT""")
     await pool().execute("""
         CREATE INDEX IF NOT EXISTS ix_x_bookmarks_orders_user_created
         ON x_bookmarks_orders(telegram_id, created_at DESC)
@@ -49,7 +53,8 @@ async def ensure_schema() -> None:
 
 
 async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
-                        quantity: int, credits: int) -> dict | None:
+                        quantity: int, credits: int, message_chat_id: int,
+                        message_id: int) -> dict | None:
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
     if not BOOKMARKS_MIN <= quantity <= BOOKMARKS_MAX or credits != quantity * 4:
         raise ValueError("Invalid bookmarks quantity or price.")
@@ -95,9 +100,12 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                             "giftable_credits_used":giftable_used}),
             )
             row = await conn.fetchrow(
-                """INSERT INTO x_bookmarks_orders(id,telegram_id,post_url,quantity,credits,status)
-                   VALUES($1,$2,$3,$4,$5,'submitting') RETURNING *""",
+                """INSERT INTO x_bookmarks_orders(
+                       id,telegram_id,post_url,quantity,credits,status,
+                       customer_message_chat_id,customer_message_id
+                   ) VALUES($1,$2,$3,$4,$5,'submitting',$6,$7) RETURNING *""",
                 order_uuid, telegram_id, post_url, quantity, credits,
+                int(message_chat_id), int(message_id),
             )
             return dict(row)
 
@@ -196,6 +204,21 @@ def _notification_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
+async def _edit_original_order_message(bot, order: dict, body: str, *, reply_markup=None) -> None:
+    chat_id = order.get("customer_message_chat_id")
+    message_id = order.get("customer_message_id")
+    if not chat_id or not message_id:
+        return
+    try:
+        await bot.edit_message_text(
+            body, chat_id=int(chat_id), message_id=int(message_id),
+            parse_mode="HTML", reply_markup=reply_markup or _notification_keyboard(),
+        )
+    except Exception:
+        # A stale/deleted Telegram message must never block the separate status alert.
+        logger.info("[%s] Could not edit original order message %s", "BOOKMARKS", str(order.get("id", ""))[:8], exc_info=True)
+
+
 async def _notify(bot, order: dict, *, completed: bool) -> None:
     telegram_id = int(order["telegram_id"])
     quantity = int(order["quantity"])
@@ -214,6 +237,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
             "<b>Completed</b>\n"
             "Thank you for using Noyra!"
         )
+        await _edit_original_order_message(bot, order, body)
         await bot.send_message(telegram_id, body, parse_mode="HTML", reply_markup=_notification_keyboard())
         await pool().execute(
             """UPDATE x_bookmarks_orders SET completed_notified_at=NOW()
@@ -245,12 +269,12 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
             "<b>Under review</b>\n"
             "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
         )
+    await _edit_original_order_message(bot, order, body)
     await bot.send_message(telegram_id, body, parse_mode="HTML", reply_markup=_notification_keyboard())
     await pool().execute(
         """UPDATE x_bookmarks_orders SET failure_notified_at=NOW()
            WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
     )
-
 
 async def bookmarks_delivery_worker(bot) -> None:
     while True:
