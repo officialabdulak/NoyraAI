@@ -3843,13 +3843,13 @@ async def subscribe_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        f"<b>Naira Pay · {html.escape(checkout['plan_name'])}</b>\n\n"
-        f"Amount: <b>₦{int(checkout['amount_ngn']):,}</b> · Duration: <b>{int(checkout['duration_days'])} days</b>\n\n"
-        f"<b>Bank:</b> {html.escape(checkout['bank_name'])}\n"
-        f"<b>Account name:</b> {html.escape(checkout['account_name'])}\n"
-        f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n"
-        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
-        f"<b>Expires:</b> {checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
+        f"<code>Naira Pay · {html.escape(checkout['plan_name'])}</code>\n\n"
+        f"Amount: <code>₦{int(checkout['amount_ngn']):,}</code> · Duration: <code>{int(checkout['duration_days'])} days</code>\n\n"
+        f"<b>Bank:</b> <code>{html.escape(checkout['bank_name'])}</code>\n"
+        f"<b>Account name:</b> <code>{html.escape(checkout['account_name'])}</code>\n"
+        f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n\n"
+        f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code>\n\n"
+        f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n"
         "Do not transfer after expiry.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
