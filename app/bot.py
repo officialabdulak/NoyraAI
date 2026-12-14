@@ -2167,14 +2167,22 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="Orders", callback_data="xviews_admin:orders"),
+                    InlineKeyboardButton(style="success", text="Likes Analytics", callback_data="xviews_admin:likes_analytics"),
                     InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics"),
+                ],
+                [
+                    InlineKeyboardButton(style="success", text="Repost Analytics", callback_data="xviews_admin:repost_analytics"),
+                    InlineKeyboardButton(style="success", text="Bookmarks Analytics", callback_data="xviews_admin:bookmarks_analytics"),
+                ],
+                [InlineKeyboardButton(style="success", text="Followers Analytics · Coming Soon", callback_data="xviews_admin:followers_analytics")],
+                [
+                    InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="Total Orders", callback_data="xviews_admin:orders"),
                 ],
                 [
                     InlineKeyboardButton(style="success", text="Regift Everyone", callback_data="xviews_admin:regift"),
                     InlineKeyboardButton(style="success", text="Bonus Settings", callback_data="xviews_admin:settings"),
                 ],
-                [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
             ]),
         )
         await call.answer()
@@ -2457,6 +2465,17 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             ]),
         )
         await call.answer("Bonus campaign awarded; notifications queued.")
+        return
+    if action in {"likes_analytics", "repost_analytics", "bookmarks_analytics"}:
+        service_name = {
+            "likes_analytics": "Likes",
+            "repost_analytics": "Repost",
+            "bookmarks_analytics": "Bookmarks",
+        }[action]
+        await call.answer(f"{service_name} analytics isn't available yet.", show_alert=True)
+        return
+    if action == "followers_analytics":
+        await call.answer("Followers analytics is coming soon.", show_alert=True)
         return
     await call.answer("Unknown X Views panel action.", show_alert=True)
 
