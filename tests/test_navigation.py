@@ -97,12 +97,19 @@ def test_runtime_admin_deduction_uses_selected_credit_pool():
 
 def test_revenue_buyer_subscriber_and_payment_method_pages():
     source = inspect.getsource(bot)
-    for route in ("revenue:buyers", "revenue:credit_buyers:", "revenue:buyer:", "revenue:subscribers:", "revenue:subscriber:", "revenue:paymethods", "revenue:paymethod:"):
+    for route in ("revenue:buyers", "revenue:credit_buyers:", "revenue:buyer_search", "revenue:subscribers:", "revenue:subscriber:", "revenue:paymethods", "revenue:paymethod:"):
         assert route in source
     assert "status='paid' AND purpose='credits'" in source
     assert "status='processed' AND credited_credits>0" in source
     assert "p.status='swept'" in source
     assert "user_subscriptions" in source
     assert "<code>" in source
+    assert "Recent users who purchased credits." in source
+    assert 'text="Search Buyer"' in source
+    assert 'callback_data="revenue:buyer_search"' in source
+    assert "Noyra ID:" in source
+    assert "Complete Credit Purchase History" in source
+    assert "repository.find_user_account(raw)" in source
+    assert "ORDER BY at DESC\"\"\", uid)" in source
 
 
