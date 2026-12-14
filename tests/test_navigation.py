@@ -97,7 +97,7 @@ def test_runtime_admin_deduction_uses_selected_credit_pool():
 
 def test_revenue_buyer_subscriber_and_payment_method_pages():
     source = inspect.getsource(bot)
-    for route in ("revenue:buyers", "revenue:credit_buyers:", "revenue:buyer:", "revenue:subscribers:", "revenue:subscriber:", "revenue:paymethods", "revenue:paymethod:"):
+    for route in ("revenue:buyers", "revenue:credit_buyers:", "revenue:buyer_search", "revenue:subscribers:", "revenue:subscriber:", "revenue:paymethods", "revenue:paymethod:"):
         assert route in source
     assert "status='paid' AND purpose='credits'" in source
     assert "status='processed' AND credited_credits>0" in source
