@@ -5654,6 +5654,8 @@ async def x_bookmarks_confirm(call: CallbackQuery):
         reserved = await x_bookmarks.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
             quantity=quantity, credits=credits,
+            message_chat_id=int(call.message.chat.id),
+            message_id=int(call.message.message_id),
         )
     except Exception:
         logger.exception("[X_BOOKMARKS] Could not reserve credits for user %s", telegram_id)
@@ -5695,21 +5697,22 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             order_id, status="processing", provider_order_id=provider_id,
             provider_response=payload,
         )
-        await call.message.answer(
-            "<b>𝕏 Bookmarks Order Submitted</b>\n\n"
-            "Your order has been successfully submitted!\n\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
-            f"Post: <a href=\"{html.escape(str(state['url']), quote=True)}\">Open 𝕏 post</a>\n"
-            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
-            f"Credits used: <b>{credits:,} credits</b>\n\n"
-            "<b>Processing</b>\n"
-            "Your order is being processed. You'll receive another notification when it's completed.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
-            ]]),
+        submitted_body = (
+            "<b>𝕏 Bookmarks Order Submitted</b>\\n\\n"
+            "Your order has been successfully submitted!\\n\\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\\n"
+            f"Post: <a href=\\\"{html.escape(str(state['url']), quote=True)}\\\">Open 𝕏 post</a>\\n"
+            f"Quantity: <b>{quantity:,} bookmarks</b>\\n"
+            f"Credits used: <b>{credits:,} credits</b>\\n\\n"
+            "<b>Processing</b>\\n"
+            "Your order is being processed. You'll receive another notification when it's completed."
         )
+        order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+        ]])
+        await call.message.edit_text(submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        await call.bot.send_message(telegram_id, submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
     except TheOwletError as exc:
         if exc.uncertain:
             await x_bookmarks.update_order(
@@ -6021,6 +6024,8 @@ async def x_repost_confirm(call: CallbackQuery):
         reserved = await x_repost.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
             quantity=quantity, credits=credits,
+            message_chat_id=int(call.message.chat.id),
+            message_id=int(call.message.message_id),
         )
     except Exception:
         logger.exception("[X_REPOST] Could not reserve credits for user %s", telegram_id)
@@ -6073,21 +6078,22 @@ async def x_repost_confirm(call: CallbackQuery):
             order_id, status="processing", provider_order_id=provider_id,
             provider_response=payload,
         )
-        await call.message.answer(
-            "<b>𝕏 Repost Order Submitted</b>\n\n"
-            "Your order has been successfully submitted!\n\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
-            f"Post: <a href=\"{html.escape(str(state['url']), quote=True)}\">Open 𝕏 post</a>\n"
-            f"Quantity: <b>{quantity:,} reposts</b>\n"
-            f"Credits used: <b>{credits:,} credits</b>\n\n"
-            "<b>Processing</b>\n"
-            "Your order is being processed. You'll receive another notification when it's completed.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
-            ]]),
+        submitted_body = (
+            "<b>𝕏 Repost Order Submitted</b>\\n\\n"
+            "Your order has been successfully submitted!\\n\\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\\n"
+            f"Post: <a href=\\\"{html.escape(str(state['url']), quote=True)}\\\">Open 𝕏 post</a>\\n"
+            f"Quantity: <b>{quantity:,} reposts</b>\\n"
+            f"Credits used: <b>{credits:,} credits</b>\\n\\n"
+            "<b>Processing</b>\\n"
+            "Your order is being processed. You'll receive another notification when it's completed."
         )
+        order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+        ]])
+        await call.message.edit_text(submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        await call.bot.send_message(telegram_id, submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
     except RssError as exc:
         if exc.uncertain:
             await x_repost.update_order(
