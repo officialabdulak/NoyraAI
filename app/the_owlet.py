@@ -10,7 +10,9 @@ logger = logging.getLogger(__name__)
 
 
 class TheOwletError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, uncertain: bool = False):
+        super().__init__(message)
+        self.uncertain = bool(uncertain)
 
 
 class TheOwletClient:
@@ -39,7 +41,7 @@ class TheOwletClient:
                 data = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("[THE_OWLET] API request failed for action=%s: %s", action, exc)
-            raise TheOwletError("The Owlet API request failed. Check provider availability and try again.") from exc
+            raise TheOwletError("The Owlet API request failed. Check provider availability and try again.", uncertain=(action == "add")) from exc
         if isinstance(data, dict) and data.get("error"):
             raise TheOwletError(str(data["error"])[:500])
         return data
@@ -55,6 +57,12 @@ class TheOwletClient:
         if not isinstance(data, dict):
             raise TheOwletError("Unexpected balance response from The Owlet.")
         return data
+
+    async def add_order(self, service_id: int, link: str, quantity: int):
+        return await self.request("add", service=int(service_id), link=link, quantity=int(quantity))
+
+    async def order_status(self, order_id: str):
+        return await self.request("status", order=str(order_id))
 
 
 the_owlet_client = TheOwletClient()
