@@ -29,6 +29,7 @@ from .weekend_broadcast import weekend_broadcast_worker
 from .feature_announcement import feature_announcement_worker
 from .noyra_engage_broadcast import noyra_engage_broadcast_worker
 from .x_views_delivery import x_views_delivery_worker
+from . import bookmarks as x_bookmarks
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 
 
@@ -98,6 +99,7 @@ weekend_broadcast_task: asyncio.Task | None = None
 feature_announcement_task: asyncio.Task | None = None
 noyra_engage_broadcast_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
+bookmarks_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
 purchase_alert_task: asyncio.Task | None = None
@@ -388,11 +390,12 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
 
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    await x_bookmarks.ensure_schema()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
     # Wallet encryption is permanent: startup must never generate or rotate this key.
@@ -545,6 +548,11 @@ async def lifespan(app: FastAPI):
         name="noyra-x-views-delivery",
     )
 
+    bookmarks_delivery_task = asyncio.create_task(
+        x_bookmarks.bookmarks_delivery_worker(bot),
+        name="noyra-x-bookmarks-delivery",
+    )
+
     feedback_prompt_task = asyncio.create_task(
         feedback_prompt_worker(bot),
         name="noyra-feedback-prompts",
@@ -674,6 +682,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("X Views delivery worker stopped with an error")
         x_views_delivery_task = None
+
+        if bookmarks_delivery_task and not bookmarks_delivery_task.done():
+            bookmarks_delivery_task.cancel()
+            try:
+                await bookmarks_delivery_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("X Bookmarks delivery worker stopped with an error")
+        bookmarks_delivery_task = None
 
         if feedback_prompt_task and not feedback_prompt_task.done():
             feedback_prompt_task.cancel()
