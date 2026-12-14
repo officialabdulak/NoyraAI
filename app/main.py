@@ -30,6 +30,7 @@ from .feature_announcement import feature_announcement_worker
 from .noyra_engage_broadcast import noyra_engage_broadcast_worker
 from .x_views_delivery import x_views_delivery_worker
 from . import bookmarks as x_bookmarks
+from . import likes as x_likes
 from . import repost as x_repost
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 
@@ -101,6 +102,7 @@ feature_announcement_task: asyncio.Task | None = None
 noyra_engage_broadcast_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
 bookmarks_delivery_task: asyncio.Task | None = None
+likes_delivery_task: asyncio.Task | None = None
 repost_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
@@ -392,12 +394,13 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, repost_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
 
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
     await x_bookmarks.ensure_schema()
+    await x_likes.ensure_schema()
     await x_repost.ensure_schema()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
@@ -556,6 +559,11 @@ async def lifespan(app: FastAPI):
         name="noyra-x-bookmarks-delivery",
     )
 
+    likes_delivery_task = asyncio.create_task(
+        x_likes.likes_delivery_worker(bot),
+        name="noyra-x-likes-delivery",
+    )
+
     repost_delivery_task = asyncio.create_task(
         x_repost.repost_delivery_worker(bot),
         name="noyra-x-repost-delivery",
@@ -700,6 +708,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("X Bookmarks delivery worker stopped with an error")
         bookmarks_delivery_task = None
+
+        if likes_delivery_task and not likes_delivery_task.done():
+            likes_delivery_task.cancel()
+            try:
+                await likes_delivery_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("X Likes delivery worker stopped with an error")
+        likes_delivery_task = None
 
         if repost_delivery_task and not repost_delivery_task.done():
             repost_delivery_task.cancel()
