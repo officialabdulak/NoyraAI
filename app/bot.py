@@ -5321,12 +5321,12 @@ def _x_views_credit_cost(quantity: int) -> int:
 def _x_views_packages_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="1K Views · 15 Credits", callback_data="xviews:package:1000"),
-            InlineKeyboardButton(style="success", text="5K Views · 75 Credits", callback_data="xviews:package:5000"),
+            InlineKeyboardButton(style="success", text="1K Views", callback_data="xviews:package:1000"),
+            InlineKeyboardButton(style="success", text="5K Views", callback_data="xviews:package:5000"),
         ],
         [
-            InlineKeyboardButton(style="success", text="10K Views · 150 Credits", callback_data="xviews:package:10000"),
-            InlineKeyboardButton(style="success", text="20K Views · 300 Credits", callback_data="xviews:package:20000"),
+            InlineKeyboardButton(style="success", text="10K Views", callback_data="xviews:package:10000"),
+            InlineKeyboardButton(style="success", text="20K Views", callback_data="xviews:package:20000"),
         ],
         [InlineKeyboardButton(style="success", text="Custom Views", callback_data="xviews:custom")],
         [
