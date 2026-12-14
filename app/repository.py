@@ -3528,7 +3528,12 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
                 ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
             END AS role,
             COALESCE((
-                SELECT s.daily_allowance
+                SELECT CASE
+                         WHEN s.pending_daily_allowance IS NOT NULL
+                          AND s.pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
+                         THEN s.pending_daily_allowance
+                         ELSE s.daily_allowance
+                       END
                 FROM user_subscriptions s
                 WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()
                 ORDER BY s.expires_at DESC
@@ -3840,14 +3845,19 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN 500
-              ELSE LEAST(1000,COALESCE((
-                 SELECT s.daily_allowance
+             THEN LEAST(1000,COALESCE((
+                 SELECT CASE
+                          WHEN s.pending_daily_allowance IS NOT NULL
+                           AND s.pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
+                          THEN s.pending_daily_allowance
+                          ELSE s.daily_allowance
+                        END
                  FROM user_subscriptions s
                  WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW()
                  ORDER BY s.expires_at DESC
                  LIMIT 1
              ),5))
+             ELSE 5
            END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
@@ -30104,13 +30114,21 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         int(telegram_id),
     )
     subscription_allowance = await conn.fetchval(
-        """SELECT daily_allowance FROM user_subscriptions
+        """SELECT CASE
+                 WHEN pending_daily_allowance IS NOT NULL
+                  AND pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
+                 THEN pending_daily_allowance
+                 ELSE daily_allowance
+               END
+           FROM user_subscriptions
            WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
            ORDER BY expires_at DESC LIMIT 1""",
         int(telegram_id),
     )
     # Insider access is a separate privilege and does not grant a paid daily quota.
-    allowance = 100 if role == "admin" else (500 if subscription_allowance is not None else 5)
+    allowance = 100 if role == "admin" else (
+        int(subscription_allowance) if subscription_allowance is not None else 5
+    )
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -30244,7 +30262,18 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                          THEN 100
                          WHEN EXISTS(SELECT 1 FROM user_subscriptions us
                            WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW())
-                         THEN 500
+                         THEN LEAST(1000,COALESCE((
+                             SELECT CASE
+                                      WHEN us.pending_daily_allowance IS NOT NULL
+                                       AND us.pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
+                                      THEN us.pending_daily_allowance
+                                      ELSE us.daily_allowance
+                                    END
+                             FROM user_subscriptions us
+                             WHERE us.telegram_id=u.telegram_id
+                               AND us.status='active' AND us.expires_at>NOW()
+                             ORDER BY us.expires_at DESC LIMIT 1
+                         ),5))
                          ELSE 5
                        END AS daily_limit,
                        FALSE AS unlimited
@@ -31610,7 +31639,7 @@ async def add_purchase_credits(
 
 
 async def has_unlimited_generation_access(telegram_id: int) -> bool:
-    """Subscriptions grant a 500-credit daily allowance, not unlimited generation."""
+    """Subscriptions grant a 400-credit daily allowance, not unlimited generation."""
     return False
 
 # Multi-account Telegram Raid Reader. Ciphertext is supplied by raid_reader.py;

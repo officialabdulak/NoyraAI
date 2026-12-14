@@ -1255,11 +1255,27 @@ class PaymentService:
             if claimed:
                 return
             current = await conn.fetchrow(
-                """SELECT id,expires_at FROM user_subscriptions
+                """SELECT id,expires_at,daily_allowance,
+                          pending_daily_allowance,pending_daily_allowance_date
+                   FROM user_subscriptions
                    WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
                    ORDER BY expires_at DESC LIMIT 1 FOR UPDATE""",
                 int(intent["telegram_id"]),
             )
+            allowance = int(plan["daily_allowance"])
+            pending_allowance = None
+            pending_allowance_date = None
+            if current and allowance == 400:
+                allowance = int(current["daily_allowance"])
+                pending_allowance = current["pending_daily_allowance"]
+                pending_allowance_date = current["pending_daily_allowance_date"]
+                if pending_allowance is not None and pending_allowance_date <= datetime.now(timezone.utc).date():
+                    allowance = int(pending_allowance)
+                    pending_allowance = None
+                    pending_allowance_date = None
+                if allowance == 500 and pending_allowance is None:
+                    pending_allowance = 400
+                    pending_allowance_date = datetime.now(timezone.utc).date() + timedelta(days=1)
             starts = current["expires_at"] if current else datetime.now(timezone.utc)
             expires = starts + timedelta(days=int(plan["duration_days"]))
             if current:
@@ -1267,24 +1283,27 @@ class PaymentService:
             subscription = await conn.fetchrow(
                 """INSERT INTO user_subscriptions(
                     telegram_id,plan_id,plan_name,duration_days,price_usd,daily_allowance,
-                    starts_at,expires_at,payment_id
-                ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id""",
+                    starts_at,expires_at,payment_id,
+                    pending_daily_allowance,pending_daily_allowance_date
+                ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id""",
                 int(intent["telegram_id"]), str(plan["id"]), str(plan["name"]),
                 int(plan["duration_days"]), Decimal(str(plan["price_usd"])),
-                int(plan["daily_allowance"]), starts, expires, int(payment["id"]),
+                allowance, starts, expires, int(payment["id"]),
+                pending_allowance, pending_allowance_date,
             )
             await conn.execute(
                 """INSERT INTO subscription_payment_events(payment_id,subscription_id,tx_hash)
                    VALUES($1,$2,$3) ON CONFLICT DO NOTHING""",
                 int(payment["id"]), int(subscription["id"]), str(tx_hash),
             )
-            await conn.execute(
-                """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
-                   VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
-                   ON CONFLICT(telegram_id) DO UPDATE SET
-                     allowance_date=EXCLUDED.allowance_date,remaining=EXCLUDED.remaining,updated_at=NOW()""",
-                int(intent["telegram_id"]), int(plan["daily_allowance"]),
-            )
+            if not current:
+                await conn.execute(
+                    """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
+                       VALUES($1,(NOW() AT TIME ZONE 'UTC')::date,$2)
+                       ON CONFLICT(telegram_id) DO UPDATE SET
+                         allowance_date=EXCLUDED.allowance_date,remaining=EXCLUDED.remaining,updated_at=NOW()""",
+                    int(intent["telegram_id"]), allowance,
+                )
             return
         # Credit-ledger idempotency applies to credit purchases only. A prior
         # credit entry must never prevent a separately purchased subscription

@@ -1439,6 +1439,17 @@ async def subscriber_allowance_reset_worker(bot) -> None:
             await asyncio.sleep(max(1.0, (next_reset - now).total_seconds()))
 
             reset_date = datetime.now(timezone.utc).date()
+            # Apply any scheduled allowance changes before issuing the new day's credits.
+            await pool().execute(
+                """UPDATE user_subscriptions
+                   SET daily_allowance=pending_daily_allowance,
+                       pending_daily_allowance=NULL,
+                       pending_daily_allowance_date=NULL
+                   WHERE status='active' AND expires_at>NOW()
+                     AND pending_daily_allowance IS NOT NULL
+                     AND pending_daily_allowance_date <= $1""",
+                reset_date,
+            )
             subscribers = await pool().fetch(
                 """SELECT us.telegram_id, us.daily_allowance
                    FROM user_subscriptions us
@@ -1457,7 +1468,7 @@ async def subscriber_allowance_reset_worker(bot) -> None:
             ]])
             for row in subscribers:
                 telegram_id = int(row["telegram_id"])
-                allowance = max(0, int(row["daily_allowance"] or 500))
+                allowance = max(0, int(row["daily_allowance"] or 400))
                 await pool().execute(
                     """INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
                        VALUES($1,$2,$3)
