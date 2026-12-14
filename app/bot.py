@@ -3911,11 +3911,15 @@ async def subscribe_method(call: CallbackQuery):
     symbol = html.escape(str(method["token_symbol"]))
     network = html.escape(str(method["network_name"]))
     checkout = (
-        f"<b>{html.escape(str(intent['plan_name']))} subscription checkout</b>\n\n"
-        f"Send exactly: <b>{amount} {symbol}</b>\n"
-        f"Network: <b>{network}</b>\n"
-        f"Deposit address:\n<code>{address}</code>\n\n"
-        "After sending, tap I Paid. This checkout expires in 30 minutes."
+        "<code>Crypto Pay</code>\n"
+        f"<code>{html.escape(str(intent['plan_name']))} Subscription</code>\n\n"
+        f"<b>Amount:</b> <code>{amount} {symbol}</code>\n"
+        f"<b>Network:</b> <code>{network}</code>\n\n"
+        "<b>Deposit Address:</b>\n"
+        f"<code>{address}</code>\n\n"
+        "<code>Send the exact amount to the address above.</code>\n"
+        "<code>After sending, tap I Paid.</code>\n"
+        "<code>Checkout expires in 30 minutes.</code>"
     )
     await call.message.edit_text(
         checkout, parse_mode=ParseMode.HTML,
