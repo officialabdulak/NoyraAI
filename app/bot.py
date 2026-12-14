@@ -5809,7 +5809,7 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
     service_name = "𝕏 Repost" if service == "repost" else "𝕏 Bookmarks"
     unit_name = "reposts" if service == "repost" else "bookmarks"
     orders = await module.list_orders(telegram_id, limit=10000)
-    completed_statuses = {"completed", "refunded", "cancelled", "failed"}
+    completed_statuses = {"completed", "refunded"}
     matching = [
         order for order in orders
         if (str(order.get("status") or "unknown").strip().lower() in completed_statuses)
