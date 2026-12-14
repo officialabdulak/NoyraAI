@@ -703,6 +703,47 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
             "campaign":dict(campaign),"bonus":dict(bonus)}
 
 
+async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offset: int = 0) -> dict:
+    """Return order totals and top buyers for a supported X Boost service."""
+    tables = {
+        "likes": "x_likes_orders",
+        "repost": "x_repost_orders",
+        "bookmarks": "x_bookmarks_orders",
+    }
+    table = tables.get(str(service or "").strip().lower())
+    if not table:
+        raise ValueError("Unsupported X Boost analytics service.")
+
+    non_refunded = "status NOT IN ('rejected','failed','refunded','cancelled','canceled')"
+    completed = "status IN ('completed','complete','success','successful','finished')"
+    failed = "status IN ('rejected','failed','refunded','cancelled','canceled')"
+    processing = """status IN ('submitting','pending','processing','checking','in_progress',
+                               'in progress','partial','queued','awaiting')"""
+    summary = await pool().fetchrow(
+        f"""SELECT COUNT(*) FILTER (WHERE {non_refunded}) AS orders,
+                   COALESCE(SUM(quantity) FILTER (WHERE {non_refunded}),0) AS quantity_ordered,
+                   COALESCE(SUM(credits) FILTER (WHERE {non_refunded}),0) AS credits_charged,
+                   COUNT(*) FILTER (WHERE {completed}) AS completed,
+                   COUNT(*) FILTER (WHERE {failed}) AS failed_or_refunded,
+                   COUNT(*) FILTER (WHERE {processing}) AS pending,
+                   COUNT(DISTINCT telegram_id) FILTER (WHERE {non_refunded}) AS buyers
+            FROM {table}"""
+    )
+    buyers = await pool().fetch(
+        f"""SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
+                   tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS quantity,
+                   COALESCE(SUM(o.credits),0) AS credits,MAX(o.created_at) AS last_order
+            FROM {table} o
+            LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
+            WHERE {non_refunded.replace('status', 'o.status')}
+            GROUP BY o.telegram_id,tp.display_name,tp.username
+            ORDER BY SUM(o.credits) DESC,MAX(o.created_at) DESC
+            LIMIT $1 OFFSET $2""",
+        max(1, min(int(limit), 50)), max(0, int(offset)),
+    )
+    return {"summary": dict(summary), "buyers": [dict(row) for row in buyers]}
+
+
 async def award_x_views_bonus_campaign(*, campaign_id: str, name: str, credits: int,
                                        duration_days: int, awarded_by: int) -> dict:
     return await create_x_views_bonus_campaign(
