@@ -8591,6 +8591,7 @@ async def the_owlet_config_screen(call: CallbackQuery):
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(style="success", text="Set / Replace The Owlet API Key", callback_data="theowlet:key_set")],
         [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
+            [InlineKeyboardButton(style="success", text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
         [InlineKeyboardButton(style="success", text="← SMM API Settings", callback_data="smm:config")],
     ]))
     await call.answer()
@@ -8624,32 +8625,34 @@ async def the_owlet_control_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
+            [InlineKeyboardButton(style="success", text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
             [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
         ]),
     )
     await call.answer()
 
 
-@router.callback_query(F.data == "theowlet:services")
+@router.callback_query(F.data.in_({"theowlet:services", "theowlet:bookmarks"}))
 async def the_owlet_services(call: CallbackQuery):
     if not _is_smm_super_admin(call.from_user.id):
         await call.answer("Super Admin access only.", show_alert=True)
         return
     await call.answer("Fetching The Owlet catalogue…")
     try:
-        # Fetch the full provider catalogue, then display every matching X/Twitter service.
+        # Fetch the full provider catalogue, then display either all X/Twitter services or bookmarks only.
         services = await the_owlet_client.services()
+        bookmarks_only = call.data == "theowlet:bookmarks"
         x_services = [
             service for service in services
-            if re.search(
-                r"\b(?:twitter|tweet|tweets|retweet|retweets)\b|\bX\s*(?:\(\s*twitter\s*\))?\b",
-                str(service.get("name", "")),
-                re.IGNORECASE,
+            if (
+                re.search(r"\\b(?:twitter|tweet|tweets|retweet|retweets|X)\\b", str(service.get("name", "")), re.IGNORECASE)
+                and (not bookmarks_only or re.search(r"\\bbookmarks?\\b", str(service.get("name", "")), re.IGNORECASE))
             )
         ]
+        catalogue_title = "X Bookmarks Services" if bookmarks_only else "X / Twitter Services"
         header = [
-            "The Owlet · X / Twitter Services",
-            f"Matched {len(x_services)} X/Twitter services from {len(services)} total provider services.",
+            f"The Owlet · {catalogue_title}",
+            f"Matched {len(x_services)} services from {len(services)} total provider services.",
             "",
             "ID | Service | Rate | Min–Max",
         ]
@@ -8668,13 +8671,13 @@ async def the_owlet_services(call: CallbackQuery):
         for entry in entries:
             if len(current) + len(entry) + 2 > 3800:
                 chunks.append(current)
-                current = "The Owlet · X / Twitter Services (continued)\n\n" + entry
+                current = f"The Owlet · {catalogue_title} (continued)\n\n" + entry
             else:
                 current += "\n" + entry
         if entries:
             chunks.append(current)
         elif services:
-            chunks.append(current + "\nNo X/Twitter services matched the filter.")
+            chunks.append(current + ("\nNo X Bookmarks services matched the filter." if bookmarks_only else "\nNo X/Twitter services matched the filter."))
         else:
             chunks.append(current + "\nThe provider returned an empty catalogue.")
 
