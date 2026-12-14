@@ -2847,17 +2847,17 @@ async def paystack_close_checkout(call: CallbackQuery):
             is_admin = await role_for(call.from_user.id) == "admin"
             price_text = format(Decimal(str(plan["price_usd"])).normalize(), "f")
             plan_details = (
-                f"{html.escape(str(plan['name']))}\\n"
-                f"Price: ${price_text}\\n"
+                f"{html.escape(str(plan['name']))}\n"
+                f"Price: ${price_text}\n"
                 + (
-                    "Generation: Unlimited while active\\n"
+                    "Generation: Unlimited while active\n"
                     if is_admin
-                    else f"Daily Credits: 💳 {int(plan['daily_allowance']):,} Credits\\n"
+                    else f"Daily Credits: 💳 {int(plan['daily_allowance']):,} Credits\n"
                 )
                 + f"Duration: {int(plan['duration_days'])} days"
             )
             await call.message.edit_text(
-                f"<code>{plan_details}</code>\\n\\n"
+                f"<code>{plan_details}</code>\n\n"
                 + "<code>Choose how you want to pay:</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -3807,17 +3807,17 @@ async def subscribe_plan(call: CallbackQuery):
     is_admin = await role_for(call.from_user.id) == "admin"
     price_text = format(Decimal(str(plan["price_usd"])).normalize(), "f")
     plan_details = (
-        f"{html.escape(str(plan['name']))}\\n"
-        f"Price: ${price_text}\\n"
+        f"{html.escape(str(plan['name']))}\n"
+        f"Price: ${price_text}\n"
         + (
-            "Generation: Unlimited while active\\n"
+            "Generation: Unlimited while active\n"
             if is_admin
-            else f"Daily Credits: 💳 {int(plan['daily_allowance']):,} Credits\\n"
+            else f"Daily Credits: 💳 {int(plan['daily_allowance']):,} Credits\n"
         )
         + f"Duration: {int(plan['duration_days'])} days"
     )
     await call.message.edit_text(
-        f"<code>{plan_details}</code>\\n\\n"
+        f"<code>{plan_details}</code>\n\n"
         + "<code>Choose how you want to pay:</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
