@@ -66,6 +66,7 @@ from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .the_owlet import TheOwletError, the_owlet_client
 from . import bookmarks as x_bookmarks
+from . import repost as x_repost
 from .rss import RssError, rss_client
 from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan
 from . import secure_config
@@ -583,6 +584,7 @@ _pending_referral_campaign_milestone: set[int] = set()
 _pending_reader_logins: dict[int, dict] = {}
 _pending_x_views: dict[int, dict] = {}
 _pending_x_bookmarks: dict[int, dict] = {}
+_pending_x_reposts: dict[int, dict] = {}
 _pending_feedback: set[int] = set()
 _pending_feedback_drafts: dict[int, str] = {}
 _pending_feedback_messages: dict[int, tuple[int, int]] = {}
@@ -5512,6 +5514,7 @@ async def x_boost_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<b>𝕏 Boost</b>\n\nSelect the 𝕏 service you want. Boost your 𝕏 with...",
@@ -5565,6 +5568,7 @@ async def x_bookmarks_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
@@ -5859,13 +5863,12 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
     return False
 
 
-@router.callback_query(F.data.startswith("xboost:"))
+@router.callback_query(F.data.in_({"xboost:likes", "xboost:followers"}))
 async def x_boost_unavailable(call: CallbackQuery):
     service = call.data.rsplit(":", 1)[-1]
     service_names = {
         "likes": "𝕏 Likes",
         "followers": "𝕏 Followers",
-        "repost": "𝕏 Repost",
     }
     service_name = service_names.get(service)
     if not service_name:
@@ -5880,11 +5883,373 @@ async def x_boost_unavailable(call: CallbackQuery):
     )
 
 
+def _x_repost_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="50", callback_data="xrepost:quantity:50"),
+            InlineKeyboardButton(style="success", text="100", callback_data="xrepost:quantity:100"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="200", callback_data="xrepost:quantity:200"),
+            InlineKeyboardButton(style="success", text="500", callback_data="xrepost:quantity:500"),
+        ],
+        [InlineKeyboardButton(style="success", text="Custom", callback_data="xrepost:custom")],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        ],
+    ])
+
+
+def _x_repost_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="xrepost:cancel")
+    ]])
+
+
+@router.callback_query(F.data == "xboost:repost")
+async def x_repost_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_reposts.pop(int(call.from_user.id), None)
+    _pending_x_bookmarks.pop(int(call.from_user.id), None)
+    _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
+    await call.message.edit_text(
+        "<b>𝕏 Repost</b>\n\nChoose how many reposts you want.\n"
+        "Price: <b>12 credits per repost</b> · Minimum: <b>50</b> · Maximum: <b>2,000</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_repost_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xrepost:quantity:"))
+async def x_repost_quantity(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    try:
+        quantity = int(call.data.rsplit(":", 1)[-1])
+    except (TypeError, ValueError):
+        await call.answer("Invalid quantity.", show_alert=True)
+        return
+    if not x_repost.REPOST_MIN <= quantity <= x_repost.REPOST_MAX:
+        await call.answer("Choose between 50 and 2,000 reposts.", show_alert=True)
+        return
+    _pending_x_reposts[int(call.from_user.id)] = {
+        "stage": "link", "quantity": quantity,
+        "credits": quantity * x_repost.REPOST_CREDITS_PER_UNIT,
+        "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        f"<b>{quantity:,} 𝕏 Reposts</b>\n\n"
+        f"Cost: <b>{quantity * x_repost.REPOST_CREDITS_PER_UNIT:,} credits</b>\n\n"
+        "Send the public 𝕏 post link you want to receive reposts.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xrepost:custom")
+async def x_repost_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_reposts[int(call.from_user.id)] = {
+        "stage": "quantity", "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<b>Custom 𝕏 Reposts</b>\n\nEnter a whole-number quantity.\n"
+        "Minimum: <b>50</b> · Maximum: <b>2,000</b>\n"
+        "Price: <b>12 credits per repost</b>.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xrepost:cancel")
+async def x_repost_cancel(call: CallbackQuery):
+    _pending_x_reposts.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>𝕏 Repost checkout cancelled.</b>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_repost_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xrepost:confirm")
+async def x_repost_confirm(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    state = _pending_x_reposts.get(telegram_id) or {}
+    if state.get("stage") != "confirm":
+        await call.answer("Please start a new repost order.", show_alert=True)
+        return
+    if await role_for(telegram_id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+
+    quantity = int(state["quantity"])
+    credits = quantity * x_repost.REPOST_CREDITS_PER_UNIT
+    order_id = str(uuid.uuid4())
+    state["stage"] = "submitting"
+    try:
+        reserved = await x_repost.reserve_order(
+            telegram_id, order_id=order_id, post_url=str(state["url"]),
+            quantity=quantity, credits=credits,
+        )
+    except Exception:
+        logger.exception("[X_REPOST] Could not reserve credits for user %s", telegram_id)
+        _pending_x_reposts.pop(telegram_id, None)
+        await call.answer("Could not place the order. Your credits were not changed.", show_alert=True)
+        return
+    if not reserved:
+        _pending_x_reposts.pop(telegram_id, None)
+        await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
+        return
+
+    _pending_x_reposts.pop(telegram_id, None)
+    await call.message.edit_text(
+        "<b>Submitting your 𝕏 Repost order…</b>\n\n"
+        f"Quantity: <b>{quantity:,}</b>\nCredits reserved: <b>{credits:,}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer("Submitting order…")
+    try:
+        response = await rss_client.add_order(
+            x_repost.REPOST_SERVICE_ID, str(state["url"]), quantity,
+        )
+        payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
+        provider_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+        if not provider_id:
+            await x_repost.update_order(
+                order_id, status="checking", provider_response=payload,
+                failure_reason="RSS did not return an order ID; manual reconciliation required.",
+            )
+            for admin_id in get_settings().super_admin_ids:
+                try:
+                    await call.bot.send_message(
+                        int(admin_id),
+                        "<b>𝕏 Repost order needs manual provider verification</b>\n\n"
+                        f"Order: <code>{order_id[:8].upper()}</code>\n"
+                        f"Customer ID: <code>{telegram_id}</code>\n"
+                        "RSS did not return an order ID. Credits remain reserved; do not submit a replacement.",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.exception("[X_REPOST] Could not alert Super Admin %s", admin_id)
+            await call.message.answer(
+                "<b>Order received for verification.</b>\n\n"
+                "The provider did not return an order ID. Your credits remain reserved while we verify the submission. "
+                "Please do not submit the same order again. Support has been notified.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        await x_repost.update_order(
+            order_id, status="processing", provider_order_id=provider_id,
+            provider_response=payload,
+        )
+        await call.message.answer(
+            "<b>Your 𝕏 Repost order has been submitted.</b>\n\n"
+            f"Quantity: <b>{quantity:,} reposts</b>\n"
+            f"Credits: <b>{credits:,}</b>\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
+            "Status: <b>Processing</b>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            ]]),
+        )
+    except RssError as exc:
+        if exc.uncertain:
+            await x_repost.update_order(
+                order_id, status="checking",
+                provider_response={"submission":"uncertain","message":str(exc)[:300]},
+                failure_reason="RSS submission outcome is uncertain; manual reconciliation required.",
+            )
+            for admin_id in get_settings().super_admin_ids:
+                try:
+                    await call.bot.send_message(
+                        int(admin_id),
+                        "<b>𝕏 Repost submission needs verification</b>\n\n"
+                        f"Order: <code>{order_id[:8].upper()}</code>\nCustomer ID: <code>{telegram_id}</code>\n"
+                        f"Reason: {html.escape(str(exc)[:400])}\n\nCredits remain reserved to prevent a duplicate order.",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.exception("[X_REPOST] Could not alert Super Admin %s", admin_id)
+            await call.message.answer(
+                "<b>Submission is being verified.</b>\n\n"
+                "The provider connection ended before confirmation. Your credits remain reserved to prevent a duplicate charge. "
+                "Please do not place this order again; support will verify its status.",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await x_repost.update_order(
+                order_id, status="failed",
+                provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
+            )
+            refunded = await x_repost.refund_order(order_id, reason=str(exc))
+            await call.message.answer(
+                "<b>𝕏 Repost order could not be submitted.</b>\n\n"
+                + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
+                   else "Your refund is being reviewed."),
+                parse_mode=ParseMode.HTML, reply_markup=_x_repost_keyboard(),
+            )
+            await x_repost.mark_failure_notified(order_id)
+    except Exception:
+        logger.exception("[X_REPOST] Unexpected submission error for order %s", order_id[:8])
+        await x_repost.update_order(
+            order_id, status="checking",
+            provider_response={"submission":"unexpected_error"},
+            failure_reason="Unexpected submission error; manual reconciliation required.",
+        )
+        for admin_id in get_settings().super_admin_ids:
+            try:
+                await call.bot.send_message(
+                    int(admin_id),
+                    "<b>𝕏 Repost order needs manual verification</b>\n\n"
+                    f"Order: <code>{order_id[:8].upper()}</code>\nCustomer ID: <code>{telegram_id}</code>\n"
+                    "An unexpected error occurred. Credits remain reserved; do not submit a replacement.",
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception:
+                logger.exception("[X_REPOST] Could not alert Super Admin %s", admin_id)
+        await call.message.answer(
+            "<b>Order status needs verification.</b>\n\n"
+            "Your credits remain reserved. Please do not retry the same order while we check with the provider.",
+            parse_mode=ParseMode.HTML,
+        )
+
+
+@router.callback_query(F.data == "xrepost:orders")
+async def x_repost_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    orders = await x_repost.list_orders(int(call.from_user.id), limit=10)
+    if not orders:
+        body = "<b>My 𝕏 Repost Orders</b>\n\nYou have no repost orders yet."
+    else:
+        lines = ["<b>My 𝕏 Repost Orders</b>"]
+        for order in orders:
+            status = str(order.get("status") or "unknown").replace("_", " ").title()
+            lines.append(
+                f"\n<code>{str(order['id'])[:8].upper()}</code> · "
+                f"<b>{int(order['quantity']):,}</b> reposts · "
+                f"<b>{int(order['credits']):,}</b> credits\nStatus: {html.escape(status)}"
+            )
+        body = "\n".join(lines)
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Buy Again", callback_data="xboost:repost"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        ]]),
+    )
+    await call.answer()
+
+
+async def _x_repost_capture_input(message: Message) -> bool:
+    if not message.from_user or not message.text:
+        return False
+    telegram_id = int(message.from_user.id)
+    state = _pending_x_reposts.get(telegram_id)
+    if not state:
+        return False
+    raw = message.text.strip()
+    chat_id, message_id = int(state["chat_id"]), int(state["message_id"])
+
+    async def edit(body: str, markup=None):
+        await message.bot.edit_message_text(
+            body, chat_id=chat_id, message_id=message_id,
+            parse_mode=ParseMode.HTML, reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+
+    if raw.lower() in {"/cancel", "cancel"}:
+        _pending_x_reposts.pop(telegram_id, None)
+        await edit("<b>𝕏 Repost checkout cancelled.</b>", _x_repost_keyboard())
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "quantity":
+        if not raw.isdigit() or not x_repost.REPOST_MIN <= int(raw) <= x_repost.REPOST_MAX:
+            await edit(
+                "<b>Invalid quantity.</b>\n\nEnter a whole number from 50 to 2,000.",
+                _x_repost_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        quantity = int(raw)
+        state.update({
+            "quantity": quantity,
+            "credits": quantity * x_repost.REPOST_CREDITS_PER_UNIT,
+            "stage": "link",
+        })
+        await edit(
+            f"<b>{quantity:,} 𝕏 Reposts</b>\n\n"
+            f"Cost: <b>{quantity * x_repost.REPOST_CREDITS_PER_UNIT:,} credits</b>\n\n"
+            "Send the public 𝕏 post link you want to receive reposts.",
+            _x_repost_cancel_keyboard(),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "link":
+        match = re.match(
+            r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)",
+            raw, re.IGNORECASE,
+        )
+        if not match:
+            await edit(
+                "<b>Invalid 𝕏 post link.</b>\n\nSend a public link in the format https://x.com/username/status/123456.",
+                _x_repost_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
+        state["stage"] = "confirm"
+        await edit(
+            "<b>Confirm 𝕏 Repost Order</b>\n\n"
+            f"Quantity: <b>{int(state['quantity']):,} reposts</b>\n"
+            f"Cost: <b>{int(state['credits']):,} credits</b>\n"
+            f"Target: <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
+            "Confirm to reserve credits and submit your order.",
+            InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Confirm", callback_data="xrepost:confirm"),
+                InlineKeyboardButton(style="success", text="Cancel", callback_data="xrepost:cancel"),
+            ]]),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+    return False
+
+
 @router.callback_query(F.data == "xviews:open")
 async def x_views_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
@@ -14139,6 +14504,9 @@ async def generate_from_text(
         pending_admin_action = await _restore_pending_admin_action(telegram_id)
         if pending_admin_action and await _handle_pending_admin_action(message):
             return
+
+    if not is_reader_event and message.text and await _x_repost_capture_input(message):
+        return
 
     if not is_reader_event and message.text and await _x_bookmarks_capture_input(message):
         return

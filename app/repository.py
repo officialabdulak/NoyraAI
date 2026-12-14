@@ -30175,7 +30175,7 @@ async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
                                     OR cl.reference LIKE 'gift-claim:%')
                               THEN cl.amount
                           WHEN cl.entry_type='credit' AND cl.amount>0
-                               AND cl.metadata->>'source' IN ('x_views_refund','x_bookmarks_refund')
+                               AND cl.metadata->>'source' IN ('x_views_refund','x_bookmarks_refund','x_repost_refund')
                               THEN cl.amount
                           WHEN cl.entry_type='credit' AND cl.amount>0
                                AND cl.reference LIKE 'gift-reverse:%'
