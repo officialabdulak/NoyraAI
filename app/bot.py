@@ -8547,7 +8547,8 @@ async def smm_config_screen(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Set / Replace Owlet API Key", callback_data="smm:key_set")],\n            [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Settings", callback_data="theowlet:config")],
+            [InlineKeyboardButton(style="success", text="Set / Replace Owlet API Key", callback_data="smm:key_set")],
+            [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Settings", callback_data="theowlet:config")],
             [InlineKeyboardButton(style="success", text="Really Simple Social API Settings", callback_data="rss:config")],
             [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
         ]),
