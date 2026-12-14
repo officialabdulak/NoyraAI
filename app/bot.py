@@ -5899,7 +5899,8 @@ async def x_bookmarks_orders(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     await call.message.edit_text(
-        "Select the order category you want to check.",
+        "<code>Select the order you wanna check.</code>",
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
                 InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xbookmarks:orders:processing"),
@@ -5917,7 +5918,8 @@ async def x_repost_orders(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     await call.message.edit_text(
-        "Select the order category you want to check.",
+        "<code>Select the order you wanna check.</code>",
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
                 InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xrepost:orders:processing"),
@@ -6633,7 +6635,8 @@ async def x_views_orders(call: CallbackQuery):
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
-        "Select the order you wanna check.",
+        "<code>Select the order you wanna check.</code>",
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
                 InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xviews:orders:processing"),
