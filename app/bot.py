@@ -5459,7 +5459,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         await edit(
             "<code>Custom Views</code>\n\n"
             f"<code>Quantity: {quantity:,} views</code>\n"
-            f"<code>Cost: {cost:,} credits</code>\n\nSend the X post link you want to promote.",
+            f"<code>Cost: 💳 {cost:,} credits</code>\n\nSend the X post link you want to promote.",
             _x_views_cancel_keyboard(),
         )
         try:
@@ -5501,7 +5501,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         await edit(
             "<code>Confirm X Views</code>\n\n"
             f"<code>Package: {quantity:,} views</code>\n"
-            f"<code>Cost: {cost:,} credits</code>\n\n"
+            f"<code>Cost: 💳 {cost:,} credits</code>\n\n"
             f"<code>Delivery: {html.escape(delivery_text)}</code>\n\n"
             f"<code>Bonus: {bonus_available:,} X Views credits</code>\n"
             f"<code>Available P•C: {available:,} credits</code>\n\n"
@@ -5607,7 +5607,7 @@ async def x_bookmarks_open(call: CallbackQuery):
     _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Bookmarks</code>\n\nChoose how many bookmarks you want.\n"
-        "<code>Price: 4 credits per bookmark · Minimum: 10</code>",
+        "<code>Price: 💳 4 credits per bookmark · Minimum: 10</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_bookmarks_keyboard(),
     )
@@ -5633,7 +5633,7 @@ async def x_bookmarks_quantity(call: CallbackQuery):
     }
     await call.message.edit_text(
         f"<code>{quantity:,} 𝕏 Bookmarks</code>\n\n"
-        f"<code>Cost: {quantity * 4:,} credits</code>\n\n"
+        f"<code>Cost: 💳 {quantity * 4:,} credits</code>\n\n"
         "Send the public 𝕏 post link you want to receive bookmarks.",
         parse_mode=ParseMode.HTML, reply_markup=_x_bookmarks_cancel_keyboard(),
     )
@@ -5784,8 +5784,8 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                     "Unfortunately, your bookmarks order could not be completed.\n\n"
                     f"<code>Order ID: {order_id[:8].upper()}</code>\n"
                     f"<code>Quantity: {quantity:,} bookmarks</code>\n"
-                    f"<code>Order cost: {credits:,} credits</code>\n\n"
-                    f"<code>{credits:,} credits refunded</code>\n"
+                    f"<code>Order cost: 💳 {credits:,} credits</code>\n\n"
+                    f"<code>💳 {credits:,} credits refunded</code>\n"
                     "Your credits have been returned to your balance."
                 )
             else:
@@ -5793,7 +5793,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                     "<code>𝕏 Bookmarks Refund Update</code>\n\n"
                     "Your order failed, but we couldn't automatically confirm the refund.\n\n"
                     f"<code>Order ID: {order_id[:8].upper()}</code>\n"
-                    f"<code>Refund amount: {credits:,} credits</code>\n\n"
+                    f"<code>Refund amount: 💳 {credits:,} credits</code>\n\n"
                     "<code>Under review</code>\n"
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
@@ -6009,7 +6009,7 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
         quantity = int(raw)
         state.update({"quantity":quantity,"credits":quantity*4,"stage":"link"})
         await edit(
-            f"<b>{quantity:,} 𝕏 Bookmarks</b>\n\nCost: <b>{quantity*4:,} credits</b>\n\n"
+            f"<b>{quantity:,} 𝕏 Bookmarks</b>\n\nCost: <b>💳 {quantity*4:,} credits</b>\n\n"
             "Send the public 𝕏 post link you want to receive bookmarks.",
             _x_bookmarks_cancel_keyboard(),
         )
@@ -6268,8 +6268,8 @@ async def x_likes_confirm(call: CallbackQuery):
                     "Unfortunately, your likes order could not be completed.\n\n"
                     f"<code>Order ID: {order_id[:8].upper()}</code>\n"
                     f"<code>Quantity: {quantity:,} likes</code>\n"
-                    f"<code>Order cost: {credits:,} credits</code>\n\n"
-                    f"<code>{credits:,} credits refunded</code>\n"
+                    f"<code>Order cost: 💳 {credits:,} credits</code>\n\n"
+                    f"<code>💳 {credits:,} credits refunded</code>\n"
                     "Your credits have been returned to your balance."
                 )
             else:
@@ -6277,7 +6277,7 @@ async def x_likes_confirm(call: CallbackQuery):
                     "<code>𝕏 Likes Refund Update</code>\n\n"
                     "Your order failed, but we couldn't automatically confirm the refund.\n\n"
                     f"<code>Order ID: {order_id[:8].upper()}</code>\n"
-                    f"<code>Refund amount: {credits:,} credits</code>\n\n"
+                    f"<code>Refund amount: 💳 {credits:,} credits</code>\n\n"
                     "<code>Under review</code>\n"
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
@@ -6591,7 +6591,7 @@ async def x_repost_open(call: CallbackQuery):
     _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Repost</code>\n\nChoose how many reposts you want.\n"
-        "<code>Price: 12 credits per repost · Minimum: 50 · Maximum: 2,000</code>",
+        "<code>Price: 💳 12 credits per repost · Minimum: 50 · Maximum: 2,000</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_repost_keyboard(),
     )
@@ -6618,7 +6618,7 @@ async def x_repost_quantity(call: CallbackQuery):
     }
     await call.message.edit_text(
         f"<code>{quantity:,} 𝕏 Reposts</code>\n\n"
-        f"<code>Cost: {quantity * x_repost.REPOST_CREDITS_PER_UNIT:,} credits</code>\n\n"
+        f"<code>Cost: 💳 {quantity * x_repost.REPOST_CREDITS_PER_UNIT:,} credits</code>\n\n"
         "Send the public 𝕏 post link you want to receive reposts.",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
     )
@@ -6790,8 +6790,8 @@ async def x_repost_confirm(call: CallbackQuery):
                     "Unfortunately, your repost order could not be completed.\n\n"
                     f"<code>Order ID: {order_id[:8].upper()}</code>\n"
                     f"<code>Quantity: {quantity:,} reposts</code>\n"
-                    f"<code>Order cost: {credits:,} credits</code>\n\n"
-                    f"<code>{credits:,} credits refunded</code>\n"
+                    f"<code>Order cost: 💳 {credits:,} credits</code>\n\n"
+                    f"<code>💳 {credits:,} credits refunded</code>\n"
                     "Your credits have been returned to your balance."
                 )
             else:
@@ -6799,7 +6799,7 @@ async def x_repost_confirm(call: CallbackQuery):
                     "<code>𝕏 Repost Refund Update</code>\n\n"
                     "Your order failed, but we couldn't automatically confirm the refund.\n\n"
                     f"<code>Order ID: {order_id[:8].upper()}</code>\n"
-                    f"<code>Refund amount: {credits:,} credits</code>\n\n"
+                    f"<code>Refund amount: 💳 {credits:,} credits</code>\n\n"
                     "<code>Under review</code>\n"
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
@@ -6895,7 +6895,7 @@ async def _x_repost_capture_input(message: Message) -> bool:
         })
         await edit(
             f"<b>{quantity:,} 𝕏 Reposts</b>\n\n"
-            f"Cost: <b>{quantity * x_repost.REPOST_CREDITS_PER_UNIT:,} credits</b>\n\n"
+            f"Cost: <b>💳 {quantity * x_repost.REPOST_CREDITS_PER_UNIT:,} credits</b>\n\n"
             "Send the public 𝕏 post link you want to receive reposts.",
             _x_repost_cancel_keyboard(),
         )
@@ -6925,7 +6925,7 @@ async def _x_repost_capture_input(message: Message) -> bool:
         await edit(
             "<code>Confirm 𝕏 Repost Order</code>\n\n"
             f"<code>Quantity: {int(state['quantity']):,} reposts</code>\n"
-            f"<code>Cost: {int(state['credits']):,} credits</code>\n"
+            f"<code>Cost: 💳 {int(state['credits']):,} credits</code>\n"
             f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
             "Confirm to reserve credits and submit your order.",
             InlineKeyboardMarkup(inline_keyboard=[[
@@ -7081,7 +7081,7 @@ async def x_views_choose_package(call: CallbackQuery):
     }
     await _save_durable_x_views_state(int(call.from_user.id), _pending_x_views[int(call.from_user.id)])
     await call.message.edit_text(
-        f"<b>{quantity:,} X Views</b>\n\nCost: <b>{cost:,} credits</b>\n\n"
+        f"<b>{quantity:,} X Views</b>\n\nCost: <b>💳 {cost:,} credits</b>\n\n"
         "Send the X post link you want to promote.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_cancel_keyboard(),
@@ -7418,7 +7418,7 @@ async def x_views_confirm(call: CallbackQuery):
     await call.message.edit_text(
         "<code>Submitting your X Views order…</code>\n\n"
         f"<code>Quantity: {quantity:,} views</code>\n"
-        f"<code>Cost: {credits:,} credits</code>\n"
+        f"<code>Cost: 💳 {credits:,} credits</code>\n"
         "Please wait while Noyra processes your order.",
         parse_mode=ParseMode.HTML,
     )
@@ -7543,7 +7543,7 @@ async def x_views_confirm(call: CallbackQuery):
             "<code>Your X Views order has been submitted.</code>\n\n"
             f"<code>Order ID: {html.escape(order_id[:8].upper())}</code>\n"
             f"<code>Quantity: {quantity:,} views</code>\n"
-            f"<code>Cost: {credits:,} credits</code>\n"
+            f"<code>Cost: 💳 {credits:,} credits</code>\n"
             "<code>Status: Processing</code>"
         )
     elif uncertain:
@@ -7569,14 +7569,14 @@ async def x_views_confirm(call: CallbackQuery):
             status_text = (
                 "<code>X Views order failed.</code>\n\n"
                 f"<code>Quantity: {quantity:,} views</code>\n"
-                f"<code>Cost: {credits:,} credits</code>\n\n"
-                f"<code>{credits:,} credits refunded to your balance.</code>"
+                f"<code>Cost: 💳 {credits:,} credits</code>\n\n"
+                f"<code>💳 {credits:,} credits refunded to your balance.</code>"
             )
         else:
             status_text = (
                 "<code>X Views order failed.</code>\n\n"
                 f"<code>Quantity: {quantity:,} views</code>\n"
-                f"<code>Cost: {credits:,} credits</code>\n\n"
+                f"<code>Cost: 💳 {credits:,} credits</code>\n\n"
                 "Your refund is being reviewed. Please contact support."
             )
 
