@@ -236,7 +236,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
             "Your 𝕏 Likes order has been successfully completed!\n\n"
             f"Order ID: <code>{short_id}</code>\n"
             f"Quantity: <b>{quantity:,} likes</b>\n"
-            f"Credits used: <b>{credits:,} credits</b>\n\n"
+            f"Credits used: <b>💳 {credits:,} credits</b>\n\n"
             "<b>Completed</b>\n"
             "Thank you for using Noyra!"
         )
