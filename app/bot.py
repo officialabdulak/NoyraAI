@@ -7816,6 +7816,7 @@ async def super_revenue_credit_buyers(call: CallbackQuery):
         handle = "@" + str(r["username"]) if r["username"] else "Username not set"
         noyra_id = html.escape(str(r["user_id"] or "Not available"))
         body.append(f"<code>{name} · {html.escape(handle)}\nNoyra ID: {noyra_id}</code>")
+        body.append("")
     if not rows:
         body.append("<i>No successful credit purchases yet.</i>")
     nav = []
@@ -7826,8 +7827,12 @@ async def super_revenue_credit_buyers(call: CallbackQuery):
     if nav:
         buttons.append(nav)
     buttons.append([InlineKeyboardButton(style="success", text="Search Buyer", callback_data="revenue:buyer_search")])
-    buttons.append([InlineKeyboardButton(style="success", text="Buyers", callback_data="revenue:buyers")])
-    await _revenue_render(call, "\n".join(body), _revenue_keyboard(*buttons))
+    buttons.append([
+        InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
+        InlineKeyboardButton(style="success", text="← Back", callback_data="revenue:buyers"),
+    ])
+    markup = InlineKeyboardMarkup(inline_keyboard=buttons)
+    await _revenue_render(call, "\n".join(body), markup)
 
 
 @router.callback_query(F.data == "revenue:buyer_search")
