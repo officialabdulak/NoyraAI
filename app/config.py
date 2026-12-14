@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     # SMM provider APIs (Super Admin-only; keys stored encrypted in Neon)
     OWLET_API_KEY: str = ""
     OWLET_API_URL: str = "https://theowlet.com/api/v2"
+    THE_OWLET_API_KEY: str = ""
+    THE_OWLET_API_URL: str = "https://the-owlet.com/api/v2"
     RSS_API_KEY: str = ""
     RSS_API_URL: str = "https://reallysimplesocial.com/api/v2"
 
