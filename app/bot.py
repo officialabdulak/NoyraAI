@@ -5547,6 +5547,7 @@ async def x_boost_open(call: CallbackQuery):
         return
     _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Boost</code>\n\n<code>Select the 𝕏 service you want. Boost your 𝕏 with...</code>",
         parse_mode=ParseMode.HTML,
@@ -5603,6 +5604,7 @@ async def x_bookmarks_open(call: CallbackQuery):
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Bookmarks</code>\n\nChoose how many bookmarks you want.\n"
         "<code>Price: 4 credits per bookmark · Minimum: 10</code>",
@@ -6586,6 +6588,7 @@ async def x_repost_open(call: CallbackQuery):
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Repost</code>\n\nChoose how many reposts you want.\n"
         "<code>Price: 12 credits per repost · Minimum: 50 · Maximum: 2,000</code>",
@@ -6947,6 +6950,7 @@ async def x_views_open(call: CallbackQuery):
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>Choose your delivery needs</code>\n\n<code>Select how you want your X Views delivered.</code>",
         parse_mode=ParseMode.HTML,
