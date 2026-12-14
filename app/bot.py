@@ -5522,10 +5522,10 @@ async def x_boost_open(call: CallbackQuery):
 
 async def _notify_bookmarks_manual_review(bot, order_id: str, telegram_id: int, reason: str) -> None:
     notice = (
-        "<b>𝕏 Bookmarks order needs manual provider verification</b>\\n\\n"
-        f"Order: <code>{html.escape(order_id[:8].upper())}</code>\\n"
-        f"Customer ID: <code>{int(telegram_id)}</code>\\n"
-        f"Reason: {html.escape(str(reason)[:500])}\\n\\n"
+        "<b>𝕏 Bookmarks order needs manual provider verification</b>\n\n"
+        f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
+        f"Customer ID: <code>{int(telegram_id)}</code>\n"
+        f"Reason: {html.escape(str(reason)[:500])}\n\n"
         "Credits remain reserved. Do not submit a replacement until the provider confirms the original result."
     )
     for admin_id in get_settings().super_admin_ids:
@@ -5719,6 +5719,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
             )
             refunded = await x_bookmarks.refund_order(order_id, reason=str(exc))
+            await x_bookmarks.mark_failure_notified(order_id)
             await call.message.answer(
                 "<b>𝕏 Bookmarks order could not be submitted.</b>\n\n"
                 + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
