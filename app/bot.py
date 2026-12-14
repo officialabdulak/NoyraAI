@@ -5880,7 +5880,7 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
         lines.append(
             f"\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\n"
             f"<code>Quantity: {int(order['quantity']):,} {unit_name}</code>\n"
-            f"<code>Credits: {int(order['credits']):,}</code>\n"
+            f"<code>Credits: 💳 {int(order['credits']):,}</code>\n"
             f"<code>Status: {html.escape(status)}</code>"
         )
     if not page_items:
@@ -6358,7 +6358,7 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
         lines.append(
             f"\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\n"
             f"<code>Quantity: {int(order['quantity']):,} {unit_name}</code>\n"
-            f"<code>Credits: {int(order['credits']):,}</code>\n"
+            f"<code>Credits: 💳 {int(order['credits']):,}</code>\n"
             f"<code>Status: {html.escape(status)}</code>"
         )
     if not page_items:
