@@ -3845,8 +3845,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                OR EXISTS(SELECT 1 FROM access_users au WHERE au.telegram_id=u.telegram_id AND au.active=TRUE AND au.role='admin')
              THEN 200
              WHEN EXISTS(SELECT 1 FROM user_subscriptions s WHERE s.telegram_id=u.telegram_id AND s.status='active' AND s.expires_at>NOW())
-             THEN 500
-              ELSE LEAST(1000,COALESCE((
+             THEN LEAST(1000,COALESCE((
                  SELECT CASE
                           WHEN s.pending_daily_allowance IS NOT NULL
                            AND s.pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
@@ -3858,6 +3857,7 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                  ORDER BY s.expires_at DESC
                  LIMIT 1
              ),5))
+             ELSE 5
            END
            FROM user_accounts u WHERE u.telegram_id=$1""",
         int(telegram_id),
