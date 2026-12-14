@@ -6117,7 +6117,7 @@ async def x_likes_quantity(call: CallbackQuery):
     }
     await call.message.edit_text(
         f"<code>{quantity:,} 𝕏 Likes</code>\n\n"
-        f"<code>Cost: {quantity * 4:,} credits</code>\n\n"
+        f"<code>Cost: {quantity * x_likes.LIKES_CREDITS_PER_UNIT:,} credits</code>\n\n"
         "Send the public 𝕏 post link you want to receive likes.",
         parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
     )
@@ -6166,7 +6166,7 @@ async def x_likes_confirm(call: CallbackQuery):
     state["stage"] = "submitting"
     order_id = str(uuid.uuid4())
     quantity = int(state["quantity"])
-    credits = quantity * 4
+    credits = quantity * x_likes.LIKES_CREDITS_PER_UNIT
     try:
         reserved = await x_likes.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
@@ -6476,7 +6476,7 @@ async def _x_likes_capture_input(message: Message) -> bool:
     if state.get("stage") == "quantity":
         if not raw.isdigit() or not x_likes.LIKES_MIN <= int(raw) <= x_likes.LIKES_MAX:
             await edit(
-                "<b>Invalid quantity.</b>\n\nEnter a whole number from 10 to 2,500.",
+                "<b>Invalid quantity.</b>\n\nEnter a whole number from 50 to 1,500.",
                 _x_likes_cancel_keyboard(),
             )
             try:
@@ -6485,9 +6485,9 @@ async def _x_likes_capture_input(message: Message) -> bool:
                 pass
             return True
         quantity = int(raw)
-        state.update({"quantity":quantity,"credits":quantity*4,"stage":"link"})
+        state.update({"quantity":quantity,"credits":quantity*x_likes.LIKES_CREDITS_PER_UNIT,"stage":"link"})
         await edit(
-            f"<b>{quantity:,} 𝕏 Likes</b>\n\nCost: <b>{quantity*4:,} credits</b>\n\n"
+            f"<b>{quantity:,} 𝕏 Likes</b>\n\nCost: <b>{quantity*x_likes.LIKES_CREDITS_PER_UNIT:,} credits</b>\n\n"
             "Send the public 𝕏 post link you want to receive likes.",
             _x_likes_cancel_keyboard(),
         )
