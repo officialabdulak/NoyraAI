@@ -3779,7 +3779,7 @@ async def subscribe_open(call: CallbackQuery):
         "Admins receive unlimited generation while their subscription is active. "
         "Without an active subscription, Admins retain 100 daily credits."
         if role == "admin"
-        else "Choose a plan to receive 500 daily credits. "
+        else "Choose a plan to receive 400 daily credits. "
              "Unused daily allowance expires at 00:00 UTC; it does not roll over."
     )
     await call.message.edit_text(
