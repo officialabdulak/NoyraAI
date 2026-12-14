@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS subscription_plans (
 );
 INSERT INTO subscription_plans(id,name,duration_days,price_usd,daily_allowance)
 VALUES ('3m','3 Months',90,5,1000),('6m','6 Months',180,10,1000),('1y','1 Year',365,15,1000),
-       ('standard_1m','1 Month',30,3,500),('standard_3m','3 Months',90,7,500),('standard_6m','6 Months',180,12,500)
+       ('standard_1m','1 Month',30,3,400),('standard_3m','3 Months',90,7,400),('standard_6m','6 Months',180,12,400)
 ON CONFLICT(id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS user_subscriptions (
