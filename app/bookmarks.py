@@ -224,7 +224,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     refunded = status == "refunded"
     if not refunded:
         refunded = await refund_order(order_id, reason=str(order.get("failure_reason") or "Provider failed"))
-    cancelled = status == "cancelled"
+    cancelled = status == "cancelled" or "cancelled" in str(order.get("failure_reason") or "").lower()
     title = "𝕏 Bookmarks Order Cancelled" if cancelled else "𝕏 Bookmarks Order Failed"
     intro = "Your order was cancelled by the provider." if cancelled else "Unfortunately, your bookmark order could not be completed."
     if refunded:
@@ -293,7 +293,10 @@ async def bookmarks_delivery_worker(bot) -> None:
                                   "finished": "completed", "canceled": "cancelled", "in_process": "processing",
                                   "inprogress": "in_progress"}.get(raw_status, raw_status)
                     if normalized in {"completed", "processing", "pending", "in_progress", "partial", "failed", "rejected", "cancelled"}:
-                        await update_order(order_id, status=normalized, provider_response=response)
+                        await update_order(
+                            order_id, status=normalized, provider_response=response,
+                            failure_reason=(f"Provider status: {normalized}" if normalized in {"failed", "rejected", "cancelled"} else None),
+                        )
                 except TheOwletError:
                     logger.info("[BOOKMARKS] Provider status check unavailable for %s", order_id[:8])
         except asyncio.CancelledError:
