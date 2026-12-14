@@ -9271,7 +9271,7 @@ def _rss_is_retweet_service(service: dict) -> bool:
 
     # Treat the common X terms as equivalent, but require a whole-word match
     # so unrelated service names/descriptions are not accidentally included.
-    return bool(re.search(r"\\b(retweets?|reposts?)\\b", combined))
+    return bool(re.search(r"\b(retweets?|reposts?)\b", combined))
 
 
 def _rss_catalogue_diagnostic(services: list) -> str:
@@ -9376,7 +9376,7 @@ async def rss_retweet_services(call: CallbackQuery):
         await call.message.edit_text("\n".join(lines), reply_markup=_rss_keyboard())
     except RssError as exc:
         await call.message.edit_text(
-            f"<b>Really Simple Social API</b>\\n\\n{html.escape(str(exc))}",
+            f"<b>Really Simple Social API</b>\n\n{html.escape(str(exc))}",
             parse_mode=ParseMode.HTML, reply_markup=_rss_keyboard(),
         )
 
