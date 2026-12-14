@@ -31639,7 +31639,7 @@ async def add_purchase_credits(
 
 
 async def has_unlimited_generation_access(telegram_id: int) -> bool:
-    """Subscriptions grant a 500-credit daily allowance, not unlimited generation."""
+    """Subscriptions grant a 400-credit daily allowance, not unlimited generation."""
     return False
 
 # Multi-account Telegram Raid Reader. Ciphertext is supplied by raid_reader.py;
