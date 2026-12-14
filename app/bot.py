@@ -5504,9 +5504,11 @@ def _x_boost_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="𝕏 Likes", callback_data="xboost:likes"),
         ],
         [
+            InlineKeyboardButton(style="success", text="𝕏 Repost", callback_data="xboost:repost"),
+        ],
+        [
             InlineKeyboardButton(style="success", text="𝕏 Followers", callback_data="xboost:followers"),
             InlineKeyboardButton(style="success", text="𝕏 Bookmarks", callback_data="xboost:bookmarks"),
-            InlineKeyboardButton(style="success", text="𝕏 Repost", callback_data="xboost:repost"),
         ],
         [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
     ])
@@ -5520,7 +5522,7 @@ async def x_boost_open(call: CallbackQuery):
     _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>𝕏 Boost</b>\n\nSelect the 𝕏 service you want. Boost your 𝕏 with...",
+        "<code>𝕏 Boost</code>\n\n<code>Select the 𝕏 service you want. Boost your 𝕏 with...</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_boost_keyboard(),
     )
