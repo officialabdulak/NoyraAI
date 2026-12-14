@@ -5823,7 +5823,7 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
 
     if state.get("stage") == "link":
         match = re.match(
-            r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)",
+            r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)",
             raw, re.IGNORECASE,
         )
         if not match:
@@ -5997,7 +5997,7 @@ async def _bookmarks_capture_input(message: Message) -> bool:
         return True
     if state.get("stage") == "link":
         match = re.match(
-            r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)(?:[/?#].*)?$",
+            r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)(?:[/?#].*)?$",
             raw, re.IGNORECASE,
         )
         if not match:
