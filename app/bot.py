@@ -10030,9 +10030,9 @@ async def the_owlet_wallet_balance(call: CallbackQuery):
         data = await the_owlet_client.balance()
         balance = html.escape(str(data.get("balance", "Unavailable")))
         currency = html.escape(str(data.get("currency", "")))
-        body = f"<b>The Owlet Wallet Balance</b>\\n\\n<b>Balance:</b> {balance} {currency}"
+        body = f"<b>The Owlet Wallet Balance</b>\n\n<b>Balance:</b> {balance} {currency}"
     except TheOwletError as exc:
-        body = f"<b>The Owlet API</b>\\n\\n{html.escape(str(exc))}"
+        body = f"<b>The Owlet API</b>\n\n{html.escape(str(exc))}"
     await call.message.edit_text(
         body,
         parse_mode=ParseMode.HTML,
