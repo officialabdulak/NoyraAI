@@ -5800,33 +5800,117 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
         )
 
+async def _render_x_service_orders(call: CallbackQuery, service: str, order_filter: str, *, page: int = 0):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    telegram_id = int(call.from_user.id)
+    module = x_repost if service == "repost" else x_bookmarks
+    service_name = "𝕏 Repost" if service == "repost" else "𝕏 Bookmarks"
+    unit_name = "reposts" if service == "repost" else "bookmarks"
+    orders = await module.list_orders(telegram_id, limit=10000)
+    completed_statuses = {"completed", "refunded", "cancelled", "failed"}
+    matching = [
+        order for order in orders
+        if (str(order.get("status") or "unknown").strip().lower() in completed_statuses)
+        == (order_filter == "completed")
+    ]
+    page_size = 5
+    total_pages = max(1, (len(matching) + page_size - 1) // page_size)
+    page = min(max(0, int(page)), total_pages - 1)
+    page_items = matching[page * page_size:(page + 1) * page_size]
+    heading = "Completed Orders" if order_filter == "completed" else "Processing Orders"
+    lines = [f"<code>{service_name} {heading} · Page {page + 1}/{total_pages}</code>"]
+    for order in page_items:
+        status = str(order.get("status") or "unknown").replace("_", " ").title()
+        lines.append(
+            f"\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\n"
+            f"<code>Quantity: {int(order['quantity']):,} {unit_name}</code>\n"
+            f"<code>Credits: {int(order['credits']):,}</code>\n"
+            f"<code>Status: {html.escape(status)}</code>"
+        )
+    if not page_items:
+        lines.extend(["", "No completed orders yet." if order_filter == "completed" else "No orders in progress."])
+    keyboard_rows = []
+    if total_pages > 1:
+        keyboard_rows.append([
+            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"{service}:orders:{order_filter}:{max(0, page - 1)}"),
+            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{service}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
+        ])
+    keyboard_rows.append([
+        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data=f"{service}:orders")
+    ])
+    keyboard_rows.append([
+        InlineKeyboardButton(style="success", text="Buy Again", callback_data=f"xboost:{'repost' if service == 'xrepost' else 'bookmarks'}"),
+        InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+    ])
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows))
+    await call.answer()
+
+
 @router.callback_query(F.data == "xbookmarks:orders")
 async def x_bookmarks_orders(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
-    orders = await x_bookmarks.list_orders(int(call.from_user.id), limit=10)
-    if not orders:
-        body = "<code>My 𝕏 Bookmarks Orders</code>\n\nYou have no bookmarks orders yet."
-    else:
-        lines = ["<code>My 𝕏 Bookmarks Orders</code>"]
-        for order in orders:
-            status = str(order.get("status") or "unknown").replace("_", " ").title()
-            lines.append(
-                f"\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\n"
-                f"<code>Quantity: {int(order['quantity']):,} bookmarks</code>\n"
-                f"<code>Credits: {int(order['credits']):,}</code>\n"
-                f"<code>Status: {html.escape(status)}</code>"
-            )
-        body = "\n".join(lines)
     await call.message.edit_text(
-        body, parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Buy Again", callback_data="xboost:bookmarks"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
-        ]]),
+        "Select the order category you want to check.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xbookmarks:orders:processing"),
+                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xbookmarks:orders:completed"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:bookmarks")],
+        ]),
     )
     await call.answer()
+
+
+@router.callback_query(F.data == "xrepost:orders")
+async def x_repost_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "Select the order category you want to check.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xrepost:orders:processing"),
+                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xrepost:orders:completed"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:repost")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xbookmarks:orders:"))
+async def x_bookmarks_orders_filter(call: CallbackQuery):
+    parts = call.data.split(":")
+    order_filter = parts[2].lower() if len(parts) > 2 else ""
+    try:
+        page = max(0, int(parts[3])) if len(parts) > 3 else 0
+    except (TypeError, ValueError):
+        page = 0
+    if order_filter not in {"processing", "completed"}:
+        await call.answer("Unknown order category.", show_alert=True)
+        return
+    await _render_x_service_orders(call, "xbookmarks", order_filter, page=page)
+
+
+@router.callback_query(F.data.startswith("xrepost:orders:"))
+async def x_repost_orders_filter(call: CallbackQuery):
+    parts = call.data.split(":")
+    order_filter = parts[2].lower() if len(parts) > 2 else ""
+    try:
+        page = max(0, int(parts[3])) if len(parts) > 3 else 0
+    except (TypeError, ValueError):
+        page = 0
+    if order_filter not in {"processing", "completed"}:
+        await call.answer("Unknown order category.", show_alert=True)
+        return
+    await _render_x_service_orders(call, "xrepost", order_filter, page=page)
 
 
 async def _x_bookmarks_capture_input(message: Message) -> bool:
@@ -6226,33 +6310,7 @@ async def x_repost_confirm(call: CallbackQuery):
         )
 
 
-@router.callback_query(F.data == "xrepost:orders")
-async def x_repost_orders(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
-        await call.answer("Your account cannot use this option.", show_alert=True)
-        return
-    orders = await x_repost.list_orders(int(call.from_user.id), limit=10)
-    if not orders:
-        body = "<code>My 𝕏 Repost Orders</code>\n\nYou have no repost orders yet."
-    else:
-        lines = ["<code>My 𝕏 Repost Orders</code>"]
-        for order in orders:
-            status = str(order.get("status") or "unknown").replace("_", " ").title()
-            lines.append(
-                f"\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\n"
-                f"<code>Quantity: {int(order['quantity']):,} reposts</code>\n"
-                f"<code>Credits: {int(order['credits']):,}</code>\n"
-                f"<code>Status: {html.escape(status)}</code>"
-            )
-        body = "\n".join(lines)
-    await call.message.edit_text(
-        body, parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Buy Again", callback_data="xboost:repost"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
-        ]]),
-    )
-    await call.answer()
+
 
 
 async def _x_repost_capture_input(message: Message) -> bool:
