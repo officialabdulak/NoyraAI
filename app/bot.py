@@ -66,6 +66,7 @@ from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .the_owlet import TheOwletError, the_owlet_client
 from . import bookmarks as x_bookmarks
+from . import likes as x_likes
 from . import repost as x_repost
 from .rss import RssError, rss_client
 from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan
@@ -584,6 +585,7 @@ _pending_referral_campaign_milestone: set[int] = set()
 _pending_reader_logins: dict[int, dict] = {}
 _pending_x_views: dict[int, dict] = {}
 _pending_x_bookmarks: dict[int, dict] = {}
+_pending_x_likes: dict[int, dict] = {}
 _pending_x_reposts: dict[int, dict] = {}
 _pending_feedback: set[int] = set()
 _pending_feedback_drafts: dict[int, str] = {}
@@ -5545,6 +5547,7 @@ async def x_boost_open(call: CallbackQuery):
         return
     _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Boost</code>\n\n<code>Select the 𝕏 service you want. Boost your 𝕏 with...</code>",
         parse_mode=ParseMode.HTML,
@@ -5601,6 +5604,7 @@ async def x_bookmarks_open(call: CallbackQuery):
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Bookmarks</code>\n\nChoose how many bookmarks you want.\n"
         "<code>Price: 4 credits per bookmark · Minimum: 10</code>",
@@ -5847,6 +5851,12 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
         service_name = "𝕏 Bookmarks"
         unit_name = "bookmarks"
         buy_again = "bookmarks"
+    elif service_key in {"likes", "xlikes"}:
+        module = x_likes
+        service_key = "xlikes"
+        service_name = "𝕏 Likes"
+        unit_name = "likes"
+        buy_again = "likes"
     else:
         await call.answer("Unknown order service.", show_alert=True)
         return
@@ -6045,7 +6055,487 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
     return False
 
 
-@router.callback_query(F.data.in_({"xboost:likes", "xboost:followers"}))
+def _x_likes_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="50", callback_data="xlikes:quantity:50"),
+            InlineKeyboardButton(style="success", text="100", callback_data="xlikes:quantity:100"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="250", callback_data="xlikes:quantity:250"),
+            InlineKeyboardButton(style="success", text="500", callback_data="xlikes:quantity:500"),
+        ],
+        [InlineKeyboardButton(style="success", text="Custom", callback_data="xlikes:custom")],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xlikes:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        ],
+    ])
+
+
+def _x_likes_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="xlikes:cancel")
+    ]])
+
+
+@router.callback_query(F.data == "xboost:likes")
+async def x_likes_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_reposts.pop(int(call.from_user.id), None)
+    _pending_x_bookmarks.pop(int(call.from_user.id), None)
+    _pending_x_likes.pop(int(call.from_user.id), None)
+    _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
+    await call.message.edit_text(
+        "<code>𝕏 Likes</code>\n\nChoose how many likes you want.\n"
+        "<code>Price: 2 credits per like · Minimum: 50 · Maximum: 1,500</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_likes_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xlikes:quantity:"))
+async def x_likes_quantity(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    try:
+        quantity = int(call.data.rsplit(":", 1)[-1])
+    except (TypeError, ValueError):
+        await call.answer("Invalid quantity.", show_alert=True)
+        return
+    if not x_likes.LIKES_MIN <= quantity <= x_likes.LIKES_MAX:
+        await call.answer("Choose between 50 and 1,500 likes.", show_alert=True)
+        return
+    _pending_x_likes[int(call.from_user.id)] = {
+        "stage": "link", "quantity": quantity, "credits": quantity * x_likes.LIKES_CREDITS_PER_UNIT,
+        "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        f"<code>{quantity:,} 𝕏 Likes</code>\n\n"
+        f"<code>Cost: {quantity * x_likes.LIKES_CREDITS_PER_UNIT:,} credits</code>\n\n"
+        "Send the public 𝕏 post link you want to receive likes.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xlikes:custom")
+async def x_likes_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_likes[int(call.from_user.id)] = {
+        "stage": "quantity", "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<code>Custom 𝕏 Likes</code>\n\nEnter a whole-number quantity.\n"
+        "<code>Minimum: 50 · Maximum: 1,500</code>\n"
+        "<code>Price: 2 credits per like</code>.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xlikes:cancel")
+async def x_likes_cancel(call: CallbackQuery):
+    _pending_x_likes.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>𝕏 Likes checkout cancelled.</b>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_likes_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xlikes:confirm")
+async def x_likes_confirm(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    state = _pending_x_likes.get(telegram_id) or {}
+    if state.get("stage") != "confirm":
+        await call.answer("Please start a new likes order.", show_alert=True)
+        return
+    if await role_for(telegram_id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+
+    state["stage"] = "submitting"
+    order_id = str(uuid.uuid4())
+    quantity = int(state["quantity"])
+    credits = quantity * x_likes.LIKES_CREDITS_PER_UNIT
+    try:
+        reserved = await x_likes.reserve_order(
+            telegram_id, order_id=order_id, post_url=str(state["url"]),
+            quantity=quantity, credits=credits,
+            message_chat_id=int(call.message.chat.id),
+            message_id=int(call.message.message_id),
+        )
+    except Exception:
+        logger.exception("[X_LIKES] Could not reserve credits for user %s", telegram_id)
+        _pending_x_likes.pop(telegram_id, None)
+        await call.answer("Could not place the order. Your credits were not changed.", show_alert=True)
+        return
+    if not reserved:
+        _pending_x_likes.pop(telegram_id, None)
+        await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
+        return
+
+    _pending_x_likes.pop(telegram_id, None)
+    await call.message.edit_text(
+        "<code>Submitting your 𝕏 Likes order…</code>\n\n"
+        f"<code>Quantity: {quantity:,}</code>\n<code>Credits reserved: {credits:,}</code>",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer("Submitting order…")
+    try:
+        response = await the_owlet_client.add_order(
+            x_likes.LIKES_SERVICE_ID, str(state["url"]), quantity,
+        )
+        payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
+        provider_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+        if not provider_id:
+            await x_likes.update_order(
+                order_id, status="checking", provider_response=payload,
+                failure_reason="Provider response did not include an order ID; manual reconciliation required.",
+            )
+            await _notify_likes_manual_review(call.bot, order_id, telegram_id, "Provider response did not include an order ID")
+            await call.message.answer(
+                "<b>Order received for verification.</b>\n\n"
+                "The provider did not return an order ID. Your credits remain reserved while we verify the submission. "
+                "Please do not submit the same order again. Support has been notified.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        await x_likes.update_order(
+            order_id, status="processing", provider_order_id=provider_id,
+            provider_response=payload,
+        )
+        submitted_body = (
+            "<code>𝕏 Likes Order Submitted</code>\n\n"
+            "Your order has been successfully submitted!\n\n"
+            f"<code>Post:</code> <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n"
+            f"<code>Order ID: {html.escape(order_id[:8].upper())}</code>\n\n"
+            f"<code>Quantity: {quantity:,} likes</code>\n"
+            f"<code>Credits used: 💳 {credits:,} credits</code>\n\n"
+            "<code>Order Status: Processing</code>\n\n"
+            "<code>You can place another order for same link when this Completed.</code>"
+        )
+        order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xlikes:orders"),
+        ]])
+        try:
+            await call.message.edit_text(
+                submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard,
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            logger.exception("[LIKES] Could not edit original submitted-order message; sending fallback")
+            try:
+                await call.bot.send_message(
+                    telegram_id, submitted_body, parse_mode=ParseMode.HTML,
+                    reply_markup=order_keyboard, disable_web_page_preview=True,
+                )
+            except Exception:
+                logger.exception("[LIKES] Could not send submitted-order fallback")
+    except TheOwletError as exc:
+        if exc.uncertain:
+            await x_likes.update_order(
+                order_id, status="checking",
+                provider_response={"submission":"uncertain","message":str(exc)[:300]},
+                failure_reason="Provider submission outcome is uncertain; manual reconciliation required.",
+            )
+            await _notify_likes_manual_review(call.bot, order_id, telegram_id, str(exc))
+            await call.message.answer(
+                "<b>Submission is being verified.</b>\n\n"
+                "The provider connection ended before confirmation. Your credits remain reserved to prevent a duplicate charge. "
+                "Please do not place this order again; support will verify its status.",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await x_likes.update_order(
+                order_id, status="failed",
+                provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
+            )
+            refunded = await x_likes.refund_order(order_id, reason=str(exc))
+            if refunded:
+                failure_body = (
+                    "<code>𝕏 Likes Order Failed</code>\n\n"
+                    "Unfortunately, your likes order could not be completed.\n\n"
+                    f"<code>Order ID: {order_id[:8].upper()}</code>\n"
+                    f"<code>Quantity: {quantity:,} likes</code>\n"
+                    f"<code>Order cost: {credits:,} credits</code>\n\n"
+                    f"<code>{credits:,} credits refunded</code>\n"
+                    "Your credits have been returned to your balance."
+                )
+            else:
+                failure_body = (
+                    "<code>𝕏 Likes Refund Update</code>\n\n"
+                    "Your order failed, but we couldn't automatically confirm the refund.\n\n"
+                    f"<code>Order ID: {order_id[:8].upper()}</code>\n"
+                    f"<code>Refund amount: {credits:,} credits</code>\n\n"
+                    "<code>Under review</code>\n"
+                    "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
+                )
+            failure_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xlikes:orders"),
+            ]])
+            try:
+                await call.message.edit_text(
+                    failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                logger.exception("[LIKES] Could not edit original failed-order message; sending fallback")
+                try:
+                    await call.bot.send_message(
+                        telegram_id, failure_body, parse_mode=ParseMode.HTML,
+                        reply_markup=failure_keyboard, disable_web_page_preview=True,
+                    )
+                except Exception:
+                    logger.exception("[LIKES] Could not send failed-order fallback")
+            await x_likes.mark_failure_notified(order_id)
+    except Exception:
+        logger.exception("[X_LIKES] Unexpected submission error for order %s", order_id[:8])
+        await x_likes.update_order(
+            order_id, status="checking",
+            provider_response={"submission":"unexpected_error"},
+            failure_reason="Unexpected submission error; manual reconciliation required.",
+        )
+        await _notify_likes_manual_review(call.bot, order_id, telegram_id, "Unexpected provider submission error")
+        await call.message.answer(
+            "<b>Order status needs verification.</b>\n\n"
+            "Your credits remain reserved. Please do not retry the same order while we check with the provider.",
+            parse_mode=ParseMode.HTML,
+        )
+
+async def _render_x_service_orders(call: CallbackQuery, service: str, order_filter: str, *, page: int = 0):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+
+    # Callbacks pass the full service namespace (xrepost/xlikes). Normalize
+    # it once and reject unknown values so one service can never fall through
+    # to the other service's order table.
+    service_key = str(service or "").strip().lower()
+    if service_key in {"repost", "xrepost"}:
+        module = x_repost
+        service_key = "xrepost"
+        service_name = "𝕏 Repost"
+        unit_name = "reposts"
+        buy_again = "repost"
+    elif service_key in {"likes", "xlikes"}:
+        module = x_likes
+        service_key = "xlikes"
+        service_name = "𝕏 Likes"
+        unit_name = "likes"
+        buy_again = "likes"
+    else:
+        await call.answer("Unknown order service.", show_alert=True)
+        return
+
+    telegram_id = int(call.from_user.id)
+    orders = await module.list_orders(telegram_id, limit=10000)
+    completed_statuses = {"completed", "refunded"}
+    matching = [
+        order for order in orders
+        if (str(order.get("status") or "unknown").strip().lower() in completed_statuses)
+        == (order_filter == "completed")
+    ]
+    page_size = 5
+    total_pages = max(1, (len(matching) + page_size - 1) // page_size)
+    page = min(max(0, int(page)), total_pages - 1)
+    page_items = matching[page * page_size:(page + 1) * page_size]
+    heading = "Completed Orders" if order_filter == "completed" else "Processing Orders"
+    lines = [f"<code>{service_name} {heading} · Page {page + 1}/{total_pages}</code>"]
+    for order in page_items:
+        status = str(order.get("status") or "unknown").replace("_", " ").title()
+        lines.append(
+            f"\n<code>Order ID: {html.escape(str(order['id'])[:8].upper())}</code>\n"
+            f"<code>Quantity: {int(order['quantity']):,} {unit_name}</code>\n"
+            f"<code>Credits: {int(order['credits']):,}</code>\n"
+            f"<code>Status: {html.escape(status)}</code>"
+        )
+    if not page_items:
+        lines.extend(["", "No completed orders yet." if order_filter == "completed" else "No orders in progress."])
+    keyboard_rows = []
+    if total_pages > 1:
+        keyboard_rows.append([
+            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"{service_key}:orders:{order_filter}:{max(0, page - 1)}"),
+            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{service_key}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
+        ])
+    keyboard_rows.append([
+        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data=f"{service_key}:orders")
+    ])
+    keyboard_rows.append([
+        InlineKeyboardButton(style="success", text="Buy Again", callback_data=f"xboost:{buy_again}"),
+        InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+    ])
+    await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows))
+    await call.answer()
+
+
+@router.callback_query(F.data == "xlikes:orders")
+async def x_likes_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<code>Select the order you wanna check.</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xlikes:orders:processing"),
+                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xlikes:orders:completed"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:likes")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xrepost:orders")
+async def x_repost_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<code>Select the order you wanna check.</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xrepost:orders:processing"),
+                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xrepost:orders:completed"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:repost")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xlikes:orders:"))
+async def x_likes_orders_filter(call: CallbackQuery):
+    parts = call.data.split(":")
+    order_filter = parts[2].lower() if len(parts) > 2 else ""
+    try:
+        page = max(0, int(parts[3])) if len(parts) > 3 else 0
+    except (TypeError, ValueError):
+        page = 0
+    if order_filter not in {"processing", "completed"}:
+        await call.answer("Unknown order category.", show_alert=True)
+        return
+    await _render_x_service_orders(call, "xlikes", order_filter, page=page)
+
+
+@router.callback_query(F.data.startswith("xrepost:orders:"))
+async def x_repost_orders_filter(call: CallbackQuery):
+    parts = call.data.split(":")
+    order_filter = parts[2].lower() if len(parts) > 2 else ""
+    try:
+        page = max(0, int(parts[3])) if len(parts) > 3 else 0
+    except (TypeError, ValueError):
+        page = 0
+    if order_filter not in {"processing", "completed"}:
+        await call.answer("Unknown order category.", show_alert=True)
+        return
+    await _render_x_service_orders(call, "xrepost", order_filter, page=page)
+
+
+async def _x_likes_capture_input(message: Message) -> bool:
+    if not message.from_user or not message.text:
+        return False
+    telegram_id = int(message.from_user.id)
+    state = _pending_x_likes.get(telegram_id)
+    if not state:
+        return False
+    raw = message.text.strip()
+    chat_id, message_id = int(state["chat_id"]), int(state["message_id"])
+
+    async def edit(body: str, markup=None):
+        await message.bot.edit_message_text(
+            body, chat_id=chat_id, message_id=message_id,
+            parse_mode=ParseMode.HTML, reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+
+    if raw.lower() in {"/cancel", "cancel"}:
+        _pending_x_likes.pop(telegram_id, None)
+        await edit("<b>𝕏 Likes checkout cancelled.</b>", _x_likes_keyboard())
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "quantity":
+        if not raw.isdigit() or not x_likes.LIKES_MIN <= int(raw) <= x_likes.LIKES_MAX:
+            await edit(
+                "<b>Invalid quantity.</b>\n\nEnter a whole number from 50 to 1,500.",
+                _x_likes_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        quantity = int(raw)
+        state.update({"quantity":quantity,"credits":quantity*x_likes.LIKES_CREDITS_PER_UNIT,"stage":"link"})
+        await edit(
+            f"<b>{quantity:,} 𝕏 Likes</b>\n\nCost: <b>{quantity*x_likes.LIKES_CREDITS_PER_UNIT:,} credits</b>\n\n"
+            "Send the public 𝕏 post link you want to receive likes.",
+            _x_likes_cancel_keyboard(),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "link":
+        match = re.match(
+            r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)",
+            raw, re.IGNORECASE,
+        )
+        if not match:
+            await edit(
+                "<b>Invalid 𝕏 post link.</b>\n\nSend a public link in the format https://x.com/username/status/123456.",
+                _x_likes_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
+        state["stage"] = "confirm"
+        await edit(
+            "<code>Confirm 𝕏 Likes Order</code>\n\n"
+            f"<code>Quantity: {int(state['quantity']):,} likes</code>\n"
+            f"<code>Cost: {int(state['credits']):,} credits</code>\n"
+            f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
+            "Confirm to reserve credits and submit your order.",
+            InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Confirm", callback_data="xlikes:confirm"),
+                InlineKeyboardButton(style="success", text="Cancel", callback_data="xlikes:cancel"),
+            ]]),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+    return False
+
+
+
+
+@router.callback_query(F.data == "xboost:followers")
 async def x_boost_unavailable(call: CallbackQuery):
     service = call.data.rsplit(":", 1)[-1]
     service_names = {
@@ -6098,6 +6588,7 @@ async def x_repost_open(call: CallbackQuery):
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Repost</code>\n\nChoose how many reposts you want.\n"
         "<code>Price: 12 credits per repost · Minimum: 50 · Maximum: 2,000</code>",
@@ -6459,6 +6950,7 @@ async def x_views_open(call: CallbackQuery):
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
+    _pending_x_likes.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>Choose your delivery needs</code>\n\n<code>Select how you want your X Views delivered.</code>",
         parse_mode=ParseMode.HTML,
@@ -14744,6 +15236,9 @@ async def generate_from_text(
         return
 
     if not is_reader_event and message.text and await _x_bookmarks_capture_input(message):
+        return
+
+    if not is_reader_event and message.text and await _x_likes_capture_input(message):
         return
 
     if not is_reader_event and message.text and await _x_views_capture_input(message):
