@@ -1598,27 +1598,29 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     )
     daily_remaining = min(daily_limit, max(0, int(balances.get("daily") or 0)))
     daily_allowance_value = (
-        f"<b>Daily allowance:</b> {daily_remaining:,}/{daily_limit:,} (resets at 00:00 UTC)\n\n"
+        f"<b>Daily allowance:</b> <code>{daily_remaining:,}/{daily_limit:,}</code> "
+        f"<code>(resets at 00:00 UTC)</code>\\n\\n"
     )
     wallet_lines = (
-        f"<b>Purchased credits:</b> {balances['purchased']:,}\n"
-        if balances["purchased"] > 0 else "<b>Balance:</b> 0\n"
+        f"<b>Purchased credits:</b> <code>{balances['purchased']:,}</code>\\n"
+        if balances["purchased"] > 0 else "<b>Balance:</b> <code>0</code>\\n"
     )
     if balances.get("trial", 0) > 0:
-        wallet_lines += f"<b>Trial credits:</b> {balances['trial']:,}\n"
+        wallet_lines += f"<b>Trial credits:</b> <code>{balances['trial']:,}</code>\\n"
     if subscription_tier:
         generation_value = daily_allowance_value
         account_value = (
-            f"<b>Tier:</b> {html.escape(subscription_tier)}\n"
+            f"<b>Tier:</b> <code>{html.escape(subscription_tier)}</code>\\n"
             + wallet_lines + generation_value
         )
     else:
         account_value = wallet_lines + daily_allowance_value
+    safe_name = html.escape(str(display_name).strip() or "there")
     return (
-        f"Welcome back, <b>{html.escape(str(display_name).strip() or 'there')}</b>!{maintenance_banner}\n\n"
+        f"Welcome back, <code>{safe_name}</code>!{maintenance_banner}\\n\\n"
         + account_value
-        + f"<b>Today's activity:</b> {today} replies generated\n\n"
-        + "Send 𝕏 post links, .txt files, or forward links to generate replies."
+        + f"<b>Today's activity:</b> <code>{today}</code> <code>replies generated</code>\\n\\n"
+        + "<code>Send 𝕏 post links, .txt files, or forward links to generate replies.</code>"
     )
 
 @router.callback_query(F.data == "user_persona:open")
