@@ -5664,6 +5664,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
         f"Quantity: <b>{quantity:,}</b>\nCredits reserved: <b>{credits:,}</b>",
         parse_mode=ParseMode.HTML,
     )
+    await call.answer("Submitting order…")
     try:
         response = await the_owlet_client.add_order(
             x_bookmarks.BOOKMARKS_SERVICE_ID, str(state["url"]), quantity,
@@ -5740,8 +5741,6 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             "Your credits remain reserved. Please do not retry the same order while we check with the provider.",
             parse_mode=ParseMode.HTML,
         )
-    await call.answer()
-
 
 @router.callback_query(F.data == "xbookmarks:orders")
 async def x_bookmarks_orders(call: CallbackQuery):
