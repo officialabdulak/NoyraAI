@@ -8590,7 +8590,7 @@ async def the_owlet_config_screen(call: CallbackQuery):
     )
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(style="success", text="Set / Replace The Owlet API Key", callback_data="theowlet:key_set")],
-        [InlineKeyboardButton(style="success", text="Fetch The Owlet Services", callback_data="theowlet:services")],
+        [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
         [InlineKeyboardButton(style="success", text="← SMM API Settings", callback_data="smm:config")],
     ]))
     await call.answer()
@@ -8623,7 +8623,7 @@ async def the_owlet_control_open(call: CallbackQuery):
         "Browse its service catalogue. No user orders are placed from this control yet.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Fetch Services", callback_data="theowlet:services")],
+            [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
             [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
         ]),
     )
@@ -8637,22 +8637,53 @@ async def the_owlet_services(call: CallbackQuery):
         return
     await call.answer("Fetching The Owlet catalogue…")
     try:
+        # Fetch the full provider catalogue, then display every matching X/Twitter service.
         services = await the_owlet_client.services()
-        lines = ["The Owlet Service Catalogue (the-owlet.com)", "", "ID | Service | Rate | Min–Max"]
-        for service in services:
+        x_services = [
+            service for service in services
+            if re.search(
+                r"\b(?:twitter|tweet|tweets|retweet|retweets)\b|\bX\s*(?:\(\s*twitter\s*\))?\b",
+                str(service.get("name", "")),
+                re.IGNORECASE,
+            )
+        ]
+        header = [
+            "The Owlet · X / Twitter Services",
+            f"Matched {len(x_services)} X/Twitter services from {len(services)} total provider services.",
+            "",
+            "ID | Service | Rate | Min–Max",
+        ]
+        entries = []
+        for service in x_services:
             sid = str(service.get("service", "—"))
-            name = str(service.get("name", "Unnamed service"))[:90]
+            name = str(service.get("name", "Unnamed service"))[:100]
             rate = format_rate(service.get("rate"))
             minimum = str(service.get("min", "—"))
             maximum = str(service.get("max", "—"))
-            entry = f"{sid} | {name} | {rate} | {minimum}–{maximum}"
-            if sum(len(line) + 1 for line in lines) + len(entry) + 2 > 3500:
-                lines.extend(["", f"Catalogue shortened safely: {len(lines) - 3} entries shown out of {len(services)}."])
-                break
-            lines.append(entry)
-        await call.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            entries.append(f"{sid} | {name} | {rate} | {minimum}–{maximum}")
+
+        # Split long results into Telegram-safe messages; never silently truncate.
+        chunks = []
+        current = "\n".join(header)
+        for entry in entries:
+            if len(current) + len(entry) + 2 > 3800:
+                chunks.append(current)
+                current = "The Owlet · X / Twitter Services (continued)\n\n" + entry
+            else:
+                current += "\n" + entry
+        if entries:
+            chunks.append(current)
+        elif services:
+            chunks.append(current + "\nNo X/Twitter services matched the filter.")
+        else:
+            chunks.append(current + "\nThe provider returned an empty catalogue.")
+
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="← The Owlet Control", callback_data="theowlet:open")],
-        ]))
+        ])
+        await call.message.edit_text(chunks[0], reply_markup=keyboard)
+        for chunk in chunks[1:]:
+            await call.message.answer(chunk)
     except TheOwletError as exc:
         await call.message.edit_text(f"<b>The Owlet API</b>\n\n{html.escape(str(exc))}", parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="← The Owlet Control", callback_data="theowlet:open")]]))
