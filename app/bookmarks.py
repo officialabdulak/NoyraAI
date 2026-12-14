@@ -204,19 +204,22 @@ def _notification_keyboard() -> InlineKeyboardMarkup:
     ]])
 
 
-async def _edit_original_order_message(bot, order: dict, body: str, *, reply_markup=None) -> None:
+async def _edit_original_order_message(bot, order: dict, body: str, *, reply_markup=None) -> bool:
     chat_id = order.get("customer_message_chat_id")
     message_id = order.get("customer_message_id")
     if not chat_id or not message_id:
-        return
+        return False
     try:
         await bot.edit_message_text(
             body, chat_id=int(chat_id), message_id=int(message_id),
             parse_mode="HTML", reply_markup=reply_markup or _notification_keyboard(),
+            disable_web_page_preview=True,
         )
+        return True
     except Exception:
-        # A stale/deleted Telegram message must never block the separate status alert.
-        logger.info("[%s] Could not edit original order message %s", "BOOKMARKS", str(order.get("id", ""))[:8], exc_info=True)
+        logger.info("[%s] Could not edit original order message %s; sending fallback",
+                    "BOOKMARKS", str(order.get("id", ""))[:8], exc_info=True)
+        return False
 
 
 async def _notify(bot, order: dict, *, completed: bool) -> None:
@@ -237,8 +240,12 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
             "<b>Completed</b>\n"
             "Thank you for using Noyra!"
         )
-        await _edit_original_order_message(bot, order, body)
-        await bot.send_message(telegram_id, body, parse_mode="HTML", reply_markup=_notification_keyboard())
+        edited = await _edit_original_order_message(bot, order, body)
+        if not edited:
+            await bot.send_message(
+                telegram_id, body, parse_mode="HTML",
+                reply_markup=_notification_keyboard(), disable_web_page_preview=True,
+            )
         await pool().execute(
             """UPDATE x_bookmarks_orders SET completed_notified_at=NOW()
                WHERE id=$1 AND completed_notified_at IS NULL""", uuid.UUID(order_id)
@@ -269,8 +276,12 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
             "<b>Under review</b>\n"
             "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
         )
-    await _edit_original_order_message(bot, order, body)
-    await bot.send_message(telegram_id, body, parse_mode="HTML", reply_markup=_notification_keyboard())
+    edited = await _edit_original_order_message(bot, order, body)
+    if not edited:
+        await bot.send_message(
+            telegram_id, body, parse_mode="HTML",
+            reply_markup=_notification_keyboard(), disable_web_page_preview=True,
+        )
     await pool().execute(
         """UPDATE x_bookmarks_orders SET failure_notified_at=NOW()
            WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
