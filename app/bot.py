@@ -2466,6 +2466,17 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         )
         await call.answer("Bonus campaign awarded; notifications queued.")
         return
+    if action in {"likes_analytics", "repost_analytics", "bookmarks_analytics"}:
+        service_name = {
+            "likes_analytics": "Likes",
+            "repost_analytics": "Repost",
+            "bookmarks_analytics": "Bookmarks",
+        }[action]
+        await call.answer(f"{service_name} analytics isn't available yet.", show_alert=True)
+        return
+    if action == "followers_analytics":
+        await call.answer("Followers analytics is coming soon.", show_alert=True)
+        return
     await call.answer("Unknown X Views panel action.", show_alert=True)
 
 
