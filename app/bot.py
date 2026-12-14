@@ -7570,7 +7570,7 @@ async def x_views_confirm(call: CallbackQuery):
                 "<code>X Views order failed.</code>\n\n"
                 f"<code>Quantity: {quantity:,} views</code>\n"
                 f"<code>Cost: 💳 {credits:,} credits</code>\n\n"
-                f"<code>{credits:,} credits refunded to your balance.</code>"
+                f"<code>💳 {credits:,} credits refunded to your balance.</code>"
             )
         else:
             status_text = (
