@@ -2564,15 +2564,22 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
     if purpose == "subscription":
         plan_label = str(intent.get("plan_name") or intent.get("plan_id") or "Subscription")
         plan_label = html.escape(plan_label.replace("_", " ").title())
-        checkout_label = f"<b>{plan_label} subscription</b> · Order Expires in <b>{expiry_label}</b>"
+        checkout_label = f"<code>{plan_label} Subscription · Order Expires in {expiry_label}</code>"
     else:
-        checkout_label = f"<b>{int(intent['credits']):,} credits</b> · Order Expires in <b>{expiry_label}</b>"
+        checkout_label = f"<code>Credit Purchase · 💳 {int(intent['credits']):,} credits</code>\n<code>Order Expires in {expiry_label}</code>"
     lines.extend([
+        "<code>Crypto Pay</code>",
         checkout_label,
         "",
-        f"Send <b>{html.escape(amount_label)}</b> on <b>{html.escape(str(intent['network_name']))}</b> to",
+        f"<b>Amount:</b> <code>{html.escape(amount_label)}</code>",
+        f"<b>Network:</b> <code>{html.escape(str(intent['network_name']))}</code>",
         "",
+        "<b>Deposit Address:</b>",
         f"<code>{html.escape(str(intent['deposit_address']))}</code>",
+        "",
+        "<code>Send the exact amount to the address above.</code>",
+        "<code>After sending, tap I Paid.</code>",
+        "<code>Checkout expires in 30 minutes.</code>",
     ])
     return "\n".join(lines)
 
@@ -2919,14 +2926,15 @@ async def credits_choose_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        "<b>Naira Pay</b>\n\n"
-        f"Purchase: <b>{credits:,} credits</b> · Amount: <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
-        f"<b>Bank:</b> {html.escape(checkout['bank_name'])}\n"
-        f"<b>Account name:</b> {html.escape(checkout['account_name'])}\n"
-        f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n"
-        f"<b>Amount:</b> <b>₦{int(checkout['amount_ngn']):,}</b>\n\n"
-        f"<b>Expires:</b> {checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}\n"
-        "Do not transfer after expiry."
+        "<code>Naira Pay</code>\n"
+        f"<code>Credit Purchase · 💳 {credits:,} credits</code>\n\n"
+        f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code>\n\n"
+        f"<b>Bank:</b> <code>{html.escape(checkout['bank_name'])}</code>\n"
+        f"<b>Account name:</b> <code>{html.escape(checkout['account_name'])}</code>\n"
+        f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n\n"
+        f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code>\n\n"
+        f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n"
+        "<code>Do not transfer after expiry.</code>"
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -3843,8 +3851,9 @@ async def subscribe_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        f"<code>Naira Pay · {html.escape(checkout['plan_name'])}</code>\n\n"
-        f"Amount: <code>₦{int(checkout['amount_ngn']):,}</code> · Duration: <code>{int(checkout['duration_days'])} days</code>\n\n"
+        "<code>Naira Pay</code>\n"
+        f"<code>{html.escape(checkout['plan_name'])} Subscription</code>\n\n"
+        f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code> · <b>Duration:</b> <code>{int(checkout['duration_days'])} days</code>\n\n"
         f"<b>Bank:</b> <code>{html.escape(checkout['bank_name'])}</code>\n"
         f"<b>Account name:</b> <code>{html.escape(checkout['account_name'])}</code>\n"
         f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n\n"
