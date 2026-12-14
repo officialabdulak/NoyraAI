@@ -5551,7 +5551,7 @@ async def x_bookmarks_open(call: CallbackQuery):
         return
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>𝕏 Bookmarks</b>\\n\\nChoose how many bookmarks you want.\\n"
+        "<b>𝕏 Bookmarks</b>\n\nChoose how many bookmarks you want.\n"
         "Price: <b>4 credits per bookmark</b> · Minimum: <b>10</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_bookmarks_keyboard(),
@@ -5577,8 +5577,8 @@ async def x_bookmarks_quantity(call: CallbackQuery):
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        f"<b>{quantity:,} 𝕏 Bookmarks</b>\\n\\n"
-        f"Cost: <b>{quantity * 4:,} credits</b>\\n\\n"
+        f"<b>{quantity:,} 𝕏 Bookmarks</b>\n\n"
+        f"Cost: <b>{quantity * 4:,} credits</b>\n\n"
         "Send the public 𝕏 post link you want to receive bookmarks.",
         parse_mode=ParseMode.HTML, reply_markup=_x_bookmarks_cancel_keyboard(),
     )
@@ -5595,8 +5595,8 @@ async def x_bookmarks_custom(call: CallbackQuery):
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<b>Custom 𝕏 Bookmarks</b>\\n\\nEnter a whole-number quantity.\\n"
-        "Minimum: <b>10</b> · Maximum: <b>2,500</b>\\n"
+        "<b>Custom 𝕏 Bookmarks</b>\n\nEnter a whole-number quantity.\n"
+        "Minimum: <b>10</b> · Maximum: <b>2,500</b>\n"
         "Price: <b>4 credits per bookmark</b>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_bookmarks_cancel_keyboard(),
     )
@@ -5642,8 +5642,8 @@ async def x_bookmarks_confirm(call: CallbackQuery):
 
     _pending_x_bookmarks.pop(telegram_id, None)
     await call.message.edit_text(
-        "<b>Submitting your 𝕏 Bookmarks order…</b>\\n\\n"
-        f"Quantity: <b>{quantity:,}</b>\\nCredits reserved: <b>{credits:,}</b>",
+        "<b>Submitting your 𝕏 Bookmarks order…</b>\n\n"
+        f"Quantity: <b>{quantity:,}</b>\nCredits reserved: <b>{credits:,}</b>",
         parse_mode=ParseMode.HTML,
     )
     try:
@@ -5658,7 +5658,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 failure_reason="Provider response did not include an order ID; manual reconciliation required.",
             )
             await call.message.answer(
-                "<b>Order received for verification.</b>\\n\\n"
+                "<b>Order received for verification.</b>\n\n"
                 "The provider did not return an order ID. Your credits remain reserved while we verify the submission. "
                 "Please do not submit the same order again. Support has been notified.",
                 parse_mode=ParseMode.HTML,
@@ -5669,10 +5669,10 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             provider_response=payload,
         )
         await call.message.answer(
-            "<b>Your 𝕏 Bookmarks order has been submitted.</b>\\n\\n"
-            f"Quantity: <b>{quantity:,} bookmarks</b>\\n"
-            f"Credits: <b>{credits:,}</b>\\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>\\n"
+            "<b>Your 𝕏 Bookmarks order has been submitted.</b>\n\n"
+            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
+            f"Credits: <b>{credits:,}</b>\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
             "Status: <b>Processing</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -5688,7 +5688,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 failure_reason="Provider submission outcome is uncertain; manual reconciliation required.",
             )
             await call.message.answer(
-                "<b>Submission is being verified.</b>\\n\\n"
+                "<b>Submission is being verified.</b>\n\n"
                 "The provider connection ended before confirmation. Your credits remain reserved to prevent a duplicate charge. "
                 "Please do not place this order again; support will verify its status.",
                 parse_mode=ParseMode.HTML,
@@ -5700,7 +5700,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             )
             refunded = await x_bookmarks.refund_order(order_id, reason=str(exc))
             await call.message.answer(
-                "<b>𝕏 Bookmarks order could not be submitted.</b>\\n\\n"
+                "<b>𝕏 Bookmarks order could not be submitted.</b>\n\n"
                 + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
                    else "Your refund is being reviewed."),
                 parse_mode=ParseMode.HTML,
@@ -5714,7 +5714,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             failure_reason="Unexpected submission error; manual reconciliation required.",
         )
         await call.message.answer(
-            "<b>Order status needs verification.</b>\\n\\n"
+            "<b>Order status needs verification.</b>\n\n"
             "Your credits remain reserved. Please do not retry the same order while we check with the provider.",
             parse_mode=ParseMode.HTML,
         )
@@ -5728,17 +5728,17 @@ async def x_bookmarks_orders(call: CallbackQuery):
         return
     orders = await x_bookmarks.list_orders(int(call.from_user.id), limit=10)
     if not orders:
-        body = "<b>My 𝕏 Bookmarks Orders</b>\\n\\nYou have no bookmarks orders yet."
+        body = "<b>My 𝕏 Bookmarks Orders</b>\n\nYou have no bookmarks orders yet."
     else:
         lines = ["<b>My 𝕏 Bookmarks Orders</b>"]
         for order in orders:
             status = str(order.get("status") or "unknown").replace("_", " ").title()
             lines.append(
-                f"\\n<code>{str(order['id'])[:8].upper()}</code> · "
+                f"\n<code>{str(order['id'])[:8].upper()}</code> · "
                 f"<b>{int(order['quantity']):,}</b> bookmarks · "
-                f"<b>{int(order['credits']):,}</b> credits\\nStatus: {html.escape(status)}"
+                f"<b>{int(order['credits']):,}</b> credits\nStatus: {html.escape(status)}"
             )
-        body = "\\n".join(lines)
+        body = "\n".join(lines)
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -5778,7 +5778,7 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
     if state.get("stage") == "quantity":
         if not raw.isdigit() or not x_bookmarks.BOOKMARKS_MIN <= int(raw) <= x_bookmarks.BOOKMARKS_MAX:
             await edit(
-                "<b>Invalid quantity.</b>\\n\\nEnter a whole number from 10 to 2,500.",
+                "<b>Invalid quantity.</b>\n\nEnter a whole number from 10 to 2,500.",
                 _x_bookmarks_cancel_keyboard(),
             )
             try:
@@ -5789,7 +5789,7 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
         quantity = int(raw)
         state.update({"quantity":quantity,"credits":quantity*4,"stage":"link"})
         await edit(
-            f"<b>{quantity:,} 𝕏 Bookmarks</b>\\n\\nCost: <b>{quantity*4:,} credits</b>\\n\\n"
+            f"<b>{quantity:,} 𝕏 Bookmarks</b>\n\nCost: <b>{quantity*4:,} credits</b>\n\n"
             "Send the public 𝕏 post link you want to receive bookmarks.",
             _x_bookmarks_cancel_keyboard(),
         )
@@ -5806,7 +5806,7 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
         )
         if not match:
             await edit(
-                "<b>Invalid 𝕏 post link.</b>\\n\\nSend a public link in the format https://x.com/username/status/123456.",
+                "<b>Invalid 𝕏 post link.</b>\n\nSend a public link in the format https://x.com/username/status/123456.",
                 _x_bookmarks_cancel_keyboard(),
             )
             try:
@@ -5817,10 +5817,10 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
         state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
         state["stage"] = "confirm"
         await edit(
-            "<b>Confirm 𝕏 Bookmarks Order</b>\\n\\n"
-            f"Quantity: <b>{int(state['quantity']):,} bookmarks</b>\\n"
-            f"Cost: <b>{int(state['credits']):,} credits</b>\\n"
-            f"Target: <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\\n\\n"
+            "<b>Confirm 𝕏 Bookmarks Order</b>\n\n"
+            f"Quantity: <b>{int(state['quantity']):,} bookmarks</b>\n"
+            f"Cost: <b>{int(state['credits']):,} credits</b>\n"
+            f"Target: <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
             "Confirm to reserve credits and submit your order.",
             InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="Confirm", callback_data="xbookmarks:confirm"),
