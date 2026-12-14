@@ -64,6 +64,7 @@ from .payments import PaymentError, payment_service
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
+from .the_owlet import TheOwletError, the_owlet_client
 from .rss import RssError, rss_client
 from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan
 from . import secure_config
@@ -5496,7 +5497,7 @@ def _x_boost_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="𝕏 Likes", callback_data="xboost:likes"),
         ],
         [
-            InlineKeyboardButton(style="success", text="𝕏 Followers", callback_data="xboost:followers"),
+            InlineKeyboardButton(style="success", text="𝕏 Followers", callback_data="xboost:followers"),\n            InlineKeyboardButton(style="success", text="𝕏 Bookmarks", callback_data="xboost:bookmarks"),
             InlineKeyboardButton(style="success", text="𝕏 Repost", callback_data="xboost:repost"),
         ],
         [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
@@ -8520,7 +8521,7 @@ def _smm_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="smm:balance"),
             InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="smm:services"),
         ],
-        [InlineKeyboardButton(style="success", text="Really Simple Social Control", callback_data="rss:open")],
+        [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Control", callback_data="theowlet:open")],\n        [InlineKeyboardButton(style="success", text="Really Simple Social Control", callback_data="rss:open")],
         [InlineKeyboardButton(style="success", text="← Admin Panel", callback_data="reply_admin:home")],
     ])
 
@@ -8544,7 +8545,7 @@ async def smm_config_screen(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Set / Replace Owlet API Key", callback_data="smm:key_set")],
+            [InlineKeyboardButton(style="success", text="Set / Replace Owlet API Key", callback_data="smm:key_set")],\n            [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Settings", callback_data="theowlet:config")],
             [InlineKeyboardButton(style="success", text="Really Simple Social API Settings", callback_data="rss:config")],
             [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
         ]),
@@ -8570,6 +8571,88 @@ async def smm_key_set_start(call: CallbackQuery):
     )
     await call.answer()
 
+
+
+@router.callback_query(F.data == "theowlet:config")
+async def the_owlet_config_screen(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    body = (
+        "<b>SMM API Settings · The Owlet</b>\n\n"
+        f"<b>API Key:</b> {'Configured' if the_owlet_client.configured else 'Not configured'}\n"
+        "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
+        "<b>Endpoint:</b> <code>https://the-owlet.com/api/v2</code>\n\n"
+        "This is a separate provider from the existing Owlet connection. The key is never displayed after saving."
+    )
+    await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(style="success", text="Set / Replace The Owlet API Key", callback_data="theowlet:key_set")],
+        [InlineKeyboardButton(style="success", text="Fetch The Owlet Services", callback_data="theowlet:services")],
+        [InlineKeyboardButton(style="success", text="← SMM API Settings", callback_data="smm:config")],
+    ]))
+    await call.answer()
+
+
+@router.callback_query(F.data == "theowlet:key_set")
+async def the_owlet_key_set_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != "private":
+        await call.answer("Send API credentials only in your private chat with Noyra.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "the_owlet_api_key"
+    await call.message.answer(
+        "<b>Set The Owlet API Key</b>\n\nSend the API key privately. It will be encrypted in Neon and never shown again.\nSend /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "theowlet:open")
+async def the_owlet_control_open(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>SMM Control · The Owlet (the-owlet.com)</b>\n\n"
+        f"<b>API:</b> {'Configured' if the_owlet_client.configured else 'Not configured'}\n"
+        "Browse its service catalogue. No user orders are placed from this control yet.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Fetch Services", callback_data="theowlet:services")],
+            [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "theowlet:services")
+async def the_owlet_services(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.answer("Fetching The Owlet catalogue…")
+    try:
+        services = await the_owlet_client.services()
+        lines = ["The Owlet Service Catalogue (the-owlet.com)", "", "ID | Service | Rate | Min–Max"]
+        for service in services:
+            sid = str(service.get("service", "—"))
+            name = str(service.get("name", "Unnamed service"))[:90]
+            rate = format_rate(service.get("rate"))
+            minimum = str(service.get("min", "—"))
+            maximum = str(service.get("max", "—"))
+            entry = f"{sid} | {name} | {rate} | {minimum}–{maximum}"
+            if sum(len(line) + 1 for line in lines) + len(entry) + 2 > 3500:
+                lines.extend(["", f"Catalogue shortened safely: {len(lines) - 3} entries shown out of {len(services)}."])
+                break
+            lines.append(entry)
+        await call.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="← The Owlet Control", callback_data="theowlet:open")],
+        ]))
+    except TheOwletError as exc:
+        await call.message.edit_text(f"<b>The Owlet API</b>\n\n{html.escape(str(exc))}", parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="← The Owlet Control", callback_data="theowlet:open")]]))
 
 
 @router.callback_query(F.data == "rss:config")
@@ -10066,6 +10149,38 @@ async def _handle_pending_admin_action(
             f"<b>{label} API key saved encrypted.</b>\n\nIt is stored in Noyra AI's shared database. Oaak.eth settings are untouched.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+        )
+        return True
+
+    if action == "the_owlet_api_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Please send The Owlet API key only in your private chat with Noyra.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("The Owlet API key setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:status"))
+            return True
+        if len(raw) < 8 or len(raw) > 500:
+            await message.answer("That API key length looks invalid. Send the key again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("THE_OWLET_API_KEY", raw)
+        except Exception:
+            logger.exception("[THE_OWLET CONFIG] Could not save encrypted API key; value was not logged.")
+            await message.answer("I couldn't save The Owlet API key securely. Try again.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>The Owlet API key saved securely.</b>\n\nEncrypted in Neon runtime config. Fetch the service catalogue from SMM API Settings.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("theowlet:config"),
         )
         return True
 
