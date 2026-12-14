@@ -8600,14 +8600,23 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
     new_balance = await repository.get_credit_balance(target_id)
     notified = True
     try:
-        notice = (
-            "💳 Noyra credits purchased!\n"
-            f"Purchased: {amount:,} credits.\n\n"
-            + (f"🎉 Campaign bonus: +{campaign_bonus:,} credits\nTotal added: {credited_total:,} credits." if bonus_added else f"{amount:,} credits have been added to your balance.")
-            if is_purchase else
-            "🎁 <b>Noyra credit gift!</b>\n"
-            f"You received <b>{amount:,} credits</b> from the Noyra team."
-        )
+        if is_purchase:
+            purchase_details = (
+                f"🎉 Campaign bonus: +{campaign_bonus:,} credits\n"
+                f"Total added: {credited_total:,} credits."
+                if bonus_added
+                else f"{amount:,} credits have been added to your balance."
+            )
+            notice = (
+                "<code>💳 Noyra AI credits purchased!\n"
+                f"Purchased: {amount:,} credits.\n\n"
+                f"{purchase_details}</code>"
+            )
+        else:
+            notice = (
+                "🎁 <b>Noyra credit gift!</b>\n"
+                f"You received <b>{amount:,} credits</b> from the Noyra team."
+            )
         notice_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(style="success", text="My persona", callback_data="user_persona:open"),
