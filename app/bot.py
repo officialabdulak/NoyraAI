@@ -2726,7 +2726,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
             await _show_active_payment(call, active_intent)
             return
     await call.message.edit_text(
-        f"<b>Choose payment method</b>\n\nPurchase: {credits:,} credits"
+        f"<code>Choose payment method</code>\n\n<code>Purchase: {credits:,} credits</code>"
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -4231,7 +4231,7 @@ async def credits_amounts(call: CallbackQuery):
         await call.answer("This option is for user accounts.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>How many credits would you like to buy?</b>\n\nChoose a suggested amount or select Custom.",
+        "<code>How many credits would you like to buy?</code>\n\n<code>Choose a suggested amount or select Custom.</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
@@ -6884,8 +6884,8 @@ async def x_views_confirm(call: CallbackQuery):
             show_alert=True,
         )
         await call.message.edit_text(
-            "<b>How many credits would you like to buy?</b>\n\n"
-            "Choose a suggested amount or select Custom.",
+            "<code>How many credits would you like to buy?</code>\n\n"
+            "<code>Choose a suggested amount or select Custom.</code>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
