@@ -5340,12 +5340,12 @@ def _x_views_package_keyboard(delivery: str, rate: int) -> InlineKeyboardMarkup:
     packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text=f"1K Views · {packages[1000]} Credits", callback_data=f"xviews:package:{delivery}:1000"),
-            InlineKeyboardButton(style="success", text=f"5K Views · {packages[5000]} Credits", callback_data=f"xviews:package:{delivery}:5000"),
+            InlineKeyboardButton(style="success", text="1K Views", callback_data=f"xviews:package:{delivery}:1000"),
+            InlineKeyboardButton(style="success", text="5K Views", callback_data=f"xviews:package:{delivery}:5000"),
         ],
         [
-            InlineKeyboardButton(style="success", text=f"10K Views · {packages[10000]} Credits", callback_data=f"xviews:package:{delivery}:10000"),
-            InlineKeyboardButton(style="success", text=f"20K Views · {packages[20000]} Credits", callback_data=f"xviews:package:{delivery}:20000"),
+            InlineKeyboardButton(style="success", text="10K Views", callback_data=f"xviews:package:{delivery}:10000"),
+            InlineKeyboardButton(style="success", text="20K Views", callback_data=f"xviews:package:{delivery}:20000"),
         ],
         [InlineKeyboardButton(style="success", text="Custom Views", callback_data=f"xviews:custom:{delivery}")],
         [
