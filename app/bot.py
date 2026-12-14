@@ -6329,6 +6329,12 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
         service_name = "𝕏 Repost"
         unit_name = "reposts"
         buy_again = "repost"
+    elif service_key in {"bookmarks", "xbookmarks"}:
+        module = x_bookmarks
+        service_key = "xbookmarks"
+        service_name = "𝕏 Bookmarks"
+        unit_name = "bookmarks"
+        buy_again = "bookmarks"
     elif service_key in {"likes", "xlikes"}:
         module = x_likes
         service_key = "xlikes"
