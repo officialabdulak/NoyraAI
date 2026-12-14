@@ -6056,12 +6056,12 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
 def _x_likes_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="10", callback_data="xlikes:quantity:10"),
-            InlineKeyboardButton(style="success", text="25", callback_data="xlikes:quantity:25"),
-        ],
-        [
             InlineKeyboardButton(style="success", text="50", callback_data="xlikes:quantity:50"),
             InlineKeyboardButton(style="success", text="100", callback_data="xlikes:quantity:100"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="250", callback_data="xlikes:quantity:250"),
+            InlineKeyboardButton(style="success", text="500", callback_data="xlikes:quantity:500"),
         ],
         [InlineKeyboardButton(style="success", text="Custom", callback_data="xlikes:custom")],
         [
@@ -6083,12 +6083,13 @@ async def x_likes_open(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_reposts.pop(int(call.from_user.id), None)
+    _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_likes.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
         "<code>𝕏 Likes</code>\n\nChoose how many likes you want.\n"
-        "<code>Price: 4 credits per like · Minimum: 10</code>",
+        "<code>Price: 2 credits per like · Minimum: 50 · Maximum: 1,500</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_likes_keyboard(),
     )
@@ -6106,10 +6107,10 @@ async def x_likes_quantity(call: CallbackQuery):
         await call.answer("Invalid quantity.", show_alert=True)
         return
     if not x_likes.LIKES_MIN <= quantity <= x_likes.LIKES_MAX:
-        await call.answer("Choose between 10 and 2,500 likes.", show_alert=True)
+        await call.answer("Choose between 50 and 1,500 likes.", show_alert=True)
         return
     _pending_x_likes[int(call.from_user.id)] = {
-        "stage": "link", "quantity": quantity, "credits": quantity * 4,
+        "stage": "link", "quantity": quantity, "credits": quantity * x_likes.LIKES_CREDITS_PER_UNIT,
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
@@ -6132,8 +6133,8 @@ async def x_likes_custom(call: CallbackQuery):
     }
     await call.message.edit_text(
         "<code>Custom 𝕏 Likes</code>\n\nEnter a whole-number quantity.\n"
-        "<code>Minimum: 10 · Maximum: 2,500</code>\n"
-        "<code>Price: 4 credits per like</code>.",
+        "<code>Minimum: 50 · Maximum: 1,500</code>\n"
+        "<code>Price: 2 credits per like</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
     )
     await call.answer()
