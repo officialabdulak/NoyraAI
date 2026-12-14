@@ -8889,7 +8889,7 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
                 message_id=int(pending["message_id"]),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [
-                        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+                        InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
                         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
                     ] if pending.get("x_boost_announcement") else [
                         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
