@@ -8645,8 +8645,8 @@ async def the_owlet_services(call: CallbackQuery):
         x_services = [
             service for service in services
             if (
-                re.search(r"\\b(?:twitter|tweet|tweets|retweet|retweets|X)\\b", str(service.get("name", "")), re.IGNORECASE)
-                and (not bookmarks_only or re.search(r"\\bbookmarks?\\b", str(service.get("name", "")), re.IGNORECASE))
+                re.search(r"\b(?:twitter|tweet|tweets|retweet|retweets|X)\b", str(service.get("name", "")), re.IGNORECASE)
+                and (not bookmarks_only or re.search(r"\bbookmarks?\b", str(service.get("name", "")), re.IGNORECASE))
             )
         ]
         catalogue_title = "X Bookmarks Services" if bookmarks_only else "X / Twitter Services"
