@@ -65,6 +65,7 @@ from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .the_owlet import TheOwletError, the_owlet_client
+from . import bookmarks as x_bookmarks
 from .rss import RssError, rss_client
 from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan
 from . import secure_config
@@ -581,6 +582,7 @@ _pending_referral_campaign_time: set[int] = set()
 _pending_referral_campaign_milestone: set[int] = set()
 _pending_reader_logins: dict[int, dict] = {}
 _pending_x_views: dict[int, dict] = {}
+_pending_x_bookmarks: dict[int, dict] = {}
 _pending_feedback: set[int] = set()
 _pending_feedback_drafts: dict[int, str] = {}
 _pending_feedback_messages: dict[int, tuple[int, int]] = {}
@@ -5516,6 +5518,321 @@ async def x_boost_open(call: CallbackQuery):
         reply_markup=_x_boost_keyboard(),
     )
     await call.answer()
+
+
+def _x_bookmarks_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="10", callback_data="xbookmarks:quantity:10"),
+            InlineKeyboardButton(style="success", text="25", callback_data="xbookmarks:quantity:25"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="50", callback_data="xbookmarks:quantity:50"),
+            InlineKeyboardButton(style="success", text="100", callback_data="xbookmarks:quantity:100"),
+        ],
+        [InlineKeyboardButton(style="success", text="Custom", callback_data="xbookmarks:custom")],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        ],
+    ])
+
+
+def _x_bookmarks_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="xbookmarks:cancel")
+    ]])
+
+
+@router.callback_query(F.data == "xboost:bookmarks")
+async def x_bookmarks_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_bookmarks.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>𝕏 Bookmarks</b>\\n\\nChoose how many bookmarks you want.\\n"
+        "Price: <b>4 credits per bookmark</b> · Minimum: <b>10</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_bookmarks_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xbookmarks:quantity:"))
+async def x_bookmarks_quantity(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    try:
+        quantity = int(call.data.rsplit(":", 1)[-1])
+    except (TypeError, ValueError):
+        await call.answer("Invalid quantity.", show_alert=True)
+        return
+    if not x_bookmarks.BOOKMARKS_MIN <= quantity <= x_bookmarks.BOOKMARKS_MAX:
+        await call.answer("Choose between 10 and 2,500 bookmarks.", show_alert=True)
+        return
+    _pending_x_bookmarks[int(call.from_user.id)] = {
+        "stage": "link", "quantity": quantity, "credits": quantity * 4,
+        "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        f"<b>{quantity:,} 𝕏 Bookmarks</b>\\n\\n"
+        f"Cost: <b>{quantity * 4:,} credits</b>\\n\\n"
+        "Send the public 𝕏 post link you want to receive bookmarks.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_bookmarks_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xbookmarks:custom")
+async def x_bookmarks_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_bookmarks[int(call.from_user.id)] = {
+        "stage": "quantity", "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<b>Custom 𝕏 Bookmarks</b>\\n\\nEnter a whole-number quantity.\\n"
+        "Minimum: <b>10</b> · Maximum: <b>2,500</b>\\n"
+        "Price: <b>4 credits per bookmark</b>.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_bookmarks_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xbookmarks:cancel")
+async def x_bookmarks_cancel(call: CallbackQuery):
+    _pending_x_bookmarks.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>𝕏 Bookmarks checkout cancelled.</b>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_bookmarks_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xbookmarks:confirm")
+async def x_bookmarks_confirm(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    state = _pending_x_bookmarks.get(telegram_id) or {}
+    if state.get("stage") != "confirm":
+        await call.answer("Please start a new bookmarks order.", show_alert=True)
+        return
+    if await role_for(telegram_id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+
+    order_id = str(uuid.uuid4())
+    quantity = int(state["quantity"])
+    credits = quantity * 4
+    try:
+        reserved = await x_bookmarks.reserve_order(
+            telegram_id, order_id=order_id, post_url=str(state["url"]),
+            quantity=quantity, credits=credits,
+        )
+    except Exception:
+        logger.exception("[X_BOOKMARKS] Could not reserve credits for user %s", telegram_id)
+        await call.answer("Could not place the order. Your credits were not changed.", show_alert=True)
+        return
+    if not reserved:
+        await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
+        return
+
+    _pending_x_bookmarks.pop(telegram_id, None)
+    await call.message.edit_text(
+        "<b>Submitting your 𝕏 Bookmarks order…</b>\\n\\n"
+        f"Quantity: <b>{quantity:,}</b>\\nCredits reserved: <b>{credits:,}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    try:
+        response = await the_owlet_client.add_order(
+            x_bookmarks.BOOKMARKS_SERVICE_ID, str(state["url"]), quantity,
+        )
+        payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
+        provider_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+        if not provider_id:
+            await x_bookmarks.update_order(
+                order_id, status="checking", provider_response=payload,
+                failure_reason="Provider response did not include an order ID; manual reconciliation required.",
+            )
+            await call.message.answer(
+                "<b>Order received for verification.</b>\\n\\n"
+                "The provider did not return an order ID. Your credits remain reserved while we verify the submission. "
+                "Please do not submit the same order again. Support has been notified.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        await x_bookmarks.update_order(
+            order_id, status="processing", provider_order_id=provider_id,
+            provider_response=payload,
+        )
+        await call.message.answer(
+            "<b>Your 𝕏 Bookmarks order has been submitted.</b>\\n\\n"
+            f"Quantity: <b>{quantity:,} bookmarks</b>\\n"
+            f"Credits: <b>{credits:,}</b>\\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\\n"
+            "Status: <b>Processing</b>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            ]]),
+        )
+    except TheOwletError as exc:
+        if exc.uncertain:
+            await x_bookmarks.update_order(
+                order_id, status="checking",
+                provider_response={"submission":"uncertain","message":str(exc)[:300]},
+                failure_reason="Provider submission outcome is uncertain; manual reconciliation required.",
+            )
+            await call.message.answer(
+                "<b>Submission is being verified.</b>\\n\\n"
+                "The provider connection ended before confirmation. Your credits remain reserved to prevent a duplicate charge. "
+                "Please do not place this order again; support will verify its status.",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await x_bookmarks.update_order(
+                order_id, status="failed",
+                provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
+            )
+            refunded = await x_bookmarks.refund_order(order_id, reason=str(exc))
+            await call.message.answer(
+                "<b>𝕏 Bookmarks order could not be submitted.</b>\\n\\n"
+                + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
+                   else "Your refund is being reviewed."),
+                parse_mode=ParseMode.HTML,
+                reply_markup=_x_bookmarks_keyboard(),
+            )
+    except Exception:
+        logger.exception("[X_BOOKMARKS] Unexpected submission error for order %s", order_id[:8])
+        await x_bookmarks.update_order(
+            order_id, status="checking",
+            provider_response={"submission":"unexpected_error"},
+            failure_reason="Unexpected submission error; manual reconciliation required.",
+        )
+        await call.message.answer(
+            "<b>Order status needs verification.</b>\\n\\n"
+            "Your credits remain reserved. Please do not retry the same order while we check with the provider.",
+            parse_mode=ParseMode.HTML,
+        )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xbookmarks:orders")
+async def x_bookmarks_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    orders = await x_bookmarks.list_orders(int(call.from_user.id), limit=10)
+    if not orders:
+        body = "<b>My 𝕏 Bookmarks Orders</b>\\n\\nYou have no bookmarks orders yet."
+    else:
+        lines = ["<b>My 𝕏 Bookmarks Orders</b>"]
+        for order in orders:
+            status = str(order.get("status") or "unknown").replace("_", " ").title()
+            lines.append(
+                f"\\n<code>{str(order['id'])[:8].upper()}</code> · "
+                f"<b>{int(order['quantity']):,}</b> bookmarks · "
+                f"<b>{int(order['credits']):,}</b> credits\\nStatus: {html.escape(status)}"
+            )
+        body = "\\n".join(lines)
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Buy Again", callback_data="xboost:bookmarks"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        ]]),
+    )
+    await call.answer()
+
+
+async def _x_bookmarks_capture_input(message: Message) -> bool:
+    if not message.from_user or not message.text:
+        return False
+    telegram_id = int(message.from_user.id)
+    state = _pending_x_bookmarks.get(telegram_id)
+    if not state:
+        return False
+    raw = message.text.strip()
+    chat_id, message_id = int(state["chat_id"]), int(state["message_id"])
+
+    async def edit(body: str, markup=None):
+        await message.bot.edit_message_text(
+            body, chat_id=chat_id, message_id=message_id,
+            parse_mode=ParseMode.HTML, reply_markup=markup,
+            disable_web_page_preview=True,
+        )
+
+    if raw.lower() in {"/cancel", "cancel"}:
+        _pending_x_bookmarks.pop(telegram_id, None)
+        await edit("<b>𝕏 Bookmarks checkout cancelled.</b>", _x_bookmarks_keyboard())
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "quantity":
+        if not raw.isdigit() or not x_bookmarks.BOOKMARKS_MIN <= int(raw) <= x_bookmarks.BOOKMARKS_MAX:
+            await edit(
+                "<b>Invalid quantity.</b>\\n\\nEnter a whole number from 10 to 2,500.",
+                _x_bookmarks_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        quantity = int(raw)
+        state.update({"quantity":quantity,"credits":quantity*4,"stage":"link"})
+        await edit(
+            f"<b>{quantity:,} 𝕏 Bookmarks</b>\\n\\nCost: <b>{quantity*4:,} credits</b>\\n\\n"
+            "Send the public 𝕏 post link you want to receive bookmarks.",
+            _x_bookmarks_cancel_keyboard(),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+
+    if state.get("stage") == "link":
+        match = re.match(
+            r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)",
+            raw, re.IGNORECASE,
+        )
+        if not match:
+            await edit(
+                "<b>Invalid 𝕏 post link.</b>\\n\\nSend a public link in the format https://x.com/username/status/123456.",
+                _x_bookmarks_cancel_keyboard(),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return True
+        state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
+        state["stage"] = "confirm"
+        await edit(
+            "<b>Confirm 𝕏 Bookmarks Order</b>\\n\\n"
+            f"Quantity: <b>{int(state['quantity']):,} bookmarks</b>\\n"
+            f"Cost: <b>{int(state['credits']):,} credits</b>\\n"
+            f"Target: <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\\n\\n"
+            "Confirm to reserve credits and submit your order.",
+            InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Confirm", callback_data="xbookmarks:confirm"),
+                InlineKeyboardButton(style="success", text="Cancel", callback_data="xbookmarks:cancel"),
+            ]]),
+        )
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        return True
+    return False
 
 
 @router.callback_query(F.data.startswith("xboost:"))
@@ -13726,6 +14043,9 @@ async def generate_from_text(
         pending_admin_action = await _restore_pending_admin_action(telegram_id)
         if pending_admin_action and await _handle_pending_admin_action(message):
             return
+
+    if not is_reader_event and message.text and await _x_bookmarks_capture_input(message):
+        return
 
     if not is_reader_event and message.text and await _x_views_capture_input(message):
         return
