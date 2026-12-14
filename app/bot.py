@@ -5711,8 +5711,14 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
             InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
         ]])
-        await call.message.edit_text(submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
-        await call.bot.send_message(telegram_id, submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        try:
+            await call.message.edit_text(submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        except Exception:
+            logger.exception("[BOOKMARKS] Could not edit original submitted-order message")
+        try:
+            await call.bot.send_message(telegram_id, submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        except Exception:
+            logger.exception("[BOOKMARKS] Could not send submitted-order alert")
     except TheOwletError as exc:
         if exc.uncertain:
             await x_bookmarks.update_order(
@@ -5756,8 +5762,14 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
                 InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
             ]])
-            await call.message.edit_text(failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
-            await call.bot.send_message(telegram_id, failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            try:
+                await call.message.edit_text(failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            except Exception:
+                logger.exception("[BOOKMARKS] Could not edit original failed-order message")
+            try:
+                await call.bot.send_message(telegram_id, failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            except Exception:
+                logger.exception("[BOOKMARKS] Could not send failed-order alert")
             await x_bookmarks.mark_failure_notified(order_id)
     except Exception:
         logger.exception("[X_BOOKMARKS] Unexpected submission error for order %s", order_id[:8])
@@ -6091,8 +6103,14 @@ async def x_repost_confirm(call: CallbackQuery):
             InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
             InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
         ]])
-        await call.message.edit_text(submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
-        await call.bot.send_message(telegram_id, submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        try:
+            await call.message.edit_text(submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        except Exception:
+            logger.exception("[REPOST] Could not edit original submitted-order message")
+        try:
+            await call.bot.send_message(telegram_id, submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard)
+        except Exception:
+            logger.exception("[REPOST] Could not send submitted-order alert")
     except RssError as exc:
         if exc.uncertain:
             await x_repost.update_order(
@@ -6146,8 +6164,14 @@ async def x_repost_confirm(call: CallbackQuery):
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
                 InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
             ]])
-            await call.message.edit_text(failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
-            await call.bot.send_message(telegram_id, failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            try:
+                await call.message.edit_text(failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            except Exception:
+                logger.exception("[REPOST] Could not edit original failed-order message")
+            try:
+                await call.bot.send_message(telegram_id, failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            except Exception:
+                logger.exception("[REPOST] Could not send failed-order alert")
             await x_repost.mark_failure_notified(order_id)
     except Exception:
         logger.exception("[X_REPOST] Unexpected submission error for order %s", order_id[:8])
