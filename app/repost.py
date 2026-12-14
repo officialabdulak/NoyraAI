@@ -227,12 +227,12 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
 
     if completed:
         body = (
-            "<b>𝕏 Repost Order Completed</b>\\n\\n"
-            "Your 𝕏 Repost order has been successfully completed!\\n\\n"
-            f"Order ID: <code>{short_id}</code>\\n"
-            f"Quantity: <b>{quantity:,} reposts</b>\\n"
-            f"Credits used: <b>{credits:,} credits</b>\\n\\n"
-            "<b>Completed</b>\\n"
+            "<b>𝕏 Repost Order Completed</b>\n\n"
+            "Your 𝕏 Repost order has been successfully completed!\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
+            f"Quantity: <b>{quantity:,} reposts</b>\n"
+            f"Credits used: <b>{credits:,} credits</b>\n\n"
+            "<b>Completed</b>\n"
             "Thank you for using Noyra!"
         )
         await _edit_original_order_message(bot, order, body)
@@ -251,20 +251,20 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     intro = "Your order was cancelled by the provider." if cancelled else "Unfortunately, your repost order could not be completed."
     if refunded:
         body = (
-            f"<b>{title}</b>\\n\\n{intro}\\n\\n"
-            f"Order ID: <code>{short_id}</code>\\n"
-            f"Quantity: <b>{quantity:,} reposts</b>\\n"
-            f"Order cost: <b>{credits:,} credits</b>\\n\\n"
-            f"<b>{credits:,} credits refunded</b>\\n"
+            f"<b>{title}</b>\n\n{intro}\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
+            f"Quantity: <b>{quantity:,} reposts</b>\n"
+            f"Order cost: <b>{credits:,} credits</b>\n\n"
+            f"<b>{credits:,} credits refunded</b>\n"
             "Your credits have been returned to your balance."
         )
     else:
         body = (
-            "<b>𝕏 Repost Refund Update</b>\\n\\n"
-            "Your order failed, but we couldn't automatically confirm the refund.\\n\\n"
-            f"Order ID: <code>{short_id}</code>\\n"
-            f"Refund amount: <b>{credits:,} credits</b>\\n\\n"
-            "<b>Under review</b>\\n"
+            "<b>𝕏 Repost Refund Update</b>\n\n"
+            "Your order failed, but we couldn't automatically confirm the refund.\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
+            f"Refund amount: <b>{credits:,} credits</b>\n\n"
+            "<b>Under review</b>\n"
             "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
         )
     await _edit_original_order_message(bot, order, body)
