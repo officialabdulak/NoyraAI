@@ -5723,7 +5723,6 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
             )
             refunded = await x_bookmarks.refund_order(order_id, reason=str(exc))
-            await x_bookmarks.mark_failure_notified(order_id)
             await call.message.answer(
                 "<b>𝕏 Bookmarks order could not be submitted.</b>\n\n"
                 + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
@@ -5731,6 +5730,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 parse_mode=ParseMode.HTML,
                 reply_markup=_x_bookmarks_keyboard(),
             )
+            await x_bookmarks.mark_failure_notified(order_id)
     except Exception:
         logger.exception("[X_BOOKMARKS] Unexpected submission error for order %s", order_id[:8])
         await x_bookmarks.update_order(
