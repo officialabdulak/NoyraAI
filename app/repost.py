@@ -217,7 +217,10 @@ async def _edit_original_order_message(bot, order: dict, body: str, *, reply_mar
     except Exception:
         logger.info("[%s] Could not edit original order message %s; sending fallback",
                     "REPOST", str(order.get("id", ""))[:8], exc_info=True)
-        return Falsebot, order: dict, *, completed: bool) -> None:
+        return False
+
+
+async def _notify(bot, order: dict, *, completed: bool) -> None:
     telegram_id = int(order["telegram_id"])
     quantity = int(order["quantity"])
     credits = int(order["credits"])
