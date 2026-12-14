@@ -10070,6 +10070,7 @@ async def the_owlet_control_open(call: CallbackQuery):
         "Browse its service catalogue. No user orders are placed from this control yet.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="theowlet:balance")],
             [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
             [InlineKeyboardButton(style="success", text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
             [InlineKeyboardButton(style="success", text="Fetch X Likes Services", callback_data="theowlet:likes")],
