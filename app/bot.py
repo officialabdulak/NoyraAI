@@ -14069,9 +14069,6 @@ async def generate_from_text(
     if not is_reader_event and message.text and await _x_bookmarks_capture_input(message):
         return
 
-    if not is_reader_event and message.text and await _bookmarks_capture_input(message):
-        return
-
     if not is_reader_event and message.text and await _x_views_capture_input(message):
         return
 
