@@ -30114,13 +30114,21 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
         int(telegram_id),
     )
     subscription_allowance = await conn.fetchval(
-        """SELECT daily_allowance FROM user_subscriptions
+        """SELECT CASE
+                 WHEN pending_daily_allowance IS NOT NULL
+                  AND pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
+                 THEN pending_daily_allowance
+                 ELSE daily_allowance
+               END
+           FROM user_subscriptions
            WHERE telegram_id=$1 AND status='active' AND expires_at>NOW()
            ORDER BY expires_at DESC LIMIT 1""",
         int(telegram_id),
     )
     # Insider access is a separate privilege and does not grant a paid daily quota.
-    allowance = 100 if role == "admin" else (500 if subscription_allowance is not None else 5)
+    allowance = 100 if role == "admin" else (
+        int(subscription_allowance) if subscription_allowance is not None else 5
+    )
     await conn.execute(
         """
         INSERT INTO daily_credit_allowances(telegram_id,allowance_date,remaining)
@@ -30254,7 +30262,18 @@ async def get_credit_balances(telegram_id: int) -> dict[str, int]:
                          THEN 100
                          WHEN EXISTS(SELECT 1 FROM user_subscriptions us
                            WHERE us.telegram_id=u.telegram_id AND us.status='active' AND us.expires_at>NOW())
-                         THEN 500
+                         THEN LEAST(1000,COALESCE((
+                             SELECT CASE
+                                      WHEN us.pending_daily_allowance IS NOT NULL
+                                       AND us.pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
+                                      THEN us.pending_daily_allowance
+                                      ELSE us.daily_allowance
+                                    END
+                             FROM user_subscriptions us
+                             WHERE us.telegram_id=u.telegram_id
+                               AND us.status='active' AND us.expires_at>NOW()
+                             ORDER BY us.expires_at DESC LIMIT 1
+                         ),5))
                          ELSE 5
                        END AS daily_limit,
                        FALSE AS unlimited
