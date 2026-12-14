@@ -146,7 +146,7 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
             f"Your {linked_views} order has been successfully completed.\n\n"
             f"<code>Views: {quantity:,}</code>\n"
             f"<code>Credits used: 💳 {credits:,}</code>\n\n"
-            "Enjoy your boosted reach!"
+            "<code>Enjoy your boosted reach!</code>"
         )
     else:
         quantity = int(order.get("quantity") or 0)
@@ -156,7 +156,7 @@ async def _notify_completed(bot, order: dict, delivery: str) -> None:
             f"Your {linked_views} order has been successfully completed.\n\n"
             f"<code>Views: {quantity:,}</code>\n"
             f"<code>Credits used: 💳 {credits:,}</code>\n\n"
-            "Enjoy your boosted reach!"
+            "<code>Enjoy your boosted reach!</code>"
         )
     try:
         try:
