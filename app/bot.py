@@ -6746,14 +6746,16 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
         # history, to avoid unnecessary provider API calls during pagination.
         progress = await _x_views_order_progress(item, refresh_provider=True)
         short_id = str(item["id"])[:8].upper()
-        lines.append(
-            f"\n<code>Order ID: {short_id}</code>"
-            f"\n<code>Quantity: {progress['quantity']:,} views</code>"
-            f"\n<code>Credits: {progress['credits']:,}</code>"
-            f"\n<code>Status: {progress['display_status']}</code>"
-            f"\n<code>Delivered: {progress['delivered']:,}</code>"
-            f"\n<code>Remaining: {progress['remaining']:,}</code>"
-        )
+        order_lines = [
+            f"\n<code>Order ID: {short_id}</code>",
+            f"\n<code>Quantity: {progress['quantity']:,} views</code>",
+            f"\n<code>Credits: {progress['credits']:,}</code>",
+            f"\n<code>Status: {progress['display_status']}</code>",
+            f"\n<code>Delivered: {progress['delivered']:,}</code>",
+        ]
+        if order_filter == "processing":
+            order_lines.append(f"\n<code>Remaining: {progress['remaining']:,}</code>")
+        lines.append("".join(order_lines))
         post_url = str(item.get("post_url") or "").strip()
         if post_url.startswith(("https://x.com/", "https://twitter.com/")):
             valid_tweet_links.append(post_url)
