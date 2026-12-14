@@ -3850,7 +3850,7 @@ async def subscribe_naira(call: CallbackQuery):
         f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n\n"
         f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code>\n\n"
         f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n"
-        "Do not transfer after expiry.",
+        "<code>Do not transfer after expiry.</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
