@@ -6925,7 +6925,7 @@ async def _x_repost_capture_input(message: Message) -> bool:
         await edit(
             "<code>Confirm 𝕏 Repost Order</code>\n\n"
             f"<code>Quantity: {int(state['quantity']):,} reposts</code>\n"
-            f"<code>Cost: 💳 {int(state['credits']):,} credits</code>\n"
+            f"<code>Cost: {int(state['credits']):,} credits</code>\n"
             f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
             "Confirm to reserve credits and submit your order.",
             InlineKeyboardMarkup(inline_keyboard=[[
