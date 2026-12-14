@@ -2719,7 +2719,7 @@ async def _show_crypto_payment_methods(
     rows = _payment_method_keyboard_rows(methods, credits)
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")])
     await call.message.edit_text(
-        f"<b>Crypto Pay — choose network</b>\n\nPurchase: {credits:,} credits"
+        f"<b>Crypto Pay — choose network</b>\n\nPurchase: 💳 {credits:,} credits"
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
@@ -2733,7 +2733,7 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
             await _show_active_payment(call, active_intent)
             return
     await call.message.edit_text(
-        f"<code>Choose payment method</code>\n\n<code>Purchase: {credits:,} credits</code>"
+        f"<code>Choose payment method</code>\n\n<code>Purchase: 💳 {credits:,} credits</code>"
         + _credit_purchase_promo_text(credits),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -15046,7 +15046,7 @@ async def generate_from_text(
         rows = _payment_method_keyboard_rows(methods, credits)
         rows.append([InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")])
         await message.bot.edit_message_text(
-            f"<b>Choose payment network</b>\n\nPurchase: {credits:,} credits"
+            f"<b>Choose payment network</b>\n\nPurchase: 💳 {credits:,} credits"
         + _credit_purchase_promo_text(credits),
             chat_id=chat_id, message_id=message_id,
             parse_mode=ParseMode.HTML,
