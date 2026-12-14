@@ -5698,13 +5698,13 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             provider_response=payload,
         )
         submitted_body = (
-            "<b>𝕏 Bookmarks Order Submitted</b>\\n\\n"
-            "Your order has been successfully submitted!\\n\\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>\\n"
-            f"Post: <a href=\\\"{html.escape(str(state['url']), quote=True)}\\\">Open 𝕏 post</a>\\n"
-            f"Quantity: <b>{quantity:,} bookmarks</b>\\n"
-            f"Credits used: <b>{credits:,} credits</b>\\n\\n"
-            "<b>Processing</b>\\n"
+            "<b>𝕏 Bookmarks Order Submitted</b>\n\n"
+            "Your order has been successfully submitted!\n\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
+            f"Post: <a href=\\"{html.escape(str(state['url']), quote=True)}\\">Open 𝕏 post</a>\n"
+            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
+            f"Credits used: <b>{credits:,} credits</b>\n\n"
+            "<b>Processing</b>\n"
             "Your order is being processed. You'll receive another notification when it's completed."
         )
         order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
@@ -5752,13 +5752,12 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                     "<b>Under review</b>\n"
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
-            await call.message.answer(
-                failure_body, parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
-                ]]),
-            )
+            failure_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+            ]])
+            await call.message.edit_text(failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            await call.bot.send_message(telegram_id, failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
             await x_bookmarks.mark_failure_notified(order_id)
     except Exception:
         logger.exception("[X_BOOKMARKS] Unexpected submission error for order %s", order_id[:8])
@@ -6079,13 +6078,13 @@ async def x_repost_confirm(call: CallbackQuery):
             provider_response=payload,
         )
         submitted_body = (
-            "<b>𝕏 Repost Order Submitted</b>\\n\\n"
-            "Your order has been successfully submitted!\\n\\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>\\n"
-            f"Post: <a href=\\\"{html.escape(str(state['url']), quote=True)}\\\">Open 𝕏 post</a>\\n"
-            f"Quantity: <b>{quantity:,} reposts</b>\\n"
-            f"Credits used: <b>{credits:,} credits</b>\\n\\n"
-            "<b>Processing</b>\\n"
+            "<b>𝕏 Repost Order Submitted</b>\n\n"
+            "Your order has been successfully submitted!\n\n"
+            f"Order ID: <code>{order_id[:8].upper()}</code>\n"
+            f"Post: <a href=\\"{html.escape(str(state['url']), quote=True)}\\">Open 𝕏 post</a>\n"
+            f"Quantity: <b>{quantity:,} reposts</b>\n"
+            f"Credits used: <b>{credits:,} credits</b>\n\n"
+            "<b>Processing</b>\n"
             "Your order is being processed. You'll receive another notification when it's completed."
         )
         order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
@@ -6143,13 +6142,12 @@ async def x_repost_confirm(call: CallbackQuery):
                     "<b>Under review</b>\n"
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
-            await call.message.answer(
-                failure_body, parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
-                ]]),
-            )
+            failure_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+            ]])
+            await call.message.edit_text(failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
+            await call.bot.send_message(telegram_id, failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard)
             await x_repost.mark_failure_notified(order_id)
     except Exception:
         logger.exception("[X_REPOST] Unexpected submission error for order %s", order_id[:8])
