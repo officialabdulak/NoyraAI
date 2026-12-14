@@ -5696,15 +5696,18 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             provider_response=payload,
         )
         await call.message.answer(
-            "<b>Your 𝕏 Bookmarks order has been submitted.</b>\n\n"
-            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
-            f"Credits: <b>{credits:,}</b>\n"
+            "<b>𝕏 Bookmarks Order Submitted</b>\n\n"
+            "Your order has been successfully submitted!\n\n"
             f"Order ID: <code>{order_id[:8].upper()}</code>\n"
-            "Status: <b>Processing</b>",
+            f"Post: <a href=\"{html.escape(str(state['url']), quote=True)}\">Open 𝕏 post</a>\n"
+            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
+            f"Credits used: <b>{credits:,} credits</b>\n\n"
+            "<b>Processing</b>\n"
+            "Your order is being processed. You'll receive another notification when it's completed.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
             ]]),
         )
     except TheOwletError as exc:
@@ -5727,12 +5730,31 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
             )
             refunded = await x_bookmarks.refund_order(order_id, reason=str(exc))
+            if refunded:
+                failure_body = (
+                    "<b>𝕏 Bookmarks Order Failed</b>\n\n"
+                    "Unfortunately, your bookmarks order could not be completed.\n\n"
+                    f"Order ID: <code>{order_id[:8].upper()}</code>\n"
+                    f"Quantity: <b>{quantity:,} bookmarks</b>\n"
+                    f"Order cost: <b>{credits:,} credits</b>\n\n"
+                    f"<b>{credits:,} credits refunded</b>\n"
+                    "Your credits have been returned to your balance."
+                )
+            else:
+                failure_body = (
+                    "<b>𝕏 Bookmarks Refund Update</b>\n\n"
+                    "Your order failed, but we couldn't automatically confirm the refund.\n\n"
+                    f"Order ID: <code>{order_id[:8].upper()}</code>\n"
+                    f"Refund amount: <b>{credits:,} credits</b>\n\n"
+                    "<b>Under review</b>\n"
+                    "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
+                )
             await call.message.answer(
-                "<b>𝕏 Bookmarks order could not be submitted.</b>\n\n"
-                + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
-                   else "Your refund is being reviewed."),
-                parse_mode=ParseMode.HTML,
-                reply_markup=_x_bookmarks_keyboard(),
+                failure_body, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+                ]]),
             )
             await x_bookmarks.mark_failure_notified(order_id)
     except Exception:
@@ -6052,15 +6074,18 @@ async def x_repost_confirm(call: CallbackQuery):
             provider_response=payload,
         )
         await call.message.answer(
-            "<b>Your 𝕏 Repost order has been submitted.</b>\n\n"
-            f"Quantity: <b>{quantity:,} reposts</b>\n"
-            f"Credits: <b>{credits:,}</b>\n"
+            "<b>𝕏 Repost Order Submitted</b>\n\n"
+            "Your order has been successfully submitted!\n\n"
             f"Order ID: <code>{order_id[:8].upper()}</code>\n"
-            "Status: <b>Processing</b>",
+            f"Post: <a href=\"{html.escape(str(state['url']), quote=True)}\">Open 𝕏 post</a>\n"
+            f"Quantity: <b>{quantity:,} reposts</b>\n"
+            f"Credits used: <b>{credits:,} credits</b>\n\n"
+            "<b>Processing</b>\n"
+            "Your order is being processed. You'll receive another notification when it's completed.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
             ]]),
         )
     except RssError as exc:
@@ -6093,11 +6118,31 @@ async def x_repost_confirm(call: CallbackQuery):
                 provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
             )
             refunded = await x_repost.refund_order(order_id, reason=str(exc))
+            if refunded:
+                failure_body = (
+                    "<b>𝕏 Repost Order Failed</b>\n\n"
+                    "Unfortunately, your repost order could not be completed.\n\n"
+                    f"Order ID: <code>{order_id[:8].upper()}</code>\n"
+                    f"Quantity: <b>{quantity:,} reposts</b>\n"
+                    f"Order cost: <b>{credits:,} credits</b>\n\n"
+                    f"<b>{credits:,} credits refunded</b>\n"
+                    "Your credits have been returned to your balance."
+                )
+            else:
+                failure_body = (
+                    "<b>𝕏 Repost Refund Update</b>\n\n"
+                    "Your order failed, but we couldn't automatically confirm the refund.\n\n"
+                    f"Order ID: <code>{order_id[:8].upper()}</code>\n"
+                    f"Refund amount: <b>{credits:,} credits</b>\n\n"
+                    "<b>Under review</b>\n"
+                    "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
+                )
             await call.message.answer(
-                "<b>𝕏 Repost order could not be submitted.</b>\n\n"
-                + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
-                   else "Your refund is being reviewed."),
-                parse_mode=ParseMode.HTML, reply_markup=_x_repost_keyboard(),
+                failure_body, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+                ]]),
             )
             await x_repost.mark_failure_notified(order_id)
     except Exception:

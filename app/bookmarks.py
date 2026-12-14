@@ -8,6 +8,7 @@ import uuid
 from . import repository
 from .db import pool
 from .the_owlet import TheOwletError, the_owlet_client
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
@@ -188,36 +189,67 @@ async def list_orders(telegram_id: int, *, limit: int = 20) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def _notification_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+    ]])
+
+
 async def _notify(bot, order: dict, *, completed: bool) -> None:
     telegram_id = int(order["telegram_id"])
     quantity = int(order["quantity"])
     credits = int(order["credits"])
     order_id = str(order["id"])
+    short_id = order_id[:8].upper()
+    status = str(order.get("status") or "").lower()
+
     if completed:
         body = (
-            "<b>Your 𝕏 Bookmarks order is completed.</b>\n\n"
+            "<b>𝕏 Bookmarks Order Completed</b>\n\n"
+            "Your 𝕏 Bookmarks order has been successfully completed!\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
             f"Quantity: <b>{quantity:,} bookmarks</b>\n"
-            f"Credits used: <b>{credits:,}</b>\n"
-            f"Order ID: <code>{order_id[:8].upper()}</code>"
+            f"Credits used: <b>{credits:,} credits</b>\n\n"
+            "<b>Completed</b>\n"
+            "Thank you for using Noyra!"
         )
-        await bot.send_message(telegram_id, body)
+        await bot.send_message(telegram_id, body, parse_mode="HTML", reply_markup=_notification_keyboard())
         await pool().execute(
             """UPDATE x_bookmarks_orders SET completed_notified_at=NOW()
                WHERE id=$1 AND completed_notified_at IS NULL""", uuid.UUID(order_id)
         )
-    else:
-        refunded = (str(order.get("status") or "") == "refunded") or await refund_order(order_id, reason=str(order.get("failure_reason") or "Provider failed"))
+        return
+
+    refunded = status == "refunded"
+    if not refunded:
+        refunded = await refund_order(order_id, reason=str(order.get("failure_reason") or "Provider failed"))
+    cancelled = status == "cancelled" or "cancelled" in str(order.get("failure_reason") or "").lower()
+    title = "𝕏 Bookmarks Order Cancelled" if cancelled else "𝕏 Bookmarks Order Failed"
+    intro = "Your order was cancelled by the provider." if cancelled else "Unfortunately, your bookmark order could not be completed."
+    if refunded:
         body = (
-            "<b>Your 𝕏 Bookmarks order failed.</b>\n\n"
-            f"Quantity: {quantity:,} bookmarks\n"
-            + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
-               else "Your refund is being reviewed. Please contact support.")
+            f"<b>{title}</b>\n\n{intro}\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
+            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
+            f"Order cost: <b>{credits:,} credits</b>\n\n"
+            f"<b>{credits:,} credits refunded</b>\n"
+            "Your credits have been returned to your balance."
         )
-        await bot.send_message(telegram_id, body)
-        await pool().execute(
-            """UPDATE x_bookmarks_orders SET failure_notified_at=NOW()
-               WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
+    else:
+        body = (
+            "<b>𝕏 Bookmarks Refund Update</b>\n\n"
+            "Your order failed, but we couldn't automatically confirm the refund.\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
+            f"Refund amount: <b>{credits:,} credits</b>\n\n"
+            "<b>Under review</b>\n"
+            "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
         )
+    await bot.send_message(telegram_id, body, parse_mode="HTML", reply_markup=_notification_keyboard())
+    await pool().execute(
+        """UPDATE x_bookmarks_orders SET failure_notified_at=NOW()
+           WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
+    )
 
 
 async def bookmarks_delivery_worker(bot) -> None:
@@ -225,28 +257,29 @@ async def bookmarks_delivery_worker(bot) -> None:
         try:
             rows = await pool().fetch(
                 """SELECT * FROM x_bookmarks_orders
-                   WHERE (status IN ('processing','pending','in_progress','partial','failed','rejected','cancelled')
-                      AND (status IN ('failed','rejected','cancelled')
-                           OR (provider_order_id IS NOT NULL AND updated_at<NOW()-INTERVAL '45 seconds')))
+                   WHERE (status IN ('processing','pending','in_progress','partial')
+                          AND provider_order_id IS NOT NULL
+                          AND updated_at<NOW()-INTERVAL '45 seconds')
+                      OR (status IN ('failed','rejected','cancelled','refunded')
+                          AND failure_notified_at IS NULL)
                       OR (status='completed' AND completed_notified_at IS NULL)
-                      OR (status='refunded' AND failure_notified_at IS NULL)
                    ORDER BY updated_at LIMIT 100"""
             )
             for raw in rows:
                 order = dict(raw)
                 order_id = str(order["id"])
                 status = str(order["status"]).lower()
-                if status in {"failed","rejected","cancelled","refunded"}:
+                if status in {"failed", "rejected", "cancelled", "refunded"}:
                     try:
                         await _notify(bot, order, completed=False)
                     except Exception:
-                        logger.exception("[X_BOOKMARKS] Failed-order notification failed for %s", order_id[:8])
+                        logger.exception("[BOOKMARKS] Failed-order notification failed for %s", order_id[:8])
                     continue
                 if status == "completed":
                     try:
                         await _notify(bot, order, completed=True)
                     except Exception:
-                        logger.exception("[X_BOOKMARKS] Completion notification failed for %s", order_id[:8])
+                        logger.exception("[BOOKMARKS] Completion notification failed for %s", order_id[:8])
                     continue
                 provider_id = str(order.get("provider_order_id") or "").strip()
                 if not provider_id:
@@ -255,22 +288,19 @@ async def bookmarks_delivery_worker(bot) -> None:
                     response = await the_owlet_client.order_status(provider_id)
                     if not isinstance(response, dict):
                         continue
-                    raw_status = str(response.get("status") or "").strip().lower().replace(" ","_").replace("-","_")
-                    normalized = {"complete":"completed","success":"completed","finished":"completed",
-                                  "canceled":"cancelled","in_process":"processing"}.get(raw_status, raw_status)
-                    if normalized in {"completed","processing","pending","in_progress","partial","failed","rejected","cancelled"}:
-                        await update_order(order_id, status=normalized, provider_response=response)
-                        if normalized == "completed" and not order.get("completed_notified_at"):
-                            order["status"] = "completed"
-                            await _notify(bot, order, completed=True)
-                        elif normalized in {"failed","rejected","cancelled"}:
-                            order["status"] = normalized
-                            order["failure_reason"] = f"Provider status: {normalized}"
-                            await _notify(bot, order, completed=False)
+                    raw_status = str(response.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+                    normalized = {"complete": "completed", "success": "completed", "successful": "completed",
+                                  "finished": "completed", "canceled": "cancelled", "in_process": "processing",
+                                  "inprogress": "in_progress"}.get(raw_status, raw_status)
+                    if normalized in {"completed", "processing", "pending", "in_progress", "partial", "failed", "rejected", "cancelled"}:
+                        await update_order(
+                            order_id, status=normalized, provider_response=response,
+                            failure_reason=(f"Provider status: {normalized}" if normalized in {"failed", "rejected", "cancelled"} else None),
+                        )
                 except TheOwletError:
-                    logger.info("[X_BOOKMARKS] Status check unavailable for %s", order_id[:8])
+                    logger.info("[BOOKMARKS] Provider status check unavailable for %s", order_id[:8])
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("[X_BOOKMARKS] Delivery worker cycle failed")
+            logger.exception("[BOOKMARKS] Delivery worker cycle failed")
         await asyncio.sleep(60)
