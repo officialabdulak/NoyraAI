@@ -6749,7 +6749,7 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
         order_lines = [
             f"\n<code>Order ID: {short_id}</code>",
             f"\n<code>Quantity: {progress['quantity']:,} views</code>",
-            f"\n<code>Credits: {progress['credits']:,}</code>",
+            f"\n<code>Credits: 💳 {progress['credits']:,}</code>",
             f"\n<code>Status: {progress['display_status']}</code>",
             f"\n<code>Delivered: {progress['delivered']:,}</code>",
         ]
