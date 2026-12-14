@@ -5520,6 +5520,21 @@ async def x_boost_open(call: CallbackQuery):
     await call.answer()
 
 
+async def _notify_bookmarks_manual_review(bot, order_id: str, telegram_id: int, reason: str) -> None:
+    notice = (
+        "<b>𝕏 Bookmarks order needs manual provider verification</b>\\n\\n"
+        f"Order: <code>{html.escape(order_id[:8].upper())}</code>\\n"
+        f"Customer ID: <code>{int(telegram_id)}</code>\\n"
+        f"Reason: {html.escape(str(reason)[:500])}\\n\\n"
+        "Credits remain reserved. Do not submit a replacement until the provider confirms the original result."
+    )
+    for admin_id in get_settings().super_admin_ids:
+        try:
+            await bot.send_message(int(admin_id), notice, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.exception("[X_BOOKMARKS] Could not alert Super Admin %s", admin_id)
+
+
 def _x_bookmarks_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -5624,6 +5639,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
 
+    state["stage"] = "submitting"
     order_id = str(uuid.uuid4())
     quantity = int(state["quantity"])
     credits = quantity * 4
@@ -5634,9 +5650,11 @@ async def x_bookmarks_confirm(call: CallbackQuery):
         )
     except Exception:
         logger.exception("[X_BOOKMARKS] Could not reserve credits for user %s", telegram_id)
+        _pending_x_bookmarks.pop(telegram_id, None)
         await call.answer("Could not place the order. Your credits were not changed.", show_alert=True)
         return
     if not reserved:
+        _pending_x_bookmarks.pop(telegram_id, None)
         await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
         return
 
@@ -5657,6 +5675,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 order_id, status="checking", provider_response=payload,
                 failure_reason="Provider response did not include an order ID; manual reconciliation required.",
             )
+            await _notify_bookmarks_manual_review(call.bot, order_id, telegram_id, "Provider response did not include an order ID")
             await call.message.answer(
                 "<b>Order received for verification.</b>\n\n"
                 "The provider did not return an order ID. Your credits remain reserved while we verify the submission. "
@@ -5687,6 +5706,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 provider_response={"submission":"uncertain","message":str(exc)[:300]},
                 failure_reason="Provider submission outcome is uncertain; manual reconciliation required.",
             )
+            await _notify_bookmarks_manual_review(call.bot, order_id, telegram_id, str(exc))
             await call.message.answer(
                 "<b>Submission is being verified.</b>\n\n"
                 "The provider connection ended before confirmation. Your credits remain reserved to prevent a duplicate charge. "
@@ -5713,6 +5733,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             provider_response={"submission":"unexpected_error"},
             failure_reason="Unexpected submission error; manual reconciliation required.",
         )
+        await _notify_bookmarks_manual_review(call.bot, order_id, telegram_id, "Unexpected provider submission error")
         await call.message.answer(
             "<b>Order status needs verification.</b>\n\n"
             "Your credits remain reserved. Please do not retry the same order while we check with the provider.",
