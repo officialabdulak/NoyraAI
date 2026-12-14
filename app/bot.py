@@ -7704,7 +7704,7 @@ async def _show_super_admin_revenue(target) -> None:
     naira = await pool().fetchrow("""SELECT
         COALESCE((SELECT SUM(amount_ngn) FROM paystack_transactions WHERE status='paid'),0)
         + COALESCE((SELECT SUM(amount_ngn) FROM volboo_payment_events WHERE status='processed'),0) total_ngn""")
-    crypto = await pool().fetchrow("""SELECT COALESCE(SUM(p.amount),0) total_usd FROM payments p
+    crypto = await pool().fetchrow("""SELECT COALESCE(SUM(p.amount),0) AS total_usd FROM payments p
         JOIN payment_intents pi ON pi.id=p.intent_id
         WHERE p.status='swept' AND UPPER(COALESCE(pi.token_symbol,'')) IN ('USDT','USDC','DAI')""")
     body = "\n".join([
