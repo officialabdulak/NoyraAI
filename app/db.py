@@ -1519,26 +1519,6 @@ INSERT INTO x_views_bonus_campaigns(
 VALUES('feedback_reward_202612','Noyra Feedback Reward',50,90,0)
 ON CONFLICT(campaign_id) DO NOTHING;
 
--- Isolated customer X Bookmarks orders; never shares X Views bonus balances.
-CREATE TABLE IF NOT EXISTS bookmarks_orders (
-    id UUID PRIMARY KEY,
-    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
-    post_url TEXT NOT NULL,
-    quantity INTEGER NOT NULL CHECK (quantity BETWEEN 10 AND 2500),
-    credits BIGINT NOT NULL CHECK (credits = quantity * 4),
-    provider TEXT NOT NULL DEFAULT 'the_owlet',
-    provider_order_id TEXT,
-    status TEXT NOT NULL DEFAULT 'submitting'
-      CHECK (status IN ('submitting','checking','processing','pending','in_progress','partial','completed','rejected','failed','refunded','cancelled')),
-    provider_response JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS ix_bookmarks_orders_user_created
-ON bookmarks_orders(telegram_id,created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_bookmarks_orders_provider
-ON bookmarks_orders(provider_order_id) WHERE provider_order_id IS NOT NULL;
-
 """
 
 
