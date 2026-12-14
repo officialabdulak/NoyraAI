@@ -169,6 +169,14 @@ async def refund_order(order_id: str, *, reason: str) -> bool:
             return True
 
 
+async def mark_failure_notified(order_id: str) -> None:
+    await pool().execute(
+        """UPDATE x_bookmarks_orders SET failure_notified_at=NOW()
+           WHERE id=$1 AND failure_notified_at IS NULL""",
+        uuid.UUID(str(order_id)),
+    )
+
+
 async def list_orders(telegram_id: int, *, limit: int = 20) -> list[dict]:
     rows = await pool().fetch(
         """SELECT * FROM x_bookmarks_orders WHERE telegram_id=$1
@@ -185,9 +193,9 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     order_id = str(order["id"])
     if completed:
         body = (
-            "<b>Your 𝕏 Bookmarks order is completed.</b>\\n\\n"
-            f"Quantity: <b>{quantity:,} bookmarks</b>\\n"
-            f"Credits used: <b>{credits:,}</b>\\n"
+            "<b>Your 𝕏 Bookmarks order is completed.</b>\n\n"
+            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
+            f"Credits used: <b>{credits:,}</b>\n"
             f"Order ID: <code>{order_id[:8].upper()}</code>"
         )
         await bot.send_message(telegram_id, body)
@@ -198,8 +206,8 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     else:
         refunded = (str(order.get("status") or "") == "refunded") or await refund_order(order_id, reason=str(order.get("failure_reason") or "Provider failed"))
         body = (
-            "<b>Your 𝕏 Bookmarks order failed.</b>\\n\\n"
-            f"Quantity: {quantity:,} bookmarks\\n"
+            "<b>Your 𝕏 Bookmarks order failed.</b>\n\n"
+            f"Quantity: {quantity:,} bookmarks\n"
             + (f"<b>{credits:,} credits have been refunded.</b>" if refunded
                else "Your refund is being reviewed. Please contact support.")
         )
