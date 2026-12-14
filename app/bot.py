@@ -2845,18 +2845,20 @@ async def paystack_close_checkout(call: CallbackQuery):
         plan = next((p for p in await subscriptions.list_plans() if str(p["id"]) == plan_id), None)
         if plan:
             is_admin = await role_for(call.from_user.id) == "admin"
-            allowance_line = (
-                "Generation: <b>Unlimited while active</b>\n"
-                if is_admin
-                else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
-            )
             price_text = format(Decimal(str(plan["price_usd"])).normalize(), "f")
+            plan_details = (
+                f"{html.escape(str(plan['name']))}\n"
+                f"Price: ${price_text}\n"
+                + (
+                    "Generation: Unlimited while active\n"
+                    if is_admin
+                    else f"Daily Credits: 💳 {int(plan['daily_allowance']):,} Credits\n"
+                )
+                + f"Duration: {int(plan['duration_days'])} days"
+            )
             await call.message.edit_text(
-                f"<b>{html.escape(str(plan['name']))}</b>\n"
-                f"Price: <b>${price_text}</b>\n"
-                + allowance_line
-                + f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
-                + "Choose how you want to pay:",
+                f"<code>{plan_details}</code>\n\n"
+                + "<code>Choose how you want to pay:</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [
@@ -3803,18 +3805,20 @@ async def subscribe_plan(call: CallbackQuery):
         await call.answer("That plan is no longer available.", show_alert=True)
         return
     is_admin = await role_for(call.from_user.id) == "admin"
-    allowance_line = (
-        "Generation: <b>Unlimited while active</b>\n"
-        if is_admin
-        else f"Daily allowance: <b>{int(plan['daily_allowance']):,}</b>\n"
-    )
     price_text = format(Decimal(str(plan["price_usd"])).normalize(), "f")
+    plan_details = (
+        f"{html.escape(str(plan['name']))}\n"
+        f"Price: ${price_text}\n"
+        + (
+            "Generation: Unlimited while active\n"
+            if is_admin
+            else f"Daily Credits: 💳 {int(plan['daily_allowance']):,} Credits\n"
+        )
+        + f"Duration: {int(plan['duration_days'])} days"
+    )
     await call.message.edit_text(
-        f"<b>{html.escape(str(plan['name']))}</b>\n"
-        f"Price: <b>${price_text}</b>\n"
-        + allowance_line
-        + f"Duration: <b>{int(plan['duration_days'])} days</b>\n\n"
-        + "Choose how you want to pay:",
+        f"<code>{plan_details}</code>\n\n"
+        + "<code>Choose how you want to pay:</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
