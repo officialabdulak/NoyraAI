@@ -5497,7 +5497,8 @@ def _x_boost_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="𝕏 Likes", callback_data="xboost:likes"),
         ],
         [
-            InlineKeyboardButton(style="success", text="𝕏 Followers", callback_data="xboost:followers"),\n            InlineKeyboardButton(style="success", text="𝕏 Bookmarks", callback_data="xboost:bookmarks"),
+            InlineKeyboardButton(style="success", text="𝕏 Followers", callback_data="xboost:followers"),
+            InlineKeyboardButton(style="success", text="𝕏 Bookmarks", callback_data="xboost:bookmarks"),
             InlineKeyboardButton(style="success", text="𝕏 Repost", callback_data="xboost:repost"),
         ],
         [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
@@ -8521,7 +8522,8 @@ def _smm_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="smm:balance"),
             InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="smm:services"),
         ],
-        [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Control", callback_data="theowlet:open")],\n        [InlineKeyboardButton(style="success", text="Really Simple Social Control", callback_data="rss:open")],
+        [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Control", callback_data="theowlet:open")],
+        [InlineKeyboardButton(style="success", text="Really Simple Social Control", callback_data="rss:open")],
         [InlineKeyboardButton(style="success", text="← Admin Panel", callback_data="reply_admin:home")],
     ])
 
