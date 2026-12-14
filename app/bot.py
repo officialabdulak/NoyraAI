@@ -3851,8 +3851,9 @@ async def subscribe_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     await call.message.edit_text(
-        f"<code>Naira Pay · {html.escape(checkout['plan_name'])}</code>\n\n"
-        f"Amount: <code>₦{int(checkout['amount_ngn']):,}</code> · Duration: <code>{int(checkout['duration_days'])} days</code>\n\n"
+        "<code>Naira Pay</code>\n"
+        f"<code>{html.escape(checkout['plan_name'])} Subscription</code>\n\n"
+        f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code> · <b>Duration:</b> <code>{int(checkout['duration_days'])} days</code>\n\n"
         f"<b>Bank:</b> <code>{html.escape(checkout['bank_name'])}</code>\n"
         f"<b>Account name:</b> <code>{html.escape(checkout['account_name'])}</code>\n"
         f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n\n"
