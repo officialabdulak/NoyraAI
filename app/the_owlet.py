@@ -64,11 +64,6 @@ class TheOwletClient:
     async def order_status(self, order_id: str):
         return await self.request("status", order=str(order_id))
 
-    async def add_order(self, service_id: int, link: str, quantity: int):
-        return await self.request("add", service=int(service_id), link=link, quantity=int(quantity))
-
-    async def order_status(self, order_id: str):
-        return await self.request("status", order=str(order_id))
 
 
 the_owlet_client = TheOwletClient()
