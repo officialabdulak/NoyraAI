@@ -5861,7 +5861,7 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
     return False
 
 
-@router.callback_query(F.data.startswith("xboost:"))
+@router.callback_query(F.data.in_({"xboost:likes", "xboost:followers"}))
 async def x_boost_unavailable(call: CallbackQuery):
     service = call.data.rsplit(":", 1)[-1]
     service_names = {

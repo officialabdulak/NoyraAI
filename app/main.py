@@ -101,6 +101,7 @@ feature_announcement_task: asyncio.Task | None = None
 noyra_engage_broadcast_task: asyncio.Task | None = None
 x_views_delivery_task: asyncio.Task | None = None
 bookmarks_delivery_task: asyncio.Task | None = None
+repost_delivery_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
 purchase_alert_task: asyncio.Task | None = None
@@ -391,7 +392,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, repost_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
 
     logger.info("Starting Noyra AI...")
 
@@ -699,6 +700,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("X Bookmarks delivery worker stopped with an error")
         bookmarks_delivery_task = None
+
+        if repost_delivery_task and not repost_delivery_task.done():
+            repost_delivery_task.cancel()
+            try:
+                await repost_delivery_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("X Repost delivery worker stopped with an error")
+        repost_delivery_task = None
 
         if feedback_prompt_task and not feedback_prompt_task.done():
             feedback_prompt_task.cancel()
