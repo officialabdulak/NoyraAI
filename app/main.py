@@ -30,6 +30,7 @@ from .feature_announcement import feature_announcement_worker
 from .noyra_engage_broadcast import noyra_engage_broadcast_worker
 from .x_views_delivery import x_views_delivery_worker
 from . import bookmarks as x_bookmarks
+from . import repost as x_repost
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 
 
@@ -396,6 +397,7 @@ async def lifespan(app: FastAPI):
 
     await connect(settings.DATABASE_URL)
     await x_bookmarks.ensure_schema()
+    await x_repost.ensure_schema()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
     # Wallet encryption is permanent: startup must never generate or rotate this key.
@@ -551,6 +553,11 @@ async def lifespan(app: FastAPI):
     bookmarks_delivery_task = asyncio.create_task(
         x_bookmarks.bookmarks_delivery_worker(bot),
         name="noyra-x-bookmarks-delivery",
+    )
+
+    repost_delivery_task = asyncio.create_task(
+        x_repost.repost_delivery_worker(bot),
+        name="noyra-x-repost-delivery",
     )
 
     feedback_prompt_task = asyncio.create_task(
