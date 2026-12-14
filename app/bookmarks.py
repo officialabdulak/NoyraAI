@@ -90,6 +90,7 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                    VALUES($1,$2,'debit',$3,'X Bookmarks order',$4::jsonb)""",
                 telegram_id, -credits, f"xbookmarks:{order_uuid}",
                 json.dumps({"source":"x_bookmarks_order","order_id":str(order_uuid),
+                            "purchased_credits_used":credits,
                             "giftable_credits_used":giftable_used}),
             )
             row = await conn.fetchrow(
@@ -144,6 +145,7 @@ async def refund_order(order_id: str, *, reason: str) -> bool:
                 int(order["telegram_id"]), int(order["credits"]),
                 f"xbookmarks-refund:{order_uuid}",
                 json.dumps({"source":"x_bookmarks_refund","order_id":str(order_uuid),
+                            "purchased_credits_restored":int(order["credits"]),
                             "giftable_credits_restored":giftable_used,"reason":str(reason)[:300]}),
             )
             if not inserted:
