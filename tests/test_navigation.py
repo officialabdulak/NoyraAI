@@ -104,5 +104,12 @@ def test_revenue_buyer_subscriber_and_payment_method_pages():
     assert "p.status='swept'" in source
     assert "user_subscriptions" in source
     assert "<code>" in source
+    assert "Recent users who purchased credits." in source
+    assert 'text="Search Buyer"' in source
+    assert 'callback_data="revenue:buyer_search"' in source
+    assert "Noyra ID:" in source
+    assert "Complete Credit Purchase History" in source
+    assert "repository.find_user_account(raw)" in source
+    assert "ORDER BY at DESC\"\"\", uid)" in source
 
 
