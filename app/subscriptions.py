@@ -360,6 +360,7 @@ async def activate_naira_subscription_payment(
     allowance = int(plan["daily_allowance"])
     pending_allowance = None
     pending_allowance_date = None
+    from datetime import timedelta
     if current and allowance == 400:
         allowance = int(current["daily_allowance"])
         pending_allowance = current["pending_daily_allowance"]
@@ -372,7 +373,6 @@ async def activate_naira_subscription_payment(
             pending_allowance = 400
             pending_allowance_date = datetime.now(timezone.utc).date() + timedelta(days=1)
     starts = current["expires_at"] if current else datetime.now(timezone.utc)
-    from datetime import timedelta
     expires = starts + timedelta(days=int(plan["duration_days"]))
     if current:
         await conn.execute(
