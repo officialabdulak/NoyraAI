@@ -6515,7 +6515,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
         }
         await _save_durable_x_views_state(int(call.from_user.id), _pending_x_views[int(call.from_user.id)])
         await call.message.edit_text(
-            f"<b>Quick Drip</b> · {rate} Credits per 1,000 views · Choose a package.",
+            f"<code>Quick Drip · {rate} Credits per 1,000 views · Choose a package.</code>",
             parse_mode=ParseMode.HTML, reply_markup=_x_views_package_keyboard(delivery, rate),
         )
     await call.answer()
