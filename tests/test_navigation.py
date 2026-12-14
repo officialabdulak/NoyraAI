@@ -70,7 +70,8 @@ def test_super_admin_dashboard_has_standalone_revenue_button_and_route():
     assert 'text="My Dashboard", callback_data="user_dashboard:open"' in source
     assert 'text="← Back", callback_data="super_admin:system"' in source
     assert 'f"{crypto_total:,.2f}"' in source
-    assert 'InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),\n            InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")' in source
+    assert 'text="Buyers", callback_data="revenue:buyers"' in source
+    assert 'text="Pay Methods", callback_data="revenue:paymethods"' in source
 
 
 def test_super_admin_dd_flow_requires_explicit_paid_or_gift_pool_choice():
@@ -92,3 +93,14 @@ def test_runtime_admin_deduction_uses_selected_credit_pool():
     assert '"credit_pool":credit_pool' in source
     assert 'credit_pool == "pc"' in source
     assert 'credit_pool == "pc"' in source
+
+
+def test_revenue_buyer_subscriber_and_payment_method_pages():
+    source = inspect.getsource(bot)
+    for route in ("revenue:buyers", "revenue:credit_buyers:", "revenue:buyer:", "revenue:subscribers:", "revenue:subscriber:", "revenue:paymethods", "revenue:paymethod:"):
+        assert route in source
+    assert "status='paid' AND purpose='credits'" in source
+    assert "status='processed' AND credited_credits>0" in source
+    assert "p.status='swept'" in source
+    assert "user_subscriptions" in source
+    assert "<code>" in source
