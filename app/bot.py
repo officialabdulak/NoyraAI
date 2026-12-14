@@ -10012,11 +10012,35 @@ async def the_owlet_config_screen(call: CallbackQuery):
     )
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(style="success", text="Set / Replace The Owlet API Key", callback_data="theowlet:key_set")],
+        [InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="theowlet:balance")],
         [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
             [InlineKeyboardButton(style="success", text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
         [InlineKeyboardButton(style="success", text="← SMM API Settings", callback_data="smm:config")],
     ]))
     await call.answer()
+
+
+@router.callback_query(F.data == "theowlet:balance")
+async def the_owlet_wallet_balance(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.answer("Checking The Owlet wallet…")
+    try:
+        data = await the_owlet_client.balance()
+        balance = html.escape(str(data.get("balance", "Unavailable")))
+        currency = html.escape(str(data.get("currency", "")))
+        body = f"<b>The Owlet Wallet Balance</b>\\n\\n<b>Balance:</b> {balance} {currency}"
+    except TheOwletError as exc:
+        body = f"<b>The Owlet API</b>\\n\\n{html.escape(str(exc))}"
+    await call.message.edit_text(
+        body,
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Refresh Wallet Balance", callback_data="theowlet:balance")],
+            [InlineKeyboardButton(style="success", text="← The Owlet Settings", callback_data="theowlet:config")],
+        ]),
+    )
 
 
 @router.callback_query(F.data == "theowlet:key_set")
