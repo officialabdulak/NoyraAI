@@ -192,7 +192,7 @@ async def list_orders(telegram_id: int, *, limit: int = 20) -> list[dict]:
     rows = await pool().fetch(
         """SELECT * FROM x_bookmarks_orders WHERE telegram_id=$1
            ORDER BY created_at DESC LIMIT $2""",
-        int(telegram_id), max(1, min(100, int(limit))),
+        int(telegram_id), max(1, min(10000, int(limit))),
     )
     return [dict(row) for row in rows]
 
