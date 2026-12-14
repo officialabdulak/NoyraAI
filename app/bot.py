@@ -6099,6 +6099,7 @@ async def x_repost_confirm(call: CallbackQuery):
                    else "Your refund is being reviewed."),
                 parse_mode=ParseMode.HTML, reply_markup=_x_repost_keyboard(),
             )
+            await x_repost.mark_failure_notified(order_id)
     except Exception:
         logger.exception("[X_REPOST] Unexpected submission error for order %s", order_id[:8])
         await x_repost.update_order(

@@ -78,7 +78,6 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=balance-$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$2),
                        giftable_balance=GREATEST(0,giftable_balance-$3),
                        updated_at=NOW()
                    WHERE telegram_id=$1""",
@@ -168,6 +167,14 @@ async def refund_order(order_id: str, *, reason: str) -> bool:
                 order_uuid, str(reason)[:500],
             )
             return True
+
+
+async def mark_failure_notified(order_id: str) -> None:
+    await pool().execute(
+        """UPDATE x_repost_orders SET failure_notified_at=NOW()
+           WHERE id=$1 AND failure_notified_at IS NULL""",
+        uuid.UUID(str(order_id)),
+    )
 
 
 async def list_orders(telegram_id: int, *, limit: int = 20) -> list[dict]:
