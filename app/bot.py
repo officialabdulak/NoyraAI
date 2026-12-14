@@ -2466,13 +2466,70 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         )
         await call.answer("Bonus campaign awarded; notifications queued.")
         return
-    if action in {"likes_analytics", "repost_analytics", "bookmarks_analytics"}:
-        service_name = {
-            "likes_analytics": "Likes",
-            "repost_analytics": "Repost",
-            "bookmarks_analytics": "Bookmarks",
-        }[action]
-        await call.answer(f"{service_name} analytics isn't available yet.", show_alert=True)
+    service_actions = {
+        "likes_analytics": ("likes", "Likes", "likes"),
+        "repost_analytics": ("repost", "Repost", "reposts"),
+        "bookmarks_analytics": ("bookmarks", "Bookmarks", "bookmarks"),
+    }
+    if action in service_actions:
+        service, service_name, quantity_label = service_actions[action]
+        try:
+            analytics_page = max(0, int(action_parts[2])) if len(action_parts) > 2 else 0
+        except (TypeError, ValueError):
+            analytics_page = 0
+        page_size = 5
+        stats = await repository.get_x_boost_service_admin_analytics(
+            service, limit=page_size, offset=analytics_page * page_size
+        )
+        summary = stats["summary"]
+        total_buyers = int(summary["buyers"])
+        total_pages = max(1, (total_buyers + page_size - 1) // page_size)
+        analytics_page = min(analytics_page, total_pages - 1)
+        lines = [
+            f"<b>𝕏 {service_name} Analytics</b>",
+            "",
+            f"Total orders: <b>{int(summary['orders']):,}</b> • Unique buyers: <b>{total_buyers:,}</b>",
+            "",
+            f"{service_name} ordered: <b>{int(summary['quantity_ordered']):,}</b> • Credits spent: <b>{int(summary['credits_charged']):,}</b>",
+            "",
+            f"Completed: <b>{int(summary['completed']):,}</b> · Processing: <b>{int(summary['pending']):,}</b>",
+            "",
+            f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b>",
+            "",
+            f"<b>Top 𝕏 {service_name} Buyers · Page {analytics_page + 1}/{total_pages}</b>",
+            "",
+        ]
+        for index, row in enumerate(stats["buyers"], analytics_page * page_size + 1):
+            name = html.escape(str(row.get("display_name") or "Unknown"))
+            handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
+            lines.append(
+                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
+                f"Orders {int(row['orders']):,} · {int(row['quantity']):,} {quantity_label} · Credits {int(row['credits']):,}"
+            )
+            lines.append("")
+        if not stats["buyers"]:
+            lines.append("No buyers yet.")
+        navigation = []
+        if analytics_page > 0:
+            navigation.append(InlineKeyboardButton(
+                style="success", text="← Prev",
+                callback_data=f"xviews_admin:{action}:{analytics_page - 1}",
+            ))
+        if analytics_page < total_pages - 1:
+            navigation.append(InlineKeyboardButton(
+                style="success", text="Next →",
+                callback_data=f"xviews_admin:{action}:{analytics_page + 1}",
+            ))
+        keyboard_rows = [navigation] if navigation else []
+        keyboard_rows.append([
+            InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
+        ])
+        await call.message.edit_text(
+            "\\n".join(lines).rstrip(),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
+        )
+        await call.answer()
         return
     if action == "followers_analytics":
         await call.answer("Followers analytics is coming soon.", show_alert=True)
