@@ -9249,6 +9249,31 @@ def _rss_is_x_service(service: dict) -> bool:
     return False
 
 
+def _rss_is_retweet_service(service: dict) -> bool:
+    """Identify X retweet/repost services across provider metadata variations."""
+    if not isinstance(service, dict) or not _rss_is_x_service(service):
+        return False
+
+    searchable = []
+
+    def collect(value):
+        if isinstance(value, dict):
+            for child_value in value.values():
+                collect(child_value)
+        elif isinstance(value, (list, tuple, set)):
+            for item in value:
+                collect(item)
+        elif value is not None:
+            searchable.append(str(value).strip().lower())
+
+    collect(service)
+    combined = " ".join(value for value in searchable if value)
+
+    # Treat the common X terms as equivalent, but require a whole-word match
+    # so unrelated service names/descriptions are not accidentally included.
+    return bool(re.search(r"\\b(retweets?|reposts?)\\b", combined))
+
+
 def _rss_catalogue_diagnostic(services: list) -> str:
     """Compact, secret-free schema sample to help diagnose provider catalogue variants."""
     samples = []
@@ -9272,6 +9297,7 @@ def _rss_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="rss:balance"),
             InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="rss:services"),
         ],
+        [InlineKeyboardButton(style="success", text="X Retweet Services", callback_data="rss:retweets")],
         [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
     ])
 
@@ -9308,6 +9334,51 @@ async def rss_balance(call: CallbackQuery):
     except RssError as exc:
         body = f"<b>Really Simple Social API</b>\n\n{html.escape(str(exc))}"
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_rss_keyboard())
+
+
+@router.callback_query(F.data == "rss:retweets")
+async def rss_retweet_services(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.answer("Loading X retweet services…")
+    try:
+        all_services = await rss_client.services()
+        services = [service for service in all_services if _rss_is_retweet_service(service)]
+        lines = [
+            "Really Simple Social · X Retweet Services",
+            "",
+            f"Showing {len(services)} retweet services out of {len(all_services)} total services.",
+            "",
+            "ID | Service | Rate | Min–Max",
+        ]
+        if not services:
+            lines.extend([
+                "",
+                "No X retweet/repost matches were found using the provider's current service metadata.",
+                "Raw catalogue field sample (secret fields excluded):",
+                _rss_catalogue_diagnostic(all_services),
+            ])
+        for service in services:
+            sid = str(service.get("service", "—"))
+            name = str(service.get("name", "Unnamed service"))[:90]
+            rate = format_rate(service.get("rate"))
+            minimum = str(service.get("min", "—"))
+            maximum = str(service.get("max", "—"))
+            entry = f"{sid} | {name} | {rate} | {minimum}–{maximum}"
+            if sum(len(line) + 1 for line in lines) + len(entry) + 2 > 3500:
+                lines.append("")
+                lines.append(
+                    f"Catalogue shortened safely: showing {len(lines) - 3} entries out of {len(services)}."
+                )
+                break
+            lines.append(entry)
+        await call.message.edit_text("\n".join(lines), reply_markup=_rss_keyboard())
+    except RssError as exc:
+        await call.message.edit_text(
+            f"<b>Really Simple Social API</b>\\n\\n{html.escape(str(exc))}",
+            parse_mode=ParseMode.HTML, reply_markup=_rss_keyboard(),
+        )
 
 
 @router.callback_query(F.data == "rss:services")
