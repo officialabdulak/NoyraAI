@@ -7700,43 +7700,220 @@ async def super_admin_system_open(call: CallbackQuery):
 
 
 async def _show_super_admin_revenue(target) -> None:
-    """Show a concise summary of confirmed Naira and USD-pegged crypto revenue."""
-    naira = await pool().fetchrow(
-        """SELECT
-             COALESCE((SELECT SUM(amount_ngn) FROM paystack_transactions WHERE status='paid'),0)
-             + COALESCE((SELECT SUM(amount_ngn) FROM volboo_payment_events WHERE status='processed'),0)
-                 AS total_ngn"""
-    )
-    crypto = await pool().fetchrow(
-        """SELECT COALESCE(SUM(p.amount),0) AS total_usd
-           FROM payments p
-           JOIN payment_intents pi ON pi.id=p.intent_id
-           WHERE p.status='swept'
-             AND UPPER(COALESCE(pi.token_symbol,'')) IN ('USDT','USDC','DAI')"""
-    )
-
-    naira_total = Decimal(str(naira["total_ngn"] or 0))
-    crypto_total = Decimal(str(crypto["total_usd"] or 0))
-    crypto_text = f"{crypto_total:,.2f}"
-
+    """Show confirmed revenue with buyer and payment-method navigation."""
+    naira = await pool().fetchrow("""SELECT
+        COALESCE((SELECT SUM(amount_ngn) FROM paystack_transactions WHERE status='paid'),0)
+        + COALESCE((SELECT SUM(amount_ngn) FROM volboo_payment_events WHERE status='processed'),0) total_ngn""")
+    crypto = await pool().fetchrow("""SELECT COALESCE(SUM(p.amount),0) total_usd FROM payments p
+        JOIN payment_intents pi ON pi.id=p.intent_id
+        WHERE p.status='swept' AND UPPER(COALESCE(pi.token_symbol,'')) IN ('USDT','USDC','DAI')""")
     body = "\n".join([
-        "<b>Noyra AI · Revenue</b>",
-        "",
-        "<i>Summary of successfully received payments.</i>",
-        "",
-        f"<b>Naira Revenue:</b> ₦{naira_total:,.2f}",
-        f"<b>Crypto Revenue:</b> ${crypto_text}",
+        "<b>Noyra AI · Revenue</b>", "",
+        "<i>Summary of successfully received payments.</i>", "",
+        f"<b>Naira Revenue:</b> ₦{Decimal(str(naira['total_ngn'] or 0)):,.2f}",
+        f"<b>Crypto Revenue:</b> USD {Decimal(str(crypto['total_usd'] or 0)):,.2f}",
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system"),
-        ],
+        [InlineKeyboardButton(style="success", text="Buyers", callback_data="revenue:buyers"),
+         InlineKeyboardButton(style="success", text="Pay Methods", callback_data="revenue:paymethods")],
+        [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+         InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")],
     ])
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
     else:
         await target.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+def _revenue_keyboard(*rows):
+    return InlineKeyboardMarkup(inline_keyboard=[*rows, [
+        InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
+        InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system"),
+    ]])
+
+
+async def _revenue_render(call, body, markup):
+    await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
+    await call.answer()
+
+
+@router.callback_query(F.data == "revenue:buyers")
+async def super_revenue_buyers(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    credits = await pool().fetchval("""SELECT COUNT(DISTINCT telegram_id) FROM (
+        SELECT telegram_id FROM paystack_transactions WHERE status='paid' AND purpose='credits'
+        UNION ALL SELECT telegram_id FROM volboo_payment_events WHERE status='processed' AND credited_credits>0
+        UNION ALL SELECT p.telegram_id FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+          WHERE p.status='swept' AND COALESCE(pi.purpose,'credits')='credits') x""")
+    subs = await pool().fetchval("SELECT COUNT(DISTINCT telegram_id) FROM user_subscriptions")
+    body = ("<b>Noyra AI · Buyers</b>\n\n<i>Users who purchased credits or subscribed.</i>\n\n"
+            f"<b>Credit Buyers:</b> {int(credits or 0):,}\n<b>Subscribers:</b> {int(subs or 0):,}")
+    await _revenue_render(call, body, _revenue_keyboard(
+        [InlineKeyboardButton(style="success", text="Credit Buyers", callback_data="revenue:credit_buyers:0")],
+        [InlineKeyboardButton(style="success", text="Subscribers", callback_data="revenue:subscribers:0")]))
+
+
+@router.callback_query(F.data.startswith("revenue:credit_buyers:"))
+async def super_revenue_credit_buyers(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try: page = max(0, int(str(call.data).rsplit(":", 1)[1]))
+    except (TypeError, ValueError): page = 0
+    rows = await pool().fetch("""WITH p AS (
+        SELECT telegram_id,credits::BIGINT credits,amount_ngn::NUMERIC ngn,0::NUMERIC crypto,paid_at at
+          FROM paystack_transactions WHERE status='paid' AND purpose='credits'
+        UNION ALL SELECT telegram_id,credited_credits::BIGINT,amount_ngn::NUMERIC,0::NUMERIC,processed_at
+          FROM volboo_payment_events WHERE status='processed' AND credited_credits>0
+        UNION ALL SELECT p.telegram_id,COALESCE(p.credited_credits,pi.credits)::BIGINT,0::NUMERIC,p.amount::NUMERIC,p.created_at
+          FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+          WHERE p.status='swept' AND COALESCE(pi.purpose,'credits')='credits')
+        SELECT p.telegram_id,COALESCE(t.display_name,'Noyra User') name,t.username,
+          COUNT(*)::BIGINT purchases,SUM(p.credits)::BIGINT credits,SUM(p.ngn) ngn,SUM(p.crypto) crypto
+        FROM p LEFT JOIN telegram_profiles t ON t.telegram_id=p.telegram_id
+        GROUP BY p.telegram_id,t.display_name,t.username ORDER BY MAX(p.at) DESC
+        LIMIT 8 OFFSET $1""", page*8)
+    body=["<b>Noyra AI · Credit Buyers</b>","","<i>Tap a buyer to open their purchase record.</i>",""]
+    buttons=[]
+    for r in rows:
+        name=html.escape(str(r["name"] or "Noyra User"))
+        handle=html.escape("@"+str(r["username"])) if r["username"] else f"ID {r['telegram_id']}"
+        body.append(f"<code>{name} · {handle}\n{int(r['purchases']):,} purchases · {int(r['credits'] or 0):,} credits\n₦{Decimal(str(r['ngn'] or 0)):,.2f} · USD {Decimal(str(r['crypto'] or 0)):,.2f}</code>")
+        buttons.append([InlineKeyboardButton(style="success", text=f"{str(r['name'] or 'Buyer')[:18]} · {int(r['credits'] or 0):,}",
+            callback_data=f"revenue:buyer:{int(r['telegram_id'])}")])
+    if not rows: body.append("<i>No successful credit purchases yet.</i>")
+    nav=[]
+    if page: nav.append(InlineKeyboardButton(style="success",text="← Previous",callback_data=f"revenue:credit_buyers:{page-1}"))
+    if len(rows)==8: nav.append(InlineKeyboardButton(style="success",text="Next →",callback_data=f"revenue:credit_buyers:{page+1}"))
+    if nav: buttons.append(nav)
+    buttons.append([InlineKeyboardButton(style="success",text="Buyers",callback_data="revenue:buyers")])
+    await _revenue_render(call,"\n".join(body),_revenue_keyboard(*buttons))
+
+
+@router.callback_query(F.data.startswith("revenue:buyer:"))
+async def super_revenue_buyer_record(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try: uid=int(str(call.data).rsplit(":",1)[1])
+    except (TypeError,ValueError): await call.answer("Invalid buyer.",show_alert=True); return
+    user=await pool().fetchrow("""SELECT COALESCE(t.display_name,'Noyra User') name,t.username
+        FROM user_accounts u LEFT JOIN telegram_profiles t ON t.telegram_id=u.telegram_id WHERE u.telegram_id=$1""",uid)
+    if not user: await call.answer("Buyer not found.",show_alert=True); return
+    rows=await pool().fetch("""SELECT * FROM (
+        SELECT 'Paystack' method,credits::BIGINT credits,amount_ngn::NUMERIC ngn,0::NUMERIC crypto,reference ref,paid_at at
+          FROM paystack_transactions WHERE telegram_id=$1 AND status='paid' AND purpose='credits'
+        UNION ALL SELECT 'Volboo',credited_credits::BIGINT,amount_ngn::NUMERIC,0::NUMERIC,transaction_reference,processed_at
+          FROM volboo_payment_events WHERE telegram_id=$1 AND status='processed' AND credited_credits>0
+        UNION ALL SELECT 'Crypto · '||UPPER(pi.token_symbol),COALESCE(p.credited_credits,pi.credits)::BIGINT,0::NUMERIC,p.amount::NUMERIC,p.tx_hash,p.created_at
+          FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+          WHERE p.telegram_id=$1 AND p.status='swept' AND COALESCE(pi.purpose,'credits')='credits'
+        ) h ORDER BY at DESC LIMIT 15""",uid)
+    handle="@"+str(user["username"]) if user["username"] else "Not set"
+    body=["<b>Noyra AI · Buyer Record</b>","",
+      f"<code>Name: {html.escape(str(user['name']))}\nUsername: {html.escape(handle)}\nTelegram ID: {uid}</code>","",
+      "<b>Recent Credit Purchases</b>"]
+    for r in rows:
+        amount=("₦"+format(Decimal(str(r["ngn"])),",.2f")) if r["ngn"] else ("USD "+format(Decimal(str(r["crypto"] or 0)),",.2f"))
+        body.append(f"<code>{r['at'].strftime('%d %b %Y') if r['at'] else 'Date unavailable'} · {html.escape(str(r['method']))}\n{int(r['credits'] or 0):,} credits · {amount}\nRef: {html.escape(str(r['ref']))}</code>")
+    if not rows: body.append("<i>No successful credit purchases found.</i>")
+    await _revenue_render(call,"\n".join(body),_revenue_keyboard(
+      [InlineKeyboardButton(style="success",text="← Credit Buyers",callback_data="revenue:credit_buyers:0")],
+      [InlineKeyboardButton(style="success",text="Buyers",callback_data="revenue:buyers")]))
+
+
+@router.callback_query(F.data.startswith("revenue:subscribers:"))
+async def super_revenue_subscribers(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.",show_alert=True); return
+    try: page=max(0,int(str(call.data).rsplit(":",1)[1]))
+    except (TypeError,ValueError): page=0
+    rows=await pool().fetch("""SELECT s.telegram_id,COALESCE(t.display_name,'Noyra User') name,t.username,
+        s.plan_name,s.status,s.expires_at FROM user_subscriptions s
+        LEFT JOIN telegram_profiles t ON t.telegram_id=s.telegram_id
+        ORDER BY s.created_at DESC,s.id DESC LIMIT 8 OFFSET $1""",page*8)
+    body=["<b>Noyra AI · Subscribers</b>","","<i>Subscription records and status.</i>",""]
+    buttons=[]
+    for r in rows:
+        status="Active" if r["status"]=="active" and r["expires_at"]>datetime.now(timezone.utc) else str(r["status"]).title()
+        handle="@"+str(r["username"]) if r["username"] else f"ID {r['telegram_id']}"
+        body.append(f"<code>{html.escape(str(r['name']))} · {html.escape(handle)}\n{html.escape(str(r['plan_name']))} · {status}\nExpires: {r['expires_at'].strftime('%d %b %Y')}</code>")
+        buttons.append([InlineKeyboardButton(style="success",text=f"{str(r['name'])[:18]} · {status}",callback_data=f"revenue:subscriber:{int(r['telegram_id'])}")])
+    if not rows: body.append("<i>No subscription records found.</i>")
+    nav=[]
+    if page: nav.append(InlineKeyboardButton(style="success",text="← Previous",callback_data=f"revenue:subscribers:{page-1}"))
+    if len(rows)==8: nav.append(InlineKeyboardButton(style="success",text="Next →",callback_data=f"revenue:subscribers:{page+1}"))
+    if nav: buttons.append(nav)
+    buttons.append([InlineKeyboardButton(style="success",text="Buyers",callback_data="revenue:buyers")])
+    await _revenue_render(call,"\n".join(body),_revenue_keyboard(*buttons))
+
+
+@router.callback_query(F.data.startswith("revenue:subscriber:"))
+async def super_revenue_subscriber_record(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.",show_alert=True); return
+    try: uid=int(str(call.data).rsplit(":",1)[1])
+    except (TypeError,ValueError): await call.answer("Invalid subscriber.",show_alert=True); return
+    user=await pool().fetchrow("""SELECT COALESCE(t.display_name,'Noyra User') name,t.username FROM user_accounts u
+        LEFT JOIN telegram_profiles t ON t.telegram_id=u.telegram_id WHERE u.telegram_id=$1""",uid)
+    if not user: await call.answer("Subscriber not found.",show_alert=True); return
+    rows=await pool().fetch("""SELECT plan_name,price_usd,daily_allowance,status,starts_at,expires_at
+        FROM user_subscriptions WHERE telegram_id=$1 ORDER BY created_at DESC,id DESC LIMIT 10""",uid)
+    body=["<b>Noyra AI · Subscriber Record</b>","",
+      f"<code>Name: {html.escape(str(user['name']))}\nUsername: {html.escape('@'+str(user['username']) if user['username'] else 'Not set')}\nTelegram ID: {uid}</code>","",
+      "<b>Subscription History</b>"]
+    for r in rows:
+        status="Active" if r["status"]=="active" and r["expires_at"]>datetime.now(timezone.utc) else str(r["status"]).title()
+        body.append(f"<code>{html.escape(str(r['plan_name']))} · {status}\nPrice: USD {Decimal(str(r['price_usd'] or 0)):,.2f} · {int(r['daily_allowance'] or 0):,}/day\nStarted: {r['starts_at'].strftime('%d %b %Y')}\nExpires: {r['expires_at'].strftime('%d %b %Y')}</code>")
+    await _revenue_render(call,"\n".join(body),_revenue_keyboard(
+      [InlineKeyboardButton(style="success",text="← Subscribers",callback_data="revenue:subscribers:0")],
+      [InlineKeyboardButton(style="success",text="Buyers",callback_data="revenue:buyers")]))
+
+
+@router.callback_query(F.data == "revenue:paymethods")
+async def super_revenue_pay_methods(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.",show_alert=True); return
+    p=await pool().fetchrow("SELECT COUNT(*) n,COALESCE(SUM(amount_ngn),0) total FROM paystack_transactions WHERE status='paid'")
+    v=await pool().fetchrow("SELECT COUNT(*) n,COALESCE(SUM(amount_ngn),0) total FROM volboo_payment_events WHERE status='processed'")
+    c=await pool().fetchrow("""SELECT COUNT(*) n,COALESCE(SUM(p.amount),0) total FROM payments p
+        JOIN payment_intents pi ON pi.id=p.intent_id WHERE p.status='swept'
+        AND UPPER(COALESCE(pi.token_symbol,'')) IN ('USDT','USDC','DAI')""")
+    body=("<b>Noyra AI · Pay Methods</b>\n\n<i>Successfully received payments by method.</i>\n\n"
+      f"<b>Naira Pay · Paystack</b>\n<code>{int(p['n']):,} payments · ₦{Decimal(str(p['total'])):,.2f}</code>\n\n"
+      f"<b>Naira Pay · Volboo</b>\n<code>{int(v['n']):,} payments · ₦{Decimal(str(v['total'])):,.2f}</code>\n\n"
+      f"<b>Crypto Pay</b>\n<code>{int(c['n']):,} payments · USD {Decimal(str(c['total'])):,.2f}</code>")
+    await _revenue_render(call,body,_revenue_keyboard(
+      [InlineKeyboardButton(style="success",text="View Naira Payments",callback_data="revenue:paymethod:naira"),
+       InlineKeyboardButton(style="success",text="View Crypto Payments",callback_data="revenue:paymethod:crypto")]))
+
+
+@router.callback_query(F.data.startswith("revenue:paymethod:"))
+async def super_revenue_pay_method_history(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.",show_alert=True); return
+    method=str(call.data).rsplit(":",1)[1]
+    if method=="naira":
+        rows=await pool().fetch("""SELECT * FROM (
+          SELECT 'Paystack' method,amount_ngn amount,reference ref,telegram_id,paid_at at FROM paystack_transactions WHERE status='paid'
+          UNION ALL SELECT 'Volboo',amount_ngn,transaction_reference,telegram_id,processed_at FROM volboo_payment_events WHERE status='processed'
+          ) x ORDER BY at DESC LIMIT 20""")
+        title,currency="Naira Payments","₦"
+    elif method=="crypto":
+        rows=await pool().fetch("""SELECT UPPER(pi.token_symbol) method,p.amount,p.tx_hash ref,p.telegram_id,p.created_at at
+          FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+          WHERE p.status='swept' AND UPPER(COALESCE(pi.token_symbol,'')) IN ('USDT','USDC','DAI')
+          ORDER BY p.created_at DESC LIMIT 20""")
+        title,currency="Crypto Payments","USD "
+    else: await call.answer("Invalid payment method.",show_alert=True); return
+    body=[f"<b>Noyra AI · {title}</b>","","<i>Latest 20 successful payments.</i>",""]
+    for r in rows:
+        body.append(f"<code>{html.escape(str(r['method']))} · {currency}{Decimal(str(r['amount'] or 0)):,.2f}\nTelegram ID: {int(r['telegram_id'])}\nRef: {html.escape(str(r['ref']))}</code>")
+    if not rows: body.append("<i>No successful payments found.</i>")
+    await _revenue_render(call,"\n".join(body),_revenue_keyboard(
+      [InlineKeyboardButton(style="success",text="← Pay Methods",callback_data="revenue:paymethods")]))
 
 
 @router.callback_query(F.data == "super_revenue:open")
@@ -7746,7 +7923,6 @@ async def super_admin_revenue_open(call: CallbackQuery):
         return
     await _show_super_admin_revenue(call)
     await call.answer()
-
 
 @router.callback_query(F.data == "user_dashboard:open")
 async def user_dashboard_open(call: CallbackQuery):
