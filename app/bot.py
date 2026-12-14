@@ -5512,6 +5512,7 @@ async def x_boost_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    _pending_x_bookmarks.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<b>𝕏 Boost</b>\n\nSelect the 𝕏 service you want. Boost your 𝕏 with...",
         parse_mode=ParseMode.HTML,
@@ -5565,6 +5566,8 @@ async def x_bookmarks_open(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
+    _pending_x_views.pop(int(call.from_user.id), None)
+    await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
         "<b>𝕏 Bookmarks</b>\n\nChoose how many bookmarks you want.\n"
         "Price: <b>4 credits per bookmark</b> · Minimum: <b>10</b>",
@@ -5882,6 +5885,7 @@ async def x_views_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
