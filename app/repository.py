@@ -3528,7 +3528,12 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
                 ELSE COALESCE((SELECT role FROM user_accounts WHERE telegram_id=$1),'user')
             END AS role,
             COALESCE((
-                SELECT s.daily_allowance
+                SELECT CASE
+                         WHEN s.pending_daily_allowance IS NOT NULL
+                          AND s.pending_daily_allowance_date <= (NOW() AT TIME ZONE 'UTC')::date
+                         THEN s.pending_daily_allowance
+                         ELSE s.daily_allowance
+                       END
                 FROM user_subscriptions s
                 WHERE s.telegram_id=$1 AND s.status='active' AND s.expires_at>NOW()
                 ORDER BY s.expires_at DESC
