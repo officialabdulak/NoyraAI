@@ -111,5 +111,13 @@ def test_revenue_buyer_subscriber_and_payment_method_pages():
     assert "Complete Credit Purchase History" in source
     assert "repository.find_user_account(raw)" in source
     assert "ORDER BY at DESC\"\"\", uid)" in source
+    buyer_page = source[source.index('async def super_revenue_credit_buyers'):source.index('@router.callback_query(F.data == "revenue:buyer_search")')]
+    assert 'body.append("")' in buyer_page
+    assert 'text="Search Buyer"' in buyer_page
+    assert 'text="Revenue"' in buyer_page
+    assert 'text="← Back"' in buyer_page
+    assert 'callback_data="revenue:buyers"' in buyer_page
+    assert 'InlineKeyboardMarkup(inline_keyboard=buttons)' in buyer_page
+    assert 'text="Buyers"' not in buyer_page
 
 
