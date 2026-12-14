@@ -7770,14 +7770,14 @@ async def _revenue_buyer_record_content(uid: int, user):
     noyra_id = str(user.get("user_id") or "Not available")
     body = [
         "<b>Noyra AI · Buyer Record</b>", "",
-        f"<code>Name: {html.escape(name)}\\nUsername: {html.escape(handle)}\\nNoyra ID: {html.escape(noyra_id)}\\nTelegram ID: {uid}</code>", "",
+        f"<code>Name: {html.escape(name)}\nUsername: {html.escape(handle)}\nNoyra ID: {html.escape(noyra_id)}\nTelegram ID: {uid}</code>", "",
         "<b>Complete Credit Purchase History</b>",
     ]
     for r in rows:
         amount = ("₦" + format(Decimal(str(r["ngn"])), ",.2f")) if r["ngn"] else ("USD " + format(Decimal(str(r["crypto"] or 0)), ",.2f"))
         body.append(
-            f"<code>{r['at'].strftime('%d %b %Y') if r['at'] else 'Date unavailable'} · {html.escape(str(r['method']))}\\n"
-            f"{int(r['credits'] or 0):,} credits · {amount}\\n"
+            f"<code>{r['at'].strftime('%d %b %Y') if r['at'] else 'Date unavailable'} · {html.escape(str(r['method']))}\n"
+            f"{int(r['credits'] or 0):,} credits · {amount}\n"
             f"Ref: {html.escape(str(r['ref'] or 'Not available'))}</code>"
         )
     if not rows:
@@ -7786,7 +7786,7 @@ async def _revenue_buyer_record_content(uid: int, user):
         [InlineKeyboardButton(style="success", text="← Credit Buyers", callback_data="revenue:credit_buyers:0")],
         [InlineKeyboardButton(style="success", text="Buyers", callback_data="revenue:buyers")],
     )
-    return "\\n".join(body), markup
+    return "\n".join(body), markup
 
 
 @router.callback_query(F.data.startswith("revenue:credit_buyers:"))
@@ -7815,7 +7815,7 @@ async def super_revenue_credit_buyers(call: CallbackQuery):
         name = html.escape(str(r["name"] or "Noyra User"))
         handle = "@" + str(r["username"]) if r["username"] else "Username not set"
         noyra_id = html.escape(str(r["user_id"] or "Not available"))
-        body.append(f"<code>{name} · {html.escape(handle)}\\nNoyra ID: {noyra_id}</code>")
+        body.append(f"<code>{name} · {html.escape(handle)}\nNoyra ID: {noyra_id}</code>")
     if not rows:
         body.append("<i>No successful credit purchases yet.</i>")
     nav = []
@@ -7827,7 +7827,7 @@ async def super_revenue_credit_buyers(call: CallbackQuery):
         buttons.append(nav)
     buttons.append([InlineKeyboardButton(style="success", text="Search Buyer", callback_data="revenue:buyer_search")])
     buttons.append([InlineKeyboardButton(style="success", text="Buyers", callback_data="revenue:buyers")])
-    await _revenue_render(call, "\\n".join(body), _revenue_keyboard(*buttons))
+    await _revenue_render(call, "\n".join(body), _revenue_keyboard(*buttons))
 
 
 @router.callback_query(F.data == "revenue:buyer_search")
@@ -7841,7 +7841,7 @@ async def super_revenue_buyer_search(call: CallbackQuery):
     _pending_admin_actions[int(call.from_user.id)] = "credit_buyer_search"
     await _save_user_workflow_state(int(call.from_user.id))
     await call.message.edit_text(
-        "<b>Search Buyer</b>\\n\\nSend the buyer's username, Noyra ID or Telegram ID.\\n\\nSend /cancel to stop.",
+        "<b>Search Buyer</b>\n\nSend the buyer's username, Noyra ID or Telegram ID.\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=_revenue_keyboard(
             [InlineKeyboardButton(style="success", text="← Credit Buyers", callback_data="revenue:credit_buyers:0")]
