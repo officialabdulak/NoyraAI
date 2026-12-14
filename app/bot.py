@@ -8889,9 +8889,9 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
                 message_id=int(pending["message_id"]),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [
-                        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+                        InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
                         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                    ] if pending.get("x_views_announcement") else [
+                    ] if pending.get("x_boost_announcement") else [
                         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
                         InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
                     ]
@@ -11511,11 +11511,14 @@ async def _handle_pending_admin_action(
                 await message.answer("Send a text message, photo, video, or document (optionally with a caption).")
                 return True
             broadcast_text = str(message.text or message.caption or "").lower().replace("𝕏", "x")
-            is_x_views_announcement = "x views" in broadcast_text
+            is_x_boost_announcement = any(
+                service in broadcast_text
+                for service in ("x views", "x bookmarks", "x repost", "x followers", "x likes")
+            )
             _pending_broadcasts[message.from_user.id] = {
                 "chat_id": int(message.chat.id),
                 "message_id": int(message.message_id),
-                "x_views_announcement": is_x_views_announcement,
+                "x_boost_announcement": is_x_boost_announcement,
             }
             _pending_admin_actions.pop(message.from_user.id, None)
             recipients = await repository.count_broadcast_recipients()
