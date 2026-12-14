@@ -31,10 +31,12 @@ async def ensure_schema() -> None:
             provider_response JSONB NOT NULL DEFAULT '{}'::jsonb,
             failure_reason TEXT,
             completed_notified_at TIMESTAMPTZ,
+            failure_notified_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    await pool().execute("""ALTER TABLE x_bookmarks_orders ADD COLUMN IF NOT EXISTS failure_notified_at TIMESTAMPTZ""")
     await pool().execute("""
         CREATE INDEX IF NOT EXISTS ix_x_bookmarks_orders_user_created
         ON x_bookmarks_orders(telegram_id, created_at DESC)
@@ -149,7 +151,7 @@ async def refund_order(order_id: str, *, reason: str) -> bool:
                     "UPDATE x_bookmarks_orders SET status='refunded',updated_at=NOW() WHERE id=$1",
                     order_uuid,
                 )
-                return False
+                return True
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=balance+$2,
@@ -194,7 +196,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
                WHERE id=$1 AND completed_notified_at IS NULL""", uuid.UUID(order_id)
         )
     else:
-        refunded = await refund_order(order_id, reason=str(order.get("failure_reason") or "Provider failed"))
+        refunded = (str(order.get("status") or "") == "refunded") or await refund_order(order_id, reason=str(order.get("failure_reason") or "Provider failed"))
         body = (
             "<b>Your 𝕏 Bookmarks order failed.</b>\\n\\n"
             f"Quantity: {quantity:,} bookmarks\\n"
@@ -202,6 +204,10 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
                else "Your refund is being reviewed. Please contact support.")
         )
         await bot.send_message(telegram_id, body)
+        await pool().execute(
+            """UPDATE x_bookmarks_orders SET failure_notified_at=NOW()
+               WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
+        )
 
 
 async def bookmarks_delivery_worker(bot) -> None:
@@ -209,20 +215,28 @@ async def bookmarks_delivery_worker(bot) -> None:
         try:
             rows = await pool().fetch(
                 """SELECT * FROM x_bookmarks_orders
-                   WHERE status IN ('processing','pending','in_progress','partial','failed','rejected','cancelled')
-                   AND (status IN ('failed','rejected','cancelled')
-                        OR (provider_order_id IS NOT NULL AND updated_at<NOW()-INTERVAL '45 seconds'))
+                   WHERE (status IN ('processing','pending','in_progress','partial','failed','rejected','cancelled')
+                      AND (status IN ('failed','rejected','cancelled')
+                           OR (provider_order_id IS NOT NULL AND updated_at<NOW()-INTERVAL '45 seconds')))
+                      OR (status='completed' AND completed_notified_at IS NULL)
+                      OR (status='refunded' AND failure_notified_at IS NULL)
                    ORDER BY updated_at LIMIT 100"""
             )
             for raw in rows:
                 order = dict(raw)
                 order_id = str(order["id"])
                 status = str(order["status"]).lower()
-                if status in {"failed","rejected","cancelled"}:
+                if status in {"failed","rejected","cancelled","refunded"}:
                     try:
                         await _notify(bot, order, completed=False)
                     except Exception:
                         logger.exception("[X_BOOKMARKS] Failed-order notification failed for %s", order_id[:8])
+                    continue
+                if status == "completed":
+                    try:
+                        await _notify(bot, order, completed=True)
+                    except Exception:
+                        logger.exception("[X_BOOKMARKS] Completion notification failed for %s", order_id[:8])
                     continue
                 provider_id = str(order.get("provider_order_id") or "").strip()
                 if not provider_id:
