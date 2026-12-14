@@ -3768,24 +3768,25 @@ async def subscribe_open(call: CallbackQuery):
         )])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     active = await subscriptions.get_subscription(call.from_user.id)
-    note = ""
-    if active:
-        note = (
-            f"\n\n<b>Current plan:</b> {html.escape(str(active['plan_name']))}"
-            f"\n<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
-        )
     role = await role_for(call.from_user.id)
-    plan_description = (
-        "Admins receive unlimited generation while their subscription is active. "
-        "Without an active subscription, Admins retain 100 daily credits."
-        if role == "admin"
-        else "Choose a plan to receive 400 daily credits. "
-             "Unused daily allowance expires at 00:00 UTC; it does not roll over."
-    )
+    if role == "admin":
+        message_text = (
+            "Noyra AI Subscriptions\n\n"
+            "Admins receive unlimited generation while their subscription is active. "
+            "Without an active subscription, Admins retain 100 daily credits."
+        )
+    else:
+        message_text = (
+            "Noyra AI Subscriptions\n\n"
+            "Get 400 daily credits with any subscription plan."
+        )
+    if active:
+        message_text += (
+            f"\n\nCurrent plan: {html.escape(str(active['plan_name']))}"
+            f"\nExpires: {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
+        )
     await call.message.edit_text(
-        "<b>Noyra AI Subscriptions</b>\n\n"
-        + plan_description
-        + note,
+        f"<code>{message_text}</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
