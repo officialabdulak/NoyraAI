@@ -6460,7 +6460,7 @@ async def x_views_open(call: CallbackQuery):
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
     await call.message.edit_text(
-        "<b>Choose your delivery needs</b>\n\nSelect how you want your X Views delivered.",
+        "<code>Choose your delivery needs</code>\n\n<code>Select how you want your X Views delivered.</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
