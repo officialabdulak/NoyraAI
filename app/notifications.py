@@ -362,20 +362,71 @@ async def _send_total_views_recap(bot, telegram_id: int) -> None:
     )
 
 
+async def _send_daily_views_recap_code_fix(bot) -> dict[str, int]:
+    """Resend the 14 Dec 2026 daily Views recap in one copy-friendly code block."""
+    bot = BlockedUserCleanupBot(bot)
+    recap_day = datetime(2026, 12, 14, tzinfo=timezone.utc).date()
+    period_key = "2026-12-14"
+    users = await pool().fetch(
+        """SELECT ua.telegram_id FROM user_accounts ua
+           WHERE ua.account_status='active'
+             AND EXISTS (
+                 SELECT 1 FROM x_views_orders o WHERE o.telegram_id=ua.telegram_id
+             )
+           ORDER BY ua.telegram_id"""
+    )
+    sent = failed = skipped = 0
+    for row in users:
+        telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'views_daily_recap_code_fix',$2)
+               ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            telegram_id, period_key,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        try:
+            await _send_daily_views_recap(bot, telegram_id, day=recap_day)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='views_daily_recap_code_fix'
+                     AND period_key=$2""",
+                telegram_id, period_key,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[X_VIEWS_RECAP] Copy-format catch-up failed for %s", telegram_id, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='views_daily_recap_code_fix'
+                     AND period_key=$2""",
+                telegram_id, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    if sent or failed:
+        logger.info(
+            "[X_VIEWS_RECAP] Copy-format catch-up date=%s sent=%s failed=%s skipped=%s",
+            period_key, sent, failed, skipped,
+        )
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
 async def _send_daily_views_recap(bot, telegram_id: int, *, day) -> None:
     orders, views = await _views_recap_data(telegram_id, day=day)
     recap_date = day.strftime("%d %b %Y")
     message = (
-        f"<b>𝕏 Views — Daily Recap · {recap_date}</b>\n\n"
-        "Here's your X Views order activity for yesterday.\n\n"
-        f"Orders Placed: <b>{orders:,}</b> • Views Ordered: <b>{views:,}</b>\n\n"
-        "Thanks for using Noyra AI."
+        f"<code>𝕏 Views — Daily Recap · {recap_date}\\n\\n"
+        "Here's your 𝕏 Views order activity for yesterday.\\n\\n"
+        f"Orders Placed: {orders:,} • Views Ordered: {views:,}\\n\\n"
+        "Thanks for using Noyra AI.</code>"
     )
     await bot.send_message(
         telegram_id, message, parse_mode=ParseMode.HTML,
         reply_markup=_views_recap_keyboard(),
     )
-
 
 async def _send_comeback(bot, telegram_id: int, period_key: str) -> None:
     row = await pool().fetchrow(
@@ -1211,6 +1262,7 @@ async def notification_worker(bot) -> None:
             await _deliver_pending_admin_regift_notices(bot, now)
             await _run_x_views_bonus_campaign(bot, now)
             await _run_x_views_bonus_expiry_notice(bot, now)
+            await _send_daily_views_recap_code_fix(bot)
             await _run_credit_bonus_campaign(bot, now)
             await _prepare_schedules(now)
             await _deliver_due(bot, now)
