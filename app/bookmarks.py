@@ -240,12 +240,15 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
             "<b>Completed</b>\n"
             "Thank you for using Noyra!"
         )
-        edited = await _edit_original_order_message(bot, order, body)
-        if not edited:
-            await bot.send_message(
-                telegram_id, body, parse_mode="HTML",
-                reply_markup=_notification_keyboard(), disable_web_page_preview=True,
-            )
+        # Match X Views: original-message edits never replace standalone alerts.
+        try:
+            await _edit_original_order_message(bot, order, body)
+        except Exception:
+            logger.warning("Could not edit original order message %s", short_id, exc_info=True)
+        await bot.send_message(
+            telegram_id, body, parse_mode="HTML",
+            reply_markup=_notification_keyboard(), disable_web_page_preview=True,
+        )
         await pool().execute(
             """UPDATE x_bookmarks_orders SET completed_notified_at=NOW()
                WHERE id=$1 AND completed_notified_at IS NULL""", uuid.UUID(order_id)
@@ -276,12 +279,15 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
             "<b>Under review</b>\n"
             "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
         )
-    edited = await _edit_original_order_message(bot, order, body)
-    if not edited:
-        await bot.send_message(
-            telegram_id, body, parse_mode="HTML",
-            reply_markup=_notification_keyboard(), disable_web_page_preview=True,
-        )
+    # Match X Views: original-message edits never replace standalone alerts.
+    try:
+        await _edit_original_order_message(bot, order, body)
+    except Exception:
+        logger.warning("Could not edit original order message %s", short_id, exc_info=True)
+    await bot.send_message(
+        telegram_id, body, parse_mode="HTML",
+        reply_markup=_notification_keyboard(), disable_web_page_preview=True,
+    )
     await pool().execute(
         """UPDATE x_bookmarks_orders SET failure_notified_at=NOW()
            WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
