@@ -711,7 +711,8 @@ BEGIN
         -- and P•C returned by an X Views refund or a user-gift claim/reversal.
         -- Campaign/referral/admin G•C bonuses are intentionally excluded.
         IF NEW.reference LIKE 'payment:%' OR source_name = 'admin_purchase'
-           OR source_name IN ('x_views_refund','x_likes_refund','x_repost_refund','x_bookmarks_refund')\n           OR NEW.reference LIKE 'gift-claim:%' THEN
+           OR source_name IN ('x_views_refund','x_likes_refund','x_repost_refund','x_bookmarks_refund')
+           OR NEW.reference LIKE 'gift-claim:%' THEN
             delta := NEW.amount;
         ELSIF NEW.reference LIKE 'gift-reverse:%' THEN
             delta := GREATEST(0, COALESCE((NEW.metadata->>'purchased_credits_restored')::BIGINT,0));

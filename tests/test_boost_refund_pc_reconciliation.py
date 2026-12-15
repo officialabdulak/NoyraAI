@@ -14,4 +14,4 @@ def test_all_x_boost_refunds_restore_purchased_credit_balance():
         "x_bookmarks_refund",
     ):
         assert refund_source in trigger
-
+    assert r")\n           OR NEW.reference LIKE 'gift-claim:%' THEN" not in db_source
