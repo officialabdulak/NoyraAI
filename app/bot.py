@@ -7859,29 +7859,67 @@ async def super_revenue_buyer_search(call: CallbackQuery):
 @router.callback_query(F.data.startswith("revenue:subscribers:"))
 async def super_revenue_subscribers(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.",show_alert=True); return
-    try: page=max(0,int(str(call.data).rsplit(":",1)[1]))
-    except (TypeError,ValueError): page=0
-    rows=await pool().fetch("""SELECT * FROM (
-        SELECT DISTINCT ON (s.telegram_id) s.telegram_id,COALESCE(t.display_name,'Noyra User') name,
-          t.username,s.plan_name,s.status,s.expires_at
-        FROM user_subscriptions s LEFT JOIN telegram_profiles t ON t.telegram_id=s.telegram_id
-        ORDER BY s.telegram_id,s.created_at DESC,s.id DESC
-        ) latest ORDER BY expires_at DESC LIMIT 8 OFFSET $1""",page*8)
-    body=["<b>Noyra AI · Subscribers</b>","","<i>Subscription records and status.</i>",""]
-    buttons=[]
-    for r in rows:
-        status="Active" if r["status"]=="active" and r["expires_at"]>datetime.now(timezone.utc) else str(r["status"]).title()
-        handle="@"+str(r["username"]) if r["username"] else f"ID {r['telegram_id']}"
-        body.append(f"<code>{html.escape(str(r['name']))} · {html.escape(handle)}\n{html.escape(str(r['plan_name']))} · {status}\nExpires: {r['expires_at'].strftime('%d %b %Y')}</code>")
-        buttons.append([InlineKeyboardButton(style="success",text=f"{str(r['name'])[:18]} · {status}",callback_data=f"revenue:subscriber:{int(r['telegram_id'])}")])
-    if not rows: body.append("<i>No subscription records found.</i>")
-    nav=[]
-    if page: nav.append(InlineKeyboardButton(style="success",text="← Previous",callback_data=f"revenue:subscribers:{page-1}"))
-    if len(rows)==8: nav.append(InlineKeyboardButton(style="success",text="Next →",callback_data=f"revenue:subscribers:{page+1}"))
-    if nav: buttons.append(nav)
-    buttons.append([InlineKeyboardButton(style="success",text="Buyers",callback_data="revenue:buyers")])
-    await _revenue_render(call,"\n".join(body),_revenue_keyboard(*buttons))
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+
+    filter_name = str(call.data).rsplit(":", 1)[-1].lower()
+    if filter_name not in {"all", "active", "expired"}:
+        filter_name = "all"
+
+    rows = await pool().fetch("""SELECT * FROM (
+        SELECT DISTINCT ON (s.telegram_id) s.telegram_id,
+          COALESCE(t.display_name, 'Noyra User') name,
+          t.username, s.plan_name, s.price_usd, s.status, s.expires_at
+        FROM user_subscriptions s
+        LEFT JOIN telegram_profiles t ON t.telegram_id = s.telegram_id
+        ORDER BY s.telegram_id, s.created_at DESC, s.id DESC
+        ) latest ORDER BY expires_at DESC, name ASC""")
+
+    now = datetime.now(timezone.utc)
+    active_rows = [
+        r for r in rows
+        if str(r["status"]).lower() == "active"
+        and r["expires_at"] is not None
+        and r["expires_at"] > now
+    ]
+    expired_rows = [r for r in rows if r not in active_rows]
+    if filter_name == "active":
+        shown_rows = active_rows
+        page_title = "Active Subscribers"
+    elif filter_name == "expired":
+        shown_rows = expired_rows
+        page_title = "Expired Subscribers"
+    else:
+        shown_rows = rows
+        page_title = "Subscribers"
+
+    body = [
+        "<b>Noyra AI · Subscribers</b>",
+        "",
+        "<i>Subscription records and status.</i>",
+        "",
+    ]
+    for r in shown_rows:
+        name = html.escape(str(r["name"] or "Noyra User"))
+        handle = "@" + str(r["username"]) if r["username"] else "Username not set"
+        plan = html.escape(str(r["plan_name"] or "Subscription"))
+        amount = f"USD {Decimal(str(r['price_usd'] or 0)):,.2f}"
+        body.append(f"<code>{name} · {html.escape(handle)}\\n{plan} · {amount}</code>")
+        body.append("")
+    if not shown_rows:
+        body.append("<i>No subscribers found in this category.</i>")
+
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="Active", callback_data="revenue:subscribers:active"),
+            InlineKeyboardButton(style="success", text="Expired", callback_data="revenue:subscribers:expired"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="revenue:buyers"),
+        ],
+    ])
+    await _revenue_render(call, "\\n".join(body), markup)
 
 
 @router.callback_query(F.data.startswith("revenue:subscriber:"))
