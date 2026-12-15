@@ -95,6 +95,7 @@ async def ensure_missed_alert_replay_jobs() -> int:
 async def missed_alert_replay_worker(active_bot) -> None:
     """Send each approved historical alert once, with durable retries."""
     while True:
+        job = None
         try:
             job = await pool().fetchrow("""
                 WITH next_job AS (
