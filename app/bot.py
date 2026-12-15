@@ -7755,7 +7755,7 @@ async def super_revenue_buyers(call: CallbackQuery):
          InlineKeyboardButton(style="success", text="Subscribers", callback_data="revenue:subscribers:0")]))
 
 
-async def _revenue_buyer_record_content(uid: int, user):
+async def _revenue_buyer_record_content(uid: int, user, page: int = 0):
     rows = await pool().fetch("""SELECT * FROM (
         SELECT 'Paystack' method,credits::BIGINT credits,amount_ngn::NUMERIC ngn,0::NUMERIC crypto,reference ref,paid_at at
           FROM paystack_transactions WHERE telegram_id=$1 AND status='paid' AND purpose='credits'
@@ -7765,6 +7765,10 @@ async def _revenue_buyer_record_content(uid: int, user):
           FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
           WHERE p.telegram_id=$1 AND p.status='swept' AND COALESCE(pi.purpose,'credits')='credits'
         ) h ORDER BY at DESC""", uid)
+    page_size = 5
+    total_pages = max(1, (len(rows) + page_size - 1) // page_size)
+    page = min(max(0, int(page)), total_pages - 1)
+    page_rows = rows[page * page_size:(page + 1) * page_size]
     handle = "@" + str(user.get("username")) if user.get("username") else "Not set"
     name = str(user.get("display_name") or "Noyra User")
     noyra_id = str(user.get("user_id") or "Not available")
@@ -7773,7 +7777,7 @@ async def _revenue_buyer_record_content(uid: int, user):
         f"<code>Name: {html.escape(name)}\nUsername: {html.escape(handle)}\nNoyra ID: {html.escape(noyra_id)}\nTelegram ID: {uid}</code>", "",
         "<b>Complete Credit Purchase History</b>",
     ]
-    for r in rows:
+    for r in page_rows:
         amount = ("₦" + format(Decimal(str(r["ngn"])), ",.2f")) if r["ngn"] else ("USD " + format(Decimal(str(r["crypto"] or 0)), ",.2f"))
         body.append(
             f"<code>{r['at'].strftime('%d %b %Y') if r['at'] else 'Date unavailable'} · {html.escape(str(r['method']))}\n"
@@ -7782,12 +7786,36 @@ async def _revenue_buyer_record_content(uid: int, user):
         )
     if not rows:
         body.append("<i>No successful credit purchases found.</i>")
-    markup = _revenue_keyboard(
-        [InlineKeyboardButton(style="success", text="← Credit Buyers", callback_data="revenue:credit_buyers:0")],
-        [InlineKeyboardButton(style="success", text="Buyers", callback_data="revenue:buyers")],
-    )
-    return "\n".join(body), markup
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="← Previous", callback_data=f"revenue:buyer_record:{uid}:{max(0, page - 1)}"),
+            InlineKeyboardButton(style="success", text="Next →", callback_data=f"revenue:buyer_record:{uid}:{min(total_pages - 1, page + 1)}"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="revenue:credit_buyers:0"),
+        ],
+    ])
+    return "\n\n".join(body), markup
 
+
+@router.callback_query(F.data.startswith("revenue:buyer_record:"))
+async def super_revenue_buyer_record_page(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        _, _, _, raw_uid, raw_page = str(call.data).split(":")
+        uid, page = int(raw_uid), max(0, int(raw_page))
+    except (TypeError, ValueError):
+        await call.answer("Invalid buyer record page.", show_alert=True)
+        return
+    user = await repository.find_user_account(str(uid))
+    if not user:
+        await call.answer("Buyer account not found.", show_alert=True)
+        return
+    body, markup = await _revenue_buyer_record_content(uid, dict(user), page)
+    await _revenue_render(call, body, markup)
 
 @router.callback_query(F.data.startswith("revenue:credit_buyers:"))
 async def super_revenue_credit_buyers(call: CallbackQuery):
@@ -11935,7 +11963,7 @@ async def _handle_pending_admin_action(
             await message.answer("No Noyra account matched that identifier. Try again or send /cancel.")
             return True
         _pending_admin_actions.pop(message.from_user.id, None)
-        body, markup = await _revenue_buyer_record_content(int(user["telegram_id"]), dict(user))
+        body, markup = await _revenue_buyer_record_content(int(user["telegram_id"]), dict(user), 0)
         await message.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup)
         return True
 
