@@ -418,9 +418,9 @@ async def _send_daily_views_recap(bot, telegram_id: int, *, day) -> None:
     orders, views = await _views_recap_data(telegram_id, day=day)
     recap_date = day.strftime("%d %b %Y")
     message = (
-        f"<code>𝕏 Views — Daily Recap · {recap_date}\\n\\n"
-        "Here's your 𝕏 Views order activity for yesterday.\\n\\n"
-        f"Orders Placed: {orders:,} • Views Ordered: {views:,}\\n\\n"
+        f"<code>𝕏 Views — Daily Recap · {recap_date}\n\n"
+        "Here's your 𝕏 Views order activity for yesterday.\n\n"
+        f"Orders Placed: {orders:,} • Views Ordered: {views:,}\n\n"
         "Thanks for using Noyra AI.</code>"
     )
     await bot.send_message(
