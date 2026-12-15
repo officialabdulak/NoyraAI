@@ -232,12 +232,12 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
 
     if completed:
         body = (
-            "<b>𝕏 Bookmarks Order Completed</b>\n\n"
+            "<code>𝕏 Bookmarks Order Completed</code>\n\n"
             "Your 𝕏 Bookmarks order has been successfully completed!\n\n"
             f"Order ID: <code>{short_id}</code>\n"
-            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
-            f"Credits used: <b>{credits:,} credits</b>\n\n"
-            "<b>Completed</b>\n"
+            f"Quantity: <code>{quantity:,} bookmarks</code>\n"
+            f"Credits used: <code>{credits:,} credits</code>\n\n"
+            "<code>Completed</code>\n"
             "Thank you for using Noyra!"
         )
         # Match X Views: original-message edits never replace standalone alerts.
@@ -263,20 +263,20 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     intro = "Your order was cancelled by the provider." if cancelled else "Unfortunately, your bookmark order could not be completed."
     if refunded:
         body = (
-            f"<b>{title}</b>\n\n{intro}\n\n"
+            f"<code>{title}</code>\n\n{intro}\n\n"
             f"Order ID: <code>{short_id}</code>\n"
-            f"Quantity: <b>{quantity:,} bookmarks</b>\n"
-            f"Order cost: <b>{credits:,} credits</b>\n\n"
-            f"<b>{credits:,} credits refunded</b>\n"
+            f"Quantity: <code>{quantity:,} bookmarks</code>\n"
+            f"Order cost: <code>{credits:,} credits</code>\n\n"
+            f"<code>{credits:,} credits refunded</code>\n"
             "Your credits have been returned to your balance."
         )
     else:
         body = (
-            "<b>𝕏 Bookmarks Refund Update</b>\n\n"
+            "<code>𝕏 Bookmarks Refund Update</code>\n\n"
             "Your order failed, but we couldn't automatically confirm the refund.\n\n"
             f"Order ID: <code>{short_id}</code>\n"
-            f"Refund amount: <b>{credits:,} credits</b>\n\n"
-            "<b>Under review</b>\n"
+            f"Refund amount: <code>{credits:,} credits</code>\n\n"
+            "<code>Under review</code>\n"
             "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
         )
     # Match X Views: original-message edits never replace standalone alerts.
