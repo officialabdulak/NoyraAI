@@ -121,6 +121,8 @@ def test_revenue_buyer_subscriber_and_payment_method_pages():
     assert 'text="← Credit Buyers"' not in record_page
     assert 'text="Buyers"' not in record_page
     assert 'F.data.startswith("revenue:buyer_record:")' in source
+    assert '_, _, raw_uid, raw_page = str(call.data).split(":")' in source
+    assert '_, _, _, raw_uid, raw_page = str(call.data).split(":")' not in source
     buyer_page = source[source.index('async def super_revenue_credit_buyers'):source.index('@router.callback_query(F.data == "revenue:buyer_search")')]
     assert 'body.append("")' in buyer_page
     assert 'text="Search Buyer"' in buyer_page

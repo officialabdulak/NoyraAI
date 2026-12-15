@@ -7805,7 +7805,7 @@ async def super_revenue_buyer_record_page(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     try:
-        _, _, _, raw_uid, raw_page = str(call.data).split(":")
+        _, _, raw_uid, raw_page = str(call.data).split(":")
         uid, page = int(raw_uid), max(0, int(raw_page))
     except (TypeError, ValueError):
         await call.answer("Invalid buyer record page.", show_alert=True)
