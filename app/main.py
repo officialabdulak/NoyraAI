@@ -32,6 +32,7 @@ from .x_views_delivery import x_views_delivery_worker
 from . import bookmarks as x_bookmarks
 from . import likes as x_likes
 from . import repost as x_repost
+from .order_notification_replay import ensure_missed_alert_replay_jobs, missed_alert_replay_worker
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 
 
@@ -104,6 +105,7 @@ x_views_delivery_task: asyncio.Task | None = None
 bookmarks_delivery_task: asyncio.Task | None = None
 likes_delivery_task: asyncio.Task | None = None
 repost_delivery_task: asyncio.Task | None = None
+missed_alert_replay_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
 purchase_alert_task: asyncio.Task | None = None
@@ -394,7 +396,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
 
     logger.info("Starting Noyra AI...")
 
@@ -402,6 +404,7 @@ async def lifespan(app: FastAPI):
     await x_bookmarks.ensure_schema()
     await x_likes.ensure_schema()
     await x_repost.ensure_schema()
+    await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
     # Wallet encryption is permanent: startup must never generate or rotate this key.
@@ -428,6 +431,10 @@ async def lifespan(app: FastAPI):
         from .secure_config import persist_bot_token
         await persist_bot_token(environment_bot_token)
     app.state.bot = bot
+    missed_alert_replay_task = asyncio.create_task(
+        missed_alert_replay_worker(bot),
+        name="noyra-missed-boost-alert-replay",
+    )
     try:
         recovered = await paystack_service.notify_unnotified_paid_transactions(bot)
         if recovered:
@@ -728,6 +735,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("X Repost delivery worker stopped with an error")
         repost_delivery_task = None
+
+        if missed_alert_replay_task and not missed_alert_replay_task.done():
+            missed_alert_replay_task.cancel()
+            try:
+                await missed_alert_replay_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Missed boost alert replay task stopped with an error")
+        missed_alert_replay_task = None
 
         if feedback_prompt_task and not feedback_prompt_task.done():
             feedback_prompt_task.cancel()
