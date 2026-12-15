@@ -7885,13 +7885,10 @@ async def super_revenue_subscribers(call: CallbackQuery):
     expired_rows = [r for r in rows if r not in active_rows]
     if filter_name == "active":
         shown_rows = active_rows
-        page_title = "Active Subscribers"
     elif filter_name == "expired":
         shown_rows = expired_rows
-        page_title = "Expired Subscribers"
     else:
         shown_rows = rows
-        page_title = "Subscribers"
 
     body = [
         "<b>Noyra AI · Subscribers</b>",
@@ -7904,7 +7901,7 @@ async def super_revenue_subscribers(call: CallbackQuery):
         handle = "@" + str(r["username"]) if r["username"] else "Username not set"
         plan = html.escape(str(r["plan_name"] or "Subscription"))
         amount = f"USD {Decimal(str(r['price_usd'] or 0)):,.2f}"
-        body.append(f"<code>{name} · {html.escape(handle)}\\n{plan} · {amount}</code>")
+        body.append(f"<code>{name} · {html.escape(handle)}\n{plan} · {amount}</code>")
         body.append("")
     if not shown_rows:
         body.append("<i>No subscribers found in this category.</i>")
@@ -7919,7 +7916,7 @@ async def super_revenue_subscribers(call: CallbackQuery):
             InlineKeyboardButton(style="success", text="← Back", callback_data="revenue:buyers"),
         ],
     ])
-    await _revenue_render(call, "\\n".join(body), markup)
+    await _revenue_render(call, "\n".join(body), markup)
 
 
 @router.callback_query(F.data.startswith("revenue:subscriber:"))
