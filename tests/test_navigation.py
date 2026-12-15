@@ -97,7 +97,7 @@ def test_runtime_admin_deduction_uses_selected_credit_pool():
 
 def test_revenue_buyer_subscriber_and_payment_method_pages():
     source = inspect.getsource(bot)
-    for route in ("revenue:buyers", "revenue:credit_buyers:", "revenue:buyer_search", "revenue:subscribers:", "revenue:subscriber:", "revenue:paymethods", "revenue:paymethod:"):
+    for route in ("revenue:buyers", "revenue:credit_buyers:", "revenue:buyer_search", "revenue:subscribers:", "revenue:subscribers:active", "revenue:subscribers:expired", "revenue:subscriber:", "revenue:paymethods", "revenue:paymethod:"):
         assert route in source
     assert "status='paid' AND purpose='credits'" in source
     assert "status='processed' AND credited_credits>0" in source
@@ -119,5 +119,16 @@ def test_revenue_buyer_subscriber_and_payment_method_pages():
     assert 'callback_data="revenue:buyers"' in buyer_page
     assert 'InlineKeyboardMarkup(inline_keyboard=buttons)' in buyer_page
     assert 'text="Buyers"' not in buyer_page
+
+    subscriber_page = source[source.index('async def super_revenue_subscribers'):source.index('@router.callback_query(F.data.startswith("revenue:subscriber:"))')]
+    assert 'text="Active"' in subscriber_page
+    assert 'text="Expired"' in subscriber_page
+    assert 'text="Revenue"' in subscriber_page
+    assert 'text="← Back"' in subscriber_page
+    assert 'callback_data="revenue:buyers"' in subscriber_page
+    assert 'price_usd' in subscriber_page
+    assert 'LIMIT 8' not in subscriber_page
+    assert 'text="Next →"' not in subscriber_page
+    assert 'text="← Previous"' not in subscriber_page
 
 
