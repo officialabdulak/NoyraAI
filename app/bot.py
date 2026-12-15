@@ -7819,13 +7819,14 @@ async def super_revenue_credit_buyers(call: CallbackQuery):
         body.append("")
     if not rows:
         body.append("<i>No successful credit purchases yet.</i>")
-    nav = []
-    if page:
-        nav.append(InlineKeyboardButton(style="success", text="← Previous", callback_data=f"revenue:credit_buyers:{page-1}"))
-    if len(rows) == 8:
-        nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"revenue:credit_buyers:{page+1}"))
-    if nav:
-        buttons.append(nav)
+    # Keep both pagination controls visible on every page. At the
+    # boundaries, the button stays on the current page.
+    previous_page = max(0, page - 1)
+    next_page = page + 1 if len(rows) == 8 else page
+    buttons.append([
+        InlineKeyboardButton(style="success", text="← Previous", callback_data=f"revenue:credit_buyers:{previous_page}"),
+        InlineKeyboardButton(style="success", text="Next →", callback_data=f"revenue:credit_buyers:{next_page}"),
+    ])
     buttons.append([InlineKeyboardButton(style="success", text="Search Buyer", callback_data="revenue:buyer_search")])
     buttons.append([
         InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
