@@ -230,20 +230,23 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
 
     if completed:
         body = (
-            "<b>𝕏 Repost Order Completed</b>\n\n"
+            "<code>𝕏 Repost Order Completed</code>\n\n"
             "Your 𝕏 Repost order has been successfully completed!\n\n"
             f"Order ID: <code>{short_id}</code>\n"
-            f"Quantity: <b>{quantity:,} reposts</b>\n"
-            f"Credits used: <b>{credits:,} credits</b>\n\n"
-            "<b>Completed</b>\n"
+            f"Quantity: <code>{quantity:,} reposts</code>\n"
+            f"Credits used: <code>{credits:,} credits</code>\n\n"
+            "<code>Completed</code>\n"
             "Thank you for using Noyra!"
         )
-        edited = await _edit_original_order_message(bot, order, body)
-        if not edited:
-            await bot.send_message(
-                telegram_id, body, parse_mode="HTML",
-                reply_markup=_notification_keyboard(), disable_web_page_preview=True,
-            )
+        # Match X Views: original-message edits never replace standalone alerts.
+        try:
+            await _edit_original_order_message(bot, order, body)
+        except Exception:
+            logger.warning("Could not edit original order message %s", short_id, exc_info=True)
+        await bot.send_message(
+            telegram_id, body, parse_mode="HTML",
+            reply_markup=_notification_keyboard(), disable_web_page_preview=True,
+        )
         await pool().execute(
             """UPDATE x_repost_orders SET completed_notified_at=NOW()
                WHERE id=$1 AND completed_notified_at IS NULL""", uuid.UUID(order_id)
@@ -258,28 +261,31 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     intro = "Your order was cancelled by the provider." if cancelled else "Unfortunately, your repost order could not be completed."
     if refunded:
         body = (
-            f"<b>{title}</b>\n\n{intro}\n\n"
+            f"<code>{title}</code>\n\n{intro}\n\n"
             f"Order ID: <code>{short_id}</code>\n"
-            f"Quantity: <b>{quantity:,} reposts</b>\n"
-            f"Order cost: <b>{credits:,} credits</b>\n\n"
-            f"<b>{credits:,} credits refunded</b>\n"
+            f"Quantity: <code>{quantity:,} reposts</code>\n"
+            f"Order cost: <code>{credits:,} credits</code>\n\n"
+            f"<code>{credits:,} credits refunded</code>\n"
             "Your credits have been returned to your balance."
         )
     else:
         body = (
-            "<b>𝕏 Repost Refund Update</b>\n\n"
+            "<code>𝕏 Repost Refund Update</code>\n\n"
             "Your order failed, but we couldn't automatically confirm the refund.\n\n"
             f"Order ID: <code>{short_id}</code>\n"
-            f"Refund amount: <b>{credits:,} credits</b>\n\n"
-            "<b>Under review</b>\n"
+            f"Refund amount: <code>{credits:,} credits</code>\n\n"
+            "<code>Under review</code>\n"
             "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
         )
-    edited = await _edit_original_order_message(bot, order, body)
-    if not edited:
-        await bot.send_message(
-            telegram_id, body, parse_mode="HTML",
-            reply_markup=_notification_keyboard(), disable_web_page_preview=True,
-        )
+    # Match X Views: original-message edits never replace standalone alerts.
+    try:
+        await _edit_original_order_message(bot, order, body)
+    except Exception:
+        logger.warning("Could not edit original order message %s", short_id, exc_info=True)
+    await bot.send_message(
+        telegram_id, body, parse_mode="HTML",
+        reply_markup=_notification_keyboard(), disable_web_page_preview=True,
+    )
     await pool().execute(
         """UPDATE x_repost_orders SET failure_notified_at=NOW()
            WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
