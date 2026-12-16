@@ -115,6 +115,38 @@ def _maintenance_navigation_keyboard() -> InlineKeyboardMarkup:
 
 logger = logging.getLogger(__name__)
 
+
+async def _notify_super_admin_new_order(
+    bot, *, username: str | None, service: str, order_id: str,
+    post_url: str, quantity: int, unit: str, credits: int, status: str = "Processing",
+) -> None:
+    """Send a best-effort new-order alert to every configured Super Admin."""
+    admin_ids = sorted(get_settings().super_admin_ids)
+    if not admin_ids:
+        return
+    username_label = f"@{html.escape(username.lstrip('@'))}" if username else "Not set"
+    safe_url = html.escape(str(post_url or ""), quote=True)
+    short_id = html.escape(str(order_id)[:8].upper())
+    message = (
+        "🛒 <b>New Order Received</b>\\n\\n"
+        f"<b>User:</b> {username_label}\\n"
+        f"<b>Service:</b> {html.escape(service)}\\n"
+        f"<b>Order ID:</b> <code>{short_id}</code>\\n\\n"
+        f"<b>Post:</b> <a href=\"{safe_url}\">Open 𝕏 post</a>\\n"
+        f"<b>Quantity:</b> {int(quantity):,} {html.escape(unit)}\\n"
+        f"<b>Credits Used:</b> 💳 {int(credits):,} credits\\n\\n"
+        f"<b>Status:</b> {html.escape(status)}"
+    )
+    for admin_id in admin_ids:
+        try:
+            await bot.send_message(
+                int(admin_id), message, parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            logger.exception("[ORDER_ALERT] Could not notify Super Admin %s for order %s", admin_id, short_id)
+
+
 router = Router()
 
 
@@ -5861,6 +5893,11 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             order_id, status="processing", provider_order_id=provider_id,
             provider_response=payload,
         )
+        await _notify_super_admin_new_order(
+            call.bot, username=call.from_user.username, service="𝕏 Bookmarks",
+            order_id=order_id, post_url=str(state["url"]), quantity=quantity,
+            unit="bookmarks", credits=credits,
+        )
         submitted_body = (
             "<code>𝕏 Bookmarks Order Submitted</code>\n\n"
             "Your order has been successfully submitted!\n\n"
@@ -6344,6 +6381,11 @@ async def x_likes_confirm(call: CallbackQuery):
         await x_likes.update_order(
             order_id, status="processing", provider_order_id=provider_id,
             provider_response=payload,
+        )
+        await _notify_super_admin_new_order(
+            call.bot, username=call.from_user.username, service="𝕏 Likes",
+            order_id=order_id, post_url=str(state["url"]), quantity=quantity,
+            unit="likes", credits=credits,
         )
         submitted_body = (
             "<code>𝕏 Likes Order Submitted</code>\n\n"
@@ -6862,6 +6904,11 @@ async def x_repost_confirm(call: CallbackQuery):
         await x_repost.update_order(
             order_id, status="processing", provider_order_id=provider_id,
             provider_response=payload,
+        )
+        await _notify_super_admin_new_order(
+            call.bot, username=call.from_user.username, service="𝕏 Repost",
+            order_id=order_id, post_url=str(state["url"]), quantity=quantity,
+            unit="reposts", credits=credits,
         )
         submitted_body = (
             "<code>𝕏 Repost Order Submitted</code>\n\n"
@@ -7651,6 +7698,11 @@ async def x_views_confirm(call: CallbackQuery):
         await repository.update_x_views_order(
             order_id, status="processing", provider=provider_name,
             provider_order_id=provider_order_id, provider_response=provider_response or {},
+        )
+        await _notify_super_admin_new_order(
+            call.bot, username=call.from_user.username, service=f"𝕏 Views · {delivery.title()} Drip",
+            order_id=order_id, post_url=post_url, quantity=quantity,
+            unit="views", credits=credits,
         )
         if delivery == "slow":
             started_at = datetime.now(timezone.utc)
