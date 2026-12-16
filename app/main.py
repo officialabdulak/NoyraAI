@@ -34,6 +34,7 @@ from . import likes as x_likes
 from . import repost as x_repost
 from .order_notification_replay import ensure_missed_alert_replay_jobs, missed_alert_replay_worker
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
+from .provider_balance_monitor import ensure_schema as ensure_provider_balance_schema, provider_balance_monitor_worker
 
 
 settings = get_settings()
@@ -112,6 +113,7 @@ purchase_alert_task: asyncio.Task | None = None
 signup_alert_task: asyncio.Task | None = None
 feature_vote_task: asyncio.Task | None = None
 x_identity_task: asyncio.Task | None = None
+provider_balance_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -396,11 +398,12 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, provider_balance_task
 
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    await ensure_provider_balance_schema()
     await x_bookmarks.ensure_schema()
     await x_likes.ensure_schema()
     await x_repost.ensure_schema()
@@ -586,6 +589,11 @@ async def lifespan(app: FastAPI):
         name="noyra-x-identity-verification",
     )
 
+    provider_balance_task = asyncio.create_task(
+        provider_balance_monitor_worker(bot),
+        name="noyra-provider-balance-monitor",
+    )
+
     try:
         yield
 
@@ -765,6 +773,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("X identity verification worker stopped with an error")
         x_identity_task = None
+
+        if provider_balance_task and not provider_balance_task.done():
+            provider_balance_task.cancel()
+            try:
+                await provider_balance_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Provider balance monitor stopped with an error")
+        provider_balance_task = None
 
         if paystack_checkout_cleanup_task and not paystack_checkout_cleanup_task.done():
             paystack_checkout_cleanup_task.cancel()
