@@ -139,6 +139,11 @@ async def load_encrypted_settings(
         # encrypted recovery copy in isolated services. A value of 0 means
         # use the shared encrypted database value instead.
         environment_value = os.environ.get(setting_key, "").strip()
+        # Allow the public-facing Paystack customer email to be managed as a
+        # Railway variable without exposing or changing encrypted payment keys.
+        if setting_key == "PAYSTACK_CUSTOMER_EMAIL" and environment_value and environment_value != "0":
+            merged[setting_key] = environment_value
+            continue
         if selective and setting_key in {"OAAKETH_BOT_TOKEN", "OAAKETH_VIP_BOT_TOKEN"}:
             if environment_value and environment_value != "0":
                 merged[setting_key] = environment_value
