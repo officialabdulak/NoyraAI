@@ -2802,9 +2802,18 @@ async def _show_crypto_payment_methods(
         return
     rows = _payment_method_keyboard_rows(methods, credits)
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")])
+    promo_text = (
+        _credit_purchase_promo_text(credits)
+        .replace("<b>", "")
+        .replace("</b>", "")
+    )
+    checkout_message = (
+        "Crypto Pay — Choose Network\n\n"
+        f"Purchase: 💳 {credits:,} credits"
+        + promo_text
+    )
     await call.message.edit_text(
-        f"<b>Crypto Pay — choose network</b>\n\nPurchase: 💳 {credits:,} credits"
-        + _credit_purchase_promo_text(credits),
+        f"<code>{html.escape(checkout_message)}</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
