@@ -124,18 +124,18 @@ async def _notify_super_admin_new_order(
     admin_ids = sorted(get_settings().super_admin_ids)
     if not admin_ids:
         return
-    username_label = f"@{html.escape(username.lstrip('@'))}" if username else "Not set"
+    username_label = html.escape(f"@{username.lstrip('@')}" if username else "Not set")
     safe_url = html.escape(str(post_url or ""), quote=True)
     short_id = html.escape(str(order_id)[:8].upper())
     message = (
         "🛒 <b>New Order Received</b>\n\n"
-        f"<b>User:</b> {username_label}\n"
-        f"<b>Service:</b> {html.escape(service)}\n"
+        f"<b>User:</b> <code>{username_label}</code>\n"
+        f"<b>Service:</b> <code>{html.escape(service)}</code>\n"
         f"<b>Order ID:</b> <code>{short_id}</code>\n\n"
         f"<b>Post:</b> <a href=\"{safe_url}\">Open 𝕏 post</a>\n"
-        f"<b>Quantity:</b> {int(quantity):,} {html.escape(unit)}\n"
-        f"<b>Credits Used:</b> 💳 {int(credits):,} credits\n\n"
-        f"<b>Status:</b> {html.escape(status)}"
+        f"<b>Quantity:</b> <code>{int(quantity):,} {html.escape(unit)}</code>\n"
+        f"<b>Credits Used:</b> <code>💳 {int(credits):,} credits</code>\n\n"
+        f"<b>Status:</b> <code>{html.escape(status)}</code>"
     )
     for admin_id in admin_ids:
         try:
