@@ -290,8 +290,79 @@ class PaystackService:
                     diagnostics["gateway_response"],
                     diagnostics["error_code_mapping_not_found"],
                 )
-                # Keep provider errors and HTTP details in server logs only.
-                # Customers receive one clear fallback and can use Crypto Pay.
+                # The in-Telegram bank-transfer account could not be generated.
+                # Fall back to Paystack Hosted Checkout on the same Noyra payment
+                # row, but with a fresh provider reference for safe verification.
+                public_base_url = str(self._settings().PUBLIC_BASE_URL or "").strip().rstrip("/")
+                # Use a fresh provider reference: the failed /charge attempt may
+                # already have registered the original reference with Paystack.
+                hosted_reference = f"NOYRA-HOSTED-{payment_id.hex.upper()}"
+                hosted_body = {
+                    "email": self._customer_email(telegram_id),
+                    "amount": amount_kobo,
+                    "currency": "NGN",
+                    "reference": hosted_reference,
+                    "metadata": metadata,
+                }
+                if public_base_url.startswith("https://"):
+                    hosted_body["callback_url"] = f"{public_base_url}/payments/paystack/callback"
+                try:
+                    async with httpx.AsyncClient(timeout=25) as client:
+                        hosted_response = await client.post(
+                            f"{PAYSTACK_API}/transaction/initialize",
+                            headers=self._headers(),
+                            json=hosted_body,
+                        )
+                    try:
+                        hosted_payload = hosted_response.json()
+                    except Exception:
+                        hosted_payload = {}
+                    if not isinstance(hosted_payload, dict):
+                        hosted_payload = {}
+                    hosted_data = hosted_payload.get("data") or {}
+                    if not isinstance(hosted_data, dict):
+                        hosted_data = {}
+                    authorization_url = str(hosted_data.get("authorization_url") or "").strip()
+                    if hosted_response.status_code < 400 and hosted_payload.get("status") and authorization_url.startswith("https://"):
+                        saved = await pool().fetchrow(
+                            """UPDATE paystack_transactions
+                               SET reference=$2,authorization_url=$3,updated_at=NOW()
+                               WHERE id=$1 AND status='pending'
+                               RETURNING reference""",
+                            payment_id, hosted_reference, authorization_url,
+                        )
+                        if not saved:
+                            raise PaystackError("The Noyra payment record is no longer pending.")
+                        logger.info(
+                            "[PAYSTACK_HOSTED] Fallback checkout generated for Noyra reference %s",
+                            hosted_reference,
+                        )
+                        return {
+                            "reference": hosted_reference,
+                            "checkout_type": "hosted",
+                            "authorization_url": authorization_url,
+                            "amount_ngn": int(amount_ngn),
+                            "amount_kobo": amount_kobo,
+                        }
+                    hosted_diagnostics = _paystack_failure_diagnostics(hosted_payload)
+                    logger.error(
+                        "[PAYSTACK_HOSTED] Fallback initialization failed http_status=%s "
+                        "api_status=%s message=%r reference=%s provider_code=%r "
+                        "provider_type=%r data_message=%r",
+                        hosted_response.status_code,
+                        bool(hosted_payload.get("status")),
+                        str(hosted_payload.get("message") or "")[:180],
+                        reference,
+                        hosted_diagnostics.get("code", ""),
+                        hosted_diagnostics.get("type", ""),
+                        hosted_diagnostics.get("data_message", ""),
+                    )
+                except Exception:
+                    logger.exception(
+                        "[PAYSTACK_HOSTED] Fallback request failed for Noyra reference %s",
+                        reference,
+                    )
+                # Keep the existing customer-facing unavailable message unchanged.
                 raise PaystackError(
                     "Naira Pay is temporarily unavailable.\n\n"
                     "You can use Crypto Pay to purchase your credits."
@@ -327,6 +398,7 @@ class PaystackService:
             ) from exc
         return {
             "reference": reference,
+            "checkout_type": "bank_transfer",
             "account_name": account_name,
             "account_number": account_number,
             "bank_name": bank_name,
