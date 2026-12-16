@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 
 LOW_BALANCE_THRESHOLD = Decimal("500")
 CHECK_INTERVAL_SECONDS = 300
+LOW_BALANCE_REMINDER_INTERVAL_HOURS = 12
+DAILY_REPORT_INTERVAL_HOURS = 24
 
 PROVIDERS = (
     ("the_owlet", "The-Owlet", the_owlet_client, TheOwletError),
@@ -41,9 +43,20 @@ async def ensure_schema() -> None:
             balance_text TEXT,
             currency TEXT,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            last_alert_at TIMESTAMPTZ,
             PRIMARY KEY (provider_key, admin_telegram_id)
         )
         """
+    )
+    await pool().execute(
+        "ALTER TABLE provider_balance_alert_state ADD COLUMN IF NOT EXISTS last_alert_at TIMESTAMPTZ"
+    )
+    # Existing low-balance states have already received their first alert.
+    # Use their last recorded observation as the reminder clock's starting point.
+    await pool().execute(
+        """UPDATE provider_balance_alert_state
+           SET last_alert_at=updated_at
+           WHERE below_threshold=TRUE AND last_alert_at IS NULL"""
     )
 
 
@@ -78,12 +91,8 @@ async def _fetch_provider(key: str, label: str, client, error_type) -> dict:
         }
 
 
-async def _send_initial_reports(bot, snapshots: list[dict], admin_ids: list[int]) -> None:
-    rows = await pool().fetch(
-        "SELECT admin_telegram_id FROM provider_balance_initial_reports"
-    )
-    already_sent = {int(row["admin_telegram_id"]) for row in rows}
-    lines = ["📊 <b>Provider Balance Report</b>", "", "Initial balance report after the provider monitoring update.", ""]
+def _daily_report_message(snapshots: list[dict]) -> str:
+    lines = ["📊 <b>Daily Provider Balance Report</b>", ""]
     for item in snapshots:
         if item["error"]:
             value = f'<code>{html.escape(item["balance"])}</code>'
@@ -92,25 +101,53 @@ async def _send_initial_reports(bot, snapshots: list[dict], admin_ids: list[int]
             value = f'<code>{html.escape(item["balance"])} {html.escape(item["currency"])}</code>'
             note = ""
         lines.append(f"<b>{html.escape(item['label'])}:</b> {value}{note}")
-    lines.extend(["", "<b>Low balance threshold:</b> <code>₦500 NGN</code>", "<i>Automatic checks run every 5 minutes.</i>"])
-    message = "\n".join(lines)
+    lines.extend([
+        "",
+        "<b>Low balance threshold:</b> <code>₦500 NGN</code>",
+        "<i>Next full report in 24 hours. Low-balance reminders are sent every 12 hours while a provider remains below threshold.</i>",
+    ])
+    return "\n".join(lines)
 
+
+async def _send_daily_reports(bot, snapshots: list[dict], admin_ids: list[int]) -> None:
+    message = _daily_report_message(snapshots)
     for admin_id in admin_ids:
-        if admin_id in already_sent:
+        row = await pool().fetchrow(
+            """SELECT sent_at FROM provider_balance_initial_reports
+               WHERE admin_telegram_id=$1""",
+            admin_id,
+        )
+        due = row is None or row["sent_at"] is None
+        if not due:
+            due = await pool().fetchval(
+                """SELECT sent_at <= NOW() - ($2 * INTERVAL '1 hour')
+                   FROM provider_balance_initial_reports
+                   WHERE admin_telegram_id=$1""",
+                admin_id, DAILY_REPORT_INTERVAL_HOURS,
+            )
+        if not due:
             continue
         try:
-            await bot.send_message(admin_id, message, parse_mode="HTML", disable_web_page_preview=True)
+            await bot.send_message(
+                admin_id, message, parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
             await pool().execute(
-                """INSERT INTO provider_balance_initial_reports(admin_telegram_id)
-                   VALUES($1) ON CONFLICT(admin_telegram_id) DO NOTHING""",
+                """INSERT INTO provider_balance_initial_reports(admin_telegram_id, sent_at)
+                   VALUES($1, NOW())
+                   ON CONFLICT(admin_telegram_id) DO UPDATE SET sent_at=NOW()""",
                 admin_id,
             )
         except Exception:
-            logger.exception("[PROVIDER_BALANCE] Initial report delivery failed for Super Admin %s", admin_id)
+            logger.exception(
+                "[PROVIDER_BALANCE] Daily report delivery failed for Super Admin %s",
+                admin_id,
+            )
 
 
 async def _process_low_balance_alerts(bot, snapshots: list[dict], admin_ids: list[int]) -> None:
     for item in snapshots:
+        # The ₦500 threshold is only meaningful for NGN balances.
         if item["error"] or item["currency"] != "NGN":
             continue
         try:
@@ -120,48 +157,82 @@ async def _process_low_balance_alerts(bot, snapshots: list[dict], admin_ids: lis
         if not balance.is_finite():
             continue
 
+        is_below = balance < LOW_BALANCE_THRESHOLD
         for admin_id in admin_ids:
             state = await pool().fetchrow(
-                """SELECT below_threshold FROM provider_balance_alert_state
+                """SELECT below_threshold, last_alert_at
+                   FROM provider_balance_alert_state
                    WHERE provider_key=$1 AND admin_telegram_id=$2""",
                 item["key"], admin_id,
             )
             was_below = bool(state["below_threshold"]) if state else False
-            is_below = balance < LOW_BALANCE_THRESHOLD
 
-            if is_below and not was_below:
+            if not is_below:
+                await pool().execute(
+                    """INSERT INTO provider_balance_alert_state(
+                           provider_key,admin_telegram_id,below_threshold,
+                           balance_text,currency,updated_at,last_alert_at
+                       ) VALUES($1,$2,FALSE,$3,'NGN',NOW(),NULL)
+                       ON CONFLICT(provider_key,admin_telegram_id) DO UPDATE SET
+                           below_threshold=FALSE,
+                           balance_text=EXCLUDED.balance_text,
+                           currency='NGN',
+                           updated_at=NOW(),
+                           last_alert_at=NULL""",
+                    item["key"], admin_id, f"{balance:.2f}",
+                )
+                continue
+
+            last_alert_at = state["last_alert_at"] if state else None
+            due = (
+                not was_below
+                or last_alert_at is None
+                or await pool().fetchval(
+                    """SELECT $1::timestamptz <= NOW() - ($2 * INTERVAL '1 hour')""",
+                    last_alert_at, LOW_BALANCE_REMINDER_INTERVAL_HOURS,
+                )
+            )
+
+            alert_sent_at = last_alert_at
+            if due:
+                reminder_kind = "Initial alert" if not was_below else "12-hour reminder"
                 message = (
                     "⚠️ <b>Provider Low Balance Alert</b>\n\n"
                     f"<b>Provider:</b> <code>{html.escape(item['label'])}</code>\n"
                     f"<b>Current Balance:</b> <code>₦{balance:,.2f}</code>\n"
-                    "<b>Alert Threshold:</b> <code>₦500</code>\n\n"
+                    "<b>Alert Threshold:</b> <code>₦500</code>\n"
+                    f"<b>Reminder:</b> <code>{reminder_kind}</code>\n\n"
                     "<b>Status:</b> <code>Low Balance</code>\n\n"
                     "Please top up this provider to avoid service interruptions."
                 )
                 try:
                     await bot.send_message(admin_id, message, parse_mode="HTML")
+                    alert_sent_at = None  # The database sets the authoritative send time.
                 except Exception:
                     logger.exception(
                         "[PROVIDER_BALANCE] Low balance alert failed for %s / Super Admin %s",
                         item["key"], admin_id,
                     )
-                    continue
 
             await pool().execute(
                 """INSERT INTO provider_balance_alert_state(
-                       provider_key,admin_telegram_id,below_threshold,balance_text,currency,updated_at
-                   ) VALUES($1,$2,$3,$4,'NGN',NOW())
+                       provider_key,admin_telegram_id,below_threshold,
+                       balance_text,currency,updated_at,last_alert_at
+                   ) VALUES($1,$2,TRUE,$3,'NGN',NOW(),
+                            CASE WHEN $4 THEN NOW() ELSE NULL END)
                    ON CONFLICT(provider_key,admin_telegram_id) DO UPDATE SET
-                       below_threshold=EXCLUDED.below_threshold,
+                       below_threshold=TRUE,
                        balance_text=EXCLUDED.balance_text,
-                       currency=EXCLUDED.currency,
-                       updated_at=NOW()""",
-                item["key"], admin_id, is_below, f"{balance:.2f}",
+                       currency='NGN',
+                       updated_at=NOW(),
+                       last_alert_at=CASE WHEN $4 THEN NOW()
+                                          ELSE provider_balance_alert_state.last_alert_at END""",
+                item["key"], admin_id, f"{balance:.2f}", due and alert_sent_at is None,
             )
 
 
 async def provider_balance_monitor_worker(bot) -> None:
-    """Send one initial all-provider report, then monitor NGN balances every five minutes."""
+    """Send a daily all-provider report and independent 12-hour NGN low-balance reminders."""
     while True:
         try:
             admin_ids = sorted(int(value) for value in get_settings().super_admin_ids)
@@ -170,7 +241,7 @@ async def provider_balance_monitor_worker(bot) -> None:
                 for key, label, client, error_type in PROVIDERS
             ))
             if admin_ids:
-                await _send_initial_reports(bot, snapshots, admin_ids)
+                await _send_daily_reports(bot, snapshots, admin_ids)
                 await _process_low_balance_alerts(bot, snapshots, admin_ids)
         except asyncio.CancelledError:
             raise
