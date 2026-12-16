@@ -3019,7 +3019,7 @@ async def credits_choose_naira(call: CallbackQuery):
             "Naira Pay\n\n"
             f"Credit Purchase · 💳 {credits:,} credits\n\n"
             f"Amount: ₦{int(checkout['amount_ngn']):,}\n\n"
-            "Your secure Paystack checkout is ready.\n"
+            "Your secure Paystack checkout is ready.\n\n"
             "Tap the button below to complete your payment securely."
             + promo_text
         )
