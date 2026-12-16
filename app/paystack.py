@@ -294,11 +294,14 @@ class PaystackService:
                 # Fall back to Paystack Hosted Checkout using the same Noyra
                 # transaction/reference so verification and crediting stay unified.
                 public_base_url = str(self._settings().PUBLIC_BASE_URL or "").strip().rstrip("/")
+                # Use a fresh provider reference: the failed /charge attempt may
+                # already have registered the original reference with Paystack.
+                hosted_reference = f"NOYRA-HOSTED-{payment_id.hex.upper()}"
                 hosted_body = {
                     "email": self._customer_email(telegram_id),
                     "amount": amount_kobo,
                     "currency": "NGN",
-                    "reference": reference,
+                    "reference": hosted_reference,
                     "metadata": metadata,
                 }
                 if public_base_url.startswith("https://"):
@@ -323,16 +326,16 @@ class PaystackService:
                     if hosted_response.status_code < 400 and hosted_payload.get("status") and authorization_url.startswith("https://"):
                         await pool().execute(
                             """UPDATE paystack_transactions
-                               SET authorization_url=$2,updated_at=NOW()
+                               SET reference=$2,authorization_url=$3,updated_at=NOW()
                                WHERE id=$1 AND status='pending'""",
-                            payment_id, authorization_url,
+                            payment_id, hosted_reference, authorization_url,
                         )
                         logger.info(
                             "[PAYSTACK_HOSTED] Fallback checkout generated for Noyra reference %s",
-                            reference,
+                            hosted_reference,
                         )
                         return {
-                            "reference": reference,
+                            "reference": hosted_reference,
                             "checkout_type": "hosted",
                             "authorization_url": authorization_url,
                             "amount_ngn": int(amount_ngn),
