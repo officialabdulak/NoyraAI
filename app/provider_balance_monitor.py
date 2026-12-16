@@ -18,7 +18,7 @@ CHECK_INTERVAL_SECONDS = 300
 
 PROVIDERS = (
     ("the_owlet", "The-Owlet", the_owlet_client, TheOwletError),
-    ("theowlet", "TheOwlet", the_owlet_client, TheOwletError),
+    ("theowlet", "TheOwlet", owlet_client, OwletError),
     ("rss", "RSS · Really Simple Social", rss_client, RssError),
 )
 
