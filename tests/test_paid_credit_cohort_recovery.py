@@ -43,3 +43,18 @@ def test_cohort_recovery_never_changes_total_wallet_balance_or_ledger():
     assert "SET balance=" not in recovery_sql
     assert "INSERT INTO credit_ledger" not in recovery_sql
     assert "UPDATE credit_ledger" not in recovery_sql
+
+
+def test_super_admin_credit_overview_uses_reconciled_wallet_paid_balance():
+    repository_sql = Path("app/repository.py").read_text()
+    # Python uses the last definition when the repository module contains
+    # historical duplicate definitions. Assert against the active one.
+    start = repository_sql.rindex("async def get_super_admin_credit_overview")
+    overview_sql = repository_sql[start:]
+
+    # purchased_balance is reconciled from payment records and the full ledger
+    # during DB initialization. Rebuilding it from only post-migration ledger
+    # rows loses legacy purchases and mislabels P•C as G•C.
+    assert "COALESCE(c.purchased_balance,0)" in overview_sql
+    assert "paid_pool AS" not in overview_sql
+    assert "pp.paid" not in overview_sql

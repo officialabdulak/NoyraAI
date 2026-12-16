@@ -30800,53 +30800,10 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           END AS subscription_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
-               ), paid_pool AS (
-                   SELECT ca.telegram_id,
-                          CASE WHEN audit.telegram_id IS NULL THEN NULL
-                               ELSE LEAST(GREATEST(COALESCE(ca.balance,0),0),
-                                GREATEST(0,
-                                  COALESCE((SELECT paid_after FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
-                                  + COALESCE(SUM(CASE
-                                      WHEN cl.entry_type='credit' AND cl.amount>0
-                                           AND (cl.reference LIKE 'payment:%'
-                                                OR cl.metadata->>'source'='admin_purchase'
-                                                OR cl.reference LIKE 'gift-claim:%')
-                                          THEN cl.amount
-                                      WHEN cl.entry_type='credit' AND cl.amount>0
-                                           AND cl.metadata->>'source'='x_views_refund'
-                                          THEN cl.amount
-                                      WHEN cl.entry_type='credit' AND cl.amount>0
-                                           AND cl.reference LIKE 'gift-reverse:%'
-                                          THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
-                                          THEN 0
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND cl.metadata ? 'purchased_credits_used'
-                                          THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                                OR cl.reference LIKE 'admin-credit-deduct:%'
-                                                OR cl.reference LIKE 'gift-send:%')
-                                          THEN cl.amount
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                                          THEN LEAST(0,cl.amount
-                                              + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                              + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                                      WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                                      ELSE 0 END),0)))
-                               END AS paid
-                   FROM credit_accounts ca
-                   LEFT JOIN credit_pool_migration_audit audit
-                     ON audit.telegram_id=ca.telegram_id
-                   LEFT JOIN credit_ledger cl
-                     ON cl.telegram_id=ca.telegram_id AND cl.created_at>audit.migrated_at
-                   GROUP BY ca.telegram_id,ca.balance,audit.telegram_id,audit.migrated_at
                ), wallet AS (
                    SELECT al.*,
                           GREATEST(COALESCE(c.balance,0),0) + GREATEST(COALESCE(t.balance,0),0) AS wallet_balance,
-                          LEAST(GREATEST(COALESCE(pp.paid,c.purchased_balance,0),0),
+                          LEAST(GREATEST(COALESCE(c.purchased_balance,0),0),
                                 GREATEST(COALESCE(c.balance,0),0)) AS paid,
                           CASE WHEN al.has_subscription
                                THEN LEAST(al.subscription_limit,
@@ -30859,7 +30816,6 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                    FROM account_limits al
                    LEFT JOIN credit_accounts c ON c.telegram_id=al.telegram_id
                    LEFT JOIN trial_credit_accounts t ON t.telegram_id=al.telegram_id AND t.expires_at>NOW()
-                   LEFT JOIN paid_pool pp ON pp.telegram_id=al.telegram_id
                    LEFT JOIN daily_credit_allowances d
                      ON d.telegram_id=al.telegram_id
                     AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
@@ -30913,53 +30869,10 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                           END AS subscription_limit
                    FROM user_accounts ua
                    WHERE ua.role <> 'super_admin'
-               ), paid_pool AS (
-                   SELECT ca.telegram_id,
-                          CASE WHEN audit.telegram_id IS NULL THEN NULL
-                               ELSE LEAST(GREATEST(COALESCE(ca.balance,0),0),
-                                GREATEST(0,
-                                  COALESCE((SELECT paid_after FROM credit_pool_migration_audit WHERE telegram_id=ca.telegram_id),0)
-                                  + COALESCE(SUM(CASE
-                                      WHEN cl.entry_type='credit' AND cl.amount>0
-                                           AND (cl.reference LIKE 'payment:%'
-                                                OR cl.metadata->>'source'='admin_purchase'
-                                                OR cl.reference LIKE 'gift-claim:%')
-                                          THEN cl.amount
-                                      WHEN cl.entry_type='credit' AND cl.amount>0
-                                           AND cl.metadata->>'source'='x_views_refund'
-                                          THEN cl.amount
-                                      WHEN cl.entry_type='credit' AND cl.amount>0
-                                           AND cl.reference LIKE 'gift-reverse:%'
-                                          THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
-                                          THEN 0
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND cl.metadata ? 'purchased_credits_used'
-                                          THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                                OR cl.reference LIKE 'admin-credit-deduct:%'
-                                                OR cl.reference LIKE 'gift-send:%')
-                                          THEN cl.amount
-                                      WHEN cl.entry_type='debit' AND cl.amount<0
-                                           AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                                          THEN LEAST(0,cl.amount
-                                              + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                              + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                                      WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                                      ELSE 0 END),0)))
-                               END AS paid
-                   FROM credit_accounts ca
-                   LEFT JOIN credit_pool_migration_audit audit
-                     ON audit.telegram_id=ca.telegram_id
-                   LEFT JOIN credit_ledger cl
-                     ON cl.telegram_id=ca.telegram_id AND cl.created_at>audit.migrated_at
-                   GROUP BY ca.telegram_id,ca.balance,audit.telegram_id,audit.migrated_at
                ), wallet AS (
                    SELECT al.*,
                           GREATEST(COALESCE(c.balance,0),0) + GREATEST(COALESCE(t.balance,0),0) AS wallet_balance,
-                          LEAST(GREATEST(COALESCE(pp.paid,c.purchased_balance,0),0),
+                          LEAST(GREATEST(COALESCE(c.purchased_balance,0),0),
                                 GREATEST(COALESCE(c.balance,0),0)) AS paid,
                           CASE WHEN al.has_subscription
                                THEN LEAST(al.subscription_limit,
@@ -30972,7 +30885,6 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
                    FROM account_limits al
                    LEFT JOIN credit_accounts c ON c.telegram_id=al.telegram_id
                    LEFT JOIN trial_credit_accounts t ON t.telegram_id=al.telegram_id AND t.expires_at>NOW()
-                   LEFT JOIN paid_pool pp ON pp.telegram_id=al.telegram_id
                    LEFT JOIN daily_credit_allowances d
                      ON d.telegram_id=al.telegram_id
                     AND d.allowance_date=(NOW() AT TIME ZONE 'UTC')::date
