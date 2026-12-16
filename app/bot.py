@@ -3010,13 +3010,20 @@ async def credits_choose_naira(call: CallbackQuery):
         await call.answer(str(exc)[:180], show_alert=True)
         return
     if checkout.get("checkout_type") == "hosted":
-        checkout_text = (
-            "<code>Naira Pay</code>\n"
-            f"<code>Credit Purchase · 💳 {credits:,} credits</code>\n\n"
-            f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code>\n\n"
-            "Your secure Paystack checkout is ready. Tap below to complete your payment."
-            + _credit_purchase_promo_text(credits)
+        promo_text = (
+            _credit_purchase_promo_text(credits)
+            .replace("<b>", "")
+            .replace("</b>", "")
         )
+        checkout_message = (
+            "Naira Pay\n\n"
+            f"Credit Purchase · 💳 {credits:,} credits\n\n"
+            f"Amount: ₦{int(checkout['amount_ngn']):,}\n\n"
+            "Your secure Paystack checkout is ready.\n"
+            "Tap the button below to complete your payment securely."
+            + promo_text
+        )
+        checkout_text = f"<code>{html.escape(checkout_message)}</code>"
         checkout_keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])],
             [
