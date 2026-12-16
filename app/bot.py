@@ -15986,23 +15986,30 @@ async def generate_from_text(
             await message.answer("Purchases are available to user and admin accounts.")
             return
         credits = int(raw)
-        methods = await payment_service.list_methods(enabled_only=True)
-        if not methods:
-            await message.bot.edit_message_text(
-                "No payment methods are currently available.",
-                chat_id=chat_id, message_id=message_id,
+        # Remove the user's typed amount after it has been accepted; keep the
+        # bot's prompt message and reuse it for the payment-method selector.
+        try:
+            await message.delete()
+        except Exception:
+            logger.debug(
+                "[PAYMENT CHECKOUT] Could not delete custom credit amount message for Telegram ID %s",
+                message.from_user.id,
+                exc_info=True,
             )
-            _pending_credit_purchases.discard(message.from_user.id)
-            _pending_credit_purchase_messages.pop(message.from_user.id, None)
-            return
-        rows = _payment_method_keyboard_rows(methods, credits)
-        rows.append([InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")])
         await message.bot.edit_message_text(
-            f"<b>Choose payment network</b>\n\nPurchase: 💳 {credits:,} credits"
-        + _credit_purchase_promo_text(credits),
-            chat_id=chat_id, message_id=message_id,
+            f"<code>Choose payment method</code>\n\n"
+            f"<code>Purchase: 💳 {credits:,} credits</code>"
+            + _credit_purchase_promo_text(credits),
+            chat_id=chat_id,
+            message_id=message_id,
             parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [
+                    InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
+                    InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
+                ],
+                [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
+            ]),
         )
         _pending_credit_purchases.discard(message.from_user.id)
         _pending_credit_purchase_messages.pop(message.from_user.id, None)
