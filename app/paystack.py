@@ -291,8 +291,8 @@ class PaystackService:
                     diagnostics["error_code_mapping_not_found"],
                 )
                 # The in-Telegram bank-transfer account could not be generated.
-                # Fall back to Paystack Hosted Checkout using the same Noyra
-                # transaction/reference so verification and crediting stay unified.
+                # Fall back to Paystack Hosted Checkout on the same Noyra payment
+                # row, but with a fresh provider reference for safe verification.
                 public_base_url = str(self._settings().PUBLIC_BASE_URL or "").strip().rstrip("/")
                 # Use a fresh provider reference: the failed /charge attempt may
                 # already have registered the original reference with Paystack.
@@ -324,12 +324,15 @@ class PaystackService:
                         hosted_data = {}
                     authorization_url = str(hosted_data.get("authorization_url") or "").strip()
                     if hosted_response.status_code < 400 and hosted_payload.get("status") and authorization_url.startswith("https://"):
-                        await pool().execute(
+                        saved = await pool().fetchrow(
                             """UPDATE paystack_transactions
                                SET reference=$2,authorization_url=$3,updated_at=NOW()
-                               WHERE id=$1 AND status='pending'""",
+                               WHERE id=$1 AND status='pending'
+                               RETURNING reference""",
                             payment_id, hosted_reference, authorization_url,
                         )
+                        if not saved:
+                            raise PaystackError("The Noyra payment record is no longer pending.")
                         logger.info(
                             "[PAYSTACK_HOSTED] Fallback checkout generated for Noyra reference %s",
                             hosted_reference,
