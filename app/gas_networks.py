@@ -322,7 +322,7 @@ class EvmNativeGasAdapter:
         w3, network = await self._web3(symbol, estimate.chain_id)
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas transaction belongs to a different chain.")
-        expected_hash = Web3.to_hex(tx_hash).lower()
+        expected_hash = Web3.to_hex(hexstr=str(tx_hash)).lower()
         try:
             receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, expected_hash)
         except TransactionNotFound:
