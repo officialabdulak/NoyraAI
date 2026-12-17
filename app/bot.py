@@ -16159,6 +16159,53 @@ async def generate_from_text(
     if message.text and await _handle_payment_method_add_input(message):
         return
 
+    if message.text and message.from_user.id in _pending_gas_deposits:
+        telegram_id = int(message.from_user.id)
+        raw = message.text.strip()
+        pending_message = _pending_gas_deposit_messages.get(telegram_id, {})
+        chat_id = int(pending_message.get("chat_id", message.chat.id))
+        message_id = int(pending_message.get("message_id", 0))
+        if raw.lower() == "/cancel":
+            _pending_gas_deposits.discard(telegram_id)
+            _pending_gas_deposit_messages.pop(telegram_id, None)
+            await message.bot.edit_message_text(
+                "<b>Gas deposit cancelled.</b>",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+            )
+            return
+        try:
+            usd_amount = normalize_usd(raw)
+            if usd_amount < Decimal("1") or usd_amount > Decimal("100000000"):
+                raise GasError("Enter an amount between $1 and $100,000,000.")
+        except (GasError, InvalidOperation, ValueError):
+            await message.bot.edit_message_text(
+                "<b>Invalid Gas deposit amount.</b>\n\nEnter a USD amount from $1 to $100,000,000.",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
+                ]]),
+            )
+            return
+        try:
+            await message.delete()
+        except Exception:
+            logger.debug("Could not delete Gas deposit amount message for Telegram ID %s", telegram_id)
+        _pending_gas_deposits.discard(telegram_id)
+        _pending_gas_deposit_messages.pop(telegram_id, None)
+        naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_CEILING")
+        await message.bot.edit_message_text(
+            "<b>Choose Gas Deposit Method</b>\n\n"
+            f"USD value: <code>${usd_amount:,.8f}</code>\n"
+            f"Naira equivalent: <code>₦{int(naira_amount):,}</code>\n\n"
+            "Choose how you want to pay.",
+            chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Naira", callback_data=f"gas:naira:{format(usd_amount, 'f')}"),
+                InlineKeyboardButton(style="success", text="Crypto", callback_data=f"gas:crypto:{format(usd_amount, 'f')}"),
+            ]]),
+        )
+        return
+
     if message.text and message.from_user.id in _pending_credit_purchases:
         raw = message.text.strip()
         pending_message = _pending_credit_purchase_messages.get(message.from_user.id, {})
