@@ -2088,9 +2088,10 @@ class PaymentService:
         if not claimed:
             return False
         row = await pool().fetchrow(
-            """SELECT p.telegram_id,p.tx_hash,p.amount,p.credited_credits,
-                      pi.credits,pi.purpose,pi.plan_id
+            """SELECT p.telegram_id,p.tx_hash,p.amount,p.credited_credits,p.sweep_tx_hash,
+                      pi.credits,pi.purpose,pi.plan_id,pm.explorer_url,pm.token_symbol,pm.network_name
                FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
+               JOIN payment_methods pm ON pm.id=p.payment_method_id
                WHERE p.id=$1 AND p.status='swept'""",
             int(payment_id),
         )
@@ -2112,15 +2113,23 @@ class PaymentService:
             elif str(row["purpose"] or "credits") == "gas":
                 balance = await gas_service.get_balance(telegram_id)
                 amount_usd = Decimal(str(row["amount"]))
+                sweep_hash = str(row.get("sweep_tx_hash") or "").strip()
+                explorer = str(row.get("explorer_url") or "").rstrip("/")
+                sweep_link = (
+                    f'<a href="{html.escape(explorer + "/tx/" + sweep_hash, quote=True)}">Open Treasury Sweep</a>'
+                    if sweep_hash and explorer else "Treasury sweep confirmed"
+                )
                 message = (
                     "<b>✓ Gas Deposit Confirmed</b>\n\n"
+                    f"Received: <b>{amount_usd:,.8f} {html.escape(str(row.get('token_symbol') or 'USD'))}</b>\n"
+                    f"Network: <b>{html.escape(str(row.get('network_name') or 'Crypto Pay'))}</b>\n"
                     f"Added: <b>${amount_usd:,.8f} USD Gas</b>\n"
                     f"Available Gas: <b>${balance:,.8f} USD</b>\n\n"
-                    "Your Crypto Pay deposit was swept to Treasury successfully."
+                    f"{sweep_link}"
                 )
                 keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
                     InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
                 ]])
             else:
                 credits = int(row["credited_credits"] or row["credits"] or 0)
@@ -2176,8 +2185,9 @@ class PaymentService:
         if not claimed:
             return False
         row = await pool().fetchrow(
-            """SELECT p.id,p.telegram_id,p.tx_hash,p.amount,p.credited_credits,
-                      pi.credits,pi.purpose,pi.plan_id,pm.display_name
+            """SELECT p.id,p.telegram_id,p.tx_hash,p.amount,p.credited_credits,p.sweep_tx_hash,
+                      pi.credits,pi.purpose,pi.plan_id,pm.display_name,pm.explorer_url,
+                      pm.token_symbol,pm.network_name
                FROM payments p JOIN payment_intents pi ON pi.id=p.intent_id
                JOIN payment_methods pm ON pm.id=p.payment_method_id
                WHERE p.id=$1 AND p.status='swept'""", int(payment_id),
@@ -2188,16 +2198,28 @@ class PaymentService:
         if str(row["purpose"] or "credits") == "subscription":
             title, detail = "Subscription Purchase Confirmed", f"Plan: <b>{html.escape(str(row['plan_id'] or 'Subscription'))}</b>"
         elif str(row["purpose"] or "credits") == "gas":
-            title, detail = "Gas Deposit Confirmed", f"Gas credited: <b>${Decimal(str(row['amount'])):,.8f} USD</b>"
+            title = "Gas Deposit Confirmed"
+            detail = (
+                f"Gas credited: <b>${Decimal(str(row['amount'])):,.8f} USD</b>\n"
+                f"Token: <b>{html.escape(str(row.get('token_symbol') or 'USD'))}</b> · "
+                f"Network: <b>{html.escape(str(row.get('network_name') or 'Crypto Pay'))}</b>"
+            )
         else:
             credits = int(row["credited_credits"] or row["credits"] or 0)
             title, detail = "Crypto Pay Purchase Confirmed", f"Purchased: <b>{credits:,} credits</b>"
         paid_amount = html.escape(f"{Decimal(str(row['amount'])):,.2f}")
+        sweep_hash = str(row.get("sweep_tx_hash") or "").strip()
+        explorer = str(row.get("explorer_url") or "").rstrip("/")
+        sweep_link = (
+            f'\n<a href="{html.escape(explorer + "/tx/" + sweep_hash, quote=True)}">Open Treasury Sweep</a>'
+            if sweep_hash and explorer else ""
+        ) if str(row["purpose"] or "credits") == "gas" else ""
         message = (
             f"💳 <b>{title}</b>\n\nPayment method: <b>{html.escape(str(row['display_name'] or 'Crypto Pay'))}</b>\n"
             f"Telegram ID: <code>{int(row['telegram_id'])}</code>\n{detail}\n"
             f"Paid: <b>{paid_amount}</b>\n"
             f"Payment Ref: <code>{html.escape(str(row['tx_hash'] or 'Unavailable'))}</code>"
+            f"{sweep_link}"
         )
         admin_ids = list(get_settings().super_admin_ids)
         if not admin_ids:
