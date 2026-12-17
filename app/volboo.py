@@ -496,9 +496,9 @@ class VolbooService:
             raise VolbooError("Verified payment amount is invalid.")
         rate = Decimal(str(config["ngn_per_usd"]))
         credits_per_usd = max(1, int(get_settings().CREDITS_PER_USD))
-        whitelist_snapshot = event_row["credit_purchase_whitelisted"]
-        if whitelist_snapshot is None:
-            whitelist_snapshot = await is_credit_purchase_whitelisted(int(account["telegram_id"]))
+        # Legacy events predate the snapshot column; keep them on the
+        # standard rate rather than applying a later whitelist change retroactively.
+        whitelist_snapshot = bool(event_row["credit_purchase_whitelisted"])
         credits = (
             int((amount / Decimal("1")).to_integral_value(rounding=ROUND_DOWN))
             if bool(whitelist_snapshot)
