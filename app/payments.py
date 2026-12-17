@@ -1219,6 +1219,78 @@ class PaymentService:
             raise PaymentError("The RPC returned the wrong chain ID; payment was not credited.")
         return w3
 
+    async def _gas_deposit_confirmation_state(
+        self,
+        intent: dict[str, Any],
+        method: dict[str, Any],
+        deposit: str,
+        token: str,
+        w3: Web3,
+        latest_block: int,
+    ) -> dict[str, int]:
+        """Sum only incoming token transfers with the chain's required confirmations."""
+        start_block = int(intent.get("gas_scan_from_block") or 0)
+        if start_block <= 0 or start_block > int(latest_block):
+            raise PaymentError("Gas deposit confirmation metadata is missing or invalid.")
+        required_by_chain = {
+            1: 12,
+            56: 15,
+            8453: 5,
+            42161: 5,
+            137: 128,
+        }
+        required = int(required_by_chain.get(int(method["chain_id"]), 12))
+        if int(latest_block) - start_block > 100000:
+            raise PaymentError(
+                "This Gas deposit is outside the automatic confirmation scan window. "
+                "The balance remains untouched and needs support reconciliation."
+            )
+        transfer_topic = Web3.to_hex(Web3.keccak(text="Transfer(address,address,uint256)"))
+        recipient_topic = Web3.to_hex(bytes.fromhex(deposit[2:]).rjust(32, b"\x00"))
+        total_raw = 0
+        confirmed_raw = 0
+        pending_raw = 0
+        minimum_pending_confirmations: int | None = None
+        chunk_size = 2000
+        for chunk_start in range(start_block, int(latest_block) + 1, chunk_size):
+            chunk_end = min(int(latest_block), chunk_start + chunk_size - 1)
+            try:
+                logs = await asyncio.to_thread(
+                    w3.eth.get_logs,
+                    {
+                        "fromBlock": chunk_start,
+                        "toBlock": chunk_end,
+                        "address": token,
+                        "topics": [transfer_topic, None, recipient_topic],
+                    },
+                )
+            except Exception as exc:
+                raise PaymentError(
+                    f"Could not verify Gas deposit confirmations on {method['network_name']}: {exc}"
+                ) from exc
+            for log in logs:
+                if str(log.get("address") or "").lower() != token.lower():
+                    continue
+                value = int.from_bytes(bytes(log["data"]), "big")
+                block_number = int(log["blockNumber"])
+                confirmations = int(latest_block) - block_number + 1
+                total_raw += value
+                if confirmations >= required:
+                    confirmed_raw += value
+                else:
+                    pending_raw += value
+                    minimum_pending_confirmations = (
+                        confirmations if minimum_pending_confirmations is None
+                        else min(minimum_pending_confirmations, confirmations)
+                    )
+        return {
+            "total_raw": total_raw,
+            "confirmed_raw": confirmed_raw,
+            "pending_raw": pending_raw,
+            "required_confirmations": required,
+            "current_confirmations": int(minimum_pending_confirmations or required),
+        }
+
     async def _fee_fields(self, w3: Web3) -> dict[str, int]:
         latest = await asyncio.to_thread(w3.eth.get_block, "latest")
         base_fee = latest.get("baseFeePerGas")
