@@ -1544,6 +1544,30 @@ INSERT INTO x_views_bonus_campaigns(
 VALUES('feedback_reward_202612','Noyra Feedback Reward',50,90,0)
 ON CONFLICT(campaign_id) DO NOTHING;
 
+
+-- Noyra Gas uses its own USD balance and immutable ledger. It never touches credits.
+CREATE TABLE IF NOT EXISTS gas_accounts (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    balance_usd NUMERIC(20,8) NOT NULL DEFAULT 0 CHECK (balance_usd >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS gas_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    amount_usd NUMERIC(20,8) NOT NULL CHECK (amount_usd <> 0),
+    balance_after_usd NUMERIC(20,8) NOT NULL CHECK (balance_after_usd >= 0),
+    entry_type TEXT NOT NULL CHECK (entry_type IN ('crypto_deposit','naira_deposit','gas_purchase','refund','adjustment')),
+    reference TEXT NOT NULL UNIQUE,
+    source_payment_id BIGINT UNIQUE REFERENCES payments(id) ON DELETE RESTRICT,
+    description TEXT NOT NULL,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_gas_ledger_user_created
+ON gas_ledger(telegram_id, created_at DESC);
+
 """
 
 
