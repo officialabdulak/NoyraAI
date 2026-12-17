@@ -1805,13 +1805,57 @@ class PaymentService:
                 "type": "function",
             }],
         )
-        wallet_balance_raw = int(await asyncio.to_thread(
-            token_contract.functions.balanceOf(recipient).call
-        ))
+        purpose = str(intent.get("purpose") or "credits")
+        latest_block = None
+        if purpose == "gas":
+            latest_block = int(await asyncio.to_thread(lambda: w3.eth.block_number))
+            wallet_balance_raw = int(await asyncio.to_thread(
+                lambda: token_contract.functions.balanceOf(recipient).call(
+                    block_identifier=latest_block
+                )
+            ))
+        else:
+            wallet_balance_raw = int(await asyncio.to_thread(
+                token_contract.functions.balanceOf(recipient).call
+            ))
         decimals = int(intent["token_decimals"])
         expected_raw = int(
             Decimal(str(intent["expected_amount"])) * (Decimal(10) ** decimals)
         )
+        if purpose == "gas":
+            confirmation = await self._gas_deposit_confirmation_state(
+                intent, method, recipient, token, w3, int(latest_block)
+            )
+            if int(confirmation["total_raw"]) != wallet_balance_raw:
+                if wallet_balance_raw == 0 and int(confirmation["total_raw"]) == 0:
+                    return {
+                        "found": False,
+                        "credits": int(intent["credits"]),
+                        "wallet_balance": "0",
+                        "required_amount": str(intent["expected_amount"]),
+                        "symbol": str(intent["method_symbol"]),
+                        "insufficient_balance": True,
+                        "purpose": "gas",
+                    }
+                raise PaymentError(
+                    "The Gas deposit wallet balance does not match verified incoming token transfers. "
+                    "No sweep or USD Gas credit was made."
+                )
+            if int(confirmation["pending_raw"]) > 0:
+                confirmed_amount = Decimal(int(confirmation["confirmed_raw"])) / (Decimal(10) ** decimals)
+                pending_amount = Decimal(int(confirmation["pending_raw"])) / (Decimal(10) ** decimals)
+                return {
+                    "found": False,
+                    "pending_confirmations": True,
+                    "confirmed_amount": str(confirmed_amount),
+                    "pending_amount": str(pending_amount),
+                    "wallet_balance": str(Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)),
+                    "required_amount": str(intent["expected_amount"]),
+                    "symbol": str(intent["method_symbol"]),
+                    "current_confirmations": int(confirmation["current_confirmations"]),
+                    "required_confirmations": int(confirmation["required_confirmations"]),
+                    "purpose": "gas",
+                }
         if wallet_balance_raw < expected_raw:
             wallet_balance = Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)
             return {
@@ -1821,6 +1865,7 @@ class PaymentService:
                 "required_amount": str(intent["expected_amount"]),
                 "symbol": str(intent["method_symbol"]),
                 "insufficient_balance": True,
+                "purpose": purpose,
             }
 
         paid_amount = Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)
