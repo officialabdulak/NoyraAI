@@ -27,10 +27,12 @@ class GasNetworkError(RuntimeError):
         *,
         definitive_failure: bool = False,
         actual_network_fee_native: Decimal | int | str = "0",
+        manual_review: bool = False,
     ):
         super().__init__(message)
         self.definitive_failure = bool(definitive_failure)
         self.actual_network_fee_native = Decimal(str(actual_network_fee_native))
+        self.manual_review = bool(manual_review)
 
 
 @dataclass(frozen=True)
