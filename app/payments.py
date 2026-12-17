@@ -21,6 +21,7 @@ from web3.logs import DISCARD
 from .config import get_settings
 from .db import pool
 from .credit_pricing import credit_purchase_usd_per_credit
+from .gas import GasError, gas_service, normalize_usd
 
 logger = logging.getLogger(__name__)
 
@@ -524,6 +525,39 @@ class PaymentService:
                     raise PaymentError("Could not create a deposit wallet.")
                 return str(saved["address"])
 
+    async def ensure_gas_deposit_wallet(self, telegram_id: int) -> str:
+        """Create or return a dedicated Gas deposit wallet, separate from Credits wallets."""
+        fernet = self._require_encryption()
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(7813, hashtext($1::text))",
+                    str(int(telegram_id)),
+                )
+                existing = await conn.fetchrow(
+                    """SELECT address FROM gas_payment_wallet_generations
+                       WHERE telegram_id=$1 AND status='active'""",
+                    int(telegram_id),
+                )
+                if existing:
+                    return str(existing["address"])
+                generation = await conn.fetchval(
+                    """SELECT COALESCE(MAX(generation),0)+1
+                       FROM gas_payment_wallet_generations WHERE telegram_id=$1""",
+                    int(telegram_id),
+                )
+                account = Account.create()
+                encrypted = fernet.encrypt(account.key.hex().encode()).decode()
+                saved = await conn.fetchrow(
+                    """INSERT INTO gas_payment_wallet_generations(
+                           telegram_id,generation,address,encrypted_private_key,status
+                       ) VALUES($1,$2,$3,$4,'active') RETURNING address""",
+                    int(telegram_id), int(generation), account.address, encrypted,
+                )
+                if not saved:
+                    raise PaymentError("Could not create a Gas deposit wallet.")
+                return str(saved["address"])
+
     async def get_intent(self, telegram_id: int, intent_id: str) -> dict[str, Any] | None:
         row = await pool().fetchrow(
             """
@@ -536,19 +570,19 @@ class PaymentService:
         )
         return dict(row) if row else None
 
-    async def get_active_intent(self, telegram_id: int) -> dict[str, Any] | None:
+    async def get_active_intent(self, telegram_id: int, purpose: str = 'credits') -> dict[str, Any] | None:
         row = await pool().fetchrow(
             """
             SELECT pi.*, pm.network_name, pm.explorer_url, pm.token_symbol
             FROM payment_intents pi
             JOIN payment_methods pm ON pm.id=pi.payment_method_id
-            WHERE pi.telegram_id=$1
+            WHERE pi.telegram_id=$1 AND pi.purpose=$2
               AND pi.status IN ('pending','verifying','sweeping')
               AND (pi.status='sweeping' OR pi.checkout_active=TRUE)
             ORDER BY pi.updated_at DESC, pi.created_at DESC
             LIMIT 1
             """,
-            int(telegram_id),
+            int(telegram_id), str(purpose),
         )
         return dict(row) if row else None
 
@@ -1054,6 +1088,64 @@ class PaymentService:
                 )
         return {**dict(row), "method": dict(method), "display_amount": format(amount.normalize(), "f")}
 
+    async def create_gas_intent(
+        self, telegram_id: int, amount_usd: Decimal | int | str, method_id: int
+    ) -> dict[str, Any]:
+        """Create a USD Gas crypto checkout using the live Credits Crypto Pay method list."""
+        usd_amount = normalize_usd(amount_usd)
+        method = await pool().fetchrow(
+            "SELECT * FROM payment_methods WHERE id=$1 AND enabled=TRUE",
+            int(method_id),
+        )
+        if not method:
+            raise PaymentError("That crypto payment method is unavailable.")
+        await self.release_expired_empty_checkouts(telegram_id)
+        active = await pool().fetchrow(
+            """SELECT id FROM payment_intents
+               WHERE telegram_id=$1 AND purpose='gas'
+                 AND status IN ('pending','verifying','sweeping')
+                 AND checkout_active=TRUE LIMIT 1""",
+            int(telegram_id),
+        )
+        if active:
+            raise PaymentError("You already have an active Gas Crypto Deposit. Finish or close it first.")
+        address = await self.ensure_gas_deposit_wallet(telegram_id)
+        quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
+        expected_amount = usd_amount.quantize(quantum, rounding=ROUND_DOWN)
+        if expected_amount <= 0:
+            raise PaymentError("The USD amount is below this token's precision.")
+        intent_id = uuid.uuid4()
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(7813, hashtext($1::text))",
+                    str(int(telegram_id)),
+                )
+                active = await conn.fetchrow(
+                    """SELECT id FROM payment_intents
+                       WHERE telegram_id=$1 AND purpose='gas'
+                         AND status IN ('pending','verifying','sweeping')
+                         AND checkout_active=TRUE LIMIT 1""",
+                    int(telegram_id),
+                )
+                if active:
+                    raise PaymentError("You already have an active Gas Crypto Deposit. Finish or close it first.")
+                row = await conn.fetchrow(
+                    """INSERT INTO payment_intents(
+                           id,telegram_id,payment_method_id,deposit_address,credits,
+                           expected_amount,token_symbol,token_decimals,credits_per_usd,
+                           expires_at,purpose,gas_amount_usd
+                       ) VALUES($1,$2,$3,$4,1,$5,$6,$7,1000,NOW()+INTERVAL '30 minutes','gas',$8)
+                       RETURNING *""",
+                    intent_id, int(telegram_id), int(method_id), address,
+                    expected_amount, method["token_symbol"], method["token_decimals"], usd_amount,
+                )
+        return {
+            **dict(row), "method": dict(method),
+            "display_amount": format(expected_amount.normalize(), "f"),
+            "display_usd": format(usd_amount.normalize(), "f"),
+        }
+
     async def create_subscription_intent(self, telegram_id: int, plan_id: str, method_id: int) -> dict[str, Any]:
         plan = await pool().fetchrow(
             "SELECT * FROM subscription_plans WHERE id=$1 AND active=TRUE",
@@ -1161,12 +1253,15 @@ class PaymentService:
             raise PaymentError("Deposit wallet has no token balance to sweep.")
         encrypted = await pool().fetchrow(
             """SELECT encrypted_private_key
-               FROM user_payment_wallet_generations WHERE address=$1
+               FROM gas_payment_wallet_generations WHERE address=$1 AND $2='gas'
                UNION ALL
                SELECT encrypted_private_key
-               FROM user_payment_wallets WHERE address=$1
+               FROM user_payment_wallet_generations WHERE address=$1 AND $2<>'gas'
+               UNION ALL
+               SELECT encrypted_private_key
+               FROM user_payment_wallets WHERE address=$1 AND $2<>'gas'
                LIMIT 1""",
-            deposit,
+            deposit, str(intent.get("purpose") or "credits"),
         )
         if not encrypted:
             raise PaymentError("Encrypted deposit wallet key is missing.")
@@ -1255,6 +1350,19 @@ class PaymentService:
 
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
                                         amount: Decimal, credits: int, chain_id: int, symbol: str) -> dict[str, Any] | None:
+        if str(intent.get("purpose") or "credits") == "gas":
+            payment = await conn.fetchrow(
+                """SELECT id,status,sweep_tx_hash FROM payments
+                   WHERE intent_id=$1 FOR UPDATE""",
+                intent["id"],
+            )
+            if not payment or str(payment["status"]) != "swept" or not payment["sweep_tx_hash"]:
+                raise PaymentError("Gas balance cannot be credited before the Treasury sweep succeeds.")
+            try:
+                balance = await gas_service.credit_crypto_after_sweep(conn, int(payment["id"]))
+            except GasError as exc:
+                raise PaymentError(str(exc)) from exc
+            return {"gas_balance_usd": str(balance)}
         if str(intent.get("purpose") or "credits") == "subscription":
             payment = await conn.fetchrow("SELECT id FROM payments WHERE intent_id=$1", intent["id"])
             plan = await conn.fetchrow(

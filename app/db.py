@@ -526,13 +526,13 @@ BEGIN
     IF to_regclass('uq_active_payment_intent_user_method') IS NOT NULL THEN
         SELECT pg_get_indexdef(to_regclass('uq_active_payment_intent_user_method'))
         INTO current_index_definition;
-        IF current_index_definition NOT ILIKE '%checkout_active%' THEN
+        IF current_index_definition NOT ILIKE '%checkout_active%' OR current_index_definition NOT ILIKE '%purpose%' THEN
             DROP INDEX uq_active_payment_intent_user_method;
         END IF;
     END IF;
     IF to_regclass('uq_active_payment_intent_user_method') IS NULL THEN
         EXECUTE 'CREATE UNIQUE INDEX uq_active_payment_intent_user_method
-                 ON payment_intents(telegram_id,payment_method_id)
+                 ON payment_intents(telegram_id,payment_method_id,purpose)
                  WHERE status IN (''pending'',''verifying'') AND checkout_active=TRUE';
     END IF;
 END $wallet_index$;
@@ -1544,6 +1544,22 @@ INSERT INTO x_views_bonus_campaigns(
 VALUES('feedback_reward_202612','Noyra Feedback Reward',50,90,0)
 ON CONFLICT(campaign_id) DO NOTHING;
 
+
+-- Gas deposit wallets are distinct from the wallets used for Credits Crypto Pay.
+CREATE TABLE IF NOT EXISTS gas_payment_wallet_generations (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL,
+    address TEXT NOT NULL UNIQUE,
+    encrypted_private_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(telegram_id,generation)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_gas_payment_wallet_active_user
+ON gas_payment_wallet_generations(telegram_id) WHERE status='active';
+
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS gas_amount_usd NUMERIC(20,8);
 
 -- Noyra Gas uses its own USD balance and immutable ledger. It never touches credits.
 CREATE TABLE IF NOT EXISTS gas_accounts (
