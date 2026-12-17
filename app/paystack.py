@@ -16,6 +16,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .config import get_settings
 from .db import pool
+from .credit_pricing import credit_purchase_ngn_per_credit
 from .payments import payment_service
 from . import subscriptions
 
@@ -414,7 +415,12 @@ class PaystackService:
         if credits < 1 or credits > 100_000_000:
             raise PaystackError("The credit amount is invalid.")
         credits_per_usd = max(1, int(self._settings().CREDITS_PER_USD))
-        amount = (Decimal(credits) / Decimal(credits_per_usd) * self._rate())
+        special_price = await credit_purchase_ngn_per_credit(int(telegram_id))
+        amount = (
+            Decimal(credits) * special_price
+            if special_price is not None
+            else Decimal(credits) / Decimal(credits_per_usd) * self._rate()
+        )
         amount_ngn = int(amount.to_integral_value(rounding=ROUND_CEILING))
         return await self._initialize(
             telegram_id=int(telegram_id), purpose="credits",
