@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS access_users (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS credit_purchase_whitelist (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    added_by BIGINT NOT NULL,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_credit_purchase_whitelist_added
+ON credit_purchase_whitelist(added_at DESC);
+
 CREATE TABLE IF NOT EXISTS stream_tweets (
     tweet_id TEXT PRIMARY KEY,
     tweet_url TEXT NOT NULL,
@@ -506,6 +514,9 @@ CREATE INDEX IF NOT EXISTS ix_payment_intents_user_created
 ON payment_intents(telegram_id, created_at DESC);
 ALTER TABLE payment_intents
 ADD COLUMN IF NOT EXISTS checkout_active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE payment_intents
+ADD COLUMN IF NOT EXISTS credit_price_usd NUMERIC(20,10),
+ADD COLUMN IF NOT EXISTS credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE;
 -- Verified payments may finish sweeping while the user starts a fresh checkout.
 -- Serialize this one-time index migration across simultaneous app startups.
 DO $wallet_index$
@@ -1403,6 +1414,8 @@ CREATE TABLE IF NOT EXISTS volboo_payment_events (
 CREATE INDEX IF NOT EXISTS ix_volboo_events_status_received
 ON volboo_payment_events(status,received_at);
 ALTER TABLE volboo_payment_events ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE volboo_payment_events
+ADD COLUMN IF NOT EXISTS credit_purchase_whitelisted BOOLEAN;
 
 
 
