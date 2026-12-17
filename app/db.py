@@ -952,7 +952,8 @@ SET giftable_balance = LEAST(
         SELECT SUM(
             CASE
                 WHEN cl.amount > 0 AND (
-                    cl.reference LIKE 'payment:%'
+                    (cl.reference LIKE 'payment:%'
+                     AND COALESCE((cl.metadata->>'credit_purchase_whitelisted')::BOOLEAN,FALSE)=FALSE)
                     OR cl.metadata->>'source' IN ('admin_purchase','user_gift')
                     OR cl.reference LIKE 'gift-claim:%'
                     OR cl.reference LIKE 'gift-reverse:%'
@@ -1002,7 +1003,12 @@ SET giftable_balance=LEAST(
         ),0)
     )
 )
-WHERE ca.telegram_id IS NOT NULL;
+WHERE ca.telegram_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM credit_ledger special
+      WHERE special.telegram_id=ca.telegram_id
+        AND special.metadata->>'credit_purchase_whitelisted'='true'
+  );
 
 -- P•C is giftable by default. Earlier reconciliation could recover a user's
 -- remaining P•C from verified Paystack/Volboo payment records even when the
@@ -1028,7 +1034,12 @@ SET giftable_balance = LEAST(
         )
     )
 )
-WHERE ca.telegram_id IS NOT NULL;
+WHERE ca.telegram_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM credit_ledger special
+      WHERE special.telegram_id=ca.telegram_id
+        AND special.metadata->>'credit_purchase_whitelisted'='true'
+  );
 
 -- The wallet migration is balance-preserving: legacy signup/referral/admin
 -- bonuses remain as G•C instead of being expired during this deployment.
