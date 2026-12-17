@@ -62,7 +62,7 @@ from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
-from .gas import GasError, NGN_PER_USD, gas_service, normalize_usd
+from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, evm_native_gas_adapter, supported_evm_assets
 from .volboo import VolbooError, volboo_service
@@ -8570,9 +8570,10 @@ async def gas_choose_naira(call: CallbackQuery):
         usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
         if usd_amount > Decimal("100000000"):
             raise GasError("The maximum Gas deposit is $100,000,000.")
-        amount_ngn = int((usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_CEILING"))
+        amount_ngn = int((usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN"))
         if amount_ngn < 1:
-            raise GasError("The deposit is below the minimum supported amount.")
+            raise GasError("The Naira equivalent is below ₦1. Choose a larger amount or use Crypto.")
+        credited_usd = naira_to_usd(amount_ngn)
         checkout = await paystack_service.create_gas_checkout(call.from_user.id, amount_ngn)
     except (GasError, PaystackError, ValueError) as exc:
         await call.answer(str(exc)[:180], show_alert=True)
@@ -8580,7 +8581,7 @@ async def gas_choose_naira(call: CallbackQuery):
     if checkout.get("checkout_type") == "hosted":
         checkout_text = (
             "<code>Naira Pay · USD Gas Deposit</code>\n\n"
-            f"<b>USD Gas requested:</b> <code>${usd_amount:,.8f}</code>\n"
+            f"<b>USD Gas credit:</b> <code>${credited_usd:,.8f}</code>\n"
             f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
             "<code>Conversion rate: ₦1,600 = $1 USD</code>\n\n"
             "Complete your secure Paystack checkout below."
@@ -8594,7 +8595,7 @@ async def gas_choose_naira(call: CallbackQuery):
     else:
         checkout_text = (
             "<b>Naira Pay · USD Gas Deposit</b>\n\n"
-            f"<b>USD Gas requested:</b> <code>${usd_amount:,.8f}</code>\n"
+            f"<b>USD Gas credit:</b> <code>${credited_usd:,.8f}</code>\n"
             f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
             f"<b>Bank:</b> <code>{html.escape(str(checkout['bank_name']))}</code>\n"
             f"<b>Account name:</b> <code>{html.escape(str(checkout['account_name']))}</code>\n"
@@ -17570,7 +17571,7 @@ async def generate_from_text(
             logger.debug("Could not delete Gas deposit amount message for Telegram ID %s", telegram_id)
         _pending_gas_deposits.discard(telegram_id)
         _pending_gas_deposit_messages.pop(telegram_id, None)
-        naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_CEILING")
+        naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN")
         await message.bot.edit_message_text(
             "<b>Choose Gas Deposit Method</b>\n\n"
             f"USD value: <code>${usd_amount:,.8f}</code>\n"
