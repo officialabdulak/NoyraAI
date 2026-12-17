@@ -879,7 +879,7 @@ class PaymentService:
                                 uuid.UUID(str(pending_destination["id"])),
                             )
 
-                        locked_unit_price = row.get("credit_price_usd") if hasattr(row, "get") else row["credit_price_usd"]
+                        locked_unit_price = row["credit_price_usd"]
                         amount_usd = (
                             Decimal(str(locked_unit_price)) * Decimal(int(row["credits"]))
                             if locked_unit_price is not None
