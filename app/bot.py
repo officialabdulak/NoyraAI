@@ -8684,7 +8684,7 @@ async def gas_create_crypto_checkout(call: CallbackQuery):
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     try:
-        _, _, _, usd_text, method_text = call.data.split(":")
+        _, _, usd_text, method_text = call.data.split(":")
         usd_amount = normalize_usd(usd_text)
         method_id = int(method_text)
         intent = await payment_service.create_gas_intent(call.from_user.id, usd_amount, method_id)
