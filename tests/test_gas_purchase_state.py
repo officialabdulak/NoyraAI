@@ -279,3 +279,16 @@ def test_gas_network_error_carries_actual_fee_for_failed_receipts():
     )
     assert error.definitive_failure is True
     assert error.actual_network_fee_native == Decimal("0.0000123")
+
+
+def test_saved_chain_id_overrides_later_admin_network_mode(monkeypatch):
+    from app import gas_networks
+
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(GAS_NATIVE_PURCHASES_TESTNET_ONLY=False),
+    )
+    assert gas_networks._network_config("ETH")["chain_id"] == 1
+    assert gas_networks._network_config("ETH", 11155111)["chain_id"] == 11155111
+    assert gas_networks._network_config("BNB", 97)["chain_id"] == 97
