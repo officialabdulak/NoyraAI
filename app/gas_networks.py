@@ -269,6 +269,71 @@ class EvmNativeGasAdapter:
             network_fee_native=actual_fee_native,
         )
 
+    async def reconcile_saved_transfer(
+        self,
+        asset: str,
+        destination: str,
+        native_amount: Decimal | int | str,
+        tx_hash: str,
+        encrypted_signed_tx: str,
+        estimate: NativeTransferEstimate,
+    ) -> NativeTransferResult | None:
+        """Check or safely rebroadcast the exact persisted transaction after a restart."""
+        symbol = str(asset or "").strip().upper()
+        target = validate_native_destination(symbol, destination)
+        if symbol != estimate.asset or target != estimate.destination_address:
+            raise GasNetworkError("The saved Gas transaction does not match its quote.")
+        w3, network = await self._web3(symbol)
+        if int(network["chain_id"]) != int(estimate.chain_id):
+            raise GasNetworkError("The saved Gas transaction belongs to a different chain.")
+        expected_hash = Web3.to_hex(tx_hash).lower()
+        try:
+            receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, expected_hash)
+        except TransactionNotFound:
+            try:
+                await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
+                return None
+            except Exception:
+                raw = self.decrypt_saved_transaction(encrypted_signed_tx)
+                try:
+                    submitted = await asyncio.to_thread(w3.eth.send_raw_transaction, raw)
+                    if Web3.to_hex(submitted).lower() != expected_hash:
+                        raise GasNetworkError("The RPC returned an unexpected hash for the saved transaction.")
+                except Exception:
+                    try:
+                        await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
+                        return None
+                    except Exception as exc:
+                        raise GasNetworkError(
+                            "The saved transaction is not currently visible on the network. Its reservation remains held for manual reconciliation."
+                        ) from exc
+                return None
+        if int(receipt.get("status", 0)) != 1:
+            raise GasNetworkError(
+                "The native Gas transaction failed on-chain.",
+                definitive_failure=True,
+            )
+        transaction = await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
+        amount_wei = int(Decimal(str(native_amount)) * WEI_PER_NATIVE)
+        if (
+            Web3.to_checksum_address(transaction["to"]) != target
+            or int(transaction["value"]) != amount_wei
+            or int(transaction["chainId"]) != int(network["chain_id"])
+        ):
+            raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.")
+        gas_used = int(receipt.get("gasUsed", 0))
+        effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
+        actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
+        if actual_fee_native > estimate.network_fee_native:
+            raise GasNetworkError("The actual network fee exceeded the reserved quote.")
+        return NativeTransferResult(
+            tx_hash=expected_hash,
+            explorer_url=str(network["explorer"]),
+            gas_used=gas_used,
+            effective_gas_price=effective_price,
+            network_fee_native=actual_fee_native,
+        )
+
     def decrypt_saved_transaction(self, encrypted_signed_tx: str) -> bytes:
         try:
             return _fernet().decrypt(str(encrypted_signed_tx).encode("utf-8"))
