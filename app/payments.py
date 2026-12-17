@@ -1101,6 +1101,8 @@ class PaymentService:
     ) -> dict[str, Any]:
         """Create a USD Gas crypto checkout using the live Credits Crypto Pay method list."""
         usd_amount = normalize_usd(amount_usd)
+        if usd_amount > Decimal("100000000"):
+            raise PaymentError("The maximum Gas crypto deposit is $100,000,000.")
         method = await pool().fetchrow(
             "SELECT * FROM payment_methods WHERE id=$1 AND enabled=TRUE",
             int(method_id),

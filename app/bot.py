@@ -16278,11 +16278,11 @@ async def generate_from_text(
             return
         try:
             usd_amount = normalize_usd(raw)
-            if usd_amount < Decimal("1") or usd_amount > Decimal("100000000"):
-                raise GasError("Enter an amount between $1 and $100,000,000.")
+            if usd_amount > Decimal("100000000"):
+                raise GasError("The maximum Gas deposit is $100,000,000.")
         except (GasError, InvalidOperation, ValueError):
             await message.bot.edit_message_text(
-                "<b>Invalid Gas deposit amount.</b>\n\nEnter a USD amount from $1 to $100,000,000.",
+                "<b>Invalid Gas deposit amount.</b>\n\nEnter a positive USD amount up to $100,000,000.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
