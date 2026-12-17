@@ -3551,9 +3551,10 @@ def _effective_daily_allowance(
     clean_role = str(role or "user").strip().lower()
     if clean_role in {"admin", "super_admin"}:
         return 200
+    if whitelisted:
+        return 500
     if subscription_allowance is not None and int(subscription_allowance) > 0:
         return min(500, int(subscription_allowance))
-    # Whitelist currently grants no daily-credit benefit; only active subscriptions do.
     return 5
 
 
@@ -30227,7 +30228,7 @@ async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
     await conn.execute(
         """WITH paid_pool AS (
                SELECT a.telegram_id,
-                      GREATEST(0, COALESCE(a.paid_after,0) + COALESCE(SUM(CASE
+                      GREATEST(0, COALESCE((SELECT paid_after FROM credit_pool_migration_audit WHERE telegram_id=$1),0) + COALESCE(SUM(CASE
                           WHEN cl.entry_type='credit' AND cl.amount>0
                                AND (cl.reference LIKE 'payment:%'
                                     OR cl.metadata->>'source'='admin_purchase'
