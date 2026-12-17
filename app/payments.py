@@ -1338,7 +1338,8 @@ class PaymentService:
             int(intent["telegram_id"]), int(credits), f"payment:{tx_hash}",
             f"Purchased {credits} Noyra credits",
             json.dumps({"intent_id": str(intent["id"]), "tx_hash": tx_hash,
-                        "chain_id": chain_id, "token": symbol, "amount": str(amount)}),
+                        "chain_id": chain_id, "token": symbol, "amount": str(amount),
+                        "credit_purchase_whitelisted": bool(intent.get("credit_purchase_whitelisted", False))}),
         )
         commission_notice = None
         if payment_credit:
@@ -1347,7 +1348,7 @@ class PaymentService:
                 INSERT INTO credit_accounts(
                     telegram_id,balance,purchased_balance,giftable_balance
                 )
-                VALUES($1,$2,$2,$2)
+                VALUES($1,$2,$2,CASE WHEN $3 THEN 0 ELSE $2 END)
                 ON CONFLICT(telegram_id) DO UPDATE
                 SET balance=credit_accounts.balance+EXCLUDED.balance,
                     purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
@@ -1355,6 +1356,7 @@ class PaymentService:
                     updated_at=NOW()
                 """,
                 int(intent["telegram_id"]), int(credits),
+                bool(intent.get("credit_purchase_whitelisted", False)),
             )
             # Seven-day campaign bonus is G•C: reply-only, never P•C or giftable.
             campaign_start = datetime(2026, 12, 5, tzinfo=timezone.utc)

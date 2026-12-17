@@ -96,6 +96,7 @@ class PaystackService:
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         paid_at TIMESTAMPTZ,
+        credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE,
         CHECK ((purpose='credits' AND credits IS NOT NULL AND credits > 0 AND plan_id IS NULL)
             OR (purpose='subscription' AND credits IS NULL AND plan_id IS NOT NULL))
     );
@@ -123,7 +124,21 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS checkout_delete_claimed_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS checkout_deleted_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
-              ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ
+              ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE
+        """)
+        # Preserve the whitelist snapshot for special-rate checkouts created before
+        # this column existed. A 1:1 NGN amount is the special purchase price.
+        await pool().execute("""
+            UPDATE paystack_transactions pt
+            SET credit_purchase_whitelisted=TRUE,updated_at=NOW()
+            WHERE pt.purpose='credits' AND pt.status='pending'
+              AND pt.amount_ngn=pt.credits
+              AND EXISTS (
+                  SELECT 1 FROM credit_purchase_whitelist w
+                  WHERE w.telegram_id=pt.telegram_id
+              )
+              AND pt.credit_purchase_whitelisted=FALSE
         """)
 
     def _settings(self):
@@ -198,6 +213,7 @@ class PaystackService:
         self, *, telegram_id: int, purpose: str, amount_ngn: int,
         credits: int | None = None, plan_id: str | None = None,
         subscription_intent_id: uuid.UUID | None = None,
+        credit_purchase_whitelisted: bool = False,
     ) -> dict[str, Any]:
         self._require_ready()
         if amount_ngn < 1:
@@ -214,6 +230,7 @@ class PaystackService:
             "purpose": purpose,
             "credits": int(credits) if credits is not None else None,
             "plan_id": plan_id,
+            "credit_purchase_whitelisted": bool(credit_purchase_whitelisted),
         }
         # A newly opened Naira checkout replaces the previous checkout screen,
         # but old pending references remain verifiable if a transfer arrives late.
@@ -225,10 +242,11 @@ class PaystackService:
         await pool().execute(
             """INSERT INTO paystack_transactions(
                  id,reference,telegram_id,purpose,credits,plan_id,subscription_intent_id,
-                 amount_ngn,amount_kobo,ngn_per_usd,status,account_expires_at
-               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11)""",
+                 amount_ngn,amount_kobo,ngn_per_usd,status,account_expires_at,credit_purchase_whitelisted
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11,$12)""",
             payment_id, reference, int(telegram_id), purpose, credits, plan_id,
             subscription_intent_id, Decimal(amount_ngn), amount_kobo, rate, expires_at,
+            bool(credit_purchase_whitelisted),
         )
         body = {
             "email": self._customer_email(telegram_id),
@@ -425,6 +443,7 @@ class PaystackService:
         return await self._initialize(
             telegram_id=int(telegram_id), purpose="credits",
             amount_ngn=amount_ngn, credits=credits,
+            credit_purchase_whitelisted=special_price is not None,
         )
 
     async def create_subscription_checkout(self, telegram_id: int, plan_id: str) -> dict[str, Any]:
@@ -812,7 +831,8 @@ class PaystackService:
                             raise PaystackError("The subscription checkout could not be matched. Contact Noyra Support.")
                     else:
                         await payment_service._credit_verified_payment(
-                            conn, {"id": locked["id"], "telegram_id": telegram_id, "purpose": "credits"},
+                            conn, {"id": locked["id"], "telegram_id": telegram_id, "purpose": "credits",
+                                   "credit_purchase_whitelisted": bool(locked["credit_purchase_whitelisted"])},
                             reference, amount_ngn, credits, 0, "NGN",
                         )
                     await conn.execute(

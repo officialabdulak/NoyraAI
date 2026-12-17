@@ -522,7 +522,8 @@ class VolbooService:
                 if not activated_subscription:
                     await payment_service._credit_verified_payment(
                         conn,
-                        {"id": uuid.uuid4(), "telegram_id": user_id, "purpose": "credits"},
+                        {"id": uuid.uuid4(), "telegram_id": user_id, "purpose": "credits",
+                         "credit_purchase_whitelisted": whitelist_snapshot},
                         transaction_ref,
                         amount,
                         credits,
