@@ -106,6 +106,10 @@ class Settings(BaseSettings):
     # Supplied directly by Railway and deliberately excluded from encrypted runtime config.
     WALLET_ENCRYPTION_KEY_PREVIOUS: str = ""
     GAS_WALLET_PRIVATE_KEY: str = ""
+    GAS_NATIVE_PURCHASES_ENABLED: bool = False
+    GAS_NATIVE_PURCHASES_TESTNET_ONLY: bool = True
+    ETHEREUM_SEPOLIA_RPC_URL: str = "https://ethereum-sepolia-rpc.publicnode.com"
+    BNB_TESTNET_RPC_URL: str = "https://data-seed-prebsc-1-s1.binance.org:8545"
     TREASURY_ADDRESS: str = ""
     CREDITS_PER_USD: int = 1000
     CREDITS_PER_SUCCESSFUL_REPLY: int = 1

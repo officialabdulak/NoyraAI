@@ -8605,6 +8605,9 @@ async def gas_buy_start(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
         await call.answer("Gas purchases are available to user accounts.", show_alert=True)
         return
+    if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
+        await call.answer("Native Gas purchases are currently disabled. A Super Admin must enable them in Gas Wallet Settings.", show_alert=True)
+        return
     telegram_id = int(call.from_user.id)
     _pending_gas_purchase_inputs[telegram_id] = {
         "step": "amount",
@@ -17171,6 +17174,7 @@ async def generate_from_text(
                     asset, usd_amount, market_price,
                     network_fee_usd=estimate.network_fee_usd,
                     network_fee_native=estimate.network_fee_native,
+                    network=estimate.network,
                 )
                 saved = await gas_service.persist_purchase_quote(
                     telegram_id, quote, destination,

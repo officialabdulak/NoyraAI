@@ -71,6 +71,31 @@ def supported_evm_assets() -> tuple[str, ...]:
     return tuple(_NETWORKS)
 
 
+def _network_config(asset: str) -> dict[str, Any] | None:
+    symbol = str(asset or "").strip().upper()
+    base = _NETWORKS.get(symbol)
+    if not base:
+        return None
+    settings = get_settings()
+    if bool(settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY):
+        if symbol == "ETH":
+            return {
+                **base,
+                "network": "Ethereum Sepolia",
+                "chain_id": 11155111,
+                "rpc_setting": "ETHEREUM_SEPOLIA_RPC_URL",
+                "explorer": "https://sepolia.etherscan.io",
+            }
+        return {
+            **base,
+            "network": "BNB Smart Chain Testnet",
+            "chain_id": 97,
+            "rpc_setting": "BNB_TESTNET_RPC_URL",
+            "explorer": "https://testnet.bscscan.com",
+        }
+    return dict(base)
+
+
 def validate_native_destination(asset: str, destination: str) -> str:
     symbol = str(asset or "").strip().upper()
     if symbol not in _NETWORKS:
@@ -106,7 +131,7 @@ class EvmNativeGasAdapter:
 
     async def _web3(self, asset: str) -> tuple[Web3, dict[str, Any]]:
         symbol = str(asset or "").strip().upper()
-        network = _NETWORKS.get(symbol)
+        network = _network_config(symbol)
         if not network:
             raise GasNetworkError("Only ETH and BNB native transfers are enabled in this adapter.")
         rpc_url = str(getattr(get_settings(), network["rpc_setting"], "") or "").strip()

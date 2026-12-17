@@ -64,6 +64,7 @@ def calculate_gas_quote(
     *,
     network_fee_usd: Decimal | int | str = "0",
     network_fee_native: Decimal | int | str = "0",
+    network: str | None = None,
     now: datetime | None = None,
 ) -> GasQuote:
     symbol = str(asset or "").strip().upper()
@@ -105,7 +106,7 @@ def calculate_gas_quote(
 
     return GasQuote(
         asset=symbol,
-        network=str(config["network"]),
+        network=str(network or config["network"]),
         requested_usd=usd_amount.quantize(Decimal("0.00000001"), rounding=ROUND_DOWN),
         service_fee_usd=service_fee,
         total_debit_usd=(usd_amount + service_fee + network_fee_usd_value).quantize(
