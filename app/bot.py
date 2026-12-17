@@ -62,6 +62,7 @@ from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
+from .gas import GasError, NGN_PER_USD, gas_service, normalize_usd
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
@@ -283,6 +284,7 @@ _DURABLE_WORKFLOW_DICTS = (
     "_pending_support_open",
     "_pending_support_closes",
     "_pending_credit_purchase_messages",
+    "_pending_gas_deposit_messages",
     "_pending_payment_method_action",
     "_pending_feedback_drafts",
     "_pending_feedback_messages",
@@ -296,6 +298,7 @@ _DURABLE_WORKFLOW_SETS = (
     "_pending_persona_filters",
     "_pending_support_tickets",
     "_pending_credit_purchases",
+    "_pending_gas_deposits",
     "_pending_referral_campaign_time",
     "_pending_referral_campaign_milestone",
     "_pending_feedback",
@@ -611,6 +614,8 @@ _pending_support_open: dict[int, dict] = {}
 _pending_support_closes: dict[int, dict] = {}
 _pending_credit_purchases: set[int] = set()
 _pending_credit_purchase_messages: dict[int, dict[str, int]] = {}
+_pending_gas_deposits: set[int] = set()
+_pending_gas_deposit_messages: dict[int, dict[str, int]] = {}
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
 _pending_payment_method_action: dict[int, bool] = {}
 _pending_referral_campaign_time: set[int] = set()
@@ -1576,7 +1581,7 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
             [InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open")],
             [
                 InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-                InlineKeyboardButton(style="success", text="Help", callback_data="user_help:open"),
+                InlineKeyboardButton(style="success", text="Gas", callback_data="gas:open"),
             ],
         ])
     else:
@@ -8266,6 +8271,310 @@ async def user_dashboard_open(call: CallbackQuery):
         await call.answer()
     else:
         await call.answer("Your account is unavailable.", show_alert=True)
+
+
+
+@router.callback_query(F.data == "gas:open")
+async def gas_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Gas is available to user accounts.", show_alert=True)
+        return
+    try:
+        balance = await gas_service.get_balance(call.from_user.id)
+    except Exception:
+        logger.exception("[GAS] Could not load balance for Telegram ID %s", call.from_user.id)
+        await call.answer("Gas is temporarily unavailable. Please try again.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Noyra Gas</b>\n\n"
+        f"<b>Available Balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+        "Keep a separate USD balance for native network gas.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Deposit", callback_data="gas:deposit"),
+                InlineKeyboardButton(style="success", text="Buy Gas", callback_data="gas:buy"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:deposit")
+async def gas_deposit_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("Gas deposits are available to user accounts.", show_alert=True)
+        return
+    telegram_id = int(call.from_user.id)
+    _pending_gas_deposits.add(telegram_id)
+    _pending_gas_deposit_messages[telegram_id] = {
+        "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<b>Deposit USD Gas</b>\n\n"
+        "Enter the amount in USD. You can pay with Naira or supported crypto tokens.\n"
+        "Naira conversion: ₦1,600 = $1 USD.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:cancel_input")
+async def gas_cancel_input(call: CallbackQuery):
+    _pending_gas_deposits.discard(int(call.from_user.id))
+    _pending_gas_deposit_messages.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>Gas deposit cancelled.</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:naira:"))
+async def gas_choose_naira(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    try:
+        usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
+        if usd_amount > Decimal("100000000"):
+            raise GasError("The maximum Gas deposit is $100,000,000.")
+        amount_ngn = int((usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_CEILING"))
+        if amount_ngn < 1:
+            raise GasError("The deposit is below the minimum supported amount.")
+        checkout = await paystack_service.create_gas_checkout(call.from_user.id, amount_ngn)
+    except (GasError, PaystackError, ValueError) as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    if checkout.get("checkout_type") == "hosted":
+        checkout_text = (
+            "<code>Naira Pay · USD Gas Deposit</code>\n\n"
+            f"<b>USD Gas requested:</b> <code>${usd_amount:,.8f}</code>\n"
+            f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
+            "<code>Conversion rate: ₦1,600 = $1 USD</code>\n\n"
+            "Complete your secure Paystack checkout below."
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])],
+            [
+                InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
+                InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+            ],
+        ])
+    else:
+        checkout_text = (
+            "<b>Naira Pay · USD Gas Deposit</b>\n\n"
+            f"<b>USD Gas requested:</b> <code>${usd_amount:,.8f}</code>\n"
+            f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
+            f"<b>Bank:</b> <code>{html.escape(str(checkout['bank_name']))}</code>\n"
+            f"<b>Account name:</b> <code>{html.escape(str(checkout['account_name']))}</code>\n"
+            f"<b>Account number:</b> <code>{html.escape(str(checkout['account_number']))}</code>\n"
+            f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n\n"
+            "Your USD Gas balance is credited only after Paystack verifies the payment."
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
+            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+        ]])
+    await call.message.edit_text(
+        checkout_text, parse_mode=ParseMode.HTML, reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
+    await paystack_service.attach_checkout_message(
+        checkout["reference"], call.message.chat.id, call.message.message_id
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:crypto:"))
+async def gas_choose_crypto(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    try:
+        usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
+        if usd_amount > Decimal("100000000"):
+            raise GasError("The maximum Gas deposit is $100,000,000.")
+        methods = await payment_service.list_methods(enabled_only=True)
+    except (GasError, PaymentError, ValueError) as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    if not methods:
+        await call.answer("No crypto payment networks are currently enabled.", show_alert=True)
+        return
+    rows = []
+    ordered = sorted(methods, key=lambda m: (str(m.get("token_symbol") or ""), str(m.get("network_name") or "")))
+    for i in range(0, len(ordered), 2):
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=_payment_method_button_label(method),
+                callback_data=f"gas:method:{format(usd_amount, 'f')}:{int(method['id'])}",
+            )
+            for method in ordered[i:i+2]
+        ])
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")])
+    await call.message.edit_text(
+        "<b>Crypto Pay · USD Gas Deposit</b>\n\n"
+        f"<b>USD Gas:</b> <code>${usd_amount:,.8f}</code>\n"
+        "Choose one of the currently enabled crypto deposit networks.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:method:"))
+async def gas_create_crypto_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    try:
+        _, _, _, usd_text, method_text = call.data.split(":")
+        usd_amount = normalize_usd(usd_text)
+        method_id = int(method_text)
+        intent = await payment_service.create_gas_intent(call.from_user.id, usd_amount, method_id)
+    except (ValueError, GasError, PaymentError) as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    method = intent["method"]
+    expires = intent.get("expires_at")
+    expires_text = expires.strftime("%d %b %Y, %H:%M UTC") if expires else "30 minutes"
+    await call.message.edit_text(
+        "<b>Crypto Pay · USD Gas Deposit</b>\n\n"
+        f"<b>Deposit:</b> <code>{html.escape(str(intent['display_amount']))} {html.escape(str(method['token_symbol']))}</code>\n"
+        f"<b>Network:</b> <code>{html.escape(str(method['network_name']))}</code>\n"
+        f"<b>USD Gas value:</b> <code>${html.escape(str(intent['display_usd']))}</code>\n\n"
+        f"<b>Deposit address:</b>\n<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
+        f"<b>Expires:</b> <code>{html.escape(expires_text)}</code>\n"
+        "Send the exact token amount on the selected network. Your USD Gas is credited only after the funds are swept to Treasury.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"gas:check:{intent['id']}")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:cancel:{intent['id']}")],
+        ]),
+        disable_web_page_preview=True,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:cancel:"))
+async def gas_cancel_crypto_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    intent_id = call.data.rsplit(":", 1)[-1]
+    intent = await payment_service.get_intent(call.from_user.id, intent_id)
+    if not intent or str(intent.get("purpose") or "") != "gas":
+        await call.answer("Gas checkout not found.", show_alert=True)
+        return
+    try:
+        await payment_service.cancel_intent(call.from_user.id, intent_id)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Gas crypto checkout closed.</b>\n\n"
+        "If you already sent funds, do not create another deposit. Contact Support so the payment can be checked.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer("Checkout closed.")
+
+
+@router.callback_query(F.data.startswith("gas:check:"))
+async def gas_check_crypto_payment(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    intent_id = call.data.rsplit(":", 1)[-1]
+    intent = await payment_service.get_intent(call.from_user.id, intent_id)
+    if not intent or str(intent.get("purpose") or "") != "gas":
+        await call.answer("Gas checkout not found.", show_alert=True)
+        return
+    await call.answer("Checking the network…")
+    await call.message.edit_text(
+        "<b>Checking Gas deposit…</b>\nPlease wait while Noyra verifies the payment and Treasury sweep.",
+        parse_mode=ParseMode.HTML,
+    )
+    try:
+        result = await payment_service.check_payment(call.from_user.id, intent_id)
+    except PaymentError as exc:
+        await call.message.edit_text(
+            "<b>Gas deposit not confirmed yet.</b>\n"
+            f"{html.escape(str(exc))}\n\n"
+            "Your Gas balance has not been credited.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+        return
+    except Exception:
+        logger.exception("[GAS] Crypto payment check failed for Telegram ID %s", call.from_user.id)
+        await call.message.edit_text(
+            "<b>Couldn't check the Gas deposit.</b>\nPlease retry shortly. Your balance remains unchanged until verification and sweep complete.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+        return
+    if result.get("already_paid") or result.get("sweep_tx_hash"):
+        balance = await gas_service.get_balance(call.from_user.id)
+        tx_hash = str(result.get("sweep_tx_hash") or "").strip()
+        await call.message.edit_text(
+            "<b>Gas Deposit Confirmed</b>\n\n"
+            f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
+            + (f'<b>Treasury sweep:</b> <a href="https://etherscan.io/tx/{html.escape(tx_hash)}">Open transaction</a>' if tx_hash else ""),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+    elif result.get("pending_confirmations") or result.get("sweeping"):
+        await call.message.edit_text(
+            "<b>Gas deposit detected.</b>\n\n"
+            "Network confirmations or the Treasury sweep are still pending. No USD Gas has been credited yet.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+    else:
+        await call.message.edit_text(
+            "<b>Gas deposit not detected yet.</b>\nWait a minute, then check again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+
+
+@router.callback_query(F.data == "gas:buy")
+async def gas_buy_unavailable(call: CallbackQuery):
+    await call.answer(
+        "Native Gas purchases are not enabled yet. Wallet signing, fee estimation and transaction verification must pass tests first.",
+        show_alert=True,
+    )
+
 
 
 @router.callback_query(F.data == "user_help:open")
