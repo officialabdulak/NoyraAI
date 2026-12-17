@@ -1363,9 +1363,26 @@ class PaymentService:
                 "type": "event",
             },
         ])
-        amount = await asyncio.to_thread(contract.functions.balanceOf(deposit).call)
-        if int(amount) <= 0:
+        wallet_balance = int(await asyncio.to_thread(contract.functions.balanceOf(deposit).call))
+        if wallet_balance <= 0:
             raise PaymentError("Deposit wallet has no token balance to sweep.")
+        if str(intent.get("purpose") or "credits") == "gas":
+            payment_amount = await pool().fetchval(
+                "SELECT amount FROM payments WHERE id=$1 AND status='sweeping'",
+                int(payment_id),
+            )
+            if payment_amount is None:
+                raise PaymentError("Gas payment amount is missing; sweep was not started.")
+            amount = int(
+                Decimal(str(payment_amount)) * (Decimal(10) ** int(intent["token_decimals"]))
+            )
+            if wallet_balance < amount:
+                raise PaymentError(
+                    "The confirmed Gas deposit balance changed before the sweep. "
+                    "Check again so the new balance can be re-verified."
+                )
+        else:
+            amount = wallet_balance
         encrypted = await pool().fetchrow(
             """SELECT encrypted_private_key
                FROM gas_payment_wallet_generations WHERE address=$1 AND $2='gas'
@@ -1467,7 +1484,10 @@ class PaymentService:
             and Web3.to_checksum_address(event["args"]["from"]) == deposit
             and Web3.to_checksum_address(event["args"]["to"]) == treasury
         )
-        if int(deposit_after) != 0 or swept_raw < int(amount):
+        if str(intent.get("purpose") or "credits") == "gas":
+            if swept_raw != int(amount):
+                raise PaymentError("Gas Treasury sweep amount does not match the confirmed payment amount.")
+        elif int(deposit_after) != 0 or swept_raw < int(amount):
             raise PaymentError("Sweep receipt succeeded but token transfer reconciliation failed; manual review required.")
         return tx_hash.hex(), gas_tx_hash
 
