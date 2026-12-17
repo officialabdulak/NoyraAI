@@ -18,24 +18,14 @@ class FakePaymentPool:
             return dict(self.intent)
         if "SELECT * FROM payments WHERE intent_id=$1" in sql:
             return dict(self.payment)
-        if "UPDATE payments SET status='sweeping'" in sql:
-            if self.payment["status"] != "sweep_failed":
-                return None
-            self.payment["status"] = "sweeping"
-            return dict(self.payment)
-        if "UPDATE payments SET status='sweep_failed'" in sql:
-            if self.payment["status"] == "sweeping":
-                self.payment["status"] = "sweep_failed"
-                return dict(self.payment)
-            return None
         return None
 
 
-def _gas_intent(status="sweeping", purpose="gas"):
+def _gas_intent(purpose="gas"):
     return {
         "id": uuid.uuid4(),
         "telegram_id": 123,
-        "status": status,
+        "status": "sweeping",
         "purpose": purpose,
         "deposit_address": "0x0000000000000000000000000000000000000001",
         "payment_method_id": 5,
@@ -70,19 +60,25 @@ def test_gas_check_retries_a_failed_treasury_sweep_without_new_payment(monkeypat
     monkeypatch.setattr(payments_module, "pool", lambda: fake_pool)
     called = {}
 
-    async def retry(self, intent_arg, method_arg, payment_arg):
-        called["intent"] = intent_arg
-        called["method"] = method_arg
-        called["payment"] = payment_arg
-        return {"found": True, "purpose": "gas", "gas_balance_usd": "10.0"}
+    async def retry_sweep(self, payment_id):
+        called["payment_id"] = payment_id
+        return {
+            "purpose": "gas",
+            "sweep_tx_hash": "0xreconciled",
+            "gas_tx_hash": None,
+        }
 
-    monkeypatch.setattr(PaymentService, "_retry_gas_sweep", retry)
+    async def gas_balance(_telegram_id):
+        return Decimal("10.0")
+
+    monkeypatch.setattr(PaymentService, "retry_sweep", retry_sweep)
+    monkeypatch.setattr(payments_module.gas_service, "get_balance", gas_balance)
     result = asyncio.run(PaymentService().check_payment(123, str(intent["id"])))
 
     assert result["found"] is True
     assert result["gas_balance_usd"] == "10.0"
-    assert called["payment"]["status"] == "sweeping"
-    assert called["intent"]["purpose"] == "gas"
+    assert result["sweep_tx_hash"] == "0xreconciled"
+    assert called["payment_id"] == 55
 
 
 def test_credit_payment_sweep_does_not_use_gas_retry_path(monkeypatch):
@@ -94,6 +90,6 @@ def test_credit_payment_sweep_does_not_use_gas_retry_path(monkeypatch):
     async def should_not_run(*_args, **_kwargs):
         raise AssertionError("Gas retry must not run for Credits payments.")
 
-    monkeypatch.setattr(PaymentService, "_retry_gas_sweep", should_not_run)
+    monkeypatch.setattr(PaymentService, "retry_sweep", should_not_run)
     with pytest.raises(PaymentError, match="already been detected"):
         asyncio.run(PaymentService().check_payment(123, str(intent["id"])))
