@@ -12124,6 +12124,75 @@ async def _handle_pending_admin_action(
 
     ).strip()
 
+    if action in {"credit_whitelist_add", "credit_whitelist_remove"}:
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Credits Purchase Whitelist action cancelled.")
+            return True
+        if not raw:
+            await message.answer("Send a username, Noyra ID or Telegram ID, or /cancel.")
+            return True
+        user = await repository.find_user_account(raw)
+        if not user:
+            await message.answer("No Noyra account matched that identifier. Try again or send /cancel.")
+            return True
+        user_id = int(user["telegram_id"])
+        if str(user["role"] or "user") == "super_admin":
+            await message.answer("Super Admin accounts cannot be added to the purchase whitelist.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        if action == "credit_whitelist_add":
+            added = await pool().fetchrow(
+                """INSERT INTO credit_purchase_whitelist(telegram_id,added_by)
+                   VALUES($1,$2) ON CONFLICT(telegram_id) DO NOTHING
+                   RETURNING telegram_id""",
+                user_id, int(message.from_user.id),
+            )
+            if not added:
+                await message.answer("That user is already on the Credits Purchase Whitelist.")
+                return True
+            notice = (
+                "<b>Special Credit Purchase Rate Activated</b>\\n\\n"
+                "Your account has been added to the Noyra Credits Purchase Whitelist.\\n\\n"
+                "<b>Your special rate:</b>\\n"
+                "₦1,000 per 1,000 credits\\n"
+                "$0.75 per 1,000 credits\\n\\n"
+                "This rate applies to new credit purchases. Existing checkouts keep their original amount."
+            )
+        else:
+            removed = await pool().fetchrow(
+                "DELETE FROM credit_purchase_whitelist WHERE telegram_id=$1 RETURNING telegram_id",
+                user_id,
+            )
+            if not removed:
+                await message.answer("That user is not currently on the Credits Purchase Whitelist.")
+                return True
+            notice = (
+                "<b>Credit Purchase Rate Updated</b>\\n\\n"
+                "Your special reseller pricing has been deactivated. Future credit purchases will use the standard Noyra rate.\\n\\n"
+                "Your existing credit balances and completed purchases are unchanged. Existing checkouts keep their original amount."
+            )
+        try:
+            await message.bot.send_message(
+                user_id, notice, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                ]]),
+            )
+        except Exception:
+            logger.warning("Could not send credit whitelist notification to user %s", user_id, exc_info=True)
+            await message.answer("Whitelist updated, but Telegram could not deliver the user notification.")
+            return True
+        await message.answer(
+            "User added to the Credits Purchase Whitelist." if action == "credit_whitelist_add"
+            else "User removed from the Credits Purchase Whitelist.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Open Whitelist", callback_data="credit_whitelist:open")
+            ]]),
+        )
+        return True
+
     if action == "credit_buyer_search":
         if raw.lower() == "/cancel":
             _pending_admin_actions.pop(message.from_user.id, None)
