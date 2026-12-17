@@ -5136,14 +5136,21 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         "<b>Gas Wallet Settings</b>\n\n"
         f"<b>EVM Hot Wallet Key:</b> {'Saved encrypted' if key_saved else 'Not configured'}\n"
         f"<b>EVM Wallet Address:</b> <code>{html.escape(address)}</code>\n"
-        f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n\n"
-        "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration. "
-        "It is never displayed after saving."
+        f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n"
+        f"<b>Native Purchases:</b> {'ENABLED' if settings.GAS_NATIVE_PURCHASES_ENABLED else 'DISABLED'}\n"
+        f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n\n"
+        "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
+        "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
     )
+    purchase_label = "Disable Native Purchases" if settings.GAS_NATIVE_PURCHASES_ENABLED else "Enable Native Purchases"
+    network_label = "Switch to Mainnet" if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else "Switch to Testnet"
+    network_callback = "reply_admin:gas_mainnet_confirm" if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else "reply_admin:gas_network_mode:testnet"
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Set / Update EVM Hot Wallet Key", callback_data="reply_admin:gas_wallet_key")],
+            [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
+            [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
         ]),
     )
@@ -5153,6 +5160,50 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
 async def admin_gas_wallets(call: CallbackQuery):
     await _show_gas_wallet_admin(call)
     await call.answer()
+
+
+
+@router.callback_query(F.data == "reply_admin:gas_purchases_toggle")
+async def admin_gas_purchases_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    current = bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED)
+    await secure_config.set_encrypted_setting("GAS_NATIVE_PURCHASES_ENABLED", not current)
+    await _show_gas_wallet_admin(call)
+    await call.answer("Native Gas purchases enabled." if not current else "Native Gas purchases disabled.")
+
+
+@router.callback_query(F.data == "reply_admin:gas_mainnet_confirm")
+async def admin_gas_mainnet_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Switch Gas Purchases to Mainnet?</b>\n\n"
+        "This will use real Ethereum and BNB Smart Chain networks. A confirmed purchase can broadcast a real transaction from the configured EVM hot wallet.\n\n"
+        "Only continue after testnet checks and wallet funding controls are complete.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Confirm Mainnet", callback_data="reply_admin:gas_network_mode:mainnet")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:gas_wallets")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:gas_network_mode:"))
+async def admin_gas_network_mode(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    mode = call.data.rsplit(":", 1)[-1]
+    if mode not in {"mainnet", "testnet"}:
+        await call.answer("Invalid Gas network mode.", show_alert=True)
+        return
+    await secure_config.set_encrypted_setting("GAS_NATIVE_PURCHASES_TESTNET_ONLY", mode == "testnet")
+    await _show_gas_wallet_admin(call)
+    await call.answer("Gas network set to " + mode.upper())
 
 
 @router.callback_query(F.data == "reply_admin:gas_wallet_key")
