@@ -526,13 +526,13 @@ BEGIN
     IF to_regclass('uq_active_payment_intent_user_method') IS NOT NULL THEN
         SELECT pg_get_indexdef(to_regclass('uq_active_payment_intent_user_method'))
         INTO current_index_definition;
-        IF current_index_definition NOT ILIKE '%checkout_active%' OR current_index_definition NOT ILIKE '%purpose%' THEN
+        IF current_index_definition NOT ILIKE '%checkout_active%' THEN
             DROP INDEX uq_active_payment_intent_user_method;
         END IF;
     END IF;
     IF to_regclass('uq_active_payment_intent_user_method') IS NULL THEN
         EXECUTE 'CREATE UNIQUE INDEX uq_active_payment_intent_user_method
-                 ON payment_intents(telegram_id,payment_method_id,purpose)
+                 ON payment_intents(telegram_id,payment_method_id)
                  WHERE status IN (''pending'',''verifying'') AND checkout_active=TRUE';
     END IF;
 END $wallet_index$;

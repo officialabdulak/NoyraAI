@@ -1113,8 +1113,7 @@ class PaymentService:
         active = await pool().fetchrow(
             """SELECT id FROM payment_intents
                WHERE telegram_id=$1 AND purpose='gas'
-                 AND status IN ('pending','verifying','sweeping')
-                 AND checkout_active=TRUE LIMIT 1""",
+                 AND status IN ('pending','verifying','sweeping') LIMIT 1""",
             int(telegram_id),
         )
         if active:
@@ -1134,8 +1133,7 @@ class PaymentService:
                 active = await conn.fetchrow(
                     """SELECT id FROM payment_intents
                        WHERE telegram_id=$1 AND purpose='gas'
-                         AND status IN ('pending','verifying','sweeping')
-                         AND checkout_active=TRUE LIMIT 1""",
+                         AND status IN ('pending','verifying','sweeping') LIMIT 1""",
                     int(telegram_id),
                 )
                 if active:
@@ -1144,8 +1142,8 @@ class PaymentService:
                     """INSERT INTO payment_intents(
                            id,telegram_id,payment_method_id,deposit_address,credits,
                            expected_amount,token_symbol,token_decimals,credits_per_usd,
-                           expires_at,purpose,gas_amount_usd
-                       ) VALUES($1,$2,$3,$4,1,$5,$6,$7,1000,NOW()+INTERVAL '30 minutes','gas',$8)
+                           expires_at,purpose,gas_amount_usd,checkout_active
+                       ) VALUES($1,$2,$3,$4,1,$5,$6,$7,1000,NOW()+INTERVAL '30 minutes','gas',$8,FALSE)
                        RETURNING *""",
                     intent_id, int(telegram_id), int(method_id), address,
                     expected_amount, method["token_symbol"], method["token_decimals"], usd_amount,
@@ -1284,24 +1282,26 @@ class PaymentService:
             # Re-encrypt only after the legacy key decrypted successfully and the
             # derived address matched the user's recorded deposit address.
             rotated_value = self._require_encryption().encrypt(private_key.encode()).decode()
-            await pool().execute(
-                """UPDATE user_payment_wallet_generations
-                   SET encrypted_private_key=$1
-                   WHERE address=$2 AND encrypted_private_key=$3""",
-                rotated_value, deposit, encrypted_value,
-            )
-            await pool().execute(
-                """UPDATE user_payment_wallets
-                   SET encrypted_private_key=$1
-                   WHERE address=$2 AND encrypted_private_key=$3""",
-                rotated_value, deposit, encrypted_value,
-            )
-            await pool().execute(
-                """UPDATE gas_payment_wallet_generations
-                   SET encrypted_private_key=$1
-                   WHERE address=$2 AND encrypted_private_key=$3""",
-                rotated_value, deposit, encrypted_value,
-            )
+            if str(intent.get("purpose") or "credits") == "gas":
+                await pool().execute(
+                    """UPDATE gas_payment_wallet_generations
+                       SET encrypted_private_key=$1
+                       WHERE address=$2 AND encrypted_private_key=$3""",
+                    rotated_value, deposit, encrypted_value,
+                )
+            else:
+                await pool().execute(
+                    """UPDATE user_payment_wallet_generations
+                       SET encrypted_private_key=$1
+                       WHERE address=$2 AND encrypted_private_key=$3""",
+                    rotated_value, deposit, encrypted_value,
+                )
+                await pool().execute(
+                    """UPDATE user_payment_wallets
+                       SET encrypted_private_key=$1
+                       WHERE address=$2 AND encrypted_private_key=$3""",
+                    rotated_value, deposit, encrypted_value,
+                )
 
         fee_fields = await self._fee_fields(w3)
         transfer = contract.functions.transfer(treasury, int(amount))
