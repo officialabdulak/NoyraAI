@@ -874,11 +874,11 @@ class PaymentService:
                            FROM payment_intents pi
                            JOIN payment_methods pm ON pm.id=pi.payment_method_id
                            WHERE pi.telegram_id=$1 AND pi.payment_method_id=$2
-                             AND pi.status IN ('verifying','sweeping')
+                             AND pi.purpose=$3 AND pi.status IN ('verifying','sweeping')
                            ORDER BY pi.updated_at DESC, pi.created_at DESC
                            LIMIT 1
                            FOR UPDATE OF pi""",
-                        int(telegram_id), int(method_id),
+                        int(telegram_id), int(method_id), str(row["purpose"] or "credits"),
                     )
                     if existing:
                         updated = dict(existing)
@@ -899,11 +899,11 @@ class PaymentService:
                         pending_destination = await conn.fetchrow(
                             """SELECT * FROM payment_intents
                                WHERE telegram_id=$1 AND payment_method_id=$2
-                                 AND status='pending'
+                                 AND purpose=$3 AND status='pending'
                                ORDER BY created_at DESC
                                LIMIT 1
                                FOR UPDATE""",
-                            int(telegram_id), int(method_id),
+                            int(telegram_id), int(method_id), str(row["purpose"] or "credits"),
                         )
                         if pending_destination:
                             await conn.execute(
@@ -1286,6 +1286,12 @@ class PaymentService:
                    WHERE address=$2 AND encrypted_private_key=$3""",
                 rotated_value, deposit, encrypted_value,
             )
+            await pool().execute(
+                """UPDATE gas_payment_wallet_generations
+                   SET encrypted_private_key=$1
+                   WHERE address=$2 AND encrypted_private_key=$3""",
+                rotated_value, deposit, encrypted_value,
+            )
 
         fee_fields = await self._fee_fields(w3)
         transfer = contract.functions.transfer(treasury, int(amount))
@@ -1624,11 +1630,20 @@ class PaymentService:
                 "SELECT credited_credits,amount FROM payments WHERE intent_id=$1",
                 intent_uuid,
             )
+            purpose = str(intent.get("purpose") or "credits")
+            gas_balance = None
+            if purpose == "gas":
+                gas_balance = await pool().fetchval(
+                    "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1",
+                    int(telegram_id),
+                )
             return {
                 "already_paid": True,
+                "found": purpose == "gas",
                 "credits": int((paid["credited_credits"] if paid else 0) or intent["credits"]),
                 "amount": str(paid["amount"]) if paid else str(intent["expected_amount"]),
-                "purpose": str(intent.get("purpose") or "credits"),
+                "purpose": purpose,
+                "gas_balance_usd": str(gas_balance) if gas_balance is not None else None,
                 "plan_id": intent.get("plan_id"),
             }
         if intent["status"] == "sweeping":
