@@ -32,6 +32,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton
 
 from .config import get_settings
 from .db import pool
+from .credit_pricing import is_credit_purchase_whitelisted
 from .feature_vote import router as feature_vote_router
 
 from . import repository
@@ -2020,6 +2021,7 @@ async def _show_credits(target, telegram_id: int) -> None:
     giftable_balance = await repository.get_giftable_balance(telegram_id)
     x_views_bonus = await repository.get_x_views_bonus_status(telegram_id)
     bonus_line = ""
+    whitelisted = await is_credit_purchase_whitelisted(int(telegram_id))
     if x_views_bonus:
         expires_at = x_views_bonus.get("expires_at")
         bonus_expiry = (
@@ -2043,7 +2045,10 @@ async def _show_credits(target, telegram_id: int) -> None:
         + f"Giftable P•C: <b>{giftable_balance:,}</b>\n\n"
         + f"{cost} credit(s) per successful reply\n\n"
         + "Purchase credits or send transferable credits to another Noyra user.\n\n"
-        + "Rate: 1,000 credits = $1.00."
+        + (
+            "Special purchase rate: <b>₦1,000 / 1,000 credits</b> · <b>$0.75 / 1,000 credits</b>."
+            if whitelisted else "Rate: 1,000 credits = $1.00."
+        )
     )
     keyboard = _credits_purchase_keyboard(
         allow_gifting=(role == "user"),
@@ -2066,6 +2071,8 @@ def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, h
     if has_next:
         nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"super_report:{report}:{offset+page_size}"))
     rows = [nav] if nav else []
+    if report == "credits":
+        rows.append([InlineKeyboardButton(style="success", text="Purchase Whitelist", callback_data="credit_whitelist:open")])
     if report == "referrals":
         rows.extend([
             [
@@ -2567,6 +2574,66 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         await call.answer("Followers analytics is coming soon.", show_alert=True)
         return
     await call.answer("Unknown X Views panel action.", show_alert=True)
+
+
+async def _show_credit_purchase_whitelist(target) -> None:
+    rows = await pool().fetch(
+        """SELECT w.telegram_id,w.added_at,tp.display_name,tp.username
+           FROM credit_purchase_whitelist w
+           LEFT JOIN telegram_profiles tp ON tp.telegram_id=w.telegram_id
+           ORDER BY w.added_at DESC LIMIT 20"""
+    )
+    total = int(await pool().fetchval("SELECT COUNT(*) FROM credit_purchase_whitelist") or 0)
+    lines = [
+        "<b>Credits Purchase Whitelist</b>",
+        "",
+        "<b>Special rate:</b> ₦1,000 / 1,000 credits · $0.75 / 1,000 credits",
+        f"<b>Whitelisted users:</b> {total:,}",
+        "",
+    ]
+    if not rows:
+        lines.append("No users are currently whitelisted.")
+    for index, row in enumerate(rows, 1):
+        label = str(row["display_name"] or row["username"] or "Noyra user")
+        username = f" · @{html.escape(str(row['username']))}" if row["username"] else ""
+        lines.append(
+            f"{index}. <b>{html.escape(label)}</b>{username}\n"
+            f"<code>{int(row['telegram_id'])}</code>"
+        )
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="Whitelist User", callback_data="credit_whitelist:add"),
+            InlineKeyboardButton(style="success", text="Remove User", callback_data="credit_whitelist:remove"),
+        ],
+        [InlineKeyboardButton(style="success", text="← Credits Overview", callback_data="super_report:credits:0")],
+    ])
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=markup)
+    else:
+        await target.answer("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("credit_whitelist:"))
+async def credit_purchase_whitelist_actions(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    action = call.data.split(":", 1)[1]
+    if action == "open":
+        await _show_credit_purchase_whitelist(call)
+        await call.answer()
+        return
+    if action in {"add", "remove"}:
+        _pending_admin_actions[int(call.from_user.id)] = (
+            "credit_whitelist_add" if action == "add" else "credit_whitelist_remove"
+        )
+        verb = "add to" if action == "add" else "remove from"
+        await call.message.answer(
+            f"Send the username, Noyra ID or Telegram ID of the user to {verb} the Credits Purchase Whitelist.\n\nSend /cancel to stop."
+        )
+        await call.answer()
+        return
+    await call.answer("Unknown whitelist action.", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("super_report:"))
