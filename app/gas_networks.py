@@ -21,9 +21,16 @@ WEI_PER_NATIVE = Decimal(10) ** 18
 class GasNetworkError(RuntimeError):
     """A chain operation failed; definitive_failure controls safe refunds."""
 
-    def __init__(self, message: str, *, definitive_failure: bool = False):
+    def __init__(
+        self,
+        message: str,
+        *,
+        definitive_failure: bool = False,
+        actual_network_fee_native: Decimal | int | str = "0",
+    ):
         super().__init__(message)
         self.definitive_failure = bool(definitive_failure)
+        self.actual_network_fee_native = Decimal(str(actual_network_fee_native))
 
 
 @dataclass(frozen=True)
@@ -265,10 +272,14 @@ class EvmNativeGasAdapter:
             raise GasNetworkError(
                 "The transaction was broadcast but its receipt is still pending. The reservation remains held."
             ) from exc
+        gas_used = int(receipt.get("gasUsed", 0))
+        effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
+        actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
         if int(receipt.get("status", 0)) != 1:
             raise GasNetworkError(
                 "The native Gas transaction failed on-chain.",
                 definitive_failure=True,
+                actual_network_fee_native=actual_fee_native,
             )
         transaction = await asyncio.to_thread(w3.eth.get_transaction, tx_hash)
         if (
@@ -277,11 +288,6 @@ class EvmNativeGasAdapter:
             or int(transaction["chainId"]) != int(network["chain_id"])
         ):
             raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.")
-        gas_used = int(receipt.get("gasUsed", 0))
-        effective_price = int(
-            receipt.get("effectiveGasPrice", estimate.max_fee_per_gas)
-        )
-        actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
         if actual_fee_native > estimate.network_fee_native:
             raise GasNetworkError(
                 "The confirmed network fee exceeded the reserved quote; manual reconciliation is required."
@@ -333,10 +339,14 @@ class EvmNativeGasAdapter:
                             "The saved transaction is not currently visible on the network. Its reservation remains held for manual reconciliation."
                         ) from exc
                 return None
+        gas_used = int(receipt.get("gasUsed", 0))
+        effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
+        actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
         if int(receipt.get("status", 0)) != 1:
             raise GasNetworkError(
                 "The native Gas transaction failed on-chain.",
                 definitive_failure=True,
+                actual_network_fee_native=actual_fee_native,
             )
         transaction = await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
         amount_wei = int(Decimal(str(native_amount)) * WEI_PER_NATIVE)
@@ -346,9 +356,6 @@ class EvmNativeGasAdapter:
             or int(transaction["chainId"]) != int(network["chain_id"])
         ):
             raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.")
-        gas_used = int(receipt.get("gasUsed", 0))
-        effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
-        actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
         if actual_fee_native > estimate.network_fee_native:
             raise GasNetworkError("The actual network fee exceeded the reserved quote.")
         return NativeTransferResult(

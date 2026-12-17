@@ -413,6 +413,7 @@ class GasService:
         reason: str,
         *,
         confirmed_failure: bool,
+        actual_network_fee_native: Decimal | int | str = "0",
     ) -> Decimal:
         """Refund a reserved debit only after the chain adapter proves failure."""
         if not confirmed_failure:
@@ -445,7 +446,15 @@ class GasService:
                     "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
                     int(telegram_id),
                 )
-                refund_amount = normalize_usd(quote["total_debit_usd"])
+                actual_fee_native = Decimal(str(actual_network_fee_native))
+                if not actual_fee_native.is_finite() or actual_fee_native < 0:
+                    raise GasError("The confirmed failed-transaction fee is invalid.")
+                actual_fee_usd = (actual_fee_native * Decimal(str(quote["market_price_usd"]))).quantize(
+                    USD_QUANTUM, rounding=ROUND_CEILING
+                )
+                if actual_fee_usd > Decimal(str(quote["network_fee_usd"])):
+                    raise GasError("The failed transaction fee exceeded the reserved network-fee quote.")
+                refund_amount = normalize_usd(Decimal(str(quote["total_debit_usd"])) - actual_fee_usd)
                 new_balance = Decimal(str(account["balance_usd"])) + refund_amount
                 await conn.execute(
                     "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
@@ -464,9 +473,11 @@ class GasService:
                 )
                 await conn.execute(
                     """UPDATE gas_purchase_quotes
-                       SET status='refunded',reconcile_claimed_at=NULL,failure_reason=$2,encrypted_signed_tx=NULL,updated_at=NOW()
+                       SET status='refunded',reconcile_claimed_at=NULL,actual_network_fee_native=$3,
+                           actual_network_fee_usd=$4,actual_total_debit_usd=$4,
+                           failure_reason=$2,encrypted_signed_tx=NULL,updated_at=NOW()
                        WHERE id=$1""",
-                    normalized_id, str(reason)[:500],
+                    normalized_id, str(reason)[:500], actual_fee_native, actual_fee_usd,
                 )
                 return new_balance
 
