@@ -8330,10 +8330,105 @@ async def user_dashboard_open(call: CallbackQuery):
 
 
 
+async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
+    quote_id = str(quote["id"])
+    if not await gas_service.claim_purchase_alert(quote_id, "buyer"):
+        return False
+    telegram_id = int(quote["telegram_id"])
+    try:
+        balance = await gas_service.get_balance(telegram_id)
+        tx_hash = str(quote.get("tx_hash") or "")
+        explorer = str(quote.get("explorer_url") or "").rstrip("/")
+        tx_link = f'<a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Transaction</a>' if tx_hash and explorer else "Transaction confirmed"
+        actual_fee = quote.get("actual_network_fee_native")
+        message = (
+            "<b>Gas Purchase Complete</b>\n\n"
+            f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+            f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
+            + (f"<b>Actual network fee:</b> <code>{html.escape(str(actual_fee))} {html.escape(str(quote['asset']))}</code>\n" if actual_fee is not None else "")
+            + f"<b>Total debited:</b> <code>\${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.8f} USD</code>\n"
+            f"<b>Available Gas balance:</b> <code>\${balance:,.8f} USD</code>\n\n"
+            f"{tx_link}"
+        )
+        await bot.send_message(
+            telegram_id, message, parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+        await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        return True
+    except Exception:
+        await gas_service.finish_purchase_alert(quote_id, "buyer", False)
+        logger.exception("[GAS] Buyer purchase alert failed for Telegram ID %s", telegram_id)
+        return False
+
+
+async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
+    quote_id = str(quote["id"])
+    if not await gas_service.claim_purchase_alert(quote_id, "admin"):
+        return False
+    admin_ids = sorted(get_settings().super_admin_ids)
+    if not admin_ids:
+        await gas_service.finish_purchase_alert(quote_id, "admin", True)
+        return True
+    tx_hash = str(quote.get("tx_hash") or "")
+    explorer = str(quote.get("explorer_url") or "").rstrip("/")
+    tx_link = f'<a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Transaction</a>' if tx_hash and explorer else "Transaction confirmed"
+    message = (
+        "<b>Native Gas Purchase</b>\n\n"
+        f"<b>Buyer:</b> <code>{int(quote['telegram_id'])}</code>\n"
+        f"<b>Asset:</b> <code>{html.escape(str(quote['asset']))}</code>\n"
+        f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
+        f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+        f"<b>Total debit:</b> <code>\${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.8f} USD</code>\n"
+        f"{tx_link}"
+    )
+    all_sent = True
+    for admin_id in admin_ids:
+        try:
+            await bot.send_message(
+                int(admin_id), message, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="Gas Buyers", callback_data="gas:buyers"),
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                ]]),
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            all_sent = False
+            logger.exception("[GAS] Super Admin purchase alert failed for %s", admin_id)
+    await gas_service.finish_purchase_alert(quote_id, "admin", all_sent)
+    return all_sent
+
+
 async def gas_reconciliation_worker(bot: Bot) -> None:
     """Recover broadcast native Gas purchases after process restarts or RPC timeouts."""
     while True:
         try:
+            stale = await gas_service.claim_stale_reserved_purchase_quotes(10)
+            for quote in stale:
+                telegram_id = int(quote["telegram_id"])
+                quote_id = str(quote["id"])
+                try:
+                    balance = await gas_service.refund_purchase(
+                        telegram_id, quote_id,
+                        "The purchase was not broadcast before its reservation expired.",
+                        confirmed_failure=True,
+                    )
+                    await bot.send_message(
+                        telegram_id,
+                        "<b>Gas purchase reservation expired and was refunded.</b>\n\n"
+                        f"<b>Available Gas balance:</b> <code>\${balance:,.8f} USD</code>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                        ]]),
+                    )
+                except Exception:
+                    logger.exception("[GAS] Stale reservation refund failed for quote %s", quote_id)
             pending = await gas_service.claim_pending_purchase_quotes(10)
             for quote in pending:
                 quote_id = str(quote["id"])
@@ -8362,46 +8457,8 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                     completed = await gas_service.complete_purchase(
                         telegram_id, quote_id, result.tx_hash, result.network_fee_native
                     )
-                    balance = await gas_service.get_balance(telegram_id)
-                    tx_url = f"{result.explorer_url.rstrip('/')}/tx/{result.tx_hash}"
-                    buyer_text = (
-                        "<b>Gas Purchase Complete</b>\n\n"
-                        f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
-                        f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
-                        f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(str(completed['asset']))}</code>\n"
-                        f"<b>Total debited:</b> <code>\${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
-                        f"<b>Available Gas balance:</b> <code>\${balance:,.8f} USD</code>\n\n"
-                        f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
-                    )
-                    await bot.send_message(
-                        telegram_id, buyer_text, parse_mode=ParseMode.HTML,
-                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
-                        ]]),
-                        disable_web_page_preview=True,
-                    )
-                    admin_text = (
-                        "<b>Native Gas Purchase Recovered</b>\n\n"
-                        f"<b>Buyer:</b> <code>{telegram_id}</code>\n"
-                        f"<b>Asset:</b> <code>{html.escape(str(completed['asset']))}</code>\n"
-                        f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
-                        f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
-                        f"<b>Total debit:</b> <code>\${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
-                        f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
-                    )
-                    for admin_id in sorted(get_settings().super_admin_ids):
-                        try:
-                            await bot.send_message(
-                                int(admin_id), admin_text, parse_mode=ParseMode.HTML,
-                                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                    InlineKeyboardButton(style="success", text="Gas Buyers", callback_data="gas:buyers"),
-                                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                                ]]),
-                                disable_web_page_preview=True,
-                            )
-                        except Exception:
-                            logger.exception("[GAS] Recovered Super Admin alert failed for %s", admin_id)
+                    await _notify_gas_purchase_buyer(bot, completed)
+                    await _notify_gas_purchase_admins(bot, completed)
                 except GasNetworkError as exc:
                     if exc.definitive_failure:
                         try:
@@ -8426,6 +8483,10 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                 except Exception:
                     logger.exception("[GAS] Could not reconcile pending purchase %s", quote_id)
                     await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+            completed_unnotified = await gas_service.list_unnotified_completed_purchases(20)
+            for completed_quote in completed_unnotified:
+                await _notify_gas_purchase_buyer(bot, completed_quote)
+                await _notify_gas_purchase_admins(bot, completed_quote)
         except asyncio.CancelledError:
             raise
         except Exception:
