@@ -469,7 +469,13 @@ class GasService:
                     int(telegram_id), refund_amount, new_balance,
                     f"gas-refund:{normalized_id}",
                     "Refund for failed Noyra Gas purchase",
-                    json.dumps({"quote_id": str(normalized_id), "reason": str(reason)[:500]}),
+                    json.dumps({
+                        "quote_id": str(normalized_id),
+                        "reason": str(reason)[:500],
+                        "actual_network_fee_native": str(actual_fee_native),
+                        "actual_network_fee_usd": str(actual_fee_usd),
+                        "refunded_usd": str(refund_amount),
+                    }),
                 )
                 await conn.execute(
                     """UPDATE gas_purchase_quotes
