@@ -186,7 +186,7 @@ class GasService:
         rows = await pool().fetch(
             """WITH candidates AS (
                    SELECT id FROM gas_purchase_quotes
-                   WHERE status='broadcast'
+                   WHERE status='broadcast' AND updated_at < NOW()-INTERVAL '3 minutes'
                      AND (reconcile_claimed_at IS NULL OR reconcile_claimed_at < NOW()-INTERVAL '5 minutes')
                    ORDER BY updated_at ASC
                    FOR UPDATE SKIP LOCKED

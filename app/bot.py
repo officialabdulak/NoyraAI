@@ -8329,6 +8329,110 @@ async def user_dashboard_open(call: CallbackQuery):
 
 
 
+
+async def gas_reconciliation_worker(bot: Bot) -> None:
+    """Recover broadcast native Gas purchases after process restarts or RPC timeouts."""
+    while True:
+        try:
+            pending = await gas_service.claim_pending_purchase_quotes(10)
+            for quote in pending:
+                quote_id = str(quote["id"])
+                telegram_id = int(quote["telegram_id"])
+                try:
+                    estimate = NativeTransferEstimate(
+                        asset=str(quote["asset"]),
+                        network=str(quote["network"]),
+                        chain_id=int(quote["chain_id"]),
+                        explorer_url=str(quote.get("explorer_url") or ""),
+                        wallet_address=str(quote.get("wallet_address") or ""),
+                        destination_address=str(quote["destination_address"]),
+                        gas_limit=int(quote["gas_limit"]),
+                        max_fee_per_gas=int(quote["max_fee_per_gas"]),
+                        network_fee_native=Decimal(str(quote["native_network_fee"])),
+                        network_fee_usd=Decimal(str(quote["network_fee_usd"])),
+                    )
+                    result = await evm_native_gas_adapter.reconcile_saved_transfer(
+                        str(quote["asset"]), str(quote["destination_address"]),
+                        Decimal(str(quote["native_amount"])), str(quote["tx_hash"]),
+                        str(quote["encrypted_signed_tx"]), estimate,
+                    )
+                    if result is None:
+                        await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+                        continue
+                    completed = await gas_service.complete_purchase(
+                        telegram_id, quote_id, result.tx_hash, result.network_fee_native
+                    )
+                    balance = await gas_service.get_balance(telegram_id)
+                    tx_url = f"{result.explorer_url.rstrip('/')}/tx/{result.tx_hash}"
+                    buyer_text = (
+                        "<b>Gas Purchase Complete</b>\n\n"
+                        f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
+                        f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
+                        f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(str(completed['asset']))}</code>\n"
+                        f"<b>Total debited:</b> <code>\${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
+                        f"<b>Available Gas balance:</b> <code>\${balance:,.8f} USD</code>\n\n"
+                        f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
+                    )
+                    await bot.send_message(
+                        telegram_id, buyer_text, parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                        ]]),
+                        disable_web_page_preview=True,
+                    )
+                    admin_text = (
+                        "<b>Native Gas Purchase Recovered</b>\n\n"
+                        f"<b>Buyer:</b> <code>{telegram_id}</code>\n"
+                        f"<b>Asset:</b> <code>{html.escape(str(completed['asset']))}</code>\n"
+                        f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
+                        f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
+                        f"<b>Total debit:</b> <code>\${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
+                        f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
+                    )
+                    for admin_id in sorted(get_settings().super_admin_ids):
+                        try:
+                            await bot.send_message(
+                                int(admin_id), admin_text, parse_mode=ParseMode.HTML,
+                                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                    InlineKeyboardButton(style="success", text="Gas Buyers", callback_data="gas:buyers"),
+                                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                                ]]),
+                                disable_web_page_preview=True,
+                            )
+                        except Exception:
+                            logger.exception("[GAS] Recovered Super Admin alert failed for %s", admin_id)
+                except GasNetworkError as exc:
+                    if exc.definitive_failure:
+                        try:
+                            balance = await gas_service.refund_purchase(
+                                telegram_id, quote_id, str(exc), confirmed_failure=True
+                            )
+                            await bot.send_message(
+                                telegram_id,
+                                "<b>Gas transaction failed and was refunded.</b>\n\n"
+                                f"{html.escape(str(exc))}\n"
+                                f"<b>Available Gas balance:</b> <code>\${balance:,.8f} USD</code>",
+                                parse_mode=ParseMode.HTML,
+                                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                                ]]),
+                            )
+                        except Exception:
+                            logger.exception("[GAS] Recovery refund failed for quote %s", quote_id)
+                            await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+                    else:
+                        await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+                except Exception:
+                    logger.exception("[GAS] Could not reconcile pending purchase %s", quote_id)
+                    await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[GAS] Reconciliation worker iteration failed")
+        await asyncio.sleep(30)
+
+
 @router.callback_query(F.data == "gas:open")
 async def gas_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin"}:
@@ -8894,6 +8998,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     parse_mode=ParseMode.HTML,
                 )
         else:
+            await gas_service.release_purchase_reconciliation_claim(call.from_user.id, quote_id)
             await call.message.edit_text(
                 "<b>Gas transaction is still being reconciled.</b>\n\n"
                 f"{html.escape(str(exc))}\n"
@@ -8976,6 +9081,11 @@ async def gas_purchase_check(call: CallbackQuery):
     if status != "broadcast" or not quote.get("tx_hash") or not quote.get("encrypted_signed_tx"):
         await call.answer("This purchase is not awaiting a transaction check.", show_alert=True)
         return
+    claimed = await gas_service.claim_purchase_for_reconciliation(call.from_user.id, quote_id)
+    if not claimed:
+        await call.answer("This transaction is already being checked. Try again shortly.", show_alert=True)
+        return
+    quote = claimed
 
     estimate = NativeTransferEstimate(
         asset=str(quote["asset"]),
@@ -8997,6 +9107,7 @@ async def gas_purchase_check(call: CallbackQuery):
             str(quote["encrypted_signed_tx"]), estimate,
         )
         if result is None:
+            await gas_service.release_purchase_reconciliation_claim(call.from_user.id, quote_id)
             explorer = str(quote.get("explorer_url") or "").rstrip("/")
             tx_url = f"{explorer}/tx/{quote['tx_hash']}" if explorer else ""
             await call.message.edit_text(
@@ -9075,6 +9186,7 @@ async def gas_purchase_check(call: CallbackQuery):
                     parse_mode=ParseMode.HTML,
                 )
         else:
+            await gas_service.release_purchase_reconciliation_claim(call.from_user.id, quote_id)
             await call.message.edit_text(
                 "<b>Gas transaction is still being reconciled.</b>\n\n"
                 f"{html.escape(str(exc))}\n"
