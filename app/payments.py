@@ -1806,7 +1806,7 @@ class PaymentService:
                         w3 = await self._web3_for_method(method)
                         recipient = Web3.to_checksum_address(str(intent["deposit_address"]))
                         token = Web3.to_checksum_address(str(intent["token_address"]))
-                        token_contract = w3.eth.contract(address=token, abi=ERC20_ABI)
+                        token_contract = w3.eth.contract(address=token, abi=TRANSFER_ABI)
                         latest_block = int(await asyncio.to_thread(lambda: w3.eth.block_number))
                         wallet_balance_raw = int(await asyncio.to_thread(
                             lambda: token_contract.functions.balanceOf(recipient).call(
