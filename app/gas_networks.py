@@ -192,6 +192,8 @@ class EvmNativeGasAdapter:
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas quote is for a different network.")
         account = _hot_account()
+        if account.address.lower() != str(estimate.wallet_address).lower():
+            raise GasNetworkError("The EVM hot wallet changed after this quote was created.")
         amount_wei = int(Decimal(str(native_amount)) * WEI_PER_NATIVE)
         nonce = int(await asyncio.to_thread(w3.eth.get_transaction_count, account.address, "pending"))
         tx = {

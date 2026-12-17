@@ -59,6 +59,8 @@ class GasService:
         chain_id: int | None = None,
         gas_limit: int | None = None,
         max_fee_per_gas: int | None = None,
+        wallet_address: str | None = None,
+        explorer_url: str | None = None,
     ) -> dict[str, Any]:
         """Persist an owner-bound, short-lived quote before showing Confirm."""
         destination = str(destination_address or "").strip()
@@ -68,13 +70,14 @@ class GasService:
         row = await pool().fetchrow(
             """INSERT INTO gas_purchase_quotes(
                    id,telegram_id,asset,network,chain_id,destination_address,
-                   requested_usd,service_fee_usd,network_fee_usd,total_debit_usd,
+                   wallet_address,explorer_url,requested_usd,service_fee_usd,network_fee_usd,total_debit_usd,
                    market_price_usd,native_amount,native_network_fee,gas_limit,
                    max_fee_per_gas,quoted_at,expires_at
-               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
                RETURNING *""",
             quote_id, int(telegram_id), str(quote.asset), str(quote.network),
             int(chain_id) if chain_id is not None else None, destination,
+            str(wallet_address or ""), str(explorer_url or ""),
             quote.requested_usd, quote.service_fee_usd, quote.network_fee_usd,
             quote.total_debit_usd, quote.market_price_usd, quote.native_amount,
             quote.network_fee_native, int(gas_limit) if gas_limit is not None else None,

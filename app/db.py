@@ -1592,6 +1592,8 @@ CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     network TEXT NOT NULL,
     chain_id BIGINT,
     destination_address TEXT NOT NULL,
+    wallet_address TEXT,
+    explorer_url TEXT,
     requested_usd NUMERIC(20,8) NOT NULL CHECK (requested_usd > 0),
     service_fee_usd NUMERIC(20,8) NOT NULL CHECK (service_fee_usd >= 0),
     network_fee_usd NUMERIC(20,8) NOT NULL CHECK (network_fee_usd >= 0),
@@ -1611,6 +1613,8 @@ CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS wallet_address TEXT;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS explorer_url TEXT;
 CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_user_created
 ON gas_purchase_quotes(telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_reconcile
