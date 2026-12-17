@@ -78,30 +78,35 @@ def supported_evm_assets() -> tuple[str, ...]:
     return tuple(_NETWORKS)
 
 
-def _network_config(asset: str) -> dict[str, Any] | None:
+def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] | None:
     symbol = str(asset or "").strip().upper()
     base = _NETWORKS.get(symbol)
     if not base:
         return None
     settings = get_settings()
-    if bool(settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY):
-        if symbol == "ETH":
-            return {
-                **base,
-                "network": "Ethereum Sepolia",
-                "chain_id": 11155111,
-                "rpc_setting": "ETHEREUM_SEPOLIA_RPC_URL",
-                "explorer": "https://sepolia.etherscan.io",
-            }
-        return {
+    testnet = {
+        "ETH": {
+            **base,
+            "network": "Ethereum Sepolia",
+            "chain_id": 11155111,
+            "rpc_setting": "ETHEREUM_SEPOLIA_RPC_URL",
+            "explorer": "https://sepolia.etherscan.io",
+        },
+        "BNB": {
             **base,
             "network": "BNB Smart Chain Testnet",
             "chain_id": 97,
             "rpc_setting": "BNB_TESTNET_RPC_URL",
             "explorer": "https://testnet.bscscan.com",
-        }
-    return dict(base)
-
+        },
+    }[symbol]
+    if chain_id is not None:
+        if int(chain_id) == int(base["chain_id"]):
+            return dict(base)
+        if int(chain_id) == int(testnet["chain_id"]):
+            return dict(testnet)
+        return None
+    return dict(testnet if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else base)
 
 def validate_native_destination(asset: str, destination: str) -> str:
     symbol = str(asset or "").strip().upper()
@@ -136,9 +141,9 @@ def _fernet() -> Fernet:
 class EvmNativeGasAdapter:
     """Native ETH/BNB transfer adapter with quote-bound fees and receipt checks."""
 
-    async def _web3(self, asset: str) -> tuple[Web3, dict[str, Any]]:
+    async def _web3(self, asset: str, chain_id: int | None = None) -> tuple[Web3, dict[str, Any]]:
         symbol = str(asset or "").strip().upper()
-        network = _network_config(symbol)
+        network = _network_config(symbol, chain_id)
         if not network:
             raise GasNetworkError("Only ETH and BNB native transfers are enabled in this adapter.")
         rpc_url = str(getattr(get_settings(), network["rpc_setting"], "") or "").strip()
@@ -220,7 +225,7 @@ class EvmNativeGasAdapter:
         target = validate_native_destination(symbol, destination)
         if symbol != estimate.asset or target != estimate.destination_address:
             raise GasNetworkError("The saved Gas quote does not match the requested transfer.")
-        w3, network = await self._web3(symbol)
+        w3, network = await self._web3(symbol, estimate.chain_id)
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas quote is for a different network.")
         account = _hot_account()
@@ -314,7 +319,7 @@ class EvmNativeGasAdapter:
         target = validate_native_destination(symbol, destination)
         if symbol != estimate.asset or target != estimate.destination_address:
             raise GasNetworkError("The saved Gas transaction does not match its quote.")
-        w3, network = await self._web3(symbol)
+        w3, network = await self._web3(symbol, estimate.chain_id)
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas transaction belongs to a different chain.")
         expected_hash = Web3.to_hex(tx_hash).lower()
