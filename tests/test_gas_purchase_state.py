@@ -1,0 +1,207 @@
+import asyncio
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from web3 import Web3
+
+import app.gas as gas_module
+from app.gas import GasError, GasService
+from app.gas_networks import (
+    EvmNativeGasAdapter,
+    GasNetworkError,
+    supported_evm_assets,
+    validate_native_destination,
+)
+from app.gas_pricing import calculate_gas_quote
+
+
+def test_only_evm_assets_are_enabled_in_the_current_native_adapter():
+    assert supported_evm_assets() == ("ETH", "BNB")
+
+
+def test_native_destination_validation_is_chain_specific():
+    address = "0x0000000000000000000000000000000000000001"
+    assert validate_native_destination("ETH", address) == Web3.to_checksum_address(address)
+    with pytest.raises(GasNetworkError):
+        validate_native_destination("SOL", address)
+    with pytest.raises(GasNetworkError):
+        validate_native_destination("BNB", "not-an-address")
+
+
+def test_quote_includes_service_fee_and_separate_network_fee():
+    quote = calculate_gas_quote(
+        "ETH", "10", "2500",
+        network_fee_usd="0.01234567",
+        network_fee_native="0.000004938268",
+    )
+    assert quote.service_fee_usd == Decimal("0.20000000")
+    assert quote.network_fee_usd == Decimal("0.01234567")
+    assert quote.total_debit_usd == Decimal("10.21234567")
+    assert quote.native_amount == Decimal("0.004000000000000000")
+
+
+def test_network_fee_must_be_non_negative_and_finite():
+    for value in ("-0.01", "NaN", "Infinity"):
+        with pytest.raises(Exception):
+            calculate_gas_quote("ETH", "10", "2500", network_fee_usd=value)
+
+
+def test_evm_fee_estimate_uses_the_selected_network_and_hot_wallet(monkeypatch):
+    adapter = EvmNativeGasAdapter()
+    hot_address = "0x0000000000000000000000000000000000000002"
+
+    class FakeEth:
+        gas_price = 100
+
+        def estimate_gas(self, tx):
+            assert tx["from"] == hot_address
+            assert tx["to"] == Web3.to_checksum_address("0x0000000000000000000000000000000000000001")
+            return 21_000
+
+        def get_balance(self, address):
+            assert address == hot_address
+            return 10**20
+
+    fake_w3 = SimpleNamespace(eth=FakeEth())
+
+    async def fake_web3(asset):
+        assert asset == "ETH"
+        return fake_w3, {
+            "network": "Ethereum",
+            "chain_id": 1,
+            "explorer": "https://etherscan.io",
+            "poa": False,
+        }
+
+    monkeypatch.setattr(adapter, "_web3", fake_web3)
+    monkeypatch.setattr(gas_module, "pool", lambda: None)
+    monkeypatch.setattr("app.gas_networks._hot_account", lambda: SimpleNamespace(address=hot_address))
+
+    estimate = asyncio.run(adapter.estimate_transfer(
+        "ETH",
+        "0x0000000000000000000000000000000000000001",
+        Decimal("0.004"),
+        Decimal("2500"),
+    ))
+    assert estimate.chain_id == 1
+    assert estimate.gas_limit == 25_200
+    assert estimate.max_fee_per_gas == 120
+    assert estimate.network_fee_native == Decimal(25_200 * 120) / Decimal(10**18)
+    assert estimate.network_fee_usd > 0
+
+
+class FakeTransaction:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+
+class FakeConnection:
+    def __init__(self, quote, balance):
+        self.quote = quote
+        self.balance = Decimal(str(balance))
+        self.ledger = []
+        self.executed = []
+
+    def transaction(self):
+        return FakeTransaction()
+
+    async def fetchrow(self, sql, *args):
+        if "SELECT * FROM gas_purchase_quotes" in sql:
+            return dict(self.quote)
+        if "SELECT balance_usd FROM gas_accounts" in sql:
+            return {"balance_usd": self.balance}
+        if "UPDATE gas_purchase_quotes" in sql and "status='reserved'" in sql:
+            self.quote["status"] = "reserved"
+            return dict(self.quote)
+        if "SELECT balance_usd FROM gas_accounts" in sql:
+            return {"balance_usd": self.balance}
+        return None
+
+    async def execute(self, sql, *args):
+        self.executed.append((sql, args))
+        if "UPDATE gas_accounts SET balance_usd" in sql:
+            self.balance = Decimal(str(args[1]))
+        if "INSERT INTO gas_ledger" in sql:
+            self.ledger.append((sql, args))
+        return "OK"
+
+
+class FakeAcquire:
+    def __init__(self, conn):
+        self.conn = conn
+
+    async def __aenter__(self):
+        return self.conn
+
+    async def __aexit__(self, *_args):
+        return False
+
+
+class FakePool:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def acquire(self):
+        return FakeAcquire(self.conn)
+
+
+def _quote_row(status="quoted", expires_in_seconds=60, total="10.20000000"):
+    from datetime import datetime, timedelta, timezone
+    return {
+        "id": __import__("uuid").uuid4(),
+        "telegram_id": 123,
+        "asset": "ETH",
+        "network": "Ethereum",
+        "destination_address": "0x0000000000000000000000000000000000000001",
+        "requested_usd": Decimal("10"),
+        "service_fee_usd": Decimal("0.20"),
+        "network_fee_usd": Decimal("0"),
+        "total_debit_usd": Decimal(total),
+        "market_price_usd": Decimal("2500"),
+        "native_amount": Decimal("0.004"),
+        "native_network_fee": Decimal("0"),
+        "status": status,
+        "expires_at": datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds),
+    }
+
+
+def test_reserve_purchase_atomically_debits_gas_and_writes_one_ledger_entry(monkeypatch):
+    quote = _quote_row()
+    conn = FakeConnection(quote, "25")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    result = asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
+
+    assert result["status"] == "reserved"
+    assert conn.balance == Decimal("14.80000000")
+    assert len(conn.ledger) == 1
+    assert conn.ledger[0][1][1] == Decimal("-10.20000000")
+    assert conn.ledger[0][1][3] == f"gas-purchase:{quote['id']}"
+
+
+def test_reserve_purchase_rejects_insufficient_balance_without_debit(monkeypatch):
+    quote = _quote_row()
+    conn = FakeConnection(quote, "5")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    with pytest.raises(GasError, match="Insufficient"):
+        asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
+
+    assert conn.balance == Decimal("5")
+    assert not conn.ledger
+
+
+def test_reserve_purchase_rejects_expired_quote(monkeypatch):
+    quote = _quote_row(expires_in_seconds=-1)
+    conn = FakeConnection(quote, "25")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    with pytest.raises(GasError, match="expired"):
+        asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
+
+    assert conn.balance == Decimal("25")
+    assert not conn.ledger
