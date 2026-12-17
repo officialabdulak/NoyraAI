@@ -49,7 +49,7 @@ def _sweep_failed_payment():
         "tx_hash": "balance-check:test",
         "amount": Decimal("10"),
         "credited_credits": 0,
-        "sweep_tx_hash": None,
+        "sweep_tx_hash": "0xpending",
     }
 
 
