@@ -294,10 +294,11 @@ class EvmNativeGasAdapter:
             or int(transaction["value"]) != amount_wei
             or int(transaction["chainId"]) != int(network["chain_id"])
         ):
-            raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.")
+            raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.", manual_review=True)
         if actual_fee_native > estimate.network_fee_native:
             raise GasNetworkError(
-                "The confirmed network fee exceeded the reserved quote; manual reconciliation is required."
+                "The confirmed network fee exceeded the reserved quote; manual reconciliation is required.",
+                manual_review=True,
             )
         return NativeTransferResult(
             tx_hash=tx_hash,
@@ -364,7 +365,7 @@ class EvmNativeGasAdapter:
         ):
             raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.")
         if actual_fee_native > estimate.network_fee_native:
-            raise GasNetworkError("The actual network fee exceeded the reserved quote.")
+            raise GasNetworkError("The actual network fee exceeded the reserved quote.", manual_review=True)
         return NativeTransferResult(
             tx_hash=expected_hash,
             explorer_url=str(network["explorer"]),
