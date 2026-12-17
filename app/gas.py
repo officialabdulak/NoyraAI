@@ -167,6 +167,34 @@ class GasService:
                     raise GasError("This Gas quote was already reserved.")
                 return dict(updated)
 
+
+    async def cancel_purchase_quote(self, telegram_id: int, quote_id: str) -> bool:
+        """Cancel an unreserved quote; reserved purchases must use refund reconciliation."""
+        try:
+            normalized_id = uuid.UUID(str(quote_id))
+        except (TypeError, ValueError):
+            return False
+        row = await pool().fetchrow(
+            """UPDATE gas_purchase_quotes
+               SET status='expired',updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status='quoted'
+               RETURNING id""",
+            normalized_id, int(telegram_id),
+        )
+        return bool(row)
+
+    async def list_recent_purchases(self, limit: int = 20) -> list[dict[str, Any]]:
+        rows = await pool().fetch(
+            """SELECT id,telegram_id,asset,network,destination_address,requested_usd,
+                      service_fee_usd,network_fee_usd,total_debit_usd,native_amount,
+                      status,tx_hash,created_at,updated_at
+               FROM gas_purchase_quotes
+               WHERE status IN ('reserved','broadcast','completed','refunded','failed')
+               ORDER BY created_at DESC LIMIT $1""",
+            max(1, min(int(limit), 100)),
+        )
+        return [dict(row) for row in rows]
+
     async def mark_purchase_broadcast(
         self,
         telegram_id: int,
