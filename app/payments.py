@@ -1800,16 +1800,83 @@ class PaymentService:
                     )
                     should_retry = bool(stale)
                 if payment and should_retry:
-                    recovered = await self.retry_sweep(int(payment["id"]))
+                    payment_data = dict(payment)
+                    if not payment_data.get("sweep_tx_hash"):
+                        method = dict(intent)
+                        w3 = await self._web3_for_method(method)
+                        recipient = Web3.to_checksum_address(str(intent["deposit_address"]))
+                        token = Web3.to_checksum_address(str(intent["token_address"]))
+                        token_contract = w3.eth.contract(address=token, abi=ERC20_ABI)
+                        latest_block = int(await asyncio.to_thread(lambda: w3.eth.block_number))
+                        wallet_balance_raw = int(await asyncio.to_thread(
+                            lambda: token_contract.functions.balanceOf(recipient).call(
+                                block_identifier=latest_block
+                            )
+                        ))
+                        confirmation = await self._gas_deposit_confirmation_state(
+                            intent, method, recipient, token, w3, latest_block
+                        )
+                        if int(confirmation["total_raw"]) != wallet_balance_raw:
+                            raise PaymentError(
+                                "The Gas deposit balance changed during sweep recovery and could not be reconciled. "
+                                "No additional USD Gas was credited."
+                            )
+                        if int(confirmation["pending_raw"]) > 0:
+                            await pool().execute(
+                                "UPDATE payments SET updated_at=NOW() WHERE id=$1 AND status='sweep_failed'",
+                                int(payment_data["id"]),
+                            )
+                            decimals = int(intent["token_decimals"])
+                            return {
+                                "found": False,
+                                "pending_confirmations": True,
+                                "confirmed_amount": str(Decimal(int(confirmation["confirmed_raw"])) / (Decimal(10) ** decimals)),
+                                "pending_amount": str(Decimal(int(confirmation["pending_raw"])) / (Decimal(10) ** decimals)),
+                                "wallet_balance": str(Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)),
+                                "required_amount": str(intent["expected_amount"]),
+                                "symbol": str(intent["method_symbol"]),
+                                "current_confirmations": int(confirmation["current_confirmations"]),
+                                "required_confirmations": int(confirmation["required_confirmations"]),
+                                "purpose": "gas",
+                            }
+                        decimals = int(intent["token_decimals"])
+                        if wallet_balance_raw < int(
+                            Decimal(str(intent["expected_amount"])) * (Decimal(10) ** decimals)
+                        ):
+                            await pool().execute(
+                                "UPDATE payments SET updated_at=NOW() WHERE id=$1 AND status='sweep_failed'",
+                                int(payment_data["id"]),
+                            )
+                            return {
+                                "found": False,
+                                "insufficient_balance": True,
+                                "wallet_balance": str(Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)),
+                                "required_amount": str(intent["expected_amount"]),
+                                "symbol": str(intent["method_symbol"]),
+                                "purpose": "gas",
+                            }
+                        refreshed_amount = Decimal(wallet_balance_raw) / (Decimal(10) ** decimals)
+                        if refreshed_amount < Decimal(str(payment_data["amount"])):
+                            raise PaymentError(
+                                "The Gas deposit balance is lower than the previously verified amount. Manual review is required."
+                            )
+                        await pool().execute(
+                            """UPDATE payments SET amount=$2,block_number=$3,confirmations=$4,updated_at=NOW()
+                               WHERE id=$1 AND status='sweep_failed' AND sweep_tx_hash IS NULL""",
+                            int(payment_data["id"]), refreshed_amount, latest_block,
+                            int(confirmation["required_confirmations"]),
+                        )
+                        payment_data["amount"] = refreshed_amount
+                    recovered = await self.retry_sweep(int(payment_data["id"]))
                     if str(recovered.get("purpose") or "") == "gas":
                         balance = await gas_service.get_balance(int(telegram_id))
                         return {
                             "found": True,
                             "already_paid": False,
                             "purpose": "gas",
-                            "amount": str(payment["amount"]),
+                            "amount": str(recovered.get("amount") or payment_data["amount"]),
                             "symbol": str(intent["method_symbol"]),
-                            "tx_hash": str(payment["tx_hash"]),
+                            "tx_hash": str(payment_data["tx_hash"]),
                             "sweep_tx_hash": str(recovered["sweep_tx_hash"]),
                             "gas_tx_hash": recovered.get("gas_tx_hash"),
                             "gas_balance_usd": str(balance),
