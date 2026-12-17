@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import uuid
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from typing import Any
 
@@ -46,6 +48,227 @@ class GasService:
             int(telegram_id),
         )
         return Decimal(str(row["balance_usd"]))
+
+
+    async def persist_purchase_quote(
+        self,
+        telegram_id: int,
+        quote: Any,
+        destination_address: str,
+        *,
+        chain_id: int | None = None,
+        gas_limit: int | None = None,
+        max_fee_per_gas: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist an owner-bound, short-lived quote before showing Confirm."""
+        destination = str(destination_address or "").strip()
+        if not destination:
+            raise GasError("Enter a destination wallet address.")
+        quote_id = uuid.uuid4()
+        row = await pool().fetchrow(
+            """INSERT INTO gas_purchase_quotes(
+                   id,telegram_id,asset,network,chain_id,destination_address,
+                   requested_usd,service_fee_usd,network_fee_usd,total_debit_usd,
+                   market_price_usd,native_amount,native_network_fee,gas_limit,
+                   max_fee_per_gas,quoted_at,expires_at
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+               RETURNING *""",
+            quote_id, int(telegram_id), str(quote.asset), str(quote.network),
+            int(chain_id) if chain_id is not None else None, destination,
+            quote.requested_usd, quote.service_fee_usd, quote.network_fee_usd,
+            quote.total_debit_usd, quote.market_price_usd, quote.native_amount,
+            quote.network_fee_native, int(gas_limit) if gas_limit is not None else None,
+            int(max_fee_per_gas) if max_fee_per_gas is not None else None,
+            quote.quoted_at, quote.expires_at,
+        )
+        return dict(row)
+
+    async def get_purchase_quote(self, telegram_id: int, quote_id: str) -> dict[str, Any] | None:
+        try:
+            normalized_id = uuid.UUID(str(quote_id))
+        except (TypeError, ValueError):
+            return None
+        row = await pool().fetchrow(
+            "SELECT * FROM gas_purchase_quotes WHERE id=$1 AND telegram_id=$2",
+            normalized_id, int(telegram_id),
+        )
+        return dict(row) if row else None
+
+    async def reserve_purchase(self, telegram_id: int, quote_id: str) -> dict[str, Any]:
+        """Atomically reserve the quoted USD amount and create one immutable debit."""
+        try:
+            normalized_id = uuid.UUID(str(quote_id))
+        except (TypeError, ValueError) as exc:
+            raise GasError("This Gas quote is invalid.") from exc
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                quote = await conn.fetchrow(
+                    "SELECT * FROM gas_purchase_quotes WHERE id=$1 AND telegram_id=$2 FOR UPDATE",
+                    normalized_id, int(telegram_id),
+                )
+                if not quote:
+                    raise GasError("This Gas quote could not be found.")
+                status = str(quote["status"])
+                if status in {"reserved", "broadcast", "completed"}:
+                    return dict(quote)
+                if status != "quoted":
+                    raise GasError("This Gas quote is no longer available.")
+                if quote["expires_at"] <= datetime.now(timezone.utc):
+                    await conn.execute(
+                        "UPDATE gas_purchase_quotes SET status='expired',updated_at=NOW() WHERE id=$1",
+                        normalized_id,
+                    )
+                    raise GasError("This Gas quote has expired. Request a fresh quote.")
+                await conn.execute(
+                    "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
+                    int(telegram_id),
+                )
+                account = await conn.fetchrow(
+                    "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                current = Decimal(str(account["balance_usd"]))
+                debit = normalize_usd(quote["total_debit_usd"])
+                if current < debit:
+                    raise GasError("Insufficient USD Gas balance.")
+                new_balance = current - debit
+                await conn.execute(
+                    "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), new_balance,
+                )
+                reference = f"gas-purchase:{normalized_id}"
+                await conn.execute(
+                    """INSERT INTO gas_ledger(
+                           telegram_id,amount_usd,balance_after_usd,entry_type,
+                           reference,description,metadata
+                       ) VALUES($1,$2,$3,'gas_purchase',$4,$5,$6::jsonb)
+                       ON CONFLICT(reference) DO NOTHING""",
+                    int(telegram_id), -debit, new_balance, reference,
+                    f"Noyra Gas purchase · {str(quote['asset'])}",
+                    json.dumps({
+                        "quote_id": str(normalized_id),
+                        "asset": str(quote["asset"]),
+                        "network": str(quote["network"]),
+                        "destination": str(quote["destination_address"]),
+                        "requested_usd": str(quote["requested_usd"]),
+                        "service_fee_usd": str(quote["service_fee_usd"]),
+                        "network_fee_usd": str(quote["network_fee_usd"]),
+                        "total_debit_usd": str(debit),
+                    }),
+                )
+                updated = await conn.fetchrow(
+                    """UPDATE gas_purchase_quotes
+                       SET status='reserved',updated_at=NOW()
+                       WHERE id=$1 AND status='quoted'
+                       RETURNING *""",
+                    normalized_id,
+                )
+                if not updated:
+                    raise GasError("This Gas quote was already reserved.")
+                return dict(updated)
+
+    async def mark_purchase_broadcast(
+        self,
+        telegram_id: int,
+        quote_id: str,
+        tx_hash: str,
+        encrypted_signed_tx: str,
+    ) -> dict[str, Any]:
+        """Persist transaction identity and encrypted retry payload before broadcast."""
+        tx = str(tx_hash or "").strip()
+        signed = str(encrypted_signed_tx or "").strip()
+        if not tx or not signed:
+            raise GasError("A transaction hash and encrypted signed transaction are required.")
+        row = await pool().fetchrow(
+            """UPDATE gas_purchase_quotes
+               SET status='broadcast',tx_hash=$3,encrypted_signed_tx=$4,updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status IN ('reserved','broadcast')
+                 AND (tx_hash IS NULL OR tx_hash=$3)
+               RETURNING *""",
+            uuid.UUID(str(quote_id)), int(telegram_id), tx, signed,
+        )
+        if not row:
+            raise GasError("The Gas purchase cannot enter broadcast state.")
+        return dict(row)
+
+    async def complete_purchase(self, telegram_id: int, quote_id: str, tx_hash: str) -> dict[str, Any]:
+        row = await pool().fetchrow(
+            """UPDATE gas_purchase_quotes
+               SET status='completed',failure_reason=NULL,updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status='broadcast' AND tx_hash=$3
+               RETURNING *""",
+            uuid.UUID(str(quote_id)), int(telegram_id), str(tx_hash),
+        )
+        if row:
+            return dict(row)
+        existing = await self.get_purchase_quote(telegram_id, quote_id)
+        if existing and str(existing["status"]) == "completed" and str(existing.get("tx_hash") or "") == str(tx_hash):
+            return existing
+        raise GasError("The Gas purchase is not in a verifiable broadcast state.")
+
+    async def refund_purchase(
+        self,
+        telegram_id: int,
+        quote_id: str,
+        reason: str,
+        *,
+        confirmed_failure: bool,
+    ) -> Decimal:
+        """Refund a reserved debit only after the chain adapter proves failure."""
+        if not confirmed_failure:
+            raise GasError("A refund requires a confirmed failed or safely unbroadcast transaction.")
+        normalized_id = uuid.UUID(str(quote_id))
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                quote = await conn.fetchrow(
+                    "SELECT * FROM gas_purchase_quotes WHERE id=$1 AND telegram_id=$2 FOR UPDATE",
+                    normalized_id, int(telegram_id),
+                )
+                if not quote:
+                    raise GasError("This Gas purchase could not be found.")
+                status = str(quote["status"])
+                if status == "refunded":
+                    balance = await conn.fetchval(
+                        "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1",
+                        int(telegram_id),
+                    )
+                    return Decimal(str(balance or 0))
+                if status == "completed":
+                    raise GasError("A completed on-chain Gas purchase cannot be refunded automatically.")
+                if status not in {"reserved", "broadcast", "failed"}:
+                    raise GasError("This Gas purchase has no reserved balance to refund.")
+                await conn.execute(
+                    "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
+                    int(telegram_id),
+                )
+                account = await conn.fetchrow(
+                    "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                refund_amount = normalize_usd(quote["total_debit_usd"])
+                new_balance = Decimal(str(account["balance_usd"])) + refund_amount
+                await conn.execute(
+                    "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), new_balance,
+                )
+                await conn.execute(
+                    """INSERT INTO gas_ledger(
+                           telegram_id,amount_usd,balance_after_usd,entry_type,
+                           reference,description,metadata
+                       ) VALUES($1,$2,$3,'refund',$4,$5,$6::jsonb)
+                       ON CONFLICT(reference) DO NOTHING""",
+                    int(telegram_id), refund_amount, new_balance,
+                    f"gas-refund:{normalized_id}",
+                    "Refund for failed Noyra Gas purchase",
+                    json.dumps({"quote_id": str(normalized_id), "reason": str(reason)[:500]}),
+                )
+                await conn.execute(
+                    """UPDATE gas_purchase_quotes
+                       SET status='refunded',failure_reason=$2,encrypted_signed_tx=NULL,updated_at=NOW()
+                       WHERE id=$1""",
+                    normalized_id, str(reason)[:500],
+                )
+                return new_balance
 
     async def credit_crypto_after_sweep(self, conn: Any, payment_id: int) -> Decimal:
         """Credit only a Gas crypto payment whose Treasury sweep is reconciled as swept."""
