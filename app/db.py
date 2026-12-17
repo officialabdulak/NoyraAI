@@ -1560,6 +1560,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_gas_payment_wallet_active_user
 ON gas_payment_wallet_generations(telegram_id) WHERE status='active';
 
 ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS gas_amount_usd NUMERIC(20,8);
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS gas_scan_from_block BIGINT;
 
 -- Noyra Gas uses its own USD balance and immutable ledger. It never touches credits.
 CREATE TABLE IF NOT EXISTS gas_accounts (
