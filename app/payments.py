@@ -1119,6 +1119,31 @@ class PaymentService:
         if active:
             raise PaymentError("You already have an active Gas Crypto Deposit. Finish or close it first.")
         address = await self.ensure_gas_deposit_wallet(telegram_id)
+        method_data = dict(method)
+        w3 = await self._web3_for_method(method_data)
+        scan_from_block = int(await asyncio.to_thread(lambda: w3.eth.block_number))
+        deposit_address = Web3.to_checksum_address(str(address))
+        token_address = Web3.to_checksum_address(str(method["token_address"]))
+        balance_contract = w3.eth.contract(
+            address=token_address,
+            abi=[{
+                "inputs": [{"name": "account", "type": "address"}],
+                "name": "balanceOf",
+                "outputs": [{"name": "", "type": "uint256"}],
+                "stateMutability": "view",
+                "type": "function",
+            }],
+        )
+        existing_balance = int(await asyncio.to_thread(
+            lambda: balance_contract.functions.balanceOf(deposit_address).call(
+                block_identifier=scan_from_block
+            )
+        ))
+        if existing_balance > 0:
+            raise PaymentError(
+                "This Gas deposit wallet has an unreconciled token balance from an earlier deposit. "
+                "Check the previous deposit or contact support before creating another checkout."
+            )
         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
         expected_amount = usd_amount.quantize(quantum, rounding=ROUND_DOWN)
         if expected_amount <= 0:
