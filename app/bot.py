@@ -8498,7 +8498,7 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
 
 @router.callback_query(F.data == "gas:open")
 async def gas_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas is available to user accounts.", show_alert=True)
         return
     try:
@@ -8525,7 +8525,7 @@ async def gas_open(call: CallbackQuery):
 
 @router.callback_query(F.data == "gas:deposit")
 async def gas_deposit_start(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas deposits are available to user accounts.", show_alert=True)
         return
     telegram_id = int(call.from_user.id)
@@ -8563,7 +8563,7 @@ async def gas_cancel_input(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:naira:"))
 async def gas_choose_naira(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     try:
@@ -8618,7 +8618,7 @@ async def gas_choose_naira(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:naira_close:"))
 async def gas_naira_close_checkout(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     reference = call.data.rsplit(":", 1)[-1]
@@ -8642,7 +8642,7 @@ async def gas_naira_close_checkout(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:crypto:"))
 async def gas_choose_crypto(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     try:
@@ -8680,7 +8680,7 @@ async def gas_choose_crypto(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:method:"))
 async def gas_create_crypto_checkout(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     try:
@@ -8714,7 +8714,7 @@ async def gas_create_crypto_checkout(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:cancel:"))
 async def gas_cancel_crypto_checkout(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     intent_id = call.data.rsplit(":", 1)[-1]
@@ -8740,7 +8740,7 @@ async def gas_cancel_crypto_checkout(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:check:"))
 async def gas_check_crypto_payment(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
     intent_id = call.data.rsplit(":", 1)[-1]
@@ -8820,7 +8820,7 @@ async def gas_check_crypto_payment(call: CallbackQuery):
 
 @router.callback_query(F.data == "gas:buy")
 async def gas_buy_start(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas purchases are available to user accounts.", show_alert=True)
         return
     if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
@@ -8916,7 +8916,7 @@ async def gas_purchase_quote_cancel(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:quote_confirm:"))
 async def gas_purchase_quote_confirm(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This quote belongs to a user account.", show_alert=True)
         return
     quote_id = call.data.rsplit(":", 1)[-1]
@@ -9133,7 +9133,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("gas:purchase_check:"))
 async def gas_purchase_check(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin"}:
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This Gas purchase belongs to a user account.", show_alert=True)
         return
     quote_id = call.data.rsplit(":", 1)[-1]
