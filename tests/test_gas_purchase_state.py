@@ -247,3 +247,35 @@ def test_complete_purchase_refunds_unused_network_fee(monkeypatch):
     assert len(conn.ledger) == 1
     assert conn.ledger[0][1][1] == Decimal("0.10000000")
     assert conn.ledger[0][1][3] == f"gas-network-fee-adjustment:{quote['id']}"
+
+
+def test_failed_broadcast_refunds_purchase_but_keeps_actual_network_fee(monkeypatch):
+    quote = _quote_row(status="broadcast", total="10.40000000")
+    quote["network_fee_usd"] = Decimal("0.20000000")
+    quote["market_price_usd"] = Decimal("2500")
+    quote["tx_hash"] = "0xfailed"
+    conn = FakeConnection(quote, "14.60000000")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    balance = asyncio.run(
+        GasService().refund_purchase(
+            123, str(quote["id"]), "Transaction reverted",
+            confirmed_failure=True, actual_network_fee_native="0.00004",
+        )
+    )
+
+    assert balance == Decimal("24.90000000")
+    assert conn.ledger[0][1][1] == Decimal("10.30000000")
+    assert conn.ledger[0][1][3] == f"gas-refund:{quote['id']}"
+
+
+def test_gas_network_error_carries_actual_fee_for_failed_receipts():
+    from app.gas_networks import GasNetworkError
+
+    error = GasNetworkError(
+        "Transaction reverted",
+        definitive_failure=True,
+        actual_network_fee_native="0.0000123",
+    )
+    assert error.definitive_failure is True
+    assert error.actual_network_fee_native == Decimal("0.0000123")
