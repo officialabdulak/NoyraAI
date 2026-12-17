@@ -20,6 +20,7 @@ from web3.logs import DISCARD
 
 from .config import get_settings
 from .db import pool
+from .credit_pricing import credit_purchase_usd_per_credit
 
 logger = logging.getLogger(__name__)
 
@@ -878,7 +879,12 @@ class PaymentService:
                                 uuid.UUID(str(pending_destination["id"])),
                             )
 
-                        amount_usd = Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
+                        locked_unit_price = row["credit_price_usd"]
+                        amount_usd = (
+                            Decimal(str(locked_unit_price)) * Decimal(int(row["credits"]))
+                            if locked_unit_price is not None
+                            else Decimal(int(row["credits"])) / Decimal(int(row["credits_per_usd"] or self.credits_per_usd))
+                        )
                         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
                         amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
                         if amount <= 0:
@@ -1001,7 +1007,15 @@ class PaymentService:
             )
 
         address = await self.ensure_deposit_wallet(telegram_id)
-        amount_usd = Decimal(credits) / Decimal(self.credits_per_usd)
+        credit_purchase_whitelisted = False
+        credit_price_usd = None
+        if purpose == "credits":
+            special_price = await credit_purchase_usd_per_credit(int(telegram_id))
+            credit_purchase_whitelisted = special_price is not None
+            credit_price_usd = special_price or (Decimal(1) / Decimal(self.credits_per_usd))
+            amount_usd = Decimal(credits) * credit_price_usd
+        else:
+            amount_usd = Decimal(credits) / Decimal(self.credits_per_usd)
         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
         amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
         if amount <= 0:
@@ -1029,13 +1043,14 @@ class PaymentService:
                     INSERT INTO payment_intents(
                         id,telegram_id,payment_method_id,deposit_address,credits,
                         expected_amount,token_symbol,token_decimals,credits_per_usd,expires_at,
-                        purpose,plan_id
-                    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()+INTERVAL '30 minutes',$10,$11)
+                        purpose,plan_id,credit_price_usd,credit_purchase_whitelisted
+                    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()+INTERVAL '30 minutes',$10,$11,$12,$13)
                     RETURNING *
                     """,
                     intent_id, int(telegram_id), int(method_id), address, credits,
                     amount, method["token_symbol"], method["token_decimals"], self.credits_per_usd,
                     purpose, str(plan_id) if plan_id is not None else None,
+                    credit_price_usd, credit_purchase_whitelisted,
                 )
         return {**dict(row), "method": dict(method), "display_amount": format(amount.normalize(), "f")}
 

@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from .config import get_settings
 from .db import pool
+from .credit_pricing import is_credit_purchase_whitelisted
 from .payments import payment_service
 from . import subscriptions
 
@@ -352,12 +353,22 @@ class VolbooService:
         account_ref = str(event.get("acct_reference") or "").strip()
         if not transaction_ref or not account_ref:
             raise VolbooError("Webhook is missing its transaction or account reference.")
+        account_snapshot = await pool().fetchrow(
+            """SELECT telegram_id FROM volboo_virtual_accounts
+               WHERE client_reference=$1 OR vol_reference=$1 LIMIT 1""",
+            account_ref,
+        )
+        whitelist_snapshot = (
+            await is_credit_purchase_whitelisted(int(account_snapshot["telegram_id"]))
+            if account_snapshot else None
+        )
         inserted = await pool().fetchrow(
-            """INSERT INTO volboo_payment_events(transaction_reference,account_reference,payload,status)
-               VALUES($1,$2,$3::jsonb,'pending')
+            """INSERT INTO volboo_payment_events(
+                   transaction_reference,account_reference,payload,status,credit_purchase_whitelisted
+               ) VALUES($1,$2,$3::jsonb,'pending',$4)
                ON CONFLICT(transaction_reference) DO NOTHING
                RETURNING transaction_reference""",
-            transaction_ref, account_ref, json.dumps(event),
+            transaction_ref, account_ref, json.dumps(event), whitelist_snapshot,
         )
         if inserted:
             return {"accepted": True, "transaction_reference": transaction_ref, "queued": True}
@@ -485,7 +496,14 @@ class VolbooService:
             raise VolbooError("Verified payment amount is invalid.")
         rate = Decimal(str(config["ngn_per_usd"]))
         credits_per_usd = max(1, int(get_settings().CREDITS_PER_USD))
-        credits = int((amount / rate * Decimal(credits_per_usd)).to_integral_value(rounding=ROUND_DOWN))
+        # Legacy events predate the snapshot column; keep them on the
+        # standard rate rather than applying a later whitelist change retroactively.
+        whitelist_snapshot = bool(event_row["credit_purchase_whitelisted"])
+        credits = (
+            int((amount / Decimal("1")).to_integral_value(rounding=ROUND_DOWN))
+            if bool(whitelist_snapshot)
+            else int((amount / rate * Decimal(credits_per_usd)).to_integral_value(rounding=ROUND_DOWN))
+        )
         if credits < 1:
             raise VolbooError("Payment is below the minimum creditable amount.")
         user_id = int(account["telegram_id"])
