@@ -5110,6 +5110,62 @@ async def _show_paystack_admin(call: CallbackQuery) -> None:
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), disable_web_page_preview=True)
 
 
+async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    settings = get_settings()
+    key_saved = bool(str(settings.GAS_WALLET_PRIVATE_KEY or "").strip())
+    treasury_saved = bool(str(settings.TREASURY_ADDRESS or "").strip())
+    address = "Not configured"
+    if key_saved:
+        try:
+            address = payment_service.validate_gas_wallet_private_key(settings.GAS_WALLET_PRIVATE_KEY)
+        except PaymentError:
+            address = "Saved key needs validation"
+    body = (
+        "<b>Gas Wallet Settings</b>\n\n"
+        f"<b>EVM Hot Wallet Key:</b> {'Saved encrypted' if key_saved else 'Not configured'}\n"
+        f"<b>EVM Wallet Address:</b> <code>{html.escape(address)}</code>\n"
+        f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n\n"
+        "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration. "
+        "It is never displayed after saving."
+    )
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Set / Update EVM Hot Wallet Key", callback_data="reply_admin:gas_wallet_key")],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
+        ]),
+    )
+
+
+@router.callback_query(F.data == "reply_admin:gas_wallets")
+async def admin_gas_wallets(call: CallbackQuery):
+    await _show_gas_wallet_admin(call)
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_wallet_key")
+async def admin_gas_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_evm_wallet_key"
+    await call.message.answer(
+        "<b>Set EVM Gas Hot Wallet Key</b>\n\n"
+        "Send the EVM private key in this private chat. Noyra will validate the derived public address, "
+        "encrypt the key in Neon runtime config, and delete your input message.\n\n"
+        "The same EVM hot wallet can operate on Ethereum and BNB Smart Chain. "
+        "Never send this key in a group. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
 @router.callback_query(F.data == "reply_admin:paystack")
 async def admin_paystack_home(call: CallbackQuery):
     await _show_paystack_admin(call)
@@ -11967,6 +12023,8 @@ async def reply_admin_status(
         f"<b>Oaaketh System Bot:</b> {html.escape(oaaketh_runtime_status)} · Token {'saved' if oaaketh_token_saved else 'missing'}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
+        f"<b>EVM Gas Hot Wallet:</b> {'Configured' if str(get_settings().GAS_WALLET_PRIVATE_KEY or '').strip() else 'Not configured'} (encrypted)\n"
+        f"<b>Treasury:</b> {'Configured' if str(get_settings().TREASURY_ADDRESS or '').strip() else 'Not configured'}\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
@@ -12037,6 +12095,7 @@ async def reply_admin_status(
                 ],
             ])
     if role == "super_admin":
+        rows.append([InlineKeyboardButton(style="success", text="Gas Wallet Settings", callback_data="reply_admin:gas_wallets")])
         rows.append([InlineKeyboardButton(style="success", text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
@@ -12291,6 +12350,50 @@ async def _handle_pending_admin_action(
             "No Railway variable or database reset is required.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+        )
+        return True
+
+    if action == "gas_evm_wallet_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the EVM hot-wallet key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Gas wallet key update cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        try:
+            address = payment_service.validate_gas_wallet_private_key(raw)
+        except PaymentError as exc:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(f"{html.escape(str(exc))} Send the key again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_WALLET_PRIVATE_KEY", raw)
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted EVM hot-wallet key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the EVM hot-wallet key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>EVM Gas hot-wallet key saved securely.</b>\n\n"
+            f"Public address: <code>{html.escape(address)}</code>\n"
+            "The private key is encrypted in Neon runtime config and will not be shown again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
         return True
 
