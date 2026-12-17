@@ -8463,7 +8463,8 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                     if exc.definitive_failure:
                         try:
                             balance = await gas_service.refund_purchase(
-                                telegram_id, quote_id, str(exc), confirmed_failure=True
+                                telegram_id, quote_id, str(exc), confirmed_failure=True,
+                                actual_network_fee_native=exc.actual_network_fee_native,
                             )
                             await bot.send_message(
                                 telegram_id,
@@ -9023,7 +9024,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         if safe_to_refund:
             try:
                 balance = await gas_service.refund_purchase(
-                    call.from_user.id, quote_id, str(exc), confirmed_failure=True
+                    call.from_user.id, quote_id, str(exc), confirmed_failure=True,
+                    actual_network_fee_native=exc.actual_network_fee_native,
                 )
                 await call.message.edit_text(
                     "<b>Gas purchase failed and was refunded.</b>\n\n"
@@ -9194,7 +9196,8 @@ async def gas_purchase_check(call: CallbackQuery):
         if exc.definitive_failure:
             try:
                 balance = await gas_service.refund_purchase(
-                    call.from_user.id, quote_id, str(exc), confirmed_failure=True
+                    call.from_user.id, quote_id, str(exc), confirmed_failure=True,
+                    actual_network_fee_native=exc.actual_network_fee_native,
                 )
                 await call.message.edit_text(
                     "<b>Gas transaction failed and was refunded.</b>\n\n"
