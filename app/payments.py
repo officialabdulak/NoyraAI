@@ -1902,6 +1902,8 @@ class PaymentService:
         credited_credits = credits_for_deposit(
             paid_amount, int(intent["credits_per_usd"])
         )
+        payment_block_number = int(latest_block) if purpose == "gas" else 0
+        payment_confirmations = int(confirmation["required_confirmations"]) if purpose == "gas" else 0
         if credited_credits < int(intent["credits"]):
             raise PaymentError("The deposit wallet balance is below the requested credit value.")
 
@@ -1935,12 +1937,12 @@ class PaymentService:
                         sender_address,recipient_address,amount,block_number,
                         confirmations,credited_credits,status
                     )
-                    VALUES($1,$2,$3,$4,$5,$6,$7,0,0,$8,'sweeping')
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'sweeping')
                     RETURNING id
                     """,
                     intent_uuid, int(telegram_id), int(intent["payment_method_id"]),
                     balance_reference, "BALANCE_VERIFIED", recipient,
-                    paid_amount, credited_credits,
+                    paid_amount, payment_block_number, payment_confirmations, credited_credits,
                 )
                 await conn.execute(
                     "UPDATE payment_intents SET status='sweeping',checkout_active=FALSE,updated_at=NOW() WHERE id=$1",
