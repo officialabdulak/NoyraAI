@@ -16,7 +16,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .config import get_settings
 from .db import pool
-from .gas import NGN_PER_USD, gas_service
+from .gas import NGN_PER_USD, gas_service, naira_to_usd
 from .credit_pricing import credit_purchase_ngn_per_credit
 from .payments import payment_service
 from . import subscriptions
