@@ -525,6 +525,14 @@ class PaymentService:
                     raise PaymentError("Could not create a deposit wallet.")
                 return str(saved["address"])
 
+    def validate_gas_wallet_private_key(self, private_key: str) -> str:
+        """Validate an EVM hot-wallet key and return only its public address."""
+        try:
+            account = Account.from_key(str(private_key or "").strip())
+        except Exception as exc:
+            raise PaymentError("That EVM private key is invalid.") from exc
+        return str(account.address)
+
     async def ensure_gas_deposit_wallet(self, telegram_id: int) -> str:
         """Create or return a dedicated Gas deposit wallet, separate from Credits wallets."""
         fernet = self._require_encryption()
