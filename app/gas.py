@@ -117,10 +117,6 @@ class GasService:
                 if status != "quoted":
                     raise GasError("This Gas quote is no longer available.")
                 if quote["expires_at"] <= datetime.now(timezone.utc):
-                    await conn.execute(
-                        "UPDATE gas_purchase_quotes SET status='expired',updated_at=NOW() WHERE id=$1",
-                        normalized_id,
-                    )
                     raise GasError("This Gas quote has expired. Request a fresh quote.")
                 await conn.execute(
                     "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",

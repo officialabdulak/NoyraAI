@@ -117,6 +117,12 @@ class FakeConnection:
         if "UPDATE gas_purchase_quotes" in sql and "status='reserved'" in sql:
             self.quote["status"] = "reserved"
             return dict(self.quote)
+        if "UPDATE gas_purchase_quotes" in sql and "status='completed'" in sql:
+            self.quote["status"] = "completed"
+            self.quote["actual_network_fee_native"] = args[2]
+            self.quote["actual_network_fee_usd"] = args[3]
+            self.quote["actual_total_debit_usd"] = args[4]
+            return dict(self.quote)
         if "SELECT balance_usd FROM gas_accounts" in sql:
             return {"balance_usd": self.balance}
         return None
@@ -205,3 +211,39 @@ def test_reserve_purchase_rejects_expired_quote(monkeypatch):
 
     assert conn.balance == Decimal("25")
     assert not conn.ledger
+
+
+def test_testnet_is_the_default_native_purchase_network(monkeypatch):
+    from app import gas_networks
+
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(GAS_NATIVE_PURCHASES_TESTNET_ONLY=True),
+    )
+    eth = gas_networks._network_config("ETH")
+    bnb = gas_networks._network_config("BNB")
+    assert eth["chain_id"] == 11155111
+    assert eth["rpc_setting"] == "ETHEREUM_SEPOLIA_RPC_URL"
+    assert bnb["chain_id"] == 97
+    assert bnb["rpc_setting"] == "BNB_TESTNET_RPC_URL"
+
+
+def test_complete_purchase_refunds_unused_network_fee(monkeypatch):
+    quote = _quote_row(status="broadcast", total="10.40000000")
+    quote["network_fee_usd"] = Decimal("0.20000000")
+    quote["tx_hash"] = "0xabc"
+    conn = FakeConnection(quote, "14.60000000")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    result = asyncio.run(
+        GasService().complete_purchase(123, str(quote["id"]), "0xabc", "0.00004")
+    )
+
+    assert result["status"] == "completed"
+    assert result["actual_network_fee_usd"] == Decimal("0.10000000")
+    assert result["actual_total_debit_usd"] == Decimal("10.30000000")
+    assert conn.balance == Decimal("14.70000000")
+    assert len(conn.ledger) == 1
+    assert conn.ledger[0][1][1] == Decimal("0.10000000")
+    assert conn.ledger[0][1][3] == f"gas-network-fee-adjustment:{quote['id']}"
