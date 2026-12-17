@@ -8821,10 +8821,29 @@ async def gas_check_crypto_payment(call: CallbackQuery):
             ]]),
             disable_web_page_preview=True,
         )
-    elif result.get("pending_confirmations") or result.get("sweeping"):
+    elif result.get("pending_confirmations"):
+        current = int(result.get("current_confirmations") or 0)
+        required = int(result.get("required_confirmations") or 0)
+        confirmed_amount = html.escape(str(result.get("confirmed_amount") or "0"))
+        pending_amount = html.escape(str(result.get("pending_amount") or "0"))
+        symbol = html.escape(str(result.get("symbol") or intent.get("token_symbol") or "USD"))
         await call.message.edit_text(
-            "<b>Gas deposit detected.</b>\n\n"
-            "Network confirmations or the Treasury sweep are still pending. No USD Gas has been credited yet.",
+            "<b>Gas deposit detected · Waiting for confirmations</b>\n\n"
+            f"<b>Confirmed amount:</b> <code>{confirmed_amount} {symbol}</code>\n"
+            f"<b>Still confirming:</b> <code>{pending_amount} {symbol}</code>\n"
+            f"<b>Confirmations:</b> <code>{current}/{required}</code>\n\n"
+            "Noyra will sweep the deposit only after the full balance reaches the required confirmations. "
+            "No USD Gas has been credited yet.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+    elif result.get("sweeping"):
+        await call.message.edit_text(
+            "<b>Gas deposit confirmed.</b>\n\n"
+            "The Treasury sweep is still being processed. No USD Gas is credited until the sweep is verified.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
