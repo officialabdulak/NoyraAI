@@ -167,6 +167,62 @@ class GasService:
                 return dict(updated)
 
 
+    async def claim_stale_reserved_purchase_quotes(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Claim old reservations that provably never reached transaction broadcast."""
+        rows = await pool().fetch(
+            """WITH candidates AS (
+                   SELECT id FROM gas_purchase_quotes
+                   WHERE tx_hash IS NULL
+                     AND (
+                         (status='reserved' AND updated_at < NOW()-INTERVAL '5 minutes')
+                         OR (status='failed' AND (reconcile_claimed_at IS NULL OR reconcile_claimed_at < NOW()-INTERVAL '5 minutes'))
+                     )
+                   ORDER BY updated_at ASC
+                   FOR UPDATE SKIP LOCKED
+                   LIMIT $1
+               )
+               UPDATE gas_purchase_quotes q
+               SET status='failed',reconcile_claimed_at=NOW(),updated_at=NOW()
+               FROM candidates c WHERE q.id=c.id
+               RETURNING q.*""",
+            max(1, min(int(limit), 50)),
+        )
+        return [dict(row) for row in rows]
+
+    async def claim_purchase_alert(self, quote_id: str, alert_type: str) -> bool:
+        columns = {
+            "buyer": ("buyer_notification_claimed_at", "buyer_notification_sent_at"),
+            "admin": ("admin_notification_claimed_at", "admin_notification_sent_at"),
+        }
+        if alert_type not in columns:
+            raise GasError("Unknown Gas purchase notification type.")
+        claimed_column, sent_column = columns[alert_type]
+        row = await pool().fetchrow(
+            f"""UPDATE gas_purchase_quotes
+                SET {claimed_column}=NOW(),updated_at=NOW()
+                WHERE id=$1 AND status='completed' AND {sent_column} IS NULL
+                  AND ({claimed_column} IS NULL OR {claimed_column} < NOW()-INTERVAL '5 minutes')
+                RETURNING id""",
+            uuid.UUID(str(quote_id)),
+        )
+        return bool(row)
+
+    async def finish_purchase_alert(self, quote_id: str, alert_type: str, sent: bool) -> None:
+        columns = {
+            "buyer": ("buyer_notification_claimed_at", "buyer_notification_sent_at"),
+            "admin": ("admin_notification_claimed_at", "admin_notification_sent_at"),
+        }
+        if alert_type not in columns:
+            raise GasError("Unknown Gas purchase notification type.")
+        claimed_column, sent_column = columns[alert_type]
+        await pool().execute(
+            f"""UPDATE gas_purchase_quotes
+                SET {sent_column}=CASE WHEN $2 THEN NOW() ELSE {sent_column} END,
+                    {claimed_column}=NULL,updated_at=NOW()
+                WHERE id=$1""",
+            uuid.UUID(str(quote_id)), bool(sent),
+        )
+
     async def claim_purchase_for_reconciliation(self, telegram_id: int, quote_id: str) -> dict[str, Any] | None:
         try:
             normalized_id = uuid.UUID(str(quote_id))
