@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from .api import router as api_router
 from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once
 from .config import get_settings
-from .secure_config import load_encrypted_settings
+from .secure_config import load_encrypted_settings, set_encrypted_setting
 from .db import close, connect, pool
 from .payments import payment_service
 from .paystack import paystack_service
@@ -410,6 +410,16 @@ async def lifespan(app: FastAPI):
     await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
+    # One-time pricing migration: move new Naira checkouts from the legacy
+    # ₦1,450/USD rate to ₦1,500/USD. Existing checkout rows retain their
+    # stored rate snapshot and are not changed.
+    try:
+        from decimal import Decimal
+        if Decimal(str(settings.PAYSTACK_NGN_PER_USD or "0")) == Decimal("1450"):
+            await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
+            logger.info("Migrated Paystack NGN/USD rate from 1450 to 1500 for new checkouts")
+    except Exception:
+        logger.exception("Could not migrate Paystack NGN/USD rate; existing setting was preserved")
     # Wallet encryption is permanent: startup must never generate or rotate this key.
     payment_service.refresh_from_settings()
     await paystack_service.ensure_schema()
