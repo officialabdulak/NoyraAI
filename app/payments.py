@@ -883,7 +883,7 @@ class PaymentService:
                         amount_usd = (
                             Decimal(str(locked_unit_price)) * Decimal(int(row["credits"]))
                             if locked_unit_price is not None
-                            else Decimal(int(row["credits"])) / Decimal(self.credits_per_usd)
+                            else Decimal(int(row["credits"])) / Decimal(int(row["credits_per_usd"] or self.credits_per_usd))
                         )
                         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
                         amount = amount_usd.quantize(quantum, rounding=ROUND_DOWN)
