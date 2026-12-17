@@ -13,6 +13,9 @@ jobs:
   python-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      BOT_TOKEN: "ci-test-token"
+      DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
