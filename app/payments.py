@@ -20,7 +20,7 @@ from web3.logs import DISCARD
 
 from .config import get_settings
 from .db import pool
-from .credit_pricing import credit_purchase_usd_per_credit, is_credit_purchase_whitelisted
+from .credit_pricing import credit_purchase_usd_per_credit
 
 logger = logging.getLogger(__name__)
 
