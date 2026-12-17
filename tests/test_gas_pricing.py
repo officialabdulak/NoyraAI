@@ -1,0 +1,47 @@
+import unittest
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from app.gas_pricing import (
+    GasPricingError,
+    SERVICE_FEE_RATE,
+    calculate_gas_quote,
+)
+
+
+class GasPricingQuoteTests(unittest.TestCase):
+    def test_quote_adds_two_percent_fee_and_converts_at_live_price(self):
+        quote = calculate_gas_quote("ETH", "10", "2500")
+        self.assertEqual(quote.requested_usd, Decimal("10.00000000"))
+        self.assertEqual(quote.service_fee_usd, Decimal("0.20000000"))
+        self.assertEqual(quote.total_debit_usd, Decimal("10.20000000"))
+        self.assertEqual(quote.native_amount, Decimal("0.004000000000000000"))
+        self.assertEqual(quote.price_source, "CoinGecko")
+
+    def test_quote_uses_asset_native_precision(self):
+        sol = calculate_gas_quote("SOL", "10", "100")
+        ton = calculate_gas_quote("TON", "10", "5")
+        self.assertEqual(sol.native_amount, Decimal("0.100000000"))
+        self.assertEqual(ton.native_amount, Decimal("2.000000000"))
+
+    def test_quote_expires_after_sixty_seconds(self):
+        now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+        quote = calculate_gas_quote("BNB", "10", "500", now=now)
+        self.assertEqual((quote.expires_at - quote.quoted_at).total_seconds(), 60)
+
+    def test_unsupported_asset_and_invalid_prices_are_rejected(self):
+        for args in (
+            ("ARB", "10", "1"),
+            ("ETH", "0", "2500"),
+            ("ETH", "10", "0"),
+        ):
+            with self.subTest(args=args):
+                with self.assertRaises(GasPricingError):
+                    calculate_gas_quote(*args)
+
+    def test_service_fee_is_two_percent(self):
+        self.assertEqual(SERVICE_FEE_RATE, Decimal("0.02"))
+
+
+if __name__ == "__main__":
+    unittest.main()
