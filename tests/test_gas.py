@@ -82,3 +82,62 @@ class GasCryptoSweepCreditTests(unittest.TestCase):
         self.assertEqual(second, Decimal("15.25"))
         self.assertEqual(connection.balance, Decimal("15.25"))
         self.assertEqual(len(connection.ledger), 1)
+
+
+class FakeGasNairaConnection:
+    def __init__(self):
+        self.payment = {
+            "reference": "gas-test-ref",
+            "telegram_id": 123,
+            "purpose": "gas",
+            "amount_kobo": 1600000,
+            "status": "pending",
+        }
+        self.balance = Decimal("0")
+        self.ledger = []
+
+    async def fetchrow(self, sql, *args):
+        if "FROM paystack_transactions" in sql:
+            return dict(self.payment)
+        if "SELECT balance_usd FROM gas_accounts" in sql:
+            return {"balance_usd": self.balance}
+        if "SELECT id FROM gas_ledger WHERE reference" in sql:
+            return {"id": 1} if self.ledger else None
+        return None
+
+    async def execute(self, sql, *args):
+        if "UPDATE gas_accounts SET balance_usd" in sql:
+            self.balance = Decimal(str(args[1]))
+        if "INSERT INTO gas_ledger" in sql:
+            self.ledger.append(args)
+        return "OK"
+
+
+class GasNairaCreditTests(unittest.TestCase):
+    def test_verified_naira_payment_credits_usd_at_fixed_rate(self):
+        connection = FakeGasNairaConnection()
+        first = asyncio.run(
+            GasService().credit_naira_after_verification(
+                connection, "gas-test-ref", 123, Decimal("16000")
+            )
+        )
+        second = asyncio.run(
+            GasService().credit_naira_after_verification(
+                connection, "gas-test-ref", 123, Decimal("16000")
+            )
+        )
+        self.assertEqual(first, Decimal("10.00000000"))
+        self.assertEqual(second, Decimal("10.00000000"))
+        self.assertEqual(connection.balance, Decimal("10.00000000"))
+        self.assertEqual(len(connection.ledger), 1)
+
+    def test_naira_payment_for_another_user_is_rejected(self):
+        connection = FakeGasNairaConnection()
+        with self.assertRaises(GasError):
+            asyncio.run(
+                GasService().credit_naira_after_verification(
+                    connection, "gas-test-ref", 999, Decimal("16000")
+                )
+            )
+        self.assertEqual(connection.balance, Decimal("0"))
+        self.assertEqual(connection.ledger, [])
