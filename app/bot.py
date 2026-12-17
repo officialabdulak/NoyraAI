@@ -17572,10 +17572,11 @@ async def generate_from_text(
         _pending_gas_deposits.discard(telegram_id)
         _pending_gas_deposit_messages.pop(telegram_id, None)
         naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN")
+        naira_credit_usd = naira_to_usd(naira_amount)
         await message.bot.edit_message_text(
             "<b>Choose Gas Deposit Method</b>\n\n"
             f"USD value: <code>${usd_amount:,.8f}</code>\n"
-            f"Naira equivalent: <code>₦{int(naira_amount):,}</code>\n\n"
+            f"Naira payment: <code>₦{int(naira_amount):,}</code> · Gas credit: <code>${naira_credit_usd:,.8f}</code>\n\n"
             "Choose how you want to pay.",
             chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
