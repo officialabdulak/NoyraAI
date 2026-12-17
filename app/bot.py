@@ -8409,53 +8409,29 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
     while True:
         try:
             stale_gas_deposits = await pool().fetch(
-                """SELECT id,telegram_id FROM payment_intents
-                   WHERE purpose='gas' AND status='sweeping'
-                     AND updated_at < NOW()-INTERVAL '5 minutes'
-                   ORDER BY updated_at ASC LIMIT 10"""
+                """SELECT pi.id,pi.telegram_id
+                   FROM payment_intents pi
+                   JOIN payments p ON p.intent_id=pi.id
+                   WHERE pi.purpose='gas' AND pi.status='sweeping'
+                     AND p.status IN ('sweep_failed','sweeping')
+                     AND p.updated_at < NOW()-INTERVAL '10 minutes'
+                   ORDER BY p.updated_at ASC LIMIT 10"""
             )
             for deposit_intent in stale_gas_deposits:
-                telegram_id = int(deposit_intent["telegram_id"])
-                intent_id = str(deposit_intent["id"])
                 try:
-                    result = await payment_service.check_payment(telegram_id, intent_id)
-                    if result.get("found") and result.get("sweep_tx_hash"):
-                        balance = await gas_service.get_balance(telegram_id)
-                        explorer = str(result.get("explorer_url") or "").rstrip("/")
-                        sweep_hash = str(result["sweep_tx_hash"])
-                        tx_url = f"{explorer}/tx/{sweep_hash}" if explorer else ""
-                        tx_link = f'<a href="{html.escape(tx_url, quote=True)}">Open Treasury Sweep</a>' if tx_url else "Treasury sweep confirmed"
-                        buyer_message = (
-                            "<b>Gas Deposit Confirmed</b>\n\n"
-                            f"<b>Received:</b> <code>{html.escape(str(result.get('amount') or ''))} {html.escape(str(result.get('symbol') or ''))}</code>\n"
-                            f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
-                            f"{tx_link}"
-                        )
-                        await bot.send_message(
-                            telegram_id, buyer_message, parse_mode=ParseMode.HTML,
-                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
-                            ]]),
-                            disable_web_page_preview=True,
-                        )
-                        admin_message = (
-                            "<b>Gas Deposit Sweep Reconciled</b>\n\n"
-                            f"<b>Buyer:</b> <code>{telegram_id}</code>\n"
-                            f"<b>Received:</b> <code>{html.escape(str(result.get('amount') or ''))} {html.escape(str(result.get('symbol') or ''))}</code>\n"
-                            f"<b>Gas balance:</b> <code>${balance:,.8f} USD</code>\n"
-                            f"{tx_link}"
-                        )
-                        for admin_id in sorted(get_settings().super_admin_ids):
-                            try:
-                                await bot.send_message(int(admin_id), admin_message, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
-                            except Exception:
-                                logger.exception("[GAS] Deposit sweep recovery alert failed for %s", admin_id)
+                    await payment_service.check_payment(
+                        int(deposit_intent["telegram_id"]), str(deposit_intent["id"])
+                    )
                 except PaymentError as exc:
-                    logger.info("[GAS] Deposit sweep %s remains pending: %s", intent_id, exc)
+                    logger.info(
+                        "[GAS] Deposit sweep %s remains pending reconciliation: %s",
+                        deposit_intent["id"], exc,
+                    )
                 except Exception:
-                    logger.exception("[GAS] Deposit sweep recovery failed for intent %s", intent_id)
-
+                    logger.exception(
+                        "[GAS] Deposit sweep recovery failed for intent %s",
+                        deposit_intent["id"],
+                    )
             stale = await gas_service.claim_stale_reserved_purchase_quotes(10)
             for quote in stale:
                 telegram_id = int(quote["telegram_id"])
