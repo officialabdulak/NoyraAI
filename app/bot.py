@@ -9237,11 +9237,15 @@ async def gas_admin_buyers(call: CallbackQuery):
         lines = ["<b>Recent Gas Purchases</b>"]
         for row in rows:
             status = str(row["status"]).upper()
+            tx_hash = str(row.get("tx_hash") or "")
+            explorer = str(row.get("explorer_url") or "").rstrip("/")
+            tx_link = f' · <a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Tx</a>' if tx_hash and explorer else ""
             lines.append(
                 f"\n<code>{str(row['id'])[:8].upper()}</code> · <b>{html.escape(str(row['asset']))}</b>"
                 f"\nUser: <code>{int(row['telegram_id'])}</code>"
+                f"\nNetwork: {html.escape(str(row['network']))}"
                 f"\nDelivered: <code>{html.escape(str(row['native_amount']))} {html.escape(str(row['asset']))}</code>"
-                f"\nDebit: <code>${Decimal(str(row['total_debit_usd'])):,.8f}</code> · {html.escape(status)}"
+                f"\nDebit: <code>${Decimal(str(row['final_debit_usd'])):,.8f}</code> · {html.escape(status)}{tx_link}"
             )
         body = "\n".join(lines)
     await call.message.edit_text(
