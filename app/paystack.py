@@ -723,8 +723,8 @@ class PaystackService:
                 )
             keyboard = InlineKeyboardMarkup(inline_keyboard=(
                 [[
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
                     InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
                 ]] if str(claimed["purpose"]) == "gas" else [[
                     InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
                     InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),

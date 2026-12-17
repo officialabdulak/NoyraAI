@@ -291,8 +291,9 @@ class GasService:
     async def list_recent_purchases(self, limit: int = 20) -> list[dict[str, Any]]:
         rows = await pool().fetch(
             """SELECT id,telegram_id,asset,network,destination_address,requested_usd,
-                      service_fee_usd,network_fee_usd,total_debit_usd,native_amount,
-                      status,tx_hash,created_at,updated_at
+                      service_fee_usd,network_fee_usd,total_debit_usd,
+                      COALESCE(actual_total_debit_usd,total_debit_usd) AS final_debit_usd,
+                      native_amount,actual_network_fee_native,status,tx_hash,created_at,updated_at
                FROM gas_purchase_quotes
                WHERE status IN ('reserved','broadcast','completed','refunded','failed')
                ORDER BY created_at DESC LIMIT $1""",
