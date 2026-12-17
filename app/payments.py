@@ -15,6 +15,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from cryptography.fernet import Fernet, InvalidToken
 from eth_account import Account
 from web3 import Web3
+from web3.exceptions import TransactionNotFound
 from web3.middleware import ExtraDataToPOAMiddleware
 from web3.logs import DISCARD
 
@@ -1364,6 +1365,122 @@ class PaymentService:
             raise PaymentError("Sweep receipt succeeded but token transfer reconciliation failed; manual review required.")
         return tx_hash.hex(), gas_tx_hash
 
+    async def _retry_gas_sweep(
+        self,
+        intent: dict[str, Any],
+        method: dict[str, Any],
+        payment: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Retry or reconcile a Gas deposit sweep without reusing Credits logic."""
+        payment_id = int(payment["id"])
+        intent_id = intent["id"]
+        deposit = Web3.to_checksum_address(str(intent["deposit_address"]))
+        treasury = Web3.to_checksum_address(str(get_settings().TREASURY_ADDRESS))
+        token_address = Web3.to_checksum_address(str(method["token_address"]))
+        w3 = await self._web3_for_method(method)
+        contract = w3.eth.contract(address=token_address, abi=TRANSFER_ABI)
+        sweep_hash = str(payment.get("sweep_tx_hash") or "").strip()
+        gas_hash = None
+
+        try:
+            if sweep_hash:
+                try:
+                    receipt = await asyncio.to_thread(
+                        w3.eth.get_transaction_receipt, Web3.to_hex(hexstr=sweep_hash)
+                    )
+                except TransactionNotFound:
+                    try:
+                        await asyncio.to_thread(
+                            w3.eth.get_transaction, Web3.to_hex(hexstr=sweep_hash)
+                        )
+                    except TransactionNotFound:
+                        raise PaymentError(
+                            "The saved sweep transaction is not visible on the RPC yet. "
+                            "The deposit remains pending and will not be credited until Treasury receipt is verified."
+                        )
+                    raise PaymentError(
+                        "The saved Treasury sweep is still pending on-chain. Check again after confirmation."
+                    )
+
+                if int(receipt.get("status", 0)) == 1:
+                    deposit_after = await asyncio.to_thread(
+                        contract.functions.balanceOf(deposit).call
+                    )
+                    events = await asyncio.to_thread(
+                        lambda: contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
+                    )
+                    swept_raw = sum(
+                        int(event["args"]["value"])
+                        for event in events
+                        if Web3.to_checksum_address(event["address"]) == token_address
+                        and Web3.to_checksum_address(event["args"]["from"]) == deposit
+                        and Web3.to_checksum_address(event["args"]["to"]) == treasury
+                    )
+                    expected_raw = int(
+                        Decimal(str(payment["amount"])) * (Decimal(10) ** int(intent["token_decimals"]))
+                    )
+                    if int(deposit_after) != 0 or swept_raw < expected_raw:
+                        raise PaymentError(
+                            "The saved sweep receipt succeeded but Treasury transfer reconciliation failed. Manual review is required."
+                        )
+                else:
+                    await pool().execute(
+                        "UPDATE payments SET sweep_tx_hash=NULL,updated_at=NOW() WHERE id=$1 AND status='sweeping'",
+                        payment_id,
+                    )
+                    sweep_hash = ""
+            if not sweep_hash:
+                sweep_hash, gas_hash = await self._sweep_deposit(intent, method, payment_id)
+
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    locked_intent = await conn.fetchrow(
+                        "SELECT status FROM payment_intents WHERE id=$1 FOR UPDATE",
+                        intent_id,
+                    )
+                    locked_payment = await conn.fetchrow(
+                        "SELECT * FROM payments WHERE id=$1 FOR UPDATE",
+                        payment_id,
+                    )
+                    if not locked_intent or locked_intent["status"] != "sweeping":
+                        raise PaymentError("Gas deposit state changed during sweep reconciliation.")
+                    if not locked_payment or locked_payment["status"] != "sweeping":
+                        raise PaymentError("Gas payment state changed during sweep reconciliation.")
+                    await conn.execute(
+                        "UPDATE payments SET status='swept',sweep_tx_hash=$2,updated_at=NOW() WHERE id=$1",
+                        payment_id, sweep_hash,
+                    )
+                    await conn.execute(
+                        "UPDATE payment_intents SET status='completed',checkout_active=FALSE,updated_at=NOW() WHERE id=$1",
+                        intent_id,
+                    )
+                    notice = await self._credit_verified_payment(
+                        conn, intent, str(locked_payment["tx_hash"]),
+                        Decimal(str(locked_payment["amount"])),
+                        int(locked_payment["credited_credits"] or 0),
+                        int(intent["chain_id"]), str(intent["method_symbol"]),
+                    )
+            return {
+                "found": True,
+                "already_paid": False,
+                "purpose": "gas",
+                "amount": str(payment["amount"]),
+                "symbol": str(intent["method_symbol"]),
+                "tx_hash": str(payment["tx_hash"]),
+                "sweep_tx_hash": sweep_hash,
+                "gas_tx_hash": gas_hash,
+                "gas_balance_usd": notice.get("gas_balance_usd") if notice else None,
+                "explorer_url": str(intent["explorer_url"]),
+            }
+        except Exception as exc:
+            await pool().execute(
+                "UPDATE payments SET status='sweep_failed',updated_at=NOW() WHERE id=$1 AND status='sweeping'",
+                payment_id,
+            )
+            if isinstance(exc, PaymentError):
+                raise
+            raise PaymentError(f"Gas deposit sweep is still pending reconciliation: {exc}") from exc
+
     async def _credit_verified_payment(self, conn, intent: dict[str, Any], tx_hash: str,
                                         amount: Decimal, credits: int, chain_id: int, symbol: str) -> dict[str, Any] | None:
         if str(intent.get("purpose") or "credits") == "gas":
@@ -1657,6 +1774,35 @@ class PaymentService:
                 "plan_id": intent.get("plan_id"),
             }
         if intent["status"] == "sweeping":
+            if str(intent.get("purpose") or "credits") == "gas":
+                payment = await pool().fetchrow(
+                    "SELECT * FROM payments WHERE intent_id=$1",
+                    intent_uuid,
+                )
+                if payment and str(payment["status"]) == "sweep_failed":
+                    claimed = await pool().fetchrow(
+                        """UPDATE payments SET status='sweeping',updated_at=NOW()
+                           WHERE id=$1 AND status='sweep_failed' RETURNING *""",
+                        int(payment["id"]),
+                    )
+                    if claimed:
+                        return await self._retry_gas_sweep(intent, dict(intent), dict(claimed))
+                elif payment and str(payment["status"]) == "sweeping":
+                    stale = await pool().fetchrow(
+                        """UPDATE payments SET status='sweep_failed',updated_at=NOW()
+                           WHERE id=$1 AND status='sweeping'
+                             AND updated_at < NOW()-INTERVAL '5 minutes'
+                           RETURNING *""",
+                        int(payment["id"]),
+                    )
+                    if stale:
+                        claimed = await pool().fetchrow(
+                            """UPDATE payments SET status='sweeping',updated_at=NOW()
+                               WHERE id=$1 AND status='sweep_failed' RETURNING *""",
+                            int(payment["id"]),
+                        )
+                        if claimed:
+                            return await self._retry_gas_sweep(intent, dict(intent), dict(claimed))
             raise PaymentError("Your payment has already been detected and is being processed. Please check again shortly.")
         if intent["status"] != "pending":
             raise PaymentError("This payment request is no longer active. Contact support if you already sent the funds.")
