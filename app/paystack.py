@@ -16,6 +16,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .config import get_settings
 from .db import pool
+from .gas import NGN_PER_USD, gas_service
 from .credit_pricing import credit_purchase_ngn_per_credit
 from .payments import payment_service
 from . import subscriptions
@@ -69,7 +70,7 @@ class PaystackService:
         id UUID PRIMARY KEY,
         reference TEXT NOT NULL UNIQUE,
         telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
-        purpose TEXT NOT NULL CHECK (purpose IN ('credits','subscription')),
+        purpose TEXT NOT NULL CHECK (purpose IN ('credits','subscription','gas')),
         credits BIGINT,
         plan_id TEXT,
         subscription_intent_id UUID,
@@ -98,7 +99,8 @@ class PaystackService:
         paid_at TIMESTAMPTZ,
         credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE,
         CHECK ((purpose='credits' AND credits IS NOT NULL AND credits > 0 AND plan_id IS NULL)
-            OR (purpose='subscription' AND credits IS NULL AND plan_id IS NOT NULL))
+            OR (purpose='subscription' AND credits IS NULL AND plan_id IS NOT NULL)
+            OR (purpose='gas' AND credits IS NULL AND plan_id IS NULL))
     );
     CREATE INDEX IF NOT EXISTS ix_paystack_transactions_user_created
       ON paystack_transactions(telegram_id,created_at DESC);
@@ -126,6 +128,22 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE
+        """)
+        await pool().execute("""
+            ALTER TABLE paystack_transactions
+              DROP CONSTRAINT IF EXISTS paystack_transactions_purpose_check,
+              DROP CONSTRAINT IF EXISTS paystack_transactions_check
+        """)
+        await pool().execute("""
+            ALTER TABLE paystack_transactions
+              ADD CONSTRAINT paystack_transactions_purpose_check
+                CHECK (purpose IN ('credits','subscription','gas')),
+              ADD CONSTRAINT paystack_transactions_check
+                CHECK (
+                  (purpose='credits' AND credits IS NOT NULL AND credits > 0 AND plan_id IS NULL)
+                  OR (purpose='subscription' AND credits IS NULL AND plan_id IS NOT NULL)
+                  OR (purpose='gas' AND credits IS NULL AND plan_id IS NULL)
+                )
         """)
         # Preserve the whitelist snapshot for special-rate checkouts created before
         # this column existed. A 1:1 NGN amount is the special purchase price.
@@ -169,7 +187,7 @@ class PaystackService:
             and str(settings.PAYSTACK_NGN_PER_USD or "").strip()
         )
 
-    def _require_ready(self) -> None:
+    def _require_ready(self, *, require_rate: bool = True) -> None:
         settings = self._settings()
         if not settings.PAYSTACK_ENABLED:
             raise PaystackError("Paystack Naira payments are currently unavailable.")
@@ -178,7 +196,8 @@ class PaystackService:
         email = str(settings.PAYSTACK_CUSTOMER_EMAIL or "").strip()
         if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
             raise PaystackError("The Paystack business email has not been configured.")
-        self._rate()
+        if require_rate:
+            self._rate()
 
     def _headers(self) -> dict[str, str]:
         secret = self._secret()
@@ -214,13 +233,16 @@ class PaystackService:
         credits: int | None = None, plan_id: str | None = None,
         subscription_intent_id: uuid.UUID | None = None,
         credit_purchase_whitelisted: bool = False,
+        fixed_ngn_per_usd: Decimal | None = None,
     ) -> dict[str, Any]:
-        self._require_ready()
+        self._require_ready(require_rate=fixed_ngn_per_usd is None)
         if amount_ngn < 1:
             raise PaystackError("The calculated Naira amount is below the minimum payment.")
         payment_id = uuid.uuid4()
         reference = f"NOYRA-{payment_id.hex.upper()}"
-        rate = self._rate()
+        rate = Decimal(fixed_ngn_per_usd) if fixed_ngn_per_usd is not None else self._rate()
+        if rate <= 0:
+            raise PaystackError("The Naira conversion rate is invalid.")
         amount_kobo = int(amount_ngn) * 100
         expires_at = datetime.now(timezone.utc) + timedelta(hours=2)
         expires_at_text = expires_at.isoformat().replace("+00:00", "Z")
@@ -444,6 +466,19 @@ class PaystackService:
             telegram_id=int(telegram_id), purpose="credits",
             amount_ngn=amount_ngn, credits=credits,
             credit_purchase_whitelisted=special_price is not None,
+        )
+
+    async def create_gas_checkout(self, telegram_id: int, amount_ngn: int) -> dict[str, Any]:
+        """Create a Naira Gas deposit at the fixed ₦1,600/USD rate."""
+        self._require_ready(require_rate=False)
+        amount_ngn = int(amount_ngn)
+        if amount_ngn < 1 or amount_ngn > 100_000_000:
+            raise PaystackError("Enter a Naira amount between ₦1 and ₦100,000,000.")
+        return await self._initialize(
+            telegram_id=int(telegram_id),
+            purpose="gas",
+            amount_ngn=amount_ngn,
+            fixed_ngn_per_usd=NGN_PER_USD,
         )
 
     async def create_subscription_checkout(self, telegram_id: int, plan_id: str) -> dict[str, Any]:
@@ -829,6 +864,10 @@ class PaystackService:
                         )
                         if not activated_subscription:
                             raise PaystackError("The subscription checkout could not be matched. Contact Noyra Support.")
+                    elif str(locked["purpose"]) == "gas":
+                        await gas_service.credit_naira_after_verification(
+                            conn, reference, telegram_id, amount_ngn
+                        )
                     else:
                         await payment_service._credit_verified_payment(
                             conn, {"id": locked["id"], "telegram_id": telegram_id, "purpose": "credits",
