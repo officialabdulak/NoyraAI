@@ -167,6 +167,46 @@ class GasService:
                 return dict(updated)
 
 
+    async def claim_purchase_for_reconciliation(self, telegram_id: int, quote_id: str) -> dict[str, Any] | None:
+        try:
+            normalized_id = uuid.UUID(str(quote_id))
+        except (TypeError, ValueError):
+            return None
+        row = await pool().fetchrow(
+            """UPDATE gas_purchase_quotes
+               SET reconcile_claimed_at=NOW(),updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status='broadcast'
+                 AND (reconcile_claimed_at IS NULL OR reconcile_claimed_at < NOW()-INTERVAL '5 minutes')
+               RETURNING *""",
+            normalized_id, int(telegram_id),
+        )
+        return dict(row) if row else None
+
+    async def claim_pending_purchase_quotes(self, limit: int = 10) -> list[dict[str, Any]]:
+        rows = await pool().fetch(
+            """WITH candidates AS (
+                   SELECT id FROM gas_purchase_quotes
+                   WHERE status='broadcast'
+                     AND (reconcile_claimed_at IS NULL OR reconcile_claimed_at < NOW()-INTERVAL '5 minutes')
+                   ORDER BY updated_at ASC
+                   FOR UPDATE SKIP LOCKED
+                   LIMIT $1
+               )
+               UPDATE gas_purchase_quotes q
+               SET reconcile_claimed_at=NOW(),updated_at=NOW()
+               FROM candidates c WHERE q.id=c.id
+               RETURNING q.*""",
+            max(1, min(int(limit), 50)),
+        )
+        return [dict(row) for row in rows]
+
+    async def release_purchase_reconciliation_claim(self, telegram_id: int, quote_id: str) -> None:
+        await pool().execute(
+            """UPDATE gas_purchase_quotes SET reconcile_claimed_at=NULL,updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status='broadcast'""",
+            uuid.UUID(str(quote_id)), int(telegram_id),
+        )
+
     async def cancel_purchase_quote(self, telegram_id: int, quote_id: str) -> bool:
         """Cancel an unreserved quote; reserved purchases must use refund reconciliation."""
         try:
@@ -287,7 +327,7 @@ class GasService:
                     )
                 row = await conn.fetchrow(
                     """UPDATE gas_purchase_quotes
-                       SET status='completed',actual_network_fee_native=$3,
+                       SET status='completed',reconcile_claimed_at=NULL,actual_network_fee_native=$3,
                            actual_network_fee_usd=$4,actual_total_debit_usd=$5,
                            failure_reason=NULL,updated_at=NOW()
                        WHERE id=$1 AND telegram_id=$2 AND status='broadcast' AND tx_hash=$6
@@ -357,7 +397,7 @@ class GasService:
                 )
                 await conn.execute(
                     """UPDATE gas_purchase_quotes
-                       SET status='refunded',failure_reason=$2,encrypted_signed_tx=NULL,updated_at=NOW()
+                       SET status='refunded',reconcile_claimed_at=NULL,failure_reason=$2,encrypted_signed_tx=NULL,updated_at=NOW()
                        WHERE id=$1""",
                     normalized_id, str(reason)[:500],
                 )
