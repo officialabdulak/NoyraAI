@@ -1607,6 +1607,9 @@ CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
         CHECK (status IN ('quoted','reserved','broadcast','completed','refunded','expired','failed')),
     tx_hash TEXT UNIQUE,
     encrypted_signed_tx TEXT,
+    actual_network_fee_native NUMERIC(36,18),
+    actual_network_fee_usd NUMERIC(20,8),
+    actual_total_debit_usd NUMERIC(20,8),
     failure_reason TEXT,
     quoted_at TIMESTAMPTZ NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
@@ -1614,6 +1617,9 @@ CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS wallet_address TEXT;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_native NUMERIC(36,18);
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_usd NUMERIC(20,8);
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_total_debit_usd NUMERIC(20,8);
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS explorer_url TEXT;
 CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_user_created
 ON gas_purchase_quotes(telegram_id, created_at DESC);
