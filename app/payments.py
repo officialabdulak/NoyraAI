@@ -2062,6 +2062,19 @@ class PaymentService:
                     "Your subscription is active."
                 )
                 keyboard = None
+            elif str(row["purpose"] or "credits") == "gas":
+                balance = await gas_service.get_balance(telegram_id)
+                amount_usd = Decimal(str(row["amount"]))
+                message = (
+                    "<b>✓ Gas Deposit Confirmed</b>\n\n"
+                    f"Added: <b>${amount_usd:,.8f} USD Gas</b>\n"
+                    f"Available Gas: <b>${balance:,.8f} USD</b>\n\n"
+                    "Your Crypto Pay deposit was swept to Treasury successfully."
+                )
+                keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                ]])
             else:
                 credits = int(row["credited_credits"] or row["credits"] or 0)
                 bonus_row = await pool().fetchrow(
@@ -2127,6 +2140,8 @@ class PaymentService:
             return False
         if str(row["purpose"] or "credits") == "subscription":
             title, detail = "Subscription Purchase Confirmed", f"Plan: <b>{html.escape(str(row['plan_id'] or 'Subscription'))}</b>"
+        elif str(row["purpose"] or "credits") == "gas":
+            title, detail = "Gas Deposit Confirmed", f"Gas credited: <b>${Decimal(str(row['amount'])):,.8f} USD</b>"
         else:
             credits = int(row["credited_credits"] or row["credits"] or 0)
             title, detail = "Crypto Pay Purchase Confirmed", f"Purchased: <b>{credits:,} credits</b>"
