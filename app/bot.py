@@ -8754,14 +8754,15 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             asset, destination, Decimal(str(reserved["native_amount"])), estimate,
             persist_before_broadcast=persist_before_broadcast,
         )
-        completed = await gas_service.complete_purchase(call.from_user.id, quote_id, result.tx_hash)
+        completed = await gas_service.complete_purchase(call.from_user.id, quote_id, result.tx_hash, result.network_fee_native)
         balance = await gas_service.get_balance(call.from_user.id)
         tx_url = f"{result.explorer_url.rstrip('/')}/tx/{result.tx_hash}"
         success_text = (
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(asset)}</code>\n"
             f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
-            f"<b>Total debited:</b> <code>${Decimal(str(completed['total_debit_usd'])):,.8f} USD</code>\n"
+            f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(asset)}</code>\n"
+            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
             f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
             f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
         )
@@ -8781,7 +8782,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             f"<b>Asset:</b> <code>{html.escape(asset)}</code>\n"
             f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
             f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(asset)}</code>\n"
-            f"<b>Total debit:</b> <code>${Decimal(str(completed['total_debit_usd'])):,.8f} USD</code>\n"
+            f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(asset)}</code>\n"
+            f"<b>Total debit:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
             f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
         )
         for admin_id in sorted(get_settings().super_admin_ids):
