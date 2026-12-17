@@ -8470,7 +8470,8 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                                 telegram_id,
                                 "<b>Gas transaction failed and was refunded.</b>\n\n"
                                 f"{html.escape(str(exc))}\n"
-                                f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                                + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(quote['asset']))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                                + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
                                 parse_mode=ParseMode.HTML,
                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                                     InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -9030,7 +9031,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 await call.message.edit_text(
                     "<b>Gas purchase failed and was refunded.</b>\n\n"
                     f"{html.escape(str(exc))}\n"
-                    f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                    + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                    + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -9202,7 +9204,8 @@ async def gas_purchase_check(call: CallbackQuery):
                 await call.message.edit_text(
                     "<b>Gas transaction failed and was refunded.</b>\n\n"
                     f"{html.escape(str(exc))}\n"
-                    f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                    + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                    + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
