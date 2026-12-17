@@ -706,16 +706,30 @@ class PaystackService:
                     f"Total credited: <b>{credits + bonus:,} credits</b>\n\n"
                     "Thank you for purchasing Noyra Credits!"
                 )
+            elif str(claimed["purpose"]) == "gas":
+                amount_usd = naira_to_usd(Decimal(str(claimed["amount_ngn"])))
+                balance = await gas_service.get_balance(telegram_id)
+                message = (
+                    "<b>✓ Gas Deposit Confirmed</b>\n\n"
+                    f"Added: <b>${amount_usd:,.8f} USD Gas</b>\n"
+                    f"Available Gas: <b>${balance:,.8f} USD</b>\n\n"
+                    "Your Naira deposit has been verified successfully."
+                )
             else:
                 message = (
                     "<b>✓ Successful Purchase</b>\n\n"
                     "Your Naira Pay subscription payment has been received successfully.\n"
                     "Your subscription is active."
                 )
-            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-            ]])
+            keyboard = InlineKeyboardMarkup(inline_keyboard=(
+                [[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                ]] if str(claimed["purpose"]) == "gas" else [[
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                ]]
+            ))
             await bot.send_message(telegram_id, message, parse_mode="HTML", reply_markup=keyboard)
 
             await pool().execute(
@@ -759,9 +773,13 @@ class PaystackService:
             f"@{html.escape(username)}" if username
             else f"Not set (ID: <code>{telegram_id}</code>)"
         )
-        detail = (f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\n"
-                  if str(claimed["purpose"]) == "credits"
-                  else f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\n")
+        detail = (
+            f"Purchased: <b>{int(claimed['credits'] or 0):,} credits</b>\n"
+            if str(claimed["purpose"]) == "credits"
+            else "Product: <b>USD Gas Deposit</b>\n"
+            if str(claimed["purpose"]) == "gas"
+            else f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\n"
+        )
         message = (
             "💳 <b>Naira Pay Purchase Confirmed</b>\n\n"
             f"Telegram: {telegram_label}\n{detail}"
@@ -803,7 +821,7 @@ class PaystackService:
     async def notify_unnotified_paid_transactions(self, bot) -> int:
         rows = await pool().fetch(
             """SELECT * FROM paystack_transactions
-               WHERE status='paid' AND notification_sent_at IS NULL AND purpose='credits'
+               WHERE status='paid' AND notification_sent_at IS NULL AND purpose IN ('credits','gas')
                ORDER BY paid_at DESC, reference DESC LIMIT 50"""
         )
         sent = 0
