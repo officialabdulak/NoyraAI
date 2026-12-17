@@ -1140,10 +1140,20 @@ class PaymentService:
             )
         ))
         if existing_balance > 0:
-            raise PaymentError(
-                "This Gas deposit wallet has an unreconciled token balance from an earlier deposit. "
-                "Check the previous deposit or contact support before creating another checkout."
+            previous_sweep = await pool().fetchrow(
+                """SELECT p.block_number
+                   FROM payments p
+                   JOIN payment_intents pi ON pi.id=p.intent_id
+                   WHERE pi.purpose='gas' AND p.recipient_address=$1 AND p.status='swept'
+                   ORDER BY p.created_at DESC LIMIT 1""",
+                deposit_address,
             )
+            if not previous_sweep or int(previous_sweep["block_number"] or 0) <= 0:
+                raise PaymentError(
+                    "This Gas deposit wallet has an unreconciled balance without a safe confirmation checkpoint. "
+                    "Contact support before creating another checkout."
+                )
+            scan_from_block = int(previous_sweep["block_number"]) + 1
         quantum = Decimal(1).scaleb(-int(method["token_decimals"]))
         expected_amount = usd_amount.quantize(quantum, rounding=ROUND_DOWN)
         if expected_amount <= 0:
