@@ -1030,8 +1030,8 @@ class PaymentService:
         await self.release_expired_empty_checkouts(telegram_id)
         active = await pool().fetchrow(
             """SELECT id FROM payment_intents
-               WHERE telegram_id=$1 AND status IN ('pending','verifying')
-                 AND checkout_active=TRUE
+               WHERE telegram_id=$1 AND purpose IN ('credits','subscription')
+                 AND status IN ('pending','verifying') AND checkout_active=TRUE
                LIMIT 1""",
             int(telegram_id),
         )
