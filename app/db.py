@@ -1584,6 +1584,40 @@ CREATE TABLE IF NOT EXISTS gas_ledger (
 CREATE INDEX IF NOT EXISTS ix_gas_ledger_user_created
 ON gas_ledger(telegram_id, created_at DESC);
 
+
+CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
+    id UUID PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    asset TEXT NOT NULL CHECK (asset IN ('ETH','BNB','SOL','TON')),
+    network TEXT NOT NULL,
+    chain_id BIGINT,
+    destination_address TEXT NOT NULL,
+    requested_usd NUMERIC(20,8) NOT NULL CHECK (requested_usd > 0),
+    service_fee_usd NUMERIC(20,8) NOT NULL CHECK (service_fee_usd >= 0),
+    network_fee_usd NUMERIC(20,8) NOT NULL CHECK (network_fee_usd >= 0),
+    total_debit_usd NUMERIC(20,8) NOT NULL CHECK (total_debit_usd > 0),
+    market_price_usd NUMERIC(30,12) NOT NULL CHECK (market_price_usd > 0),
+    native_amount NUMERIC(36,18) NOT NULL CHECK (native_amount > 0),
+    native_network_fee NUMERIC(36,18) NOT NULL DEFAULT 0 CHECK (native_network_fee >= 0),
+    gas_limit BIGINT,
+    max_fee_per_gas NUMERIC(78,0),
+    status TEXT NOT NULL DEFAULT 'quoted'
+        CHECK (status IN ('quoted','reserved','broadcast','completed','refunded','expired','failed')),
+    tx_hash TEXT UNIQUE,
+    encrypted_signed_tx TEXT,
+    failure_reason TEXT,
+    quoted_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_user_created
+ON gas_purchase_quotes(telegram_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_reconcile
+ON gas_purchase_quotes(status, updated_at)
+WHERE status IN ('reserved','broadcast');
+
+
 """
 
 

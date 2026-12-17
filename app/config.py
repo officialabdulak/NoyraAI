@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     BASE_RPC_URL: str = "https://mainnet.base.org"
     ARBITRUM_RPC_URL: str = "https://arb1.arbitrum.io/rpc"
     ETHEREUM_RPC_URL: str = "https://ethereum-rpc.publicnode.com"
+    BNB_RPC_URL: str = "https://bsc-dataseed.binance.org"
     PAYMENT_CONFIRMATIONS: int = 12
 
     # Logging

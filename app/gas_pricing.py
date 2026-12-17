@@ -38,6 +38,8 @@ class GasQuote:
     native_amount: Decimal
     quoted_at: datetime
     expires_at: datetime
+    network_fee_usd: Decimal = Decimal("0.00000000")
+    network_fee_native: Decimal = Decimal("0")
     price_source: str = "CoinGecko"
 
     @property
@@ -60,6 +62,8 @@ def calculate_gas_quote(
     requested_usd: Decimal | int | str,
     market_price_usd: Decimal | int | str,
     *,
+    network_fee_usd: Decimal | int | str = "0",
+    network_fee_native: Decimal | int | str = "0",
     now: datetime | None = None,
 ) -> GasQuote:
     symbol = str(asset or "").strip().upper()
@@ -70,6 +74,21 @@ def calculate_gas_quote(
     usd_amount = _positive_decimal(requested_usd, "USD amount")
     market_price = _positive_decimal(market_price_usd, "live market price")
     service_fee = (usd_amount * SERVICE_FEE_RATE).quantize(
+        Decimal("0.00000001"), rounding=ROUND_DOWN
+    )
+    try:
+        network_fee_usd_value = Decimal(str(network_fee_usd))
+        network_fee_native_value = Decimal(str(network_fee_native))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise GasPricingError("Invalid network fee estimate.") from exc
+    if (
+        not network_fee_usd_value.is_finite()
+        or not network_fee_native_value.is_finite()
+        or network_fee_usd_value < 0
+        or network_fee_native_value < 0
+    ):
+        raise GasPricingError("Invalid network fee estimate.")
+    network_fee_usd_value = network_fee_usd_value.quantize(
         Decimal("0.00000001"), rounding=ROUND_DOWN
     )
     native_quantum = Decimal(1).scaleb(-int(config["decimals"]))
@@ -89,13 +108,15 @@ def calculate_gas_quote(
         network=str(config["network"]),
         requested_usd=usd_amount.quantize(Decimal("0.00000001"), rounding=ROUND_DOWN),
         service_fee_usd=service_fee,
-        total_debit_usd=(usd_amount + service_fee).quantize(
+        total_debit_usd=(usd_amount + service_fee + network_fee_usd_value).quantize(
             Decimal("0.00000001"), rounding=ROUND_DOWN
         ),
         market_price_usd=market_price,
         native_amount=native_amount,
         quoted_at=quoted_at,
         expires_at=quoted_at + timedelta(seconds=QUOTE_TTL_SECONDS),
+        network_fee_usd=network_fee_usd_value,
+        network_fee_native=network_fee_native_value,
     )
 
 
