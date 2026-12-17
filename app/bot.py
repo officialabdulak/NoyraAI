@@ -8948,6 +8948,62 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     try:
         reserved = await gas_service.reserve_purchase(call.from_user.id, quote_id)
     except GasError as exc:
+        if "expired" in str(exc).lower() and str(current_quote.get("status")) == "quoted":
+            await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
+            try:
+                asset = str(current_quote["asset"])
+                usd_amount = Decimal(str(current_quote["requested_usd"]))
+                destination = str(current_quote["destination_address"])
+                market_price = await gas_price_service.get_market_price_usd(asset)
+                base_quote = calculate_gas_quote(asset, usd_amount, market_price)
+                estimate = await evm_native_gas_adapter.estimate_transfer(
+                    asset, destination, base_quote.native_amount, market_price
+                )
+                refreshed = calculate_gas_quote(
+                    asset, usd_amount, market_price,
+                    network_fee_usd=estimate.network_fee_usd,
+                    network_fee_native=estimate.network_fee_native,
+                    network=estimate.network,
+                )
+                saved = await gas_service.persist_purchase_quote(
+                    call.from_user.id, refreshed, destination,
+                    chain_id=estimate.chain_id,
+                    gas_limit=estimate.gas_limit,
+                    max_fee_per_gas=estimate.max_fee_per_gas,
+                    wallet_address=estimate.wallet_address,
+                    explorer_url=estimate.explorer_url,
+                )
+                await call.message.edit_text(
+                    "<b>Your Gas quote was refreshed</b>\n\n"
+                    f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(refreshed.network)}</code>\n"
+                    f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
+                    f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${refreshed.market_price_usd:,.8f}</code>\n"
+                    f"<b>Native amount delivered:</b> <code>{refreshed.native_amount} {html.escape(asset)}</code>\n"
+                    f"<b>Service fee (2%):</b> <code>${refreshed.service_fee_usd:,.8f}</code>\n"
+                    f"<b>Network fee:</b> <code>{refreshed.network_fee_native} {html.escape(asset)} · ${refreshed.network_fee_usd:,.8f}</code>\n"
+                    f"<b>Total USD Gas debit:</b> <code>${refreshed.total_debit_usd:,.8f}</code>\n\n"
+                    "<i>This refreshed quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="Confirm Purchase", callback_data=f"gas:quote_confirm:{saved['id']}"),
+                        InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:quote_cancel:{saved['id']}"),
+                    ]]),
+                    disable_web_page_preview=True,
+                )
+                await call.answer("Quote refreshed.")
+                return
+            except Exception as refresh_exc:
+                logger.exception("[GAS] Could not refresh expired quote %s", quote_id)
+                await call.message.edit_text(
+                    "<b>Couldn't refresh the Gas quote.</b>\n\n"
+                    f"{html.escape(str(refresh_exc))}\nNo USD Gas was reserved.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    ]]),
+                )
+                await call.answer("Quote refresh failed.", show_alert=True)
+                return
         await call.answer(str(exc), show_alert=True)
         await call.message.edit_text(
             f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
