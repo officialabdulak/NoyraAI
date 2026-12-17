@@ -8913,6 +8913,31 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         await call.answer("This quote belongs to a user account.", show_alert=True)
         return
     quote_id = call.data.rsplit(":", 1)[-1]
+    current_quote = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
+    if not current_quote:
+        await call.answer("Gas quote not found.", show_alert=True)
+        return
+    if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED) and str(current_quote.get("status")) in {"quoted", "reserved"}:
+        if str(current_quote.get("status")) == "quoted":
+            await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
+        elif not current_quote.get("tx_hash"):
+            try:
+                await gas_service.refund_purchase(
+                    call.from_user.id, quote_id, "Native Gas purchases were disabled before broadcast.",
+                    confirmed_failure=True,
+                )
+            except Exception:
+                logger.exception("[GAS] Could not release disabled purchase reservation %s", quote_id)
+        await call.message.edit_text(
+            "<b>Native Gas purchases are disabled.</b>\n\n"
+            "The quote was cancelled and any unbroadcast reservation was released.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            ]]),
+        )
+        await call.answer()
+        return
     try:
         reserved = await gas_service.reserve_purchase(call.from_user.id, quote_id)
     except GasError as exc:
@@ -8982,6 +9007,22 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
     )
     try:
+        if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
+            balance = await gas_service.refund_purchase(
+                call.from_user.id, quote_id,
+                "Native Gas purchases were disabled before transaction broadcast.",
+                confirmed_failure=True,
+            )
+            await call.message.edit_text(
+                "<b>Native Gas purchases were disabled.</b>\n\n"
+                f"Your reservation was refunded. Available balance: <code>${balance:,.8f} USD</code>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                ]]),
+            )
+            return
+
         async def persist_before_broadcast(tx_hash: str, encrypted_signed_tx: str) -> None:
             await gas_service.mark_purchase_broadcast(
                 call.from_user.id, quote_id, tx_hash, encrypted_signed_tx
