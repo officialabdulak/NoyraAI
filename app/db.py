@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS access_users (
 );
 
 CREATE TABLE IF NOT EXISTS credit_purchase_whitelist (
-    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    telegram_id BIGINT PRIMARY KEY,
     added_by BIGINT NOT NULL,
     added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
