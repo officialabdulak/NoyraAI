@@ -1591,7 +1591,7 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
                 InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
                 InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
             ],
-            [InlineKeyboardButton(style="success", text="Help", callback_data="user_help:open")],
+            [InlineKeyboardButton(style="success", text="Gas", callback_data="gas:open")],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -8366,8 +8366,7 @@ async def gas_choose_naira(call: CallbackQuery):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])],
             [
-                InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
-                InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+                InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
             ],
         ])
     else:
@@ -8382,8 +8381,7 @@ async def gas_choose_naira(call: CallbackQuery):
             "Your USD Gas balance is credited only after Paystack verifies the payment."
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
-            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
         ]])
     await call.message.edit_text(
         checkout_text, parse_mode=ParseMode.HTML, reply_markup=keyboard,
@@ -8393,6 +8391,31 @@ async def gas_choose_naira(call: CallbackQuery):
         checkout["reference"], call.message.chat.id, call.message.message_id
     )
     await call.answer()
+
+
+
+@router.callback_query(F.data.startswith("gas:naira_close:"))
+async def gas_naira_close_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    reference = call.data.rsplit(":", 1)[-1]
+    try:
+        checkout = await paystack_service.close_checkout(call.from_user.id, reference)
+    except PaystackError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    if str(checkout.get("status") or "") == "paid":
+        await call.answer("This payment has already been completed.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Gas Naira checkout closed.</b>\n\nNo USD Gas was credited.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer("Checkout closed.")
 
 
 @router.callback_query(F.data.startswith("gas:crypto:"))
@@ -8536,10 +8559,14 @@ async def gas_check_crypto_payment(call: CallbackQuery):
     if result.get("already_paid") or result.get("sweep_tx_hash"):
         balance = await gas_service.get_balance(call.from_user.id)
         tx_hash = str(result.get("sweep_tx_hash") or "").strip()
+        explorer = str(intent.get("explorer_url") or "").rstrip("/")
+        tx_link = f'<b>Treasury sweep:</b> <a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open transaction</a>' if tx_hash and explorer else ""
+        received = str(result.get("amount") or intent.get("gas_amount_usd") or "")
         await call.message.edit_text(
             "<b>Gas Deposit Confirmed</b>\n\n"
+            f"<b>Received:</b> <code>{html.escape(received)} {html.escape(str(result.get('symbol') or intent.get('token_symbol') or 'USD'))}</code>\n"
             f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
-            + (f'<b>Treasury sweep:</b> <a href="https://etherscan.io/tx/{html.escape(tx_hash)}">Open transaction</a>' if tx_hash else ""),
+            + (tx_link if tx_link else ""),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
@@ -8575,6 +8602,26 @@ async def gas_buy_unavailable(call: CallbackQuery):
         show_alert=True,
     )
 
+
+
+
+@router.message(Command("help"))
+async def user_help_command(message: Message):
+    if not message.from_user or await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
+        return
+    await message.answer(
+        "<b>How to Use Noyra AI</b>\n\n"
+        "Use your dashboard to access reply generation, credits, plans and Gas. "
+        "For assistance, contact Support or open the Help guide below.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Support", callback_data="user_support:start"),
+                InlineKeyboardButton(style="success", text="Help", callback_data="user_help:faq"),
+            ],
+            [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
+        ]),
+    )
 
 
 @router.callback_query(F.data == "user_help:open")
