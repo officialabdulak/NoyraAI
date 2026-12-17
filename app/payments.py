@@ -1063,8 +1063,8 @@ class PaymentService:
                 )
                 active = await conn.fetchrow(
                     """SELECT id FROM payment_intents
-                       WHERE telegram_id=$1 AND status IN ('pending','verifying')
-                         AND checkout_active=TRUE
+                       WHERE telegram_id=$1 AND purpose IN ('credits','subscription')
+                         AND status IN ('pending','verifying') AND checkout_active=TRUE
                        LIMIT 1""",
                     int(telegram_id),
                 )
@@ -1747,6 +1747,11 @@ class PaymentService:
                 "purpose": str(intent.get("purpose") or "credits"),
                 "plan_id": intent.get("plan_id"),
                 "referral_commission": commission_notice,
+                "gas_balance_usd": (
+                    commission_notice.get("gas_balance_usd")
+                    if str(intent.get("purpose") or "credits") == "gas" and commission_notice
+                    else None
+                ),
                 "symbol": str(intent["method_symbol"]),
                 "tx_hash": None,
                 "balance_verified": True,
