@@ -8874,8 +8874,15 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         return
     pending["asset"] = asset
     pending["step"] = "address"
+    testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
+    network_label = (
+        "Ethereum Sepolia" if testnet_mode and asset == "ETH"
+        else "BNB Smart Chain Testnet" if testnet_mode
+        else "Ethereum" if asset == "ETH"
+        else "BNB Smart Chain"
+    )
     await call.message.edit_text(
-        f"<b>Buy {asset} · {'Ethereum' if asset == 'ETH' else 'BNB Smart Chain'}</b>\n\n"
+        f"<b>Buy {asset} · {network_label}</b>\n\n"
         "Send the destination wallet address. Noyra will delete your address message and prepare a 60-second quote.\n\n"
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
@@ -17371,8 +17378,16 @@ async def generate_from_text(
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [
-                        InlineKeyboardButton(style="success", text="ETH · Ethereum", callback_data="gas:asset:ETH"),
-                        InlineKeyboardButton(style="success", text="BNB · BNB Smart Chain", callback_data="gas:asset:BNB"),
+                        InlineKeyboardButton(
+                            style="success",
+                            text="ETH · Sepolia Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "ETH · Ethereum",
+                            callback_data="gas:asset:ETH",
+                        ),
+                        InlineKeyboardButton(
+                            style="success",
+                            text="BNB · BNB Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "BNB · BNB Smart Chain",
+                            callback_data="gas:asset:BNB",
+                        ),
                     ],
                     [
                         InlineKeyboardButton(style="success", text="SOL · Coming Soon", callback_data="gas:asset:SOL"),
