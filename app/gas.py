@@ -189,6 +189,16 @@ class GasService:
         )
         return [dict(row) for row in rows]
 
+    async def list_unnotified_completed_purchases(self, limit: int = 20) -> list[dict[str, Any]]:
+        rows = await pool().fetch(
+            """SELECT * FROM gas_purchase_quotes
+               WHERE status='completed'
+                 AND (buyer_notification_sent_at IS NULL OR admin_notification_sent_at IS NULL)
+               ORDER BY updated_at ASC LIMIT $1""",
+            max(1, min(int(limit), 50)),
+        )
+        return [dict(row) for row in rows]
+
     async def claim_purchase_alert(self, quote_id: str, alert_type: str) -> bool:
         columns = {
             "buyer": ("buyer_notification_claimed_at", "buyer_notification_sent_at"),
