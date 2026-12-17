@@ -12152,12 +12152,10 @@ async def _handle_pending_admin_action(
                 await message.answer("That user is already on the Credits Purchase Whitelist.")
                 return True
             notice = (
-                "<b>Special Credit Purchase Rate Activated</b>\n\n"
-                "Your account has been added to the Noyra Credits Purchase Whitelist.\n\n"
-                "<b>Your special rate:</b>\n"
-                "₦1,000 per 1,000 credits\n"
-                "$0.75 per 1,000 credits\n\n"
-                "This rate applies to new credit purchases. Existing checkouts keep their original amount."
+                "<b>Credit Rate Activated</b>\n\n"
+                "Your special rate is now active:\n\n"
+                "₦1,000 / 1,000 credits\n"
+                "$0.75 / 1,000 credits"
             )
         else:
             removed = await pool().fetchrow(
@@ -12168,9 +12166,8 @@ async def _handle_pending_admin_action(
                 await message.answer("That user is not currently on the Credits Purchase Whitelist.")
                 return True
             notice = (
-                "<b>Credit Purchase Rate Updated</b>\n\n"
-                "Your special reseller pricing has been deactivated. Future credit purchases will use the standard Noyra rate.\n\n"
-                "Your existing credit balances and completed purchases are unchanged. Existing checkouts keep their original amount."
+                "<b>Credit Rate Updated</b>\n\n"
+                "Your special rate is now deactivated. Future purchases use the standard rate."
             )
         try:
             await message.bot.send_message(
