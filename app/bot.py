@@ -9164,7 +9164,7 @@ async def gas_buy_amount_preset(call: CallbackQuery):
         call.message,
         "<b>Choose Native Asset</b>\n\n"
         f"<b>USD value:</b> <code>${usd_amount:,.2f}</code>\n"
-        "Choose the asset you want delivered.",
+        "Choose the Gas Token  you want to Buy.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
