@@ -12,7 +12,9 @@ import httpx
 COINGECKO_SIMPLE_PRICE_URL = "https://api.coingecko.com/api/v3/simple/price"
 SERVICE_FEE_RATE = Decimal("0.02")
 QUOTE_TTL_SECONDS = 60
-PRICE_CACHE_TTL_SECONDS = 10
+PRICE_CACHE_TTL_SECONDS = 60
+RATE_LIMIT_BACKOFF_INITIAL_SECONDS = 30
+RATE_LIMIT_BACKOFF_MAX_SECONDS = 300
 
 # CoinGecko IDs are explicit; never derive an ID from user input.
 ASSETS: dict[str, dict[str, Any]] = {
@@ -127,6 +129,8 @@ class GasPriceService:
     def __init__(self) -> None:
         self._cache: dict[str, tuple[float, Decimal]] = {}
         self._lock = asyncio.Lock()
+        self._rate_limited_until = 0.0
+        self._rate_limit_backoff_seconds = RATE_LIMIT_BACKOFF_INITIAL_SECONDS
 
     async def get_market_price_usd(self, asset: str) -> Decimal:
         symbol = str(asset or "").strip().upper()
@@ -143,6 +147,11 @@ class GasPriceService:
             cached = self._cache.get(symbol)
             if cached and loop.time() - cached[0] < PRICE_CACHE_TTL_SECONDS:
                 return cached[1]
+            if loop.time() < self._rate_limited_until:
+                raise GasPricingError(
+                    "Live Gas pricing is temporarily rate-limited. Please try again shortly."
+                )
+
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as client:
                     response = await client.get(
@@ -153,6 +162,24 @@ class GasPriceService:
                         },
                         headers={"accept": "application/json"},
                     )
+                    if response.status_code == 429:
+                        retry_after = response.headers.get("Retry-After")
+                        try:
+                            provider_delay = float(retry_after) if retry_after else 0.0
+                        except (TypeError, ValueError):
+                            provider_delay = 0.0
+                        delay = min(
+                            RATE_LIMIT_BACKOFF_MAX_SECONDS,
+                            max(self._rate_limit_backoff_seconds, provider_delay),
+                        )
+                        self._rate_limited_until = loop.time() + delay
+                        self._rate_limit_backoff_seconds = min(
+                            RATE_LIMIT_BACKOFF_MAX_SECONDS,
+                            max(RATE_LIMIT_BACKOFF_INITIAL_SECONDS, delay * 2),
+                        )
+                        raise GasPricingError(
+                            "Live Gas pricing is temporarily rate-limited. Please try again shortly."
+                        )
                     response.raise_for_status()
                     payload = response.json()
                 raw_price = payload[str(config["coingecko_id"])]["usd"]
@@ -165,6 +192,8 @@ class GasPriceService:
                 ) from exc
 
             self._cache[symbol] = (loop.time(), price)
+            self._rate_limited_until = 0.0
+            self._rate_limit_backoff_seconds = RATE_LIMIT_BACKOFF_INITIAL_SECONDS
             return price
 
     async def create_quote(
