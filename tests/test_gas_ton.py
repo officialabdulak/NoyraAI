@@ -71,5 +71,28 @@ class TonNativeGasAdapterTests(unittest.TestCase):
             self.adapter.validate_destination("not-a-ton-address")
 
 
+class NativeGasTonDispatchTests(unittest.TestCase):
+    def test_ton_dispatch_drops_evm_only_chain_id(self):
+        import asyncio
+        from app.gas_networks import NativeGasAdapter
+
+        class FakeTonAdapter:
+            def __init__(self):
+                self.call = None
+
+            async def estimate_transfer(self, *args, **kwargs):
+                self.call = (args, kwargs)
+                return "ton-estimate"
+
+        adapter = NativeGasAdapter()
+        fake_ton = FakeTonAdapter()
+        adapter.ton = fake_ton
+        result = asyncio.run(adapter.estimate_transfer(
+            "TON", "destination", Decimal("1"), Decimal("2"), chain_id=239
+        ))
+        self.assertEqual(result, "ton-estimate")
+        self.assertEqual(fake_ton.call, (("TON", "destination", Decimal("1"), Decimal("2")), {}))
+
+
 if __name__ == "__main__":
     unittest.main()
