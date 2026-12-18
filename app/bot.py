@@ -9254,9 +9254,9 @@ async def _native_gas_quote_text(quote_row: dict) -> str:
         f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\n\n"
         f"<b>To:</b> <code>{html.escape(str(quote_row['destination_address']))}</code>\n\n"
         f"<b>Receive:</b> <code>{format_native_amount(quote_row['native_amount'])} {html.escape(asset)}</code>\n\n"
-        f"<b>Fees:</b> <code>\${Decimal(str(quote_row['service_fee_usd'])):,.2f} + "
+        f"<b>Fees:</b> <code>${Decimal(str(quote_row['service_fee_usd'])):,.2f} + "
         f"{format_native_amount(quote_row['native_network_fee'])} {html.escape(asset)}</code>\n\n"
-        f"<b>Total:</b> <code>\${Decimal(str(quote_row['total_debit_usd'])):,.2f}</code>\n\n"
+        f"<b>Total:</b> <code>${Decimal(str(quote_row['total_debit_usd'])):,.2f}</code>\n\n"
         "<i>Expires in 60s. No debit until confirmed.</i>"
     )
 
