@@ -8799,14 +8799,14 @@ async def gas_choose_naira(call: CallbackQuery):
         ])
     else:
         checkout_text = (
-            "<b>Naira Pay · USD Gas Deposit</b>\n\n"
-            f"<b>USD Gas credit:</b> <code>${credited_usd:,.2f}</code>\n"
-            f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
+            "<b>Naira Pay · USD Gas</b>\n\n"
+            f"<b>Credit:</b> <code>${credited_usd:,.2f}</code>\n"
+            f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n\n"
             f"<b>Bank:</b> <code>{html.escape(str(checkout['bank_name']))}</code>\n"
-            f"<b>Account name:</b> <code>{html.escape(str(checkout['account_name']))}</code>\n"
-            f"<b>Account number:</b> <code>{html.escape(str(checkout['account_number']))}</code>\n"
-            f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n\n"
-            "Your USD Gas balance is credited only after Paystack verifies the payment."
+            f"<b>Name:</b> <code>{html.escape(str(checkout['account_name']))}</code>\n"
+            f"<b>Account:</b> <code>{html.escape(str(checkout['account_number']))}</code>\n\n"
+            f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%H:%M UTC')}</code>\n\n"
+            "<code>Gas is credited after payment verification.</code>"
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
