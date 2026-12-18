@@ -42,12 +42,13 @@ class GasService:
     """USD-denominated Gas balance, fully isolated from Noyra Credits."""
 
     @staticmethod
-    def _test_mode_enabled() -> bool:
+    def _test_mode_enabled(telegram_id: int | None = None) -> bool:
         settings = get_settings()
         return bool(
             settings.GAS_TEST_CREDITS_ENABLED
             and settings.GAS_NATIVE_PURCHASES_ENABLED
             and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
+            and (telegram_id is None or int(telegram_id) in settings.super_admin_ids)
         )
 
     @staticmethod
@@ -60,7 +61,7 @@ class GasService:
             return False
 
     async def get_balance(self, telegram_id: int) -> Decimal:
-        test_mode = self._test_mode_enabled()
+        test_mode = self._test_mode_enabled(telegram_id)
         accounts_table = "gas_test_accounts" if test_mode else "gas_accounts"
         row = await pool().fetchrow(
             f"""INSERT INTO {accounts_table}(telegram_id) VALUES($1)
@@ -72,7 +73,7 @@ class GasService:
 
     async def grant_test_credit(self, telegram_id: int, amount_usd: Decimal | int | str) -> Decimal:
         """Grant test funds only to the isolated test account and ledger."""
-        if not self._test_mode_enabled():
+        if not self._test_mode_enabled(telegram_id):
             raise GasError("Test USD Gas credits are not enabled in testnet-only mode.")
         amount = normalize_usd(amount_usd)
         if amount > Decimal("1000"):
@@ -178,7 +179,7 @@ class GasService:
                 if quote["expires_at"] <= datetime.now(timezone.utc):
                     raise GasError("This Gas quote has expired. Request a fresh quote.")
                 settings = get_settings()
-                test_mode = self._test_mode_enabled()
+                test_mode = self._test_mode_enabled(telegram_id)
                 if settings.GAS_TEST_CREDITS_ENABLED and not test_mode:
                     raise GasError("Test credits are locked unless native purchases are enabled in testnet-only mode.")
                 if test_mode and not self._is_testnet_quote(quote):
