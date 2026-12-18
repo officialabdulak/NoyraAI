@@ -17,3 +17,4 @@ python-docx==1.2.0
 xlrd==2.0.2
 python-pptx==1.0.2
 striprtf==0.0.29
+tonsdk==1.0.15
