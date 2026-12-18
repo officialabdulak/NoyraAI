@@ -9263,7 +9263,7 @@ async def _native_gas_quote_text(quote_row: dict) -> str:
 
 async def _refresh_native_gas_quote_session(
     bot, telegram_id: int, quote_id: str, chat_id: int, message_id: int,
-    session_id: str, deadline, initial_quote: dict,
+    session_id: str, deadline,
 ) -> None:
     """Refresh the same quote row and only edit its displayed values every 15 seconds."""
     try:
@@ -18160,7 +18160,7 @@ async def generate_from_text(
             )
             asyncio.create_task(_refresh_native_gas_quote_session(
                 message.bot, telegram_id, str(saved["id"]), chat_id, message_id,
-                str(saved["session_id"]), saved["session_expires_at"], saved,
+                str(saved["session_id"]), saved["session_expires_at"],
             ))
             return
 
