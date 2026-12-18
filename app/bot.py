@@ -9299,6 +9299,26 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     if not current_quote:
         await call.answer("Gas quote not found.", show_alert=True)
         return
+    session_deadline = current_quote.get("session_expires_at") or current_quote.get("expires_at")
+    if (
+        str(current_quote.get("status")) in {"quoted", "expired"}
+        and session_deadline <= datetime.now(timezone.utc)
+    ):
+        session_id = current_quote.get("session_id")
+        if session_id:
+            await gas_service.expire_purchase_quote_session(call.from_user.id, str(session_id))
+        await _gas_edit_text(
+            call.message,
+            "<b>Gas quote expired</b>\n\n"
+            "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+        )
+        await call.answer("Quote session expired.", show_alert=True)
+        return
     is_super_admin = await role_for(call.from_user.id) == "super_admin"
     if (
         not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED)
