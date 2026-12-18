@@ -240,6 +240,64 @@ class GasService:
         )
         return [dict(row) for row in rows]
 
+    async def begin_native_payment(self, telegram_id: int, quote_id: str) -> dict[str, Any]:
+        """Lock a still-live quote for a linked Paystack checkout without debiting USD Gas."""
+        normalized_id = uuid.UUID(str(quote_id))
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                quote = await conn.fetchrow(
+                    "SELECT * FROM gas_purchase_quotes WHERE id=$1 AND telegram_id=$2 FOR UPDATE",
+                    normalized_id, int(telegram_id),
+                )
+                if not quote or str(quote["status"]) != "quoted":
+                    raise GasError("This Gas quote is no longer available.")
+                now = datetime.now(timezone.utc)
+                deadline = quote.get("session_expires_at") or quote["expires_at"]
+                if deadline <= now or quote["expires_at"] <= now:
+                    raise GasError("This Gas quote has expired. Request a fresh quote.")
+                updated = await conn.fetchrow(
+                    """UPDATE gas_purchase_quotes
+                       SET status='payment_pending',expires_at=NOW()+INTERVAL '2 hours',
+                           session_expires_at=NOW()+INTERVAL '2 hours',updated_at=NOW()
+                       WHERE id=$1 AND status='quoted' RETURNING *""",
+                    normalized_id,
+                )
+                return dict(updated)
+
+    async def attach_native_payment_reference(self, quote_id: str, reference: str) -> None:
+        result = await pool().execute(
+            """UPDATE gas_purchase_quotes SET payment_reference=$2,updated_at=NOW()
+               WHERE id=$1 AND status='payment_pending'
+                 AND (payment_reference IS NULL OR payment_reference=$2)""",
+            uuid.UUID(str(quote_id)), str(reference),
+        )
+        if not result.endswith("1"):
+            raise GasError("Could not link the Paystack checkout to this Gas quote.")
+
+    async def reserve_paid_native_purchase(self, telegram_id: int, quote_id: str, reference: str) -> dict[str, Any]:
+        """Atomically claim a verified Naira-paid quote; never debit the USD Gas wallet."""
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                quote = await conn.fetchrow(
+                    "SELECT * FROM gas_purchase_quotes WHERE id=$1 AND telegram_id=$2 FOR UPDATE",
+                    uuid.UUID(str(quote_id)), int(telegram_id),
+                )
+                if not quote or str(quote.get("payment_reference") or "") != str(reference):
+                    raise GasError("The paid Gas quote does not match its Paystack reference.")
+                if str(quote["status"]) in {"reserved", "broadcast", "completed"}:
+                    return dict(quote)
+                if str(quote["status"]) != "payment_pending":
+                    raise GasError("The paid Gas quote is no longer available for delivery.")
+                updated = await conn.fetchrow(
+                    """UPDATE gas_purchase_quotes SET status='paid_reserved',test_only=FALSE,
+                       reconcile_claimed_at=NULL,updated_at=NOW()
+                       WHERE id=$1 AND status='payment_pending' RETURNING *""",
+                    uuid.UUID(str(quote_id)),
+                )
+                if not updated:
+                    raise GasError("The paid Gas quote was already claimed.")
+                return dict(updated)
+
     async def reserve_purchase(self, telegram_id: int, quote_id: str) -> dict[str, Any]:
         """Atomically reserve the quoted USD amount and create one immutable debit."""
         try:
