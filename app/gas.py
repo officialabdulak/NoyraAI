@@ -18,6 +18,26 @@ class GasError(ValueError):
     """Raised when a Gas balance operation cannot be completed safely."""
 
 
+def format_native_amount(value: Decimal | int | str) -> str:
+    """Format native-token amounts compactly without rounding tiny values to zero."""
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise GasError("Enter a valid native-token amount.") from exc
+    if not amount.is_finite():
+        raise GasError("Enter a finite native-token amount.")
+    if amount == 0:
+        return "0.00"
+    places = 2
+    while places < 18:
+        quantum = Decimal(1).scaleb(-places)
+        rounded = amount.quantize(quantum)
+        if rounded != 0:
+            break
+        places += 1
+    return f"{amount.quantize(Decimal(1).scaleb(-places)):,.{places}f}"
+
+
 def normalize_usd(value: Decimal | int | str) -> Decimal:
     try:
         amount = Decimal(str(value)).quantize(USD_QUANTUM, rounding=ROUND_DOWN)
