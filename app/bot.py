@@ -9252,7 +9252,7 @@ async def _show_native_asset_picker(message, usd_amount: Decimal) -> None:
     await _gas_edit_text(
         message,
         "<b>Choose Native Asset</b>\n\n"
-        f"<b>USD value:</b> <code>\${usd_amount:,.2f}</code>\n"
+        f"<b>USD value:</b> <code>${usd_amount:,.2f}</code>\n"
         "Choose the Gas token you want to buy.",
         parse_mode=ParseMode.HTML,
         reply_markup=_native_asset_picker_keyboard(),
@@ -18286,7 +18286,7 @@ async def generate_from_text(
             await _gas_bot_edit_message_text(
                 message.bot,
                 "<b>Choose Native Asset</b>\n\n"
-                f"<b>USD value:</b> <code>\${usd_amount:,.2f}</code>\n"
+                f"<b>USD value:</b> <code>${usd_amount:,.2f}</code>\n"
                 "Choose the Gas token you want to buy.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=_native_asset_picker_keyboard(),
