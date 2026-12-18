@@ -284,7 +284,7 @@ class GasService:
                 )
                 if not quote or str(quote.get("payment_reference") or "") != str(reference):
                     raise GasError("The paid Gas quote does not match its Paystack reference.")
-                if str(quote["status"]) in {"reserved", "broadcast", "completed"}:
+                if str(quote["status"]) in {"paid_reserved", "reserved", "broadcast", "completed"}:
                     return dict(quote)
                 if str(quote["status"]) != "payment_pending":
                     raise GasError("The paid Gas quote is no longer available for delivery.")
