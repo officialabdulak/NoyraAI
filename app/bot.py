@@ -18058,16 +18058,19 @@ async def generate_from_text(
                 _pending_gas_purchase_inputs.pop(telegram_id, None)
                 return
             _pending_gas_purchase_inputs.pop(telegram_id, None)
+            network_label = (
+                "Testnet"
+                if any(term in str(quote.network).lower() for term in ("testnet", "sepolia", "devnet"))
+                else "Mainnet"
+            )
             await _gas_bot_edit_message_text(message.bot,
-                "<b>Review Native Gas Quote</b>\n\n"
-                f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(quote.network)}</code>\n"
-                f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
-                f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${quote.market_price_usd:,.2f}</code>\n"
-                f"<b>Native amount delivered:</b> <code>{format_native_amount(quote.native_amount)} {html.escape(asset)}</code>\n"
-                f"<b>Service fee (2%):</b> <code>${quote.service_fee_usd:,.2f}</code>\n"
-                f"<b>Network fee:</b> <code>{quote.network_fee_native} {html.escape(asset)} · ${quote.network_fee_usd:,.2f}</code>\n"
-                f"<b>Total USD Gas debit:</b> <code>${quote.total_debit_usd:,.2f}</code>\n\n"
-                "<i>This quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
+                f"<b>Confirm {html.escape(asset)} Gas</b>\n\n"
+                f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\n\n"
+                f"<b>To:</b> <code>{html.escape(destination)}</code>\n\n"
+                f"<b>Receive:</b> <code>{format_native_amount(quote.native_amount)} {html.escape(asset)}</code>\n\n"
+                f"<b>Fees:</b> <code>${quote.service_fee_usd:,.2f} + {format_native_amount(quote.network_fee_native)} {html.escape(asset)}</code>\n\n"
+                f"<b>Total:</b> <code>${quote.total_debit_usd:,.2f}</code>\n\n"
+                "<i>Expires in 60s. No debit until confirmed.</i>",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(style="success", text="Confirm Purchase", callback_data=f"gas:quote_confirm:{saved['id']}"),
