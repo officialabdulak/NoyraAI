@@ -9110,7 +9110,7 @@ async def gas_buy_start(call: CallbackQuery):
     }
     await _gas_edit_text(call.message,
         "<b>Buy Native Gas</b>\n\n"
-        "Choose a USD amount. Noyra shows the live rate, service fee and network fee before confirmation.",
+        "Choose a USD amount, to proceed your Gas fee purchase.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
