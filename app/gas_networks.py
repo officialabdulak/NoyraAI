@@ -85,43 +85,67 @@ _NETWORKS: dict[str, dict[str, Any]] = {
 }
 
 
+# Additional EVM mainnets are selected by their persisted chain ID, never by
+# token symbol alone. Public RPCs are defaults; each endpoint is chain-ID checked.
+_EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
+    8453: {"network": "Base", "asset": "ETH", "rpc_url": "https://base-rpc.publicnode.com", "explorer": "https://basescan.org", "poa": False},
+    42161: {"network": "Arbitrum One", "asset": "ETH", "rpc_url": "https://arbitrum-one-rpc.publicnode.com", "explorer": "https://arbiscan.io", "poa": False},
+    10: {"network": "Optimism", "asset": "ETH", "rpc_url": "https://optimism-rpc.publicnode.com", "explorer": "https://optimistic.etherscan.io", "poa": False},
+    137: {"network": "Polygon PoS", "asset": "POL", "rpc_url": "https://polygon-bor-rpc.publicnode.com", "explorer": "https://polygonscan.com", "poa": False},
+    43114: {"network": "Avalanche C-Chain", "asset": "AVAX", "rpc_url": "https://avalanche-c-chain-rpc.publicnode.com", "explorer": "https://snowtrace.io", "poa": False},
+    42220: {"network": "Celo", "asset": "CELO", "rpc_url": "https://forno.celo.org", "explorer": "https://celoscan.io", "poa": False},
+    100: {"network": "Gnosis", "asset": "XDAI", "rpc_url": "https://rpc.gnosischain.com", "explorer": "https://gnosisscan.io", "poa": True},
+    5000: {"network": "Mantle", "asset": "MNT", "rpc_url": "https://rpc.mantle.xyz", "explorer": "https://mantlescan.xyz", "poa": False},
+    59144: {"network": "Linea", "asset": "ETH", "rpc_url": "https://rpc.linea.build", "explorer": "https://lineascan.build", "poa": False},
+    534352: {"network": "Scroll", "asset": "ETH", "rpc_url": "https://rpc.scroll.io", "explorer": "https://scrollscan.com", "poa": False},
+    34443: {"network": "Mode", "asset": "ETH", "rpc_url": "https://mainnet.mode.network", "explorer": "https://modescan.io", "poa": False},
+    81457: {"network": "Blast", "asset": "ETH", "rpc_url": "https://rpc.blast.io", "explorer": "https://blastscan.io", "poa": False},
+    146: {"network": "Sonic", "asset": "S", "rpc_url": "https://rpc.soniclabs.com", "explorer": "https://sonicscan.org", "poa": False},
+}
+
+
 def supported_evm_assets() -> tuple[str, ...]:
-    return tuple(_NETWORKS)
+    return tuple(dict.fromkeys((*_NETWORKS.keys(), *(item["asset"] for item in _EXTRA_EVM_NETWORKS.values()))))
 
 
 def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] | None:
     symbol = str(asset or "").strip().upper()
+    settings = get_settings()
+    if chain_id is not None:
+        selected_chain_id = int(chain_id)
+        extra = _EXTRA_EVM_NETWORKS.get(selected_chain_id)
+        if extra:
+            return dict(extra) if str(extra["asset"]).upper() == symbol else None
+        base = _NETWORKS.get(symbol)
+        if not base:
+            return None
+        testnet = {
+            "ETH": {**base, "network": "Ethereum Sepolia", "chain_id": 11155111,
+                    "rpc_setting": "ETHEREUM_SEPOLIA_RPC_URL", "explorer": "https://sepolia.etherscan.io"},
+            "BNB": {**base, "network": "BNB Smart Chain Testnet", "chain_id": 97,
+                    "rpc_setting": "BNB_TESTNET_RPC_URL", "explorer": "https://testnet.bscscan.com"},
+        }.get(symbol)
+        if selected_chain_id == int(base["chain_id"]):
+            return dict(base)
+        if testnet and selected_chain_id == int(testnet["chain_id"]):
+            return dict(testnet)
+        return None
     base = _NETWORKS.get(symbol)
     if not base:
         return None
-    settings = get_settings()
     testnet = {
-        "ETH": {
-            **base,
-            "network": "Ethereum Sepolia",
-            "chain_id": 11155111,
-            "rpc_setting": "ETHEREUM_SEPOLIA_RPC_URL",
-            "explorer": "https://sepolia.etherscan.io",
-        },
-        "BNB": {
-            **base,
-            "network": "BNB Smart Chain Testnet",
-            "chain_id": 97,
-            "rpc_setting": "BNB_TESTNET_RPC_URL",
-            "explorer": "https://testnet.bscscan.com",
-        },
-    }[symbol]
-    if chain_id is not None:
-        if int(chain_id) == int(base["chain_id"]):
-            return dict(base)
-        if int(chain_id) == int(testnet["chain_id"]):
-            return dict(testnet)
-        return None
-    return dict(testnet if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else base)
+        "ETH": {**base, "network": "Ethereum Sepolia", "chain_id": 11155111,
+                "rpc_setting": "ETHEREUM_SEPOLIA_RPC_URL", "explorer": "https://sepolia.etherscan.io"},
+        "BNB": {**base, "network": "BNB Smart Chain Testnet", "chain_id": 97,
+                "rpc_setting": "BNB_TESTNET_RPC_URL", "explorer": "https://testnet.bscscan.com"},
+    }.get(symbol)
+    if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
+        return dict(testnet) if testnet else None
+    return dict(base)
 
 def validate_native_destination(asset: str, destination: str) -> str:
     symbol = str(asset or "").strip().upper()
-    if symbol not in _NETWORKS:
+    if symbol not in supported_evm_assets():
         raise GasNetworkError("Native purchases are not yet available for this asset.")
     if not Web3.is_address(str(destination or "").strip()):
         raise GasNetworkError(f"Enter a valid {symbol} destination address.")
@@ -156,8 +180,8 @@ class EvmNativeGasAdapter:
         symbol = str(asset or "").strip().upper()
         network = _network_config(symbol, chain_id)
         if not network:
-            raise GasNetworkError("Only ETH and BNB native transfers are enabled in this adapter.")
-        rpc_url = str(getattr(get_settings(), network["rpc_setting"], "") or "").strip()
+            raise GasNetworkError("This EVM network is not enabled in Noyra's verified network registry.")
+        rpc_url = str(network.get("rpc_url") or getattr(get_settings(), network.get("rpc_setting", ""), "") or "").strip()
         if not rpc_url.startswith("https://"):
             raise GasNetworkError(f"The {network['network']} RPC endpoint is not configured securely.")
         w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 20}))
@@ -179,6 +203,8 @@ class EvmNativeGasAdapter:
         destination: str,
         native_amount: Decimal | int | str,
         market_price_usd: Decimal | int | str,
+        *,
+        chain_id: int | None = None,
     ) -> NativeTransferEstimate:
         symbol = str(asset or "").strip().upper()
         target = validate_native_destination(symbol, destination)
@@ -186,7 +212,7 @@ class EvmNativeGasAdapter:
         market_price = Decimal(str(market_price_usd))
         if not amount.is_finite() or amount <= 0 or not market_price.is_finite() or market_price <= 0:
             raise GasNetworkError("The native transfer amount or market price is invalid.")
-        w3, network = await self._web3(symbol)
+        w3, network = await self._web3(symbol, chain_id)
         account = _hot_account()
         amount_wei = int(amount * WEI_PER_NATIVE)
         gas_price = int(await asyncio.to_thread(lambda: w3.eth.gas_price))

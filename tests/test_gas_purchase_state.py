@@ -33,7 +33,7 @@ from app.gas_pricing import calculate_gas_quote
 
 
 def test_only_evm_assets_are_enabled_in_the_current_native_adapter():
-    assert supported_evm_assets() == ("ETH", "BNB")
+    assert supported_evm_assets() == ("ETH", "BNB", "POL", "AVAX", "CELO", "XDAI", "MNT", "S")
 
 
 def test_native_destination_validation_is_chain_specific():
@@ -81,7 +81,7 @@ def test_evm_fee_estimate_uses_the_selected_network_and_hot_wallet(monkeypatch):
 
     fake_w3 = SimpleNamespace(eth=FakeEth())
 
-    async def fake_web3(asset):
+    async def fake_web3(asset, chain_id=None):
         assert asset == "ETH"
         return fake_w3, {
             "network": "Ethereum",
@@ -426,7 +426,7 @@ def test_reserve_purchase_rejects_quote_after_session_deadline(monkeypatch):
     assert not conn.ledger
 
 
-def test_testnet_is_the_default_native_purchase_network(monkeypatch):
+def test_explicit_testnet_mode_selects_existing_testnets(monkeypatch):
     from app import gas_networks
 
     monkeypatch.setattr(
@@ -532,10 +532,29 @@ def test_saved_chain_id_overrides_later_admin_network_mode(monkeypatch):
 
 
 def test_sol_is_enabled_only_with_a_separate_solana_adapter():
-    assert supported_native_assets() == ("ETH", "BNB", "SOL", "TON")
+    assert {"ETH", "BNB", "SOL", "TON", "POL", "AVAX", "CELO", "XDAI", "MNT", "S"}.issubset(set(supported_native_assets()))
     assert SolanaNativeGasAdapter().validate_destination(
         "11111111111111111111111111111111"
     ) == "11111111111111111111111111111111"
+
+
+def test_additional_evm_mainnets_resolve_only_by_their_chain_id(monkeypatch):
+    from app.gas_networks import _network_config
+    monkeypatch.setattr("app.gas_networks.get_settings", lambda: SimpleNamespace(GAS_NATIVE_PURCHASES_TESTNET_ONLY=True))
+    assert _network_config("ETH", 8453)["network"] == "Base"
+    assert _network_config("ETH", 42161)["network"] == "Arbitrum One"
+    assert _network_config("ETH", 10)["network"] == "Optimism"
+    assert _network_config("POL", 137)["network"] == "Polygon PoS"
+    assert _network_config("AVAX", 43114)["network"] == "Avalanche C-Chain"
+    assert _network_config("ETH", 84532) is None
+    assert _network_config("BNB", 8453) is None
+
+
+def test_additional_native_assets_have_explicit_price_sources():
+    from app.gas_pricing import ASSETS
+    for symbol in ("POL", "AVAX", "CELO", "XDAI", "MNT", "S"):
+        assert ASSETS[symbol]["coingecko_id"]
+        assert ASSETS[symbol]["decimals"] == 18
 
 
 def test_solana_rejects_evm_addresses_and_invalid_destinations():

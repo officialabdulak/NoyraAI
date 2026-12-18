@@ -24,6 +24,12 @@ ASSETS: dict[str, dict[str, Any]] = {
     "BNB": {"coingecko_id": "binancecoin", "decimals": 18, "network": "BNB Smart Chain"},
     "SOL": {"coingecko_id": "solana", "decimals": 9, "network": "Solana"},
     "TON": {"coingecko_id": "the-open-network", "decimals": 9, "network": "TON"},
+    "XDAI": {"coingecko_id": "xdai", "decimals": 18, "network": "Gnosis"},
+    "POL": {"coingecko_id": "polygon-ecosystem-token", "decimals": 18, "network": "Polygon PoS"},
+    "AVAX": {"coingecko_id": "avalanche-2", "decimals": 18, "network": "Avalanche C-Chain"},
+    "CELO": {"coingecko_id": "celo", "decimals": 18, "network": "Celo"},
+    "MNT": {"coingecko_id": "mantle", "decimals": 18, "network": "Mantle"},
+    "S": {"coingecko_id": "sonic-3", "decimals": 18, "network": "Sonic"},
 }
 
 
@@ -74,7 +80,7 @@ def calculate_gas_quote(
     symbol = str(asset or "").strip().upper()
     config = ASSETS.get(symbol)
     if not config:
-        raise GasPricingError("Choose ETH, BNB, SOL or TON.")
+        raise GasPricingError("The selected native asset does not have a verified live price feed.")
 
     usd_amount = _positive_decimal(requested_usd, "USD amount")
     market_price = _positive_decimal(market_price_usd, "live market price")
