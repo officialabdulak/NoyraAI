@@ -9232,7 +9232,7 @@ async def gas_buy_choose_asset(call: CallbackQuery):
     )
     await _gas_edit_text(call.message,
         f"<b>Buy {asset} · {network_label}</b>\n\n"
-        "Enter the destination wallet address to receive your {asset}.",
+        f"Enter the destination wallet address to receive your {asset}.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
