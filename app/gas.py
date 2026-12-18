@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
 from .config import get_settings
@@ -31,11 +31,11 @@ def format_native_amount(value: Decimal | int | str) -> str:
     places = 2
     while places < 18:
         quantum = Decimal(1).scaleb(-places)
-        rounded = amount.quantize(quantum)
+        rounded = amount.quantize(quantum, rounding=ROUND_HALF_UP)
         if rounded != 0:
             break
         places += 1
-    return f"{amount.quantize(Decimal(1).scaleb(-places)):,.{places}f}"
+    return f"{amount.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP):,.{places}f}"
 
 
 def normalize_usd(value: Decimal | int | str) -> Decimal:
