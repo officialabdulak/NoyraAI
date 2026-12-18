@@ -2364,8 +2364,8 @@ class PaymentService:
                     "<b>✓ Gas Deposit Confirmed</b>\n\n"
                     f"Received: <b>{amount_usd:,.8f} {html.escape(str(row.get('token_symbol') or 'USD'))}</b>\n"
                     f"Network: <b>{html.escape(str(row.get('network_name') or 'Crypto Pay'))}</b>\n"
-                    f"Added: <b>${amount_usd:,.8f} USD Gas</b>\n"
-                    f"Available Gas: <b>${balance:,.8f} USD</b>\n\n"
+                    f"Added: <b>${amount_usd:,.2f} USD Gas</b>\n"
+                    f"Available Gas: <b>${balance:,.2f} USD</b>\n\n"
                     f"{sweep_link}"
                 )
                 keyboard = InlineKeyboardMarkup(inline_keyboard=[[
@@ -2441,7 +2441,7 @@ class PaymentService:
         elif str(row["purpose"] or "credits") == "gas":
             title = "Gas Deposit Confirmed"
             detail = (
-                f"Gas credited: <b>${Decimal(str(row['amount'])):,.8f} USD</b>\n"
+                f"Gas credited: <b>${Decimal(str(row['amount'])):,.2f} USD</b>\n"
                 f"Token: <b>{html.escape(str(row.get('token_symbol') or 'USD'))}</b> · "
                 f"Network: <b>{html.escape(str(row.get('network_name') or 'Crypto Pay'))}</b>"
             )
