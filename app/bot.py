@@ -3398,11 +3398,10 @@ async def gas_test_credit_command(message: Message, command: CommandObject):
     if message.chat.type != ChatType.PRIVATE:
         await message.answer("Use this private command in your chat with Noyra.")
         return
-    if not settings.GAS_TEST_CREDITS_ENABLED:
-        await message.answer("Test USD Gas credits are disabled. Enable Gas Testnet from System / Bot Status first.")
-        return
-    if not settings.GAS_NATIVE_PURCHASES_ENABLED or not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
-        await message.answer("Test credits are locked. Native purchases must be enabled in testnet-only mode.")
+    # Super Admin can test while the user-facing Gas Testnet switch is OFF.
+    # Never allow this test-credit command to run outside testnet mode.
+    if not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
+        await message.answer("Test credits are locked. Switch Gas to testnet-only mode first.")
         return
     try:
         raw_amount = str(command.args or "").strip()
@@ -9091,7 +9090,12 @@ async def gas_buy_start(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas purchases are available to user accounts.", show_alert=True)
         return
-    if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
+    settings = get_settings()
+    is_super_admin = await role_for(call.from_user.id) == "super_admin"
+    if not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
+        await call.answer("Native Gas testing is locked outside testnet-only mode.", show_alert=True)
+        return
+    if not bool(settings.GAS_NATIVE_PURCHASES_ENABLED) and not is_super_admin:
         await call.answer("Noyra Gas Fee Purchase is Coming soon...", show_alert=True)
         return
     telegram_id = int(call.from_user.id)
@@ -9199,7 +9203,12 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     if not current_quote:
         await call.answer("Gas quote not found.", show_alert=True)
         return
-    if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED) and str(current_quote.get("status")) in {"quoted", "reserved"}:
+    is_super_admin = await role_for(call.from_user.id) == "super_admin"
+    if (
+        not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED)
+        and not is_super_admin
+        and str(current_quote.get("status")) in {"quoted", "reserved"}
+    ):
         if str(current_quote.get("status")) == "quoted":
             await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
         elif not current_quote.get("tx_hash"):
@@ -9345,7 +9354,10 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
     )
     try:
-        if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
+        if (
+            not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED)
+            and not await role_for(call.from_user.id) == "super_admin"
+        ):
             balance = await gas_service.refund_purchase(
                 call.from_user.id, quote_id,
                 "Native Gas purchases were disabled before transaction broadcast.",
