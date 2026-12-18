@@ -63,7 +63,7 @@ class TonNativeGasAdapter:
             _, _, _, wallet = Wallets.from_mnemonics(
                 words, version=WalletVersionEnum.v4r2, workchain=0
             )
-            return wallet.address.to_string(True, True, True, False)
+            return wallet.address.to_string(True, True, True, bool(self._network()["testnet"]))
         except Exception as exc:
             raise GasNetworkError("That TON recovery phrase is invalid for Wallet V4R2.") from exc
 
@@ -224,7 +224,7 @@ class TonNativeGasAdapter:
         if not amount.is_finite() or amount <= 0 or not price.is_finite() or price <= 0:
             raise GasNetworkError("The TON amount or market price is invalid.")
         wallet = self._wallet()
-        wallet_address = wallet.address.to_string(True, True, True, False)
+        wallet_address = wallet.address.to_string(True, True, True, bool(network["testnet"]))
         info = await self._wallet_info(wallet_address)
         amount_nano = int(amount * NANO_TON)
         fee_nano = int(TON_NETWORK_FEE_RESERVE * NANO_TON)
