@@ -96,3 +96,45 @@ class NativeGasTonDispatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TonWalletV5RecognitionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_v5_wallet_uses_seqno_get_method_not_generic_wallet_flag(self):
+        from unittest.mock import AsyncMock
+
+        adapter = TonNativeGasAdapter()
+        adapter._request = AsyncMock(side_effect=[
+            {"state": "active", "balance": "2500000000"},
+            {"exit_code": 0, "stack": [["num", "0x2a"]]},
+        ])
+        info = await adapter._wallet_info("0:" + ("11" * 32))
+        self.assertEqual(info, {"seqno": 42, "balance": 2500000000})
+        self.assertEqual(adapter._request.await_args_list[0].args, (
+            "getAddressInformation", {"address": "0:" + ("11" * 32)}
+        ))
+        self.assertEqual(adapter._request.await_args_list[1].args, (
+            "runGetMethod",
+            {"address": "0:" + ("11" * 32), "method": "seqno", "stack": []},
+        ))
+
+    async def test_v5_wallet_rejects_contract_without_seqno_method(self):
+        from unittest.mock import AsyncMock
+        from app.gas_networks import GasNetworkError
+
+        adapter = TonNativeGasAdapter()
+        adapter._request = AsyncMock(side_effect=[
+            {"state": "active", "balance": "2500000000"},
+            {"exit_code": 11, "stack": []},
+        ])
+        with self.assertRaisesRegex(GasNetworkError, "seqno method"):
+            await adapter._wallet_info("0:" + ("11" * 32))
+
+    async def test_v5_wallet_requires_active_account(self):
+        from unittest.mock import AsyncMock
+        from app.gas_networks import GasNetworkError
+
+        adapter = TonNativeGasAdapter()
+        adapter._request = AsyncMock(return_value={"state": "uninit", "balance": "0"})
+        with self.assertRaisesRegex(GasNetworkError, "deployed and active"):
+            await adapter._wallet_info("0:" + ("11" * 32))
+        adapter._request.assert_awaited_once()
