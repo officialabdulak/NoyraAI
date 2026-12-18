@@ -9479,6 +9479,58 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     show_alert=True,
                 )
                 return
+            try:
+                # The 15-second background refresh is primary. If Confirm wins
+                # the race with an expired 60-second quote, refresh immediately.
+                refreshed = await _refresh_native_gas_quote_once(
+                    call.from_user.id, current_quote
+                )
+                if not refreshed:
+                    # The background task may have refreshed it first.
+                    refreshed = await gas_service.get_purchase_quote(
+                        call.from_user.id, quote_id
+                    )
+                now = datetime.now(timezone.utc)
+                if (
+                    not refreshed
+                    or str(refreshed.get("status")) != "quoted"
+                    or refreshed["expires_at"] <= now
+                    or (refreshed.get("session_expires_at") or refreshed["expires_at"]) <= now
+                ):
+                    raise GasError("A fresh quote is not available yet.")
+                await _gas_edit_text(
+                    call.message,
+                    await _native_gas_quote_text(refreshed),
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                logger.warning(
+                    "[GAS] Immediate quote refresh failed for quote %s",
+                    quote_id, exc_info=True,
+                )
+                await call.answer(
+                    "Couldn't refresh this quote. Please try Confirm again.",
+                    show_alert=True,
+                )
+                return
+            try:
+                # This retry is the first point where USD Gas can be reserved.
+                reserved = await gas_service.reserve_purchase(
+                    call.from_user.id, quote_id
+                )
+            except GasError as retry_exc:
+                await call.answer(str(retry_exc), show_alert=True)
+                await _gas_edit_text(
+                    call.message,
+                    f"<b>Gas quote unavailable.</b>\\n\\n{html.escape(str(retry_exc))}",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    ]]),
+                )
+                return
+        else:
         await call.answer(str(exc), show_alert=True)
         await _gas_edit_text(call.message,
             f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
