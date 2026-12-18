@@ -1585,6 +1585,27 @@ CREATE TABLE IF NOT EXISTS gas_ledger (
 CREATE INDEX IF NOT EXISTS ix_gas_ledger_user_created
 ON gas_ledger(telegram_id, created_at DESC);
 
+-- Testnet USD Gas is permanently isolated from live balances and ledger entries.
+CREATE TABLE IF NOT EXISTS gas_test_accounts (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    balance_usd NUMERIC(20,8) NOT NULL DEFAULT 0 CHECK (balance_usd >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS gas_test_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    amount_usd NUMERIC(20,8) NOT NULL CHECK (amount_usd <> 0),
+    balance_after_usd NUMERIC(20,8) NOT NULL CHECK (balance_after_usd >= 0),
+    entry_type TEXT NOT NULL CHECK (entry_type IN ('gas_purchase','refund','adjustment')),
+    reference TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_gas_test_ledger_user_created
+ON gas_test_ledger(telegram_id, created_at DESC);
+
 
 CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     id UUID PRIMARY KEY,
@@ -1611,6 +1632,7 @@ CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     actual_network_fee_native NUMERIC(36,18),
     actual_network_fee_usd NUMERIC(20,8),
     actual_total_debit_usd NUMERIC(20,8),
+    test_only BOOLEAN NOT NULL DEFAULT FALSE,
     reconcile_claimed_at TIMESTAMPTZ,
     buyer_notification_claimed_at TIMESTAMPTZ,
     buyer_notification_sent_at TIMESTAMPTZ,
@@ -1626,6 +1648,7 @@ ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS wallet_address TEXT;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_native NUMERIC(36,18);
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_usd NUMERIC(20,8);
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_total_debit_usd NUMERIC(20,8);
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS test_only BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS reconcile_claimed_at TIMESTAMPTZ;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS buyer_notification_claimed_at TIMESTAMPTZ;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS buyer_notification_sent_at TIMESTAMPTZ;
