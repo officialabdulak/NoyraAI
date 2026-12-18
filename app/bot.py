@@ -9184,16 +9184,7 @@ async def gas_buy_amount_preset(call: CallbackQuery):
 @router.callback_query(F.data == "gas:buy_back")
 async def gas_buy_back(call: CallbackQuery):
     _pending_gas_purchase_inputs.pop(int(call.from_user.id), None)
-    await _gas_edit_text(
-        call.message,
-        "<b>Gas</b>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Buy Native Gas", callback_data="gas:buy"),
-            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
-        ]]),
-    )
-    await call.answer()
+    await gas_open(call)
 
 
 @router.callback_query(F.data == "gas:buy_cancel")
