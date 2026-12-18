@@ -8,8 +8,9 @@ from typing import Any, Callable, Awaitable
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from tonsdk.contract.wallet import Wallets, WalletVersionEnum
-from tonsdk.utils import Address, bytes_to_b64str
+from ton_core import Address, MnemonicType, NetworkGlobalID, WalletV5Params
+from tonutils.clients import ToncenterClient
+from tonutils.contracts import TONTransferBuilder, WalletV5R1
 
 from .config import get_settings
 from .gas_networks import GasNetworkError, NativeTransferEstimate, NativeTransferResult
@@ -44,35 +45,61 @@ class TonNativeGasAdapter:
             raise GasNetworkError("The TON Gas hot wallet is not configured with a valid 24-word recovery phrase.")
         return words
 
-    def _wallet(self):
+    def _sdk_network(self):
+        return (
+            NetworkGlobalID.TESTNET
+            if self._network()["testnet"]
+            else NetworkGlobalID.MAINNET
+        )
+
+    def _wallet(self, client=None):
+        """Derive only the Wallet V5R1 contract for the selected TON network."""
         try:
-            _, _, _, wallet = Wallets.from_mnemonics(
-                self._mnemonics(),
-                version=WalletVersionEnum.v4r2,
+            sdk_client = client or ToncenterClient(network=self._sdk_network())
+            wallet, _, _, _ = WalletV5R1.from_mnemonic(
+                sdk_client,
+                " ".join(self._mnemonics()),
+                validate=True,
                 workchain=0,
+                mnemonic_type=MnemonicType.TON,
             )
             return wallet
         except Exception as exc:
-            raise GasNetworkError("The configured TON Gas wallet phrase is invalid for Wallet V4R2.") from exc
+            raise GasNetworkError(
+                "The configured TON recovery phrase is invalid for Wallet V5R1."
+            ) from exc
+
+    @staticmethod
+    def _raw_address(address: str) -> str:
+        try:
+            return Address(str(address or "").strip()).to_str(is_user_friendly=False)
+        except Exception as exc:
+            raise GasNetworkError("Enter a valid TON wallet address.") from exc
 
     def validate_private_key(self, value: str) -> str:
         words = str(value or "").strip().split()
         if len(words) != 24:
-            raise GasNetworkError("Send the TON Wallet V4R2 24-word recovery phrase.")
+            raise GasNetworkError("Send the 24-word TON recovery phrase.")
         try:
-            _, _, _, wallet = Wallets.from_mnemonics(
-                words, version=WalletVersionEnum.v4r2, workchain=0
+            raw = " ".join(words)
+            sdk_client = ToncenterClient(network=self._sdk_network())
+            wallet, _, _, _ = WalletV5R1.from_mnemonic(
+                sdk_client,
+                raw,
+                validate=True,
+                workchain=0,
+                mnemonic_type=MnemonicType.TON,
             )
-            return wallet.address.to_string(True, True, True, bool(self._network()["testnet"]))
+            return wallet.address.to_str(is_bounceable=False)
         except Exception as exc:
-            raise GasNetworkError("That TON recovery phrase is invalid for Wallet V4R2.") from exc
+            raise GasNetworkError(
+                "That recovery phrase is not valid for the TON-native Wallet V5R1 derivation."
+            ) from exc
 
     def validate_destination(self, destination: str) -> str:
         try:
             address = Address(str(destination or "").strip())
-            return address.to_string(
-                True, True, True, bool(self._network()["testnet"])
-            )
+            return address.to_str(is_bounceable=True)
         except Exception as exc:
             raise GasNetworkError("Enter a valid TON wallet address.") from exc
 
@@ -225,7 +252,7 @@ class TonNativeGasAdapter:
             raise GasNetworkError("The TON amount or market price is invalid.")
         network = self._network()
         wallet = self._wallet()
-        wallet_address = wallet.address.to_string(True, True, True, bool(network["testnet"]))
+        wallet_address = wallet.address.to_str(is_bounceable=False)
         info = await self._wallet_info(wallet_address)
         amount_nano = int(amount * NANO_TON)
         fee_nano = int(TON_NETWORK_FEE_RESERVE * NANO_TON)
@@ -260,7 +287,7 @@ class TonNativeGasAdapter:
             raise GasNetworkError("The saved quote is not a TON purchase.")
         target = self.validate_destination(destination)
         wallet = self._wallet()
-        wallet_address = wallet.address.to_string(True, True, True, bool(self._network()["testnet"]))
+        wallet_address = wallet.address.to_str(is_bounceable=False)
         if wallet_address != estimate.wallet_address:
             raise GasNetworkError("The TON hot wallet changed after this quote was created.")
         info = await self._wallet_info(wallet_address)
@@ -269,21 +296,34 @@ class TonNativeGasAdapter:
         amount_nano = int(Decimal(str(native_amount)) * NANO_TON)
         if info["balance"] < amount_nano + int(estimate.max_fee_per_gas):
             raise GasNetworkError("The TON hot-wallet balance no longer covers this quote.")
+        sdk_client = ToncenterClient(
+            network=self._sdk_network(),
+            api_key=str(get_settings().TONCENTER_API_KEY or "").strip(),
+        )
         try:
-            query = wallet.create_transfer_message(
-                to_addr=target,
-                amount=amount_nano,
-                seqno=int(estimate.gas_limit),
-                send_mode=3,
+            await sdk_client.connect()
+            wallet = self._wallet(client=sdk_client)
+            external_message = await wallet.build_external_message(
+                [
+                    TONTransferBuilder(
+                        destination=Address(target),
+                        amount=amount_nano,
+                        send_mode=3,
+                    )
+                ],
+                params=WalletV5Params(seqno=int(estimate.gas_limit)),
             )
-            boc = bytes_to_b64str(query["message"].to_boc(False))
+            boc = external_message.as_b64
+            message_hash = external_message.normalized_hash
             encrypted = self._fernet().encrypt(boc.encode("ascii")).decode("utf-8")
         except Exception as exc:
-            raise GasNetworkError("Could not securely prepare the signed TON transaction.") from exc
+            raise GasNetworkError("Could not securely prepare the signed TON Wallet V5R1 transaction.") from exc
+        finally:
+            if sdk_client.connected:
+                await sdk_client.close()
 
-        # The signed BOC and its deterministic external-message hash are persisted
-        # before broadcast so restarts can safely inspect or resend the same message.
-        message_hash = str(query["message"].bytes_hash().hex())
+        # Persist the exact signed V5 external-message BoC before broadcast.
+        message_hash = str(message_hash)
         await persist_before_broadcast(message_hash, encrypted)
         try:
             result = await self._request("sendBocReturnHash", {"boc": boc})
@@ -320,7 +360,7 @@ class TonNativeGasAdapter:
             raise GasNetworkError("The saved quote is not a TON purchase.")
         target = self.validate_destination(destination)
         wallet = self._wallet()
-        wallet_address = wallet.address.to_string(True, True, True, False)
+        wallet_address = wallet.address.to_str(is_bounceable=False)
         if wallet_address != estimate.wallet_address:
             raise GasNetworkError("The TON hot wallet changed after this quote was created.", manual_review=True)
         transaction = await self._find_transaction(wallet_address, tx_hash)
@@ -337,7 +377,8 @@ class TonNativeGasAdapter:
             raise GasNetworkError("The TON wallet sequence is behind the saved quote. Manual reconciliation is required.", manual_review=True)
         boc_bytes = self.decrypt_saved_transaction(encrypted_signed_tx)
         try:
-            boc = base64.b64encode(boc_bytes).decode("ascii")
+            # Saved payload is already base64-encoded BoC text; do not base64 it twice.
+            boc = boc_bytes.decode("ascii")
             result = await self._request("sendBocReturnHash", {"boc": boc})
             returned_hash = str(result.get("hash") if isinstance(result, dict) else result)
             if not self._message_hash_matches(returned_hash, tx_hash):
