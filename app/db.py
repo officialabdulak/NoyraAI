@@ -1661,6 +1661,9 @@ ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS telegram_message_id BIGINT;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS session_id UUID;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS session_expires_at TIMESTAMPTZ;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS payment_reference TEXT;
+ALTER TABLE gas_purchase_quotes DROP CONSTRAINT IF EXISTS gas_purchase_quotes_status_check;
+ALTER TABLE gas_purchase_quotes ADD CONSTRAINT gas_purchase_quotes_status_check CHECK (status IN ('quoted','payment_pending','reserved','broadcast','completed','refunded','expired','failed'));
 UPDATE gas_purchase_quotes SET session_id=id WHERE session_id IS NULL;
 UPDATE gas_purchase_quotes SET session_expires_at=expires_at WHERE session_expires_at IS NULL;
 ALTER TABLE gas_purchase_quotes ALTER COLUMN session_id SET NOT NULL;
