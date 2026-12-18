@@ -81,8 +81,9 @@ def test_evm_fee_estimate_uses_the_selected_network_and_hot_wallet(monkeypatch):
 
     fake_w3 = SimpleNamespace(eth=FakeEth())
 
-    async def fake_web3(asset):
+    async def fake_web3(asset, chain_id=None):
         assert asset == "ETH"
+        assert chain_id is None
         return fake_w3, {
             "network": "Ethereum",
             "chain_id": 1,
@@ -105,6 +106,23 @@ def test_evm_fee_estimate_uses_the_selected_network_and_hot_wallet(monkeypatch):
     assert estimate.max_fee_per_gas == 120
     assert estimate.network_fee_native == Decimal(25_200 * 120) / Decimal(10**18)
     assert estimate.network_fee_usd > 0
+
+
+
+def test_base_sepolia_is_resolved_only_by_its_own_chain_id(monkeypatch):
+    from app.gas_networks import _network_config
+
+    base = _network_config("ETH", 84532)
+    assert base["network"] == "Base Sepolia"
+    assert base["chain_id"] == 84532
+    assert base["rpc_setting"] == "BASE_SEPOLIA_RPC_URL"
+    assert base["explorer"] == "https://sepolia.basescan.org"
+
+    ethereum = _network_config("ETH", 11155111)
+    assert ethereum["network"] == "Ethereum Sepolia"
+    assert ethereum["chain_id"] == 11155111
+
+    assert _network_config("ETH", 8453) is None
 
 
 class FakeTransaction:
