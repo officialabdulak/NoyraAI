@@ -223,6 +223,7 @@ class TonNativeGasAdapter:
         price = Decimal(str(market_price_usd))
         if not amount.is_finite() or amount <= 0 or not price.is_finite() or price <= 0:
             raise GasNetworkError("The TON amount or market price is invalid.")
+        network = self._network()
         wallet = self._wallet()
         wallet_address = wallet.address.to_string(True, True, True, bool(network["testnet"]))
         info = await self._wallet_info(wallet_address)
@@ -233,7 +234,6 @@ class TonNativeGasAdapter:
         fee_usd = (TON_NETWORK_FEE_RESERVE * price).quantize(
             Decimal("0.00000001"), rounding=ROUND_CEILING
         )
-        network = self._network()
         return NativeTransferEstimate(
             asset="TON",
             network=network["network"],
@@ -260,7 +260,7 @@ class TonNativeGasAdapter:
             raise GasNetworkError("The saved quote is not a TON purchase.")
         target = self.validate_destination(destination)
         wallet = self._wallet()
-        wallet_address = wallet.address.to_string(True, True, True, False)
+        wallet_address = wallet.address.to_string(True, True, True, bool(self._network()["testnet"]))
         if wallet_address != estimate.wallet_address:
             raise GasNetworkError("The TON hot wallet changed after this quote was created.")
         info = await self._wallet_info(wallet_address)
