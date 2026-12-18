@@ -15,11 +15,13 @@ def test_user_dashboard_button_rows_are_grouped_as_requested():
     assert 'text="My Credits", callback_data="credits:open"' in keyboard
     assert 'text="My Plans", callback_data="user_plans:open"' in keyboard
 
+    revenue = keyboard.index('text="Revenue"')
     first_row = keyboard.index('text="𝕏 Boost"')
     gas = keyboard.index('text="Gas"')
     second_row = keyboard.index('text="My Credits"')
     plans = keyboard.index('text="My Plans"')
-    assert first_row < gas < second_row < plans
+    assert revenue < first_row < gas < second_row < plans
+    assert 'if is_super_admin:' in keyboard
 
 
 def test_help_is_registered_and_sendvote_is_not_in_telegram_command_menu():
