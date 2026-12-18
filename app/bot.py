@@ -9572,8 +9572,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             ]]),
             disable_web_page_preview=True,
         )
-        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
-            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_buyer(call.bot, reserved)
         await _notify_gas_purchase_admins(call.bot, reserved)
         await call.answer()
         return
@@ -9663,8 +9662,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             ]]),
             disable_web_page_preview=True,
         )
-        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
-            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_buyer(call.bot, completed)
         await _notify_gas_purchase_admins(call.bot, completed)
     except GasNetworkError as exc:
         current = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
@@ -9763,8 +9761,7 @@ async def gas_purchase_check(call: CallbackQuery):
             ]]),
             disable_web_page_preview=True,
         )
-        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
-            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_buyer(call.bot, quote)
         await _notify_gas_purchase_admins(call.bot, quote)
         await call.answer()
         return
@@ -9842,8 +9839,7 @@ async def gas_purchase_check(call: CallbackQuery):
             ]]),
             disable_web_page_preview=True,
         )
-        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
-            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_buyer(call.bot, completed)
         await _notify_gas_purchase_admins(call.bot, completed)
     except GasNetworkError as exc:
         current = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
