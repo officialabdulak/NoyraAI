@@ -264,6 +264,17 @@ class GasService:
                 )
                 return dict(updated)
 
+    async def release_uninitialized_native_payment(self, telegram_id: int, quote_id: str) -> None:
+        """Restore a quote only when Paystack checkout initialization never produced a reference."""
+        await pool().execute(
+            """UPDATE gas_purchase_quotes
+               SET status='quoted',expires_at=NOW()+INTERVAL '15 minutes',
+                   session_expires_at=NOW()+INTERVAL '15 minutes',updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status='payment_pending'
+                 AND payment_reference IS NULL""",
+            uuid.UUID(str(quote_id)), int(telegram_id),
+        )
+
     async def attach_native_payment_reference(self, quote_id: str, reference: str) -> None:
         result = await pool().execute(
             """UPDATE gas_purchase_quotes SET payment_reference=$2,updated_at=NOW()
