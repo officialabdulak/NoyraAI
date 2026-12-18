@@ -28,14 +28,10 @@ def format_native_amount(value: Decimal | int | str) -> str:
         raise GasError("Enter a finite native-token amount.")
     if amount == 0:
         return "0.00"
-    places = 2
-    while places < 18:
-        quantum = Decimal(1).scaleb(-places)
-        rounded = amount.quantize(quantum, rounding=ROUND_HALF_UP)
-        if rounded != 0:
-            break
-        places += 1
-    return f"{amount.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP):,.{places}f}"
+    # Keep at least the first significant decimal digit for values below 0.01.
+    places = max(2, -amount.adjusted())
+    quantum = Decimal(1).scaleb(-places)
+    return f"{amount.quantize(quantum, rounding=ROUND_HALF_UP):,.{places}f}"
 
 
 def normalize_usd(value: Decimal | int | str) -> Decimal:
