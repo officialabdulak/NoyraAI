@@ -115,10 +115,10 @@ class FakeTransaction:
 
 
 class FakeConnection:
-    def __init__(self, quote, balance):
+    def __init__(self, quote, balance, test_balance="0"):
         self.quote = quote
         self.balance = Decimal(str(balance))
-        self.test_balance = Decimal("0")
+        self.test_balance = Decimal(str(test_balance))
         self.ledger = []
         self.test_ledger = []
         self.executed = []
@@ -217,7 +217,7 @@ def test_test_credit_reserve_uses_only_isolated_test_account_and_ledger(monkeypa
     quote = _quote_row()
     quote["network"] = "Ethereum Sepolia"
     quote["chain_id"] = 11155111
-    conn = FakeConnection(quote, "25")
+    conn = FakeConnection(quote, "25", test_balance="25")
     monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
         GAS_TEST_CREDITS_ENABLED=True,
         GAS_NATIVE_PURCHASES_ENABLED=True,
@@ -229,7 +229,7 @@ def test_test_credit_reserve_uses_only_isolated_test_account_and_ledger(monkeypa
 
     assert result["test_only"] is True
     assert conn.balance == Decimal("25")
-    assert conn.test_balance == Decimal("-10.20000000") if False else conn.test_balance == Decimal("0")
+    assert conn.test_balance == Decimal("14.80000000")
     assert not conn.ledger
     assert len(conn.test_ledger) == 1
     assert conn.test_ledger[0][1][1] == Decimal("-10.20000000")
