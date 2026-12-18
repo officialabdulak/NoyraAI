@@ -3387,6 +3387,48 @@ async def x_link_confirm(call: CallbackQuery):
         )
 
 
+@router.message(Command("gastestcredit", ignore_case=True))
+async def gas_test_credit_command(message: Message, command: CommandObject):
+    """Hidden Super Admin command for funding only the caller's testnet USD Gas balance."""
+    settings = get_settings()
+    telegram_id = int(message.from_user.id) if message.from_user else 0
+    if not telegram_id or telegram_id not in settings.super_admin_ids:
+        await message.answer("Super Admin access is required.")
+        return
+    if message.chat.type != ChatType.PRIVATE:
+        await message.answer("Use this private command in your chat with Noyra.")
+        return
+    if not settings.GAS_TEST_CREDITS_ENABLED:
+        await message.answer("Test USD Gas credits are disabled. Enable GAS_TEST_CREDITS_ENABLED in the test environment first.")
+        return
+    if not settings.GAS_NATIVE_PURCHASES_ENABLED or not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
+        await message.answer("Test credits are locked. Native purchases must be enabled in testnet-only mode.")
+        return
+    try:
+        raw_amount = str(command.args or "").strip()
+        amount = normalize_usd(raw_amount)
+        if amount > Decimal("1000"):
+            raise GasError("A test credit grant cannot exceed $1,000.")
+        balance = await gas_service.grant_test_credit(telegram_id, amount)
+    except GasError as exc:
+        await message.answer(
+            f"{html.escape(str(exc))}\n\nUsage: <code>/gastestcredit 10</code>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    except Exception:
+        logger.exception("[GAS TEST CREDIT] Grant failed for Super Admin %s", telegram_id)
+        await message.answer("The test credit could not be added. No balance change was confirmed.")
+        return
+    await message.answer(
+        "<b>Test USD Gas credited</b>\n\n"
+        f"Added: <code>${amount:,.2f}</code>\n"
+        f"Available USD Gas: <code>${balance:,.2f}</code>\n\n"
+        "This is an audited test-only adjustment. It is not a real deposit.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 @router.message(CommandStart())
 async def start_command(message: Message, command: CommandObject):
     """Open the correct Noyra home screen and process first-time referral links."""
