@@ -529,3 +529,20 @@ def test_solana_broadcast_encrypts_signed_transaction_with_shared_fernet(monkeyp
 
     assert result.tx_hash == "solana-signature"
     assert persisted == [("solana-signature", "encrypted-solana-transaction")]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("0.018109380000000000", "0.02"),
+        ("1.23456789", "1.23"),
+        ("0.00089123", "0.0009"),
+        ("0.00008912", "0.00009"),
+        ("0.000000001", "0.000000001"),
+        ("0", "0.00"),
+    ],
+)
+def test_format_native_amount_is_compact_and_preserves_tiny_nonzero_values(raw, expected):
+    from app.gas import format_native_amount
+
+    assert format_native_amount(raw) == expected
