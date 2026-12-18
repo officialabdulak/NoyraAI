@@ -41,8 +41,8 @@ def test_extra_evm_network_config_includes_authoritative_chain_id(
     assert config["rpc_url"].startswith("https://")
 
 
-@pytest.mark.parametrize(("chain_id", "asset", _network_name), EXTRA_EVM_NETWORKS)
-def test_extra_evm_network_rejects_wrong_asset(monkeypatch, chain_id, asset, _network_name):
+@pytest.mark.parametrize(("chain_id", "asset", "network_name"), EXTRA_EVM_NETWORKS)
+def test_extra_evm_network_rejects_wrong_asset(monkeypatch, chain_id, asset, network_name):
     monkeypatch.setattr(
         gas_networks,
         "get_settings",
