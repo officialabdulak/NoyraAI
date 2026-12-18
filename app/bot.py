@@ -9186,20 +9186,20 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "BNB": {"name": "BNB Smart Chain", "asset": "BNB", "aliases": ("bsc", "binance", "bnb chain"), "enabled": True},
     "SOL": {"name": "Solana", "asset": "SOL", "aliases": ("sol", "solana devnet"), "enabled": True},
     "TON": {"name": "TON", "asset": "TON", "aliases": ("toncoin", "the open network"), "enabled": True},
-    "OP": {"name": "Optimism", "asset": "ETH", "aliases": ("optimism", "op mainnet"), "enabled": False},
-    "BASE": {"name": "Base", "asset": "ETH", "aliases": ("base chain", "base mainnet"), "enabled": False},
-    "ARB": {"name": "Arbitrum One", "asset": "ETH", "aliases": ("arbitrum", "arbitrum one"), "enabled": False},
-    "POL": {"name": "Polygon PoS", "asset": "POL", "aliases": ("polygon", "matic"), "enabled": False},
-    "AVAX": {"name": "Avalanche C-Chain", "asset": "AVAX", "aliases": ("avalanche", "avax c chain"), "enabled": False},
-    "CELO": {"name": "Celo", "asset": "CELO", "aliases": ("celo mainnet",), "enabled": False},
-    "GNO": {"name": "Gnosis", "asset": "xDAI", "aliases": ("gnosis chain", "xdai"), "enabled": False},
-    "MNT": {"name": "Mantle", "asset": "MNT", "aliases": ("mantle network",), "enabled": False},
-    "LINEA": {"name": "Linea", "asset": "ETH", "aliases": ("linea mainnet",), "enabled": False},
-    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "aliases": ("zksync", "zk sync"), "enabled": False},
-    "SCROLL": {"name": "Scroll", "asset": "ETH", "aliases": ("scroll mainnet",), "enabled": False},
-    "MODE": {"name": "Mode", "asset": "ETH", "aliases": ("mode network",), "enabled": False},
-    "BLAST": {"name": "Blast", "asset": "ETH", "aliases": ("blast mainnet",), "enabled": False},
-    "SONIC": {"name": "Sonic", "asset": "S", "aliases": ("sonic chain",), "enabled": False},
+    "OP": {"name": "Optimism", "asset": "ETH", "chain_id": 10, "aliases": ("optimism", "op mainnet"), "enabled": True},
+    "BASE": {"name": "Base", "asset": "ETH", "chain_id": 8453, "aliases": ("base chain", "base mainnet"), "enabled": True},
+    "ARB": {"name": "Arbitrum One", "asset": "ETH", "chain_id": 42161, "aliases": ("arbitrum", "arbitrum one"), "enabled": True},
+    "POL": {"name": "Polygon PoS", "asset": "POL", "chain_id": 137, "aliases": ("polygon", "matic"), "enabled": True},
+    "AVAX": {"name": "Avalanche C-Chain", "asset": "AVAX", "chain_id": 43114, "aliases": ("avalanche", "avax c chain"), "enabled": True},
+    "CELO": {"name": "Celo", "asset": "CELO", "chain_id": 42220, "aliases": ("celo mainnet",), "enabled": True},
+    "GNO": {"name": "Gnosis", "asset": "XDAI", "chain_id": 100, "aliases": ("gnosis chain", "xdai"), "enabled": True},
+    "MNT": {"name": "Mantle", "asset": "MNT", "chain_id": 5000, "aliases": ("mantle network",), "enabled": True},
+    "LINEA": {"name": "Linea", "asset": "ETH", "chain_id": 59144, "aliases": ("linea mainnet",), "enabled": True},
+    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "chain_id": 324, "aliases": ("zksync", "zk sync"), "enabled": True},
+    "SCROLL": {"name": "Scroll", "asset": "ETH", "chain_id": 534352, "aliases": ("scroll mainnet",), "enabled": True},
+    "MODE": {"name": "Mode", "asset": "ETH", "chain_id": 34443, "aliases": ("mode network",), "enabled": True},
+    "BLAST": {"name": "Blast", "asset": "ETH", "chain_id": 81457, "aliases": ("blast mainnet",), "enabled": True},
+    "SONIC": {"name": "Sonic", "asset": "S", "chain_id": 146, "aliases": ("sonic chain",), "enabled": True},
     "FANTOM": {"name": "Fantom Opera", "asset": "FTM", "aliases": ("fantom", "opera"), "enabled": False},
     "SEI": {"name": "Sei", "asset": "SEI", "aliases": ("sei network",), "enabled": False},
     "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
@@ -9305,7 +9305,7 @@ async def gas_native_asset_search_start(call: CallbackQuery):
     pending["step"] = "network_search"
     await _gas_edit_text(
         call.message,
-        "<b>Search Network</b>\n\nType a network or asset symbol, e.g. ETH, BNB, SOL or TON.",
+        "<b>Search Network</b>\n\nSearch by network name, short name or native token, e.g. Base, BASE, Arbitrum, ETH or POL.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker"),
@@ -9333,29 +9333,33 @@ async def gas_buy_choose_asset(call: CallbackQuery):
     if not pending or pending.get("step") != "asset":
         await call.answer("Start a new Gas purchase first.", show_alert=True)
         return
-    asset = call.data.rsplit(":", 1)[-1].upper()
-    if asset not in supported_native_assets():
-        await call.answer(
-            f"{asset} native purchases are not enabled yet. Its own wallet signer and receipt verifier are still being completed.",
-            show_alert=True,
-        )
+    network_id = call.data.rsplit(":", 1)[-1].upper()
+    network_choice = _NATIVE_GAS_NETWORK_CATALOG.get(network_id)
+    if not network_choice or not network_choice.get("enabled"):
+        label = network_choice["name"] if network_choice else "This network"
+        await call.answer(f"{label} native purchases are coming soon.", show_alert=True)
         return
-    pending["asset"] = asset
-    pending["step"] = "address"
+    asset = str(network_choice["asset"]).upper()
+    if asset not in supported_native_assets():
+        await call.answer(f"{network_choice['name']} native purchases are not enabled yet.", show_alert=True)
+        return
+    chain_id = network_choice.get("chain_id")
     testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
-    network_label = (
-        "Ethereum Sepolia" if testnet_mode and asset == "ETH"
-        else "BNB Smart Chain Testnet" if testnet_mode and asset == "BNB"
-        else "Solana Devnet" if testnet_mode and asset == "SOL"
-        else "Ethereum" if asset == "ETH"
-        else "BNB Smart Chain" if asset == "BNB"
-        else "Solana Devnet" if testnet_mode and asset == "SOL"
-        else "TON Testnet" if testnet_mode and asset == "TON"
-        else "Ethereum" if asset == "ETH"
-        else "BNB Smart Chain" if asset == "BNB"
-        else "TON Mainnet" if asset == "TON"
-        else "Solana"
-    )
+    if chain_id is None and testnet_mode and asset == "ETH":
+        network_label = "Ethereum Sepolia"
+    elif chain_id is None and testnet_mode and asset == "BNB":
+        network_label = "BNB Smart Chain Testnet"
+    elif chain_id is None and testnet_mode and asset == "SOL":
+        network_label = "Solana Devnet"
+    elif chain_id is None and testnet_mode and asset == "TON":
+        network_label = "TON Testnet"
+    else:
+        network_label = str(network_choice["name"])
+    pending["asset"] = asset
+    pending["network_id"] = network_id
+    pending["chain_id"] = int(chain_id) if chain_id is not None else None
+    pending["network_label"] = network_label
+    pending["step"] = "address"
     await _gas_edit_text(call.message,
         f"<b>Buy {asset} · {network_label}</b>\n\n"
         f"Enter the destination wallet address to receive your {asset}.",
@@ -9370,14 +9374,9 @@ async def gas_buy_choose_asset(call: CallbackQuery):
 async def _native_gas_quote_text(quote_row: dict) -> str:
     asset = str(quote_row["asset"])
     network = str(quote_row["network"])
-    network_label = (
-        "Testnet"
-        if any(term in network.lower() for term in ("testnet", "sepolia", "devnet"))
-        else "Mainnet"
-    )
     return (
         f"<b>Confirm {html.escape(asset)} Gas</b>\n\n"
-        f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\n\n"
+        f"<b>Network:</b> <code>{html.escape(network)}</code>\n\n"
         f"<b>To:</b> <code>{html.escape(str(quote_row['destination_address']))}</code>\n\n"
         f"<b>Receive:</b> <code>{format_native_amount(quote_row['native_amount'])} {html.escape(asset)}</code>\n\n"
         f"<b>Fees:</b> <code>${Decimal(str(quote_row['service_fee_usd'])):,.2f} + "
@@ -9395,7 +9394,8 @@ async def _refresh_native_gas_quote_once(telegram_id: int, quote_row: dict) -> d
     market_price = await gas_price_service.get_market_price_usd(asset)
     base_quote = calculate_gas_quote(asset, usd_amount, market_price)
     estimate = await native_gas_adapter.estimate_transfer(
-        asset, destination, base_quote.native_amount, market_price
+        asset, destination, base_quote.native_amount, market_price,
+        chain_id=int(quote_row["chain_id"]) if quote_row.get("chain_id") is not None else None,
     )
     refreshed = calculate_gas_quote(
         asset, usd_amount, market_price,
@@ -18343,7 +18343,8 @@ async def generate_from_text(
                 market_price = await gas_price_service.get_market_price_usd(asset)
                 base_quote = calculate_gas_quote(asset, usd_amount, market_price)
                 estimate = await native_gas_adapter.estimate_transfer(
-                    asset, destination, base_quote.native_amount, market_price
+                    asset, destination, base_quote.native_amount, market_price,
+                    chain_id=int(pending["chain_id"]) if pending.get("chain_id") is not None else None,
                 )
                 quote = calculate_gas_quote(
                     asset, usd_amount, market_price,
