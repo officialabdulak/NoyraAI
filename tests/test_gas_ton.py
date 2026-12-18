@@ -18,7 +18,7 @@ class TonNativeGasAdapterTests(unittest.TestCase):
     def test_ton_uses_toncenter_not_alchemy(self):
         self.assertEqual(
             self.adapter._network()["base_url"],
-            "https://testnet.toncenter.com/api/v2",
+            "https://toncenter.com/api/v2",
         )
         self.assertIn("toncenter.com", self.adapter._network()["base_url"])
         self.assertNotIn("alchemy", self.adapter._network()["base_url"].lower())
@@ -27,7 +27,7 @@ class TonNativeGasAdapterTests(unittest.TestCase):
         self.assertGreater(TON_NETWORK_FEE_RESERVE, Decimal("0"))
 
     def test_v5_network_id_is_selected_from_network_mode(self):
-        self.assertEqual(self.adapter._sdk_network(), NetworkGlobalID.TESTNET)
+        self.assertEqual(self.adapter._sdk_network(), NetworkGlobalID.MAINNET)
 
     def test_v5_address_normalization_ignores_bounceable_flag(self):
         raw = "0:" + ("11" * 32)
