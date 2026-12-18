@@ -8634,17 +8634,17 @@ async def gas_deposit_start(call: CallbackQuery):
     _pending_gas_deposit_messages.pop(telegram_id, None)
     await call.message.edit_text(
         "<b>Deposit USD Gas</b>\n\n"
-        "Choose an amount. $1 = ₦1,600.",
+        "Choose an amount.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="$500", callback_data="gas:amount:500"),
-                InlineKeyboardButton(style="success", text="$1,000", callback_data="gas:amount:1000"),
+                InlineKeyboardButton(style="success", text="₦500", callback_data="gas:amount:500"),
+                InlineKeyboardButton(style="success", text="₦1,000", callback_data="gas:amount:1000"),
             ],
             [InlineKeyboardButton(style="success", text="Custom", callback_data="gas:amount:custom")],
             [
-                InlineKeyboardButton(style="success", text="$2,500", callback_data="gas:amount:2500"),
-                InlineKeyboardButton(style="success", text="$5,000", callback_data="gas:amount:5000"),
+                InlineKeyboardButton(style="success", text="₦2,500", callback_data="gas:amount:2500"),
+                InlineKeyboardButton(style="success", text="₦5,000", callback_data="gas:amount:5000"),
             ],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")],
         ]),
@@ -8666,7 +8666,7 @@ async def gas_deposit_amount_choice(call: CallbackQuery):
             "message_id": int(call.message.message_id),
         }
         await call.message.edit_text(
-            "<b>Custom USD Gas Deposit</b>\n\nEnter your USD amount.",
+            "<b>Custom Gas Deposit</b>\n\nEnter an amount in ₦.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="← Back", callback_data="gas:deposit")
@@ -8677,9 +8677,9 @@ async def gas_deposit_amount_choice(call: CallbackQuery):
     if choice not in {"500", "1000", "2500", "5000"}:
         await call.answer("Invalid deposit amount.", show_alert=True)
         return
-    usd_amount = normalize_usd(choice)
-    naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN")
-    naira_credit_usd = naira_to_usd(naira_amount)
+    naira_amount = Decimal(choice)
+    usd_amount = naira_to_usd(naira_amount)
+    naira_credit_usd = usd_amount
     await call.message.edit_text(
         "<b>Choose Gas Deposit Method</b>\n\n"
         f"USD value: <code>${usd_amount:,.2f}</code>\n"
@@ -17850,12 +17850,13 @@ async def generate_from_text(
             )
             return
         try:
-            usd_amount = normalize_usd(raw)
-            if usd_amount > Decimal("100000000"):
-                raise GasError("The maximum Gas deposit is $100,000,000.")
+            naira_amount = Decimal(raw.replace(",", "").replace("₦", "").strip())
+            if not naira_amount.is_finite() or naira_amount <= 0 or naira_amount > Decimal("160000000000"):
+                raise GasError("Enter a valid amount up to ₦160,000,000,000.")
+            usd_amount = naira_to_usd(naira_amount)
         except (GasError, InvalidOperation, ValueError):
             await message.bot.edit_message_text(
-                "<b>Invalid Gas deposit amount.</b>\n\nEnter a positive USD amount up to $100,000,000.",
+                "<b>Invalid Gas deposit amount.</b>\n\nEnter a positive amount in ₦ up to ₦160,000,000,000.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
@@ -17868,8 +17869,7 @@ async def generate_from_text(
             logger.debug("Could not delete Gas deposit amount message for Telegram ID %s", telegram_id)
         _pending_gas_deposits.discard(telegram_id)
         _pending_gas_deposit_messages.pop(telegram_id, None)
-        naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN")
-        naira_credit_usd = naira_to_usd(naira_amount)
+        naira_credit_usd = usd_amount
         await message.bot.edit_message_text(
             "<b>Choose Gas Deposit Method</b>\n\n"
             f"USD value: <code>${usd_amount:,.2f}</code>\n"
