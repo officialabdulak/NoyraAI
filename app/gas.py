@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_CEILING
 from typing import Any
 
+from .config import get_settings
 from .db import pool
 
 
@@ -40,18 +41,30 @@ def naira_to_usd(amount_ngn: Decimal | int | str) -> Decimal:
 class GasService:
     """USD-denominated Gas balance, fully isolated from Noyra Credits."""
 
+    @staticmethod
+    def _test_mode_enabled() -> bool:
+        settings = get_settings()
+        return bool(
+            settings.GAS_TEST_CREDITS_ENABLED
+            and settings.GAS_NATIVE_PURCHASES_ENABLED
+            and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
+        )
+
     async def get_balance(self, telegram_id: int) -> Decimal:
+        test_mode = self._test_mode_enabled()
+        accounts_table = "gas_test_accounts" if test_mode else "gas_accounts"
         row = await pool().fetchrow(
-            """INSERT INTO gas_accounts(telegram_id) VALUES($1)
-               ON CONFLICT(telegram_id) DO UPDATE SET updated_at=gas_accounts.updated_at
-               RETURNING balance_usd""",
+            f"""INSERT INTO {accounts_table}(telegram_id) VALUES($1)
+                ON CONFLICT(telegram_id) DO UPDATE SET updated_at={accounts_table}.updated_at
+                RETURNING balance_usd""",
             int(telegram_id),
         )
         return Decimal(str(row["balance_usd"]))
 
-
     async def grant_test_credit(self, telegram_id: int, amount_usd: Decimal | int | str) -> Decimal:
-        """Grant a Super Admin's own test-only USD Gas balance with an auditable ledger entry."""
+        """Grant test funds only to the isolated test account and ledger."""
+        if not self._test_mode_enabled():
+            raise GasError("Test USD Gas credits are not enabled in testnet-only mode.")
         amount = normalize_usd(amount_usd)
         if amount > Decimal("1000"):
             raise GasError("A test credit grant cannot exceed $1,000.")
@@ -59,20 +72,20 @@ class GasService:
         async with pool().acquire() as conn:
             async with conn.transaction():
                 await conn.execute(
-                    "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
+                    "INSERT INTO gas_test_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
                     int(telegram_id),
                 )
                 account = await conn.fetchrow(
-                    "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    "SELECT balance_usd FROM gas_test_accounts WHERE telegram_id=$1 FOR UPDATE",
                     int(telegram_id),
                 )
                 new_balance = Decimal(str(account["balance_usd"])) + amount
                 await conn.execute(
-                    "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
+                    "UPDATE gas_test_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
                     int(telegram_id), new_balance,
                 )
                 await conn.execute(
-                    """INSERT INTO gas_ledger(
+                    """INSERT INTO gas_test_ledger(
                            telegram_id,amount_usd,balance_after_usd,entry_type,
                            reference,description,metadata
                        ) VALUES($1,$2,$3,'adjustment',$4,$5,$6::jsonb)""",
@@ -155,12 +168,18 @@ class GasService:
                     raise GasError("This Gas quote is no longer available.")
                 if quote["expires_at"] <= datetime.now(timezone.utc):
                     raise GasError("This Gas quote has expired. Request a fresh quote.")
+                settings = get_settings()
+                test_mode = self._test_mode_enabled()
+                if settings.GAS_TEST_CREDITS_ENABLED and not test_mode:
+                    raise GasError("Test credits are locked unless native purchases are enabled in testnet-only mode.")
+                accounts_table = "gas_test_accounts" if test_mode else "gas_accounts"
+                ledger_table = "gas_test_ledger" if test_mode else "gas_ledger"
                 await conn.execute(
-                    "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
+                    f"INSERT INTO {accounts_table}(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
                     int(telegram_id),
                 )
                 account = await conn.fetchrow(
-                    "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    f"SELECT balance_usd FROM {accounts_table} WHERE telegram_id=$1 FOR UPDATE",
                     int(telegram_id),
                 )
                 current = Decimal(str(account["balance_usd"]))
@@ -169,35 +188,37 @@ class GasService:
                     raise GasError("Insufficient USD Gas balance.")
                 new_balance = current - debit
                 await conn.execute(
-                    "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
+                    f"UPDATE {accounts_table} SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
                     int(telegram_id), new_balance,
                 )
                 reference = f"gas-purchase:{normalized_id}"
+                ledger_metadata = {
+                    "quote_id": str(normalized_id),
+                    "asset": str(quote["asset"]),
+                    "network": str(quote["network"]),
+                    "destination": str(quote["destination_address"]),
+                    "requested_usd": str(quote["requested_usd"]),
+                    "service_fee_usd": str(quote["service_fee_usd"]),
+                    "network_fee_usd": str(quote["network_fee_usd"]),
+                    "total_debit_usd": str(debit),
+                    "test_only": test_mode,
+                }
                 await conn.execute(
-                    """INSERT INTO gas_ledger(
+                    f"""INSERT INTO {ledger_table}(
                            telegram_id,amount_usd,balance_after_usd,entry_type,
                            reference,description,metadata
                        ) VALUES($1,$2,$3,'gas_purchase',$4,$5,$6::jsonb)
                        ON CONFLICT(reference) DO NOTHING""",
                     int(telegram_id), -debit, new_balance, reference,
                     f"Noyra Gas purchase · {str(quote['asset'])}",
-                    json.dumps({
-                        "quote_id": str(normalized_id),
-                        "asset": str(quote["asset"]),
-                        "network": str(quote["network"]),
-                        "destination": str(quote["destination_address"]),
-                        "requested_usd": str(quote["requested_usd"]),
-                        "service_fee_usd": str(quote["service_fee_usd"]),
-                        "network_fee_usd": str(quote["network_fee_usd"]),
-                        "total_debit_usd": str(debit),
-                    }),
+                    json.dumps(ledger_metadata),
                 )
                 updated = await conn.fetchrow(
                     """UPDATE gas_purchase_quotes
-                       SET status='reserved',updated_at=NOW()
+                       SET status='reserved',test_only=$2,updated_at=NOW()
                        WHERE id=$1 AND status='quoted'
                        RETURNING *""",
-                    normalized_id,
+                    normalized_id, test_mode,
                 )
                 if not updated:
                     raise GasError("This Gas quote was already reserved.")
@@ -400,21 +421,24 @@ class GasService:
                     + actual_fee_usd
                 ).quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
                 if fee_refund > 0:
+                    test_only = bool(quote.get("test_only", False))
+                    accounts_table = "gas_test_accounts" if test_only else "gas_accounts"
+                    ledger_table = "gas_test_ledger" if test_only else "gas_ledger"
                     await conn.execute(
-                        "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
+                        f"INSERT INTO {accounts_table}(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
                         int(telegram_id),
                     )
                     account = await conn.fetchrow(
-                        "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
+                        f"SELECT balance_usd FROM {accounts_table} WHERE telegram_id=$1 FOR UPDATE",
                         int(telegram_id),
                     )
                     new_balance = Decimal(str(account["balance_usd"])) + fee_refund
                     await conn.execute(
-                        "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
+                        f"UPDATE {accounts_table} SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
                         int(telegram_id), new_balance,
                     )
                     await conn.execute(
-                        """INSERT INTO gas_ledger(
+                        f"""INSERT INTO {ledger_table}(
                                telegram_id,amount_usd,balance_after_usd,entry_type,
                                reference,description,metadata
                            ) VALUES($1,$2,$3,'refund',$4,$5,$6::jsonb)
@@ -427,6 +451,7 @@ class GasService:
                             "quoted_network_fee_usd": str(reserved_fee_usd),
                             "actual_network_fee_usd": str(actual_fee_usd),
                             "actual_network_fee_native": str(actual_fee_native),
+                            "test_only": test_only,
                         }),
                     )
                 row = await conn.fetchrow(
@@ -465,9 +490,12 @@ class GasService:
                 if not quote:
                     raise GasError("This Gas purchase could not be found.")
                 status = str(quote["status"])
+                test_only = bool(quote.get("test_only", False))
+                accounts_table = "gas_test_accounts" if test_only else "gas_accounts"
+                ledger_table = "gas_test_ledger" if test_only else "gas_ledger"
                 if status == "refunded":
                     balance = await conn.fetchval(
-                        "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1",
+                        f"SELECT balance_usd FROM {accounts_table} WHERE telegram_id=$1",
                         int(telegram_id),
                     )
                     return Decimal(str(balance or 0))
@@ -476,11 +504,11 @@ class GasService:
                 if status not in {"reserved", "broadcast", "failed"}:
                     raise GasError("This Gas purchase has no reserved balance to refund.")
                 await conn.execute(
-                    "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
+                    f"INSERT INTO {accounts_table}(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
                     int(telegram_id),
                 )
                 account = await conn.fetchrow(
-                    "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    f"SELECT balance_usd FROM {accounts_table} WHERE telegram_id=$1 FOR UPDATE",
                     int(telegram_id),
                 )
                 actual_fee_native = Decimal(str(actual_network_fee_native))
@@ -494,11 +522,11 @@ class GasService:
                 refund_amount = normalize_usd(Decimal(str(quote["total_debit_usd"])) - actual_fee_usd)
                 new_balance = Decimal(str(account["balance_usd"])) + refund_amount
                 await conn.execute(
-                    "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
+                    f"UPDATE {accounts_table} SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
                     int(telegram_id), new_balance,
                 )
                 await conn.execute(
-                    """INSERT INTO gas_ledger(
+                    f"""INSERT INTO {ledger_table}(
                            telegram_id,amount_usd,balance_after_usd,entry_type,
                            reference,description,metadata
                        ) VALUES($1,$2,$3,'refund',$4,$5,$6::jsonb)
@@ -512,6 +540,7 @@ class GasService:
                         "actual_network_fee_native": str(actual_fee_native),
                         "actual_network_fee_usd": str(actual_fee_usd),
                         "refunded_usd": str(refund_amount),
+                        "test_only": test_only,
                     }),
                 )
                 await conn.execute(
