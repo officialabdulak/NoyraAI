@@ -9430,7 +9430,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
                 await _gas_edit_text(
                     call.message,
-                    "<b>Gas quote expired</b>\\n\\n"
+                    "<b>Gas quote expired</b>\n\n"
                     "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9483,7 +9483,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 await call.answer(str(retry_exc), show_alert=True)
                 await _gas_edit_text(
                     call.message,
-                    f"<b>Gas quote unavailable.</b>\\n\\n{html.escape(str(retry_exc))}",
+                    f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(retry_exc))}",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -9494,7 +9494,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             await call.answer(str(exc), show_alert=True)
             await _gas_edit_text(
                 call.message,
-                f"<b>Gas quote unavailable.</b>\\n\\n{html.escape(str(exc))}",
+                f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
