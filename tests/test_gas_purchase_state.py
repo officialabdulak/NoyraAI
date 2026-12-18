@@ -7,6 +7,19 @@ from web3 import Web3
 
 import app.gas as gas_module
 from app.gas import GasError, GasService
+
+@pytest.fixture(autouse=True)
+def default_gas_settings(monkeypatch):
+    monkeypatch.setattr(
+        gas_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            GAS_TEST_CREDITS_ENABLED=False,
+            GAS_NATIVE_PURCHASES_ENABLED=False,
+            GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+            super_admin_ids={123},
+        ),
+    )
 from app.gas_networks import (
     EvmNativeGasAdapter,
     SolanaNativeGasAdapter,
@@ -103,10 +116,12 @@ class FakeTransaction:
 
 
 class FakeConnection:
-    def __init__(self, quote, balance):
+    def __init__(self, quote, balance, test_balance="0"):
         self.quote = quote
         self.balance = Decimal(str(balance))
+        self.test_balance = Decimal(str(test_balance))
         self.ledger = []
+        self.test_ledger = []
         self.executed = []
 
     def transaction(self):
@@ -115,10 +130,14 @@ class FakeConnection:
     async def fetchrow(self, sql, *args):
         if "SELECT * FROM gas_purchase_quotes" in sql:
             return dict(self.quote)
+        if "SELECT balance_usd FROM gas_test_accounts" in sql:
+            return {"balance_usd": self.test_balance}
         if "SELECT balance_usd FROM gas_accounts" in sql:
             return {"balance_usd": self.balance}
         if "UPDATE gas_purchase_quotes" in sql and "status='reserved'" in sql:
             self.quote["status"] = "reserved"
+            if "test_only=$2" in sql:
+                self.quote["test_only"] = bool(args[1])
             return dict(self.quote)
         if "UPDATE gas_purchase_quotes" in sql and "status='completed'" in sql:
             self.quote["status"] = "completed"
@@ -126,16 +145,18 @@ class FakeConnection:
             self.quote["actual_network_fee_usd"] = args[3]
             self.quote["actual_total_debit_usd"] = args[4]
             return dict(self.quote)
-        if "SELECT balance_usd FROM gas_accounts" in sql:
-            return {"balance_usd": self.balance}
         return None
 
     async def execute(self, sql, *args):
         self.executed.append((sql, args))
         if "UPDATE gas_accounts SET balance_usd" in sql:
             self.balance = Decimal(str(args[1]))
+        if "UPDATE gas_test_accounts SET balance_usd" in sql:
+            self.test_balance = Decimal(str(args[1]))
         if "INSERT INTO gas_ledger" in sql:
             self.ledger.append((sql, args))
+        if "INSERT INTO gas_test_ledger" in sql:
+            self.test_ledger.append((sql, args))
         return "OK"
 
 
@@ -165,6 +186,7 @@ def _quote_row(status="quoted", expires_in_seconds=60, total="10.20000000"):
         "telegram_id": 123,
         "asset": "ETH",
         "network": "Ethereum",
+        "chain_id": 1,
         "destination_address": "0x0000000000000000000000000000000000000001",
         "requested_usd": Decimal("10"),
         "service_fee_usd": Decimal("0.20"),
@@ -190,6 +212,90 @@ def test_reserve_purchase_atomically_debits_gas_and_writes_one_ledger_entry(monk
     assert len(conn.ledger) == 1
     assert conn.ledger[0][1][1] == Decimal("-10.20000000")
     assert conn.ledger[0][1][3] == f"gas-purchase:{quote['id']}"
+
+
+def test_grant_test_credit_touches_only_test_account_and_ledger(monkeypatch):
+    quote = _quote_row()
+    conn = FakeConnection(quote, "8")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=True,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
+    ))
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    balance = asyncio.run(GasService().grant_test_credit(123, "10"))
+
+    assert balance == Decimal("10")
+    assert conn.balance == Decimal("8")
+    assert conn.test_balance == Decimal("10")
+    assert not conn.ledger
+    assert len(conn.test_ledger) == 1
+    assert conn.test_ledger[0][1][1] == Decimal("10")
+
+
+def test_test_credit_reserve_uses_only_isolated_test_account_and_ledger(monkeypatch):
+    quote = _quote_row()
+    quote["network"] = "Ethereum Sepolia"
+    quote["chain_id"] = 11155111
+    conn = FakeConnection(quote, "25", test_balance="25")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=True,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
+    ))
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    result = asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
+
+    assert result["test_only"] is True
+    assert conn.balance == Decimal("25")
+    assert conn.test_balance == Decimal("14.80000000")
+    assert not conn.ledger
+    assert len(conn.test_ledger) == 1
+    assert conn.test_ledger[0][1][1] == Decimal("-10.20000000")
+
+
+def test_test_credit_mode_blocks_non_admin_native_spending(monkeypatch):
+    quote = _quote_row()
+    quote["network"] = "Ethereum Sepolia"
+    quote["chain_id"] = 11155111
+    conn = FakeConnection(quote, "25", test_balance="25")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=True,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
+    ))
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    with pytest.raises(GasError, match="locked"):
+        asyncio.run(GasService().reserve_purchase(456, str(quote["id"])))
+
+    assert conn.balance == Decimal("25")
+    assert conn.test_balance == Decimal("25")
+    assert not conn.ledger and not conn.test_ledger
+
+
+def test_test_credit_mode_rejects_mainnet_quote_without_touching_either_balance(monkeypatch):
+    quote = _quote_row()
+    conn = FakeConnection(quote, "25")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=True,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
+    ))
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    with pytest.raises(GasError, match="testnet quote"):
+        asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
+
+    assert conn.balance == Decimal("25")
+    assert conn.test_balance == Decimal("0")
+    assert not conn.ledger and not conn.test_ledger
 
 
 def test_reserve_purchase_rejects_insufficient_balance_without_debit(monkeypatch):
