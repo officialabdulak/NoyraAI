@@ -63,6 +63,7 @@ class _FakeAsyncClient:
     def __init__(self, response):
         self.response = response
         self.calls = 0
+        self.last_kwargs = {}
 
     async def __aenter__(self):
         return self
@@ -70,8 +71,9 @@ class _FakeAsyncClient:
     async def __aexit__(self, *_args):
         return False
 
-    async def get(self, *_args, **_kwargs):
+    async def get(self, *_args, **kwargs):
         self.calls += 1
+        self.last_kwargs = kwargs
         return self.response
 
 
@@ -88,6 +90,23 @@ class GasPriceServiceCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first, Decimal("900"))
         self.assertEqual(second, first)
         self.assertEqual(client.calls, 1)
+
+    async def test_coingecko_key_is_sent_as_demo_api_header(self):
+        from app.gas_pricing import GasPriceService
+        from app.config import get_settings
+
+        client = _FakeAsyncClient(_FakePriceResponse())
+        service = GasPriceService()
+        settings = get_settings()
+        previous = settings.COINGECKO_API_KEY
+        settings.COINGECKO_API_KEY = "demo-test-key"
+        try:
+            with patch("app.gas_pricing.httpx.AsyncClient", return_value=client):
+                await service.get_market_price_usd("BNB")
+        finally:
+            settings.COINGECKO_API_KEY = previous
+
+        self.assertEqual(client.last_kwargs["headers"]["x-cg-demo-api-key"], "demo-test-key")
 
     async def test_rate_limit_uses_retry_after_and_prevents_retry_storm(self):
         from app.gas_pricing import GasPriceService
