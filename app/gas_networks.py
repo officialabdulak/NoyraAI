@@ -695,6 +695,11 @@ class NativeGasAdapter:
         self.evm = EvmNativeGasAdapter()
         self.solana = SolanaNativeGasAdapter()
 
+    def validate_native_destination(self, asset: str, destination: str) -> str:
+        if str(asset).upper() == "SOL":
+            return self.solana.validate_destination(destination)
+        return validate_native_destination(asset, destination)
+
     async def estimate_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferEstimate:
         if str(asset).upper() == "SOL":
             return await self.solana.estimate_transfer(asset, *args, **kwargs)

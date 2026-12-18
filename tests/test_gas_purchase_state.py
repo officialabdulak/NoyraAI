@@ -10,6 +10,7 @@ from app.gas import GasError, GasService
 from app.gas_networks import (
     EvmNativeGasAdapter,
     SolanaNativeGasAdapter,
+    native_gas_adapter,
     supported_native_assets,
     GasNetworkError,
     supported_evm_assets,
@@ -333,3 +334,10 @@ def test_solana_devnet_is_the_default_network(monkeypatch):
     assert network["network"] == "Solana Devnet"
     assert network["chain_id"] == 101
     assert network["rpc_url"] == "https://api.devnet.solana.com"
+
+
+def test_native_adapter_dispatches_destination_validation_by_asset():
+    sol_address = "11111111111111111111111111111111"
+    assert native_gas_adapter.validate_native_destination("SOL", sol_address) == sol_address
+    evm_address = "0x0000000000000000000000000000000000000001"
+    assert native_gas_adapter.validate_native_destination("ETH", evm_address)
