@@ -113,6 +113,7 @@ class Settings(BaseSettings):
     SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"
     GAS_NATIVE_PURCHASES_ENABLED: bool = False
     GAS_NATIVE_PURCHASES_TESTNET_ONLY: bool = True
+    GAS_TEST_CREDITS_ENABLED: bool = False
     ETHEREUM_SEPOLIA_RPC_URL: str = "https://ethereum-sepolia-rpc.publicnode.com"
     BNB_TESTNET_RPC_URL: str = "https://data-seed-prebsc-1-s1.binance.org:8545"
     TREASURY_ADDRESS: str = ""
