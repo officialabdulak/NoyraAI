@@ -9698,7 +9698,10 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     try:
         reserved = await gas_service.reserve_purchase(call.from_user.id, quote_id)
     except GasError as exc:
-        if "insufficient usd gas balance" in str(exc).lower():
+        if (
+            "insufficient usd gas balance" in str(exc).lower()
+            and not (bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) and is_super_admin)
+        ):
             try:
                 await gas_service.begin_native_payment(call.from_user.id, quote_id)
                 checkout = await paystack_service.create_native_gas_checkout(
