@@ -33,7 +33,7 @@ from app.gas_pricing import calculate_gas_quote
 
 
 def test_only_evm_assets_are_enabled_in_the_current_native_adapter():
-    assert supported_evm_assets() == ("ETH", "BNB")
+    assert supported_evm_assets() == ("ETH", "BNB", "POL", "AVAX", "CELO", "XDAI", "MNT", "S")
 
 
 def test_native_destination_validation_is_chain_specific():
@@ -81,7 +81,7 @@ def test_evm_fee_estimate_uses_the_selected_network_and_hot_wallet(monkeypatch):
 
     fake_w3 = SimpleNamespace(eth=FakeEth())
 
-    async def fake_web3(asset):
+    async def fake_web3(asset, chain_id=None):
         assert asset == "ETH"
         return fake_w3, {
             "network": "Ethereum",
