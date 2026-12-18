@@ -134,6 +134,12 @@ class FakeConnection:
             return {"balance_usd": self.test_balance}
         if "SELECT balance_usd FROM gas_accounts" in sql:
             return {"balance_usd": self.balance}
+        if "UPDATE gas_purchase_quotes" in sql and "SET status='paid_reserved'" in sql:
+            self.quote["status"] = "paid_reserved"
+            return dict(self.quote)
+        if "UPDATE gas_purchase_quotes" in sql and "SET status='payment_pending'" in sql:
+            self.quote["status"] = "payment_pending"
+            return dict(self.quote)
         if "UPDATE gas_purchase_quotes" in sql and "status='reserved'" in sql:
             self.quote["status"] = "reserved"
             if "test_only=$2" in sql:
@@ -693,3 +699,50 @@ def test_format_native_amount_is_compact_and_preserves_tiny_nonzero_values(raw, 
     from app.gas import format_native_amount
 
     assert format_native_amount(raw) == expected
+
+
+
+def test_begin_native_payment_keeps_quote_and_extends_checkout_window(monkeypatch):
+    quote = _quote_row()
+    conn = FakeConnection(quote, "0")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    result = asyncio.run(GasService().begin_native_payment(123, str(quote["id"])))
+
+    assert result["status"] == "payment_pending"
+    assert conn.balance == Decimal("0")
+    assert not conn.ledger
+
+
+def test_verified_naira_payment_claims_quote_without_debiting_usd_gas(monkeypatch):
+    quote = _quote_row(status="payment_pending")
+    quote["payment_reference"] = "NOYRA-TEST"
+    conn = FakeConnection(quote, "0")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    result = asyncio.run(
+        GasService().reserve_paid_native_purchase(123, str(quote["id"]), "NOYRA-TEST")
+    )
+
+    assert result["status"] == "paid_reserved"
+    assert conn.balance == Decimal("0")
+    assert not conn.ledger and not conn.test_ledger
+
+
+def test_naira_paid_native_order_cannot_be_refunded_as_usd_gas(monkeypatch):
+    quote = _quote_row(status="broadcast")
+    quote["payment_reference"] = "NOYRA-TEST"
+    quote["tx_hash"] = "0xpaid"
+    conn = FakeConnection(quote, "0")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    with pytest.raises(GasError, match="Paystack refund reconciliation"):
+        asyncio.run(
+            GasService().refund_purchase(
+                123, str(quote["id"]), "confirmed chain failure",
+                confirmed_failure=True,
+            )
+        )
+
+    assert conn.balance == Decimal("0")
+    assert not conn.ledger and not conn.test_ledger
