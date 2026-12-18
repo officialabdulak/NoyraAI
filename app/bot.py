@@ -8520,6 +8520,7 @@ def _gas_purchase_complete_message(quote: dict[str, Any], balance: Decimal) -> s
         "",
         "━━━━━━━━━━━━━━━━━━",
         "<b>TRANSACTION RECEIPT</b>",
+        f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>",
     ]
     if actual_fee is not None:
         lines.append(
@@ -8575,6 +8576,7 @@ async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
         "<b>Native Gas Purchase</b>\n\n"
         f"<b>Buyer:</b> <code>{int(quote['telegram_id'])}</code>\n"
         f"<b>Asset:</b> <code>{html.escape(str(quote['asset']))}</code>\n"
+        f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
         f"<b>Delivered:</b> <code>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
         f"<b>Total debit:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>\n"
         f"{tx_link}"
