@@ -104,7 +104,6 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
             "rpc_setting": "BASE_SEPOLIA_RPC_URL",
             "explorer": "https://sepolia.basescan.org",
         }
-    settings = get_settings()
     testnet = {
         "ETH": {
             **base,
@@ -127,6 +126,7 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
         if int(chain_id) == int(testnet["chain_id"]):
             return dict(testnet)
         return None
+    settings = get_settings()
     return dict(testnet if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else base)
 
 def validate_native_destination(asset: str, destination: str) -> str:
