@@ -770,7 +770,9 @@ class NativeGasAdapter:
         if str(asset).upper() == "SOL":
             return await self.solana.estimate_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "TON":
-            return await self.ton.estimate_transfer(asset, *args, **kwargs)
+            # chain_id is EVM-only; the TON adapter does not accept it.
+            ton_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
+            return await self.ton.estimate_transfer(asset, *args, **ton_kwargs)
         return await self.evm.estimate_transfer(asset, *args, **kwargs)
 
     async def broadcast_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult:
