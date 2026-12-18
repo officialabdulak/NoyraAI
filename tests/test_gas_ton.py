@@ -2,7 +2,7 @@ import unittest
 from decimal import Decimal
 
 from app.gas_networks import supported_native_assets
-from ton_core import Address, NetworkGlobalID, WalletV5SubwalletID
+from ton_core import Address, NetworkGlobalID
 
 from app.gas_ton import TON_NETWORK_FEE_RESERVE, TonNativeGasAdapter
 
