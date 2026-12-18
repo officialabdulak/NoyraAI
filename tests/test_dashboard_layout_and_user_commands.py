@@ -1,0 +1,35 @@
+from pathlib import Path
+
+
+ROOT = Path(__file__).parents[1]
+
+
+def test_user_dashboard_button_rows_are_grouped_as_requested():
+    source = (ROOT / "app" / "bot.py").read_text()
+    start = source.index("async def _creator_home_keyboard(")
+    end = source.index("\n\ndef _subscription_tier_label", start)
+    keyboard = source[start:end]
+
+    assert 'text="𝕏 Boost", callback_data="xboost:open"' in keyboard
+    assert 'text="Gas", callback_data="gas:open"' in keyboard
+    assert 'text="My Credits", callback_data="credits:open"' in keyboard
+    assert 'text="My Plans", callback_data="user_plans:open"' in keyboard
+
+    first_row = keyboard.index('text="𝕏 Boost"')
+    gas = keyboard.index('text="Gas"')
+    second_row = keyboard.index('text="My Credits"')
+    plans = keyboard.index('text="My Plans"')
+    assert first_row < gas < second_row < plans
+
+
+def test_help_is_registered_and_sendvote_is_not_in_telegram_command_menu():
+    main_source = (ROOT / "app" / "main.py").read_text()
+    bot_source = (ROOT / "app" / "bot.py").read_text()
+    command_start = main_source.index("async def _register_bot_commands_until_success")
+    command_end = main_source.index("\n\nasync def ", command_start + 10)
+    command_block = main_source[command_start:command_end]
+
+    assert 'BotCommand(command="help"' in command_block
+    assert 'BotCommand(command="sendvote"' not in command_block
+    assert '@router.message(Command("help"))' in bot_source
+    assert '@router.message(Command("sendvote"))' in (ROOT / "app" / "feature_vote.py").read_text()
