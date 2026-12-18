@@ -633,7 +633,7 @@ class SolanaNativeGasAdapter:
             raise GasNetworkError("The Solana hot-wallet balance no longer covers this quote.")
         raw = bytes(tx)
         signature = str(tx.signatures[0])
-        encrypted = EvmNativeGasAdapter()._fernet().encrypt(raw).decode("utf-8")
+        encrypted = _fernet().encrypt(raw).decode("utf-8")
         await persist_before_broadcast(signature, encrypted)
         try:
             submitted = await self._rpc(

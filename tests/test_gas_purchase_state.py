@@ -447,3 +447,85 @@ def test_native_adapter_dispatches_destination_validation_by_asset():
     assert native_gas_adapter.validate_native_destination("SOL", sol_address) == sol_address
     evm_address = "0x0000000000000000000000000000000000000001"
     assert native_gas_adapter.validate_native_destination("ETH", evm_address)
+
+
+
+def test_solana_broadcast_encrypts_signed_transaction_with_shared_fernet(monkeypatch):
+    from app import gas_networks
+
+    adapter = SolanaNativeGasAdapter()
+    persisted = []
+
+    class FakeFernet:
+        def encrypt(self, raw):
+            assert raw == b"signed-solana-transaction"
+            return b"encrypted-solana-transaction"
+
+    class FakeKeypair:
+        def pubkey(self):
+            return "solana-hot-wallet"
+
+    class FakeTransaction:
+        signatures = ["solana-signature"]
+
+        def __bytes__(self):
+            return b"signed-solana-transaction"
+
+    monkeypatch.setattr(gas_networks, "_fernet", lambda: FakeFernet())
+    monkeypatch.setattr(adapter, "_keypair", lambda: FakeKeypair())
+    monkeypatch.setattr(adapter, "validate_destination", lambda _destination: "solana-destination")
+
+    async def fake_blockhash():
+        return "recent-blockhash", 123
+
+    async def fake_rpc(method, _params):
+        if method == "getFeeForMessage":
+            return {"value": 1}
+        if method == "getBalance":
+            return {"value": 2_000_000_000}
+        if method == "sendTransaction":
+            return "solana-signature"
+        raise AssertionError(f"Unexpected Solana RPC method: {method}")
+
+    async def fake_wait(_signature, estimate):
+        return gas_networks.NativeTransferResult(
+            tx_hash="solana-signature",
+            explorer_url=estimate.explorer_url,
+            gas_used=1,
+            effective_gas_price=1,
+            network_fee_native=Decimal("0.000000001"),
+        )
+
+    async def persist(signature, encrypted):
+        persisted.append((signature, encrypted))
+
+    monkeypatch.setattr(adapter, "_latest_blockhash", fake_blockhash)
+    monkeypatch.setattr(adapter, "_build_transaction", lambda *_args: (b"message", FakeTransaction()))
+    monkeypatch.setattr(adapter, "_rpc", fake_rpc)
+    monkeypatch.setattr(adapter, "_wait_for_result", fake_wait)
+
+    estimate = gas_networks.NativeTransferEstimate(
+        asset="SOL",
+        network="Solana Devnet",
+        chain_id=101,
+        explorer_url="https://explorer.solana.com",
+        wallet_address="solana-hot-wallet",
+        destination_address="solana-destination",
+        gas_limit=1,
+        max_fee_per_gas=100,
+        network_fee_native=Decimal("0.000001"),
+        network_fee_usd=Decimal("0.001"),
+    )
+
+    result = asyncio.run(
+        adapter.broadcast_transfer(
+            "SOL",
+            "solana-destination",
+            Decimal("1"),
+            estimate,
+            persist_before_broadcast=persist,
+        )
+    )
+
+    assert result.tx_hash == "solana-signature"
+    assert persisted == [("solana-signature", "encrypted-solana-transaction")]
