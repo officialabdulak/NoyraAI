@@ -63,7 +63,7 @@ from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
-from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
+from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd, format_native_amount
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
 from .volboo import VolbooError, volboo_service
@@ -8519,9 +8519,9 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
         actual_fee = quote.get("actual_network_fee_native")
         message = (
             "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
             f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
-            + (f"<b>Actual network fee:</b> <code>{html.escape(str(actual_fee))} {html.escape(str(quote['asset']))}</code>\n" if actual_fee is not None else "")
+            + (f"<b>Actual network fee:</b> <code>{html.escape(format_native_amount(actual_fee))} {html.escape(str(quote['asset']))}</code>\n" if actual_fee is not None else "")
             + f"<b>Total debited:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>\n"
             f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
             f"{tx_link}"
@@ -8558,7 +8558,7 @@ async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
         f"<b>Buyer:</b> <code>{int(quote['telegram_id'])}</code>\n"
         f"<b>Asset:</b> <code>{html.escape(str(quote['asset']))}</code>\n"
         f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
-        f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+        f"<b>Delivered:</b> <code>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
         f"<b>Total debit:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>\n"
         f"{tx_link}"
     )
@@ -8670,7 +8670,7 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                                 telegram_id,
                                 "<b>Gas transaction failed and was refunded.</b>\n\n"
                                 f"{html.escape(str(exc))}\n"
-                                + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(quote['asset']))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                                + (f"<b>Network fee paid:</b> <code>{format_native_amount(exc.actual_network_fee_native)} {html.escape(str(quote['asset']))}</code>\n" if exc.actual_network_fee_native > 0 else "")
                                 + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                                 parse_mode=ParseMode.HTML,
                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9266,9 +9266,9 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(refreshed.network)}</code>\n"
                     f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
                     f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${refreshed.market_price_usd:,.2f}</code>\n"
-                    f"<b>Native amount delivered:</b> <code>{refreshed.native_amount} {html.escape(asset)}</code>\n"
+                    f"<b>Native amount delivered:</b> <code>{format_native_amount(refreshed.native_amount)} {html.escape(asset)}</code>\n"
                     f"<b>Service fee (2%):</b> <code>${refreshed.service_fee_usd:,.2f}</code>\n"
-                    f"<b>Network fee:</b> <code>{refreshed.network_fee_native} {html.escape(asset)} · ${refreshed.network_fee_usd:,.2f}</code>\n"
+                    f"<b>Network fee:</b> <code>{format_native_amount(refreshed.network_fee_native)} {html.escape(asset)} · ${refreshed.network_fee_usd:,.2f}</code>\n"
                     f"<b>Total USD Gas debit:</b> <code>${refreshed.total_debit_usd:,.2f}</code>\n\n"
                     "<i>This refreshed quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
                     parse_mode=ParseMode.HTML,
@@ -9308,7 +9308,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         tx_link = f'<a href="{html.escape(_gas_transaction_url(reserved, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
         await _gas_edit_text(call.message,
             "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(str(reserved['native_amount']))} {html.escape(str(reserved['asset']))}</code>\n"
+            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(reserved['native_amount']))} {html.escape(str(reserved['asset']))}</code>\n"
             f"<b>Available balance:</b> <code>${balance:,.2f} USD</code>\n"
             f"{tx_link}",
             parse_mode=ParseMode.HTML,
@@ -9394,9 +9394,9 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         tx_url = _gas_transaction_url(completed, result.tx_hash)
         success_text = (
             "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(asset)}</code>\n"
+            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(completed['native_amount']))} {html.escape(asset)}</code>\n"
             f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
-            f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(asset)}</code>\n"
+            f"<b>Actual network fee:</b> <code>{format_native_amount(result.network_fee_native)} {html.escape(asset)}</code>\n"
             f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.2f} USD</code>\n"
             f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
             f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
@@ -9429,7 +9429,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 await _gas_edit_text(call.message,
                     "<b>Gas purchase failed and was refunded.</b>\n\n"
                     f"{html.escape(str(exc))}\n"
-                    + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                    + (f"<b>Network fee paid:</b> <code>{format_native_amount(exc.actual_network_fee_native)} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
                     + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9499,7 +9499,7 @@ async def gas_purchase_check(call: CallbackQuery):
         tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
         await _gas_edit_text(call.message,
             "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
             f"<b>Available balance:</b> <code>${balance:,.2f} USD</code>\n"
             f"{tx_link}",
             parse_mode=ParseMode.HTML,
@@ -9576,8 +9576,8 @@ async def gas_purchase_check(call: CallbackQuery):
         tx_url = _gas_transaction_url(completed, result.tx_hash)
         await _gas_edit_text(call.message,
             "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
-            f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(str(completed['asset']))}</code>\n"
+            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
+            f"<b>Actual network fee:</b> <code>{format_native_amount(result.network_fee_native)} {html.escape(str(completed['asset']))}</code>\n"
             f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.2f} USD</code>\n"
             f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
             f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>',
@@ -9602,7 +9602,7 @@ async def gas_purchase_check(call: CallbackQuery):
                 await _gas_edit_text(call.message,
                     "<b>Gas transaction failed and was refunded.</b>\n\n"
                     f"{html.escape(str(exc))}\n"
-                    + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                    + (f"<b>Network fee paid:</b> <code>{format_native_amount(exc.actual_network_fee_native)} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
                     + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9648,7 +9648,7 @@ async def gas_admin_buyers(call: CallbackQuery):
                 f"\n<code>{str(row['id'])[:8].upper()}</code> · <b>{html.escape(str(row['asset']))}</b>"
                 f"\nUser: <code>{int(row['telegram_id'])}</code>"
                 f"\nNetwork: {html.escape(str(row['network']))}"
-                f"\nDelivered: <code>{html.escape(str(row['native_amount']))} {html.escape(str(row['asset']))}</code>"
+                f"\nDelivered: <code>{html.escape(format_native_amount(row['native_amount']))} {html.escape(str(row['asset']))}</code>"
                 f"\nDebit: <code>${Decimal(str(row['final_debit_usd'])):,.2f}</code> · {html.escape(status)}{tx_link}"
             )
         body = "\n".join(lines)
@@ -17998,7 +17998,7 @@ async def generate_from_text(
                 f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(quote.network)}</code>\n"
                 f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
                 f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${quote.market_price_usd:,.2f}</code>\n"
-                f"<b>Native amount delivered:</b> <code>{quote.native_amount} {html.escape(asset)}</code>\n"
+                f"<b>Native amount delivered:</b> <code>{format_native_amount(quote.native_amount)} {html.escape(asset)}</code>\n"
                 f"<b>Service fee (2%):</b> <code>${quote.service_fee_usd:,.2f}</code>\n"
                 f"<b>Network fee:</b> <code>{quote.network_fee_native} {html.escape(asset)} · ${quote.network_fee_usd:,.2f}</code>\n"
                 f"<b>Total USD Gas debit:</b> <code>${quote.total_debit_usd:,.2f}</code>\n\n"
