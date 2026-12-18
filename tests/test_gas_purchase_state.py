@@ -9,6 +9,8 @@ import app.gas as gas_module
 from app.gas import GasError, GasService
 from app.gas_networks import (
     EvmNativeGasAdapter,
+    SolanaNativeGasAdapter,
+    supported_native_assets,
     GasNetworkError,
     supported_evm_assets,
     validate_native_destination,
@@ -292,3 +294,42 @@ def test_saved_chain_id_overrides_later_admin_network_mode(monkeypatch):
     assert gas_networks._network_config("ETH")["chain_id"] == 1
     assert gas_networks._network_config("ETH", 11155111)["chain_id"] == 11155111
     assert gas_networks._network_config("BNB", 97)["chain_id"] == 97
+
+
+def test_sol_is_enabled_only_with_a_separate_solana_adapter():
+    assert supported_native_assets() == ("ETH", "BNB", "SOL")
+    assert SolanaNativeGasAdapter().validate_destination(
+        "11111111111111111111111111111111"
+    ) == "11111111111111111111111111111111"
+
+
+def test_solana_rejects_evm_addresses_and_invalid_destinations():
+    adapter = SolanaNativeGasAdapter()
+    with pytest.raises(GasNetworkError):
+        adapter.validate_destination("0x0000000000000000000000000000000000000001")
+    with pytest.raises(GasNetworkError):
+        adapter.validate_destination("not-a-solana-address")
+
+
+def test_solana_wallet_key_validation_derives_public_address():
+    from solders.keypair import Keypair
+    adapter = SolanaNativeGasAdapter()
+    keypair = Keypair()
+    encoded = str(keypair)
+    assert adapter.validate_private_key(encoded) == str(keypair.pubkey())
+
+
+def test_solana_devnet_is_the_default_network(monkeypatch):
+    from app import gas_networks
+    monkeypatch.setattr(
+        gas_networks, "get_settings",
+        lambda: SimpleNamespace(
+            GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+            SOLANA_DEVNET_RPC_URL="https://api.devnet.solana.com",
+            SOLANA_MAINNET_RPC_URL="https://api.mainnet-beta.solana.com",
+        ),
+    )
+    network = SolanaNativeGasAdapter()._network()
+    assert network["network"] == "Solana Devnet"
+    assert network["chain_id"] == 101
+    assert network["rpc_url"] == "https://api.devnet.solana.com"

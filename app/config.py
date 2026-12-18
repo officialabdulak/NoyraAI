@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # Supplied directly by Railway and deliberately excluded from encrypted runtime config.
     WALLET_ENCRYPTION_KEY_PREVIOUS: str = ""
     GAS_WALLET_PRIVATE_KEY: str = ""
+    GAS_SOLANA_WALLET_PRIVATE_KEY: str = ""
+    SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
+    SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"
     GAS_NATIVE_PURCHASES_ENABLED: bool = False
     GAS_NATIVE_PURCHASES_TESTNET_ONLY: bool = True
     ETHEREUM_SEPOLIA_RPC_URL: str = "https://ethereum-sepolia-rpc.publicnode.com"

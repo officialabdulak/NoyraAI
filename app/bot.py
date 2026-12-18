@@ -64,7 +64,7 @@ from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
-from .gas_networks import GasNetworkError, NativeTransferEstimate, evm_native_gas_adapter, supported_evm_assets
+from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
@@ -8470,7 +8470,7 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                         network_fee_native=Decimal(str(quote["native_network_fee"])),
                         network_fee_usd=Decimal(str(quote["network_fee_usd"])),
                     )
-                    result = await evm_native_gas_adapter.reconcile_saved_transfer(
+                    result = await native_gas_adapter.reconcile_saved_transfer(
                         str(quote["asset"]), str(quote["destination_address"]),
                         Decimal(str(quote["native_amount"])), str(quote["tx_hash"]),
                         str(quote["encrypted_signed_tx"]), estimate,
@@ -8910,7 +8910,7 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         await call.answer("Start a new Gas purchase first.", show_alert=True)
         return
     asset = call.data.rsplit(":", 1)[-1].upper()
-    if asset not in supported_evm_assets():
+    if asset not in supported_native_assets():
         await call.answer(
             f"{asset} native purchases are not enabled yet. Its own wallet signer and receipt verifier are still being completed.",
             show_alert=True,
@@ -9000,7 +9000,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 destination = str(current_quote["destination_address"])
                 market_price = await gas_price_service.get_market_price_usd(asset)
                 base_quote = calculate_gas_quote(asset, usd_amount, market_price)
-                estimate = await evm_native_gas_adapter.estimate_transfer(
+                estimate = await native_gas_adapter.estimate_transfer(
                     asset, destination, base_quote.native_amount, market_price
                 )
                 refreshed = calculate_gas_quote(
@@ -9135,7 +9135,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 call.from_user.id, quote_id, tx_hash, encrypted_signed_tx
             )
 
-        result = await evm_native_gas_adapter.broadcast_transfer(
+        result = await native_gas_adapter.broadcast_transfer(
             asset, destination, Decimal(str(reserved["native_amount"])), estimate,
             persist_before_broadcast=persist_before_broadcast,
         )
@@ -9299,7 +9299,7 @@ async def gas_purchase_check(call: CallbackQuery):
     )
     await call.answer("Checking saved transaction…")
     try:
-        result = await evm_native_gas_adapter.reconcile_saved_transfer(
+        result = await native_gas_adapter.reconcile_saved_transfer(
             str(quote["asset"]), str(quote["destination_address"]),
             Decimal(str(quote["native_amount"])), str(quote["tx_hash"]),
             str(quote["encrypted_signed_tx"]), estimate,
@@ -17522,7 +17522,7 @@ async def generate_from_text(
             try:
                 market_price = await gas_price_service.get_market_price_usd(asset)
                 base_quote = calculate_gas_quote(asset, usd_amount, market_price)
-                estimate = await evm_native_gas_adapter.estimate_transfer(
+                estimate = await native_gas_adapter.estimate_transfer(
                     asset, destination, base_quote.native_amount, market_price
                 )
                 quote = calculate_gas_quote(
