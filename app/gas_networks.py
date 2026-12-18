@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING
 from typing import Any, Awaitable, Callable
@@ -23,6 +24,8 @@ import httpx
 
 from .config import get_settings
 
+
+logger = logging.getLogger(__name__)
 
 WEI_PER_NATIVE = Decimal(10) ** 18
 
