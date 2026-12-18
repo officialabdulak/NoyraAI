@@ -9702,6 +9702,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             "insufficient usd gas balance" in str(exc).lower()
             and not bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
         ):
+            checkout = None
             try:
                 await gas_service.begin_native_payment(call.from_user.id, quote_id)
                 checkout = await paystack_service.create_native_gas_checkout(
@@ -9737,6 +9738,11 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 )
                 await call.answer()
             except (GasError, PaystackError, ValueError) as payment_exc:
+                if checkout is None:
+                    try:
+                        await gas_service.release_uninitialized_native_payment(call.from_user.id, quote_id)
+                    except Exception:
+                        logger.exception("[GAS] Could not restore uninitialized Naira quote %s", quote_id)
                 logger.exception("[GAS] Could not create native Gas Naira checkout for quote %s", quote_id)
                 await call.answer(str(payment_exc)[:180], show_alert=True)
             return
