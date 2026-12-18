@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
 from .config import get_settings
@@ -16,6 +16,22 @@ USD_QUANTUM = Decimal("0.00000001")
 
 class GasError(ValueError):
     """Raised when a Gas balance operation cannot be completed safely."""
+
+
+def format_native_amount(value: Decimal | int | str) -> str:
+    """Format native-token amounts compactly without rounding tiny values to zero."""
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise GasError("Enter a valid native-token amount.") from exc
+    if not amount.is_finite():
+        raise GasError("Enter a finite native-token amount.")
+    if amount == 0:
+        return "0.00"
+    # Keep at least the first significant decimal digit for values below 0.01.
+    places = max(2, -amount.adjusted())
+    quantum = Decimal(1).scaleb(-places)
+    return f"{amount.quantize(quantum, rounding=ROUND_HALF_UP):,.{places}f}"
 
 
 def normalize_usd(value: Decimal | int | str) -> Decimal:
