@@ -213,6 +213,26 @@ def test_reserve_purchase_atomically_debits_gas_and_writes_one_ledger_entry(monk
     assert conn.ledger[0][1][3] == f"gas-purchase:{quote['id']}"
 
 
+def test_grant_test_credit_touches_only_test_account_and_ledger(monkeypatch):
+    quote = _quote_row()
+    conn = FakeConnection(quote, "8")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=True,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+    ))
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    balance = asyncio.run(GasService().grant_test_credit(123, "10"))
+
+    assert balance == Decimal("10")
+    assert conn.balance == Decimal("8")
+    assert conn.test_balance == Decimal("10")
+    assert not conn.ledger
+    assert len(conn.test_ledger) == 1
+    assert conn.test_ledger[0][1][1] == Decimal("10")
+
+
 def test_test_credit_reserve_uses_only_isolated_test_account_and_ledger(monkeypatch):
     quote = _quote_row()
     quote["network"] = "Ethereum Sepolia"
