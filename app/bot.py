@@ -8991,7 +8991,7 @@ async def gas_buy_start(call: CallbackQuery):
         await call.answer("Gas purchases are available to user accounts.", show_alert=True)
         return
     if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
-        await call.answer("Native Gas purchases are currently disabled. A Super Admin must enable them in Gas Wallet Settings.", show_alert=True)
+        await call.answer("Noyra Gas Fee Purchase is Coming soon...", show_alert=True)
         return
     telegram_id = int(call.from_user.id)
     _pending_gas_purchase_inputs[telegram_id] = {
