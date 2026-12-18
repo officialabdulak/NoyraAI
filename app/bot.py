@@ -8637,12 +8637,61 @@ async def gas_deposit_start(call: CallbackQuery):
     }
     await call.message.edit_text(
         "<b>Deposit USD Gas</b>\n\n"
-        "Enter the amount in USD. You can pay with Naira or supported crypto tokens.\n"
-        "Naira conversion: ₦1,600 = $1 USD.\n\n"
-        "Send /cancel to stop.",
+        "Choose an amount. $1 = ₦1,600.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="$500", callback_data="gas:amount:500"),
+                InlineKeyboardButton(style="success", text="$1,000", callback_data="gas:amount:1000"),
+            ],
+            [InlineKeyboardButton(style="success", text="Custom", callback_data="gas:amount:custom")],
+            [
+                InlineKeyboardButton(style="success", text="$2,500", callback_data="gas:amount:2500"),
+                InlineKeyboardButton(style="success", text="$5,000", callback_data="gas:amount:5000"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:amount:"))
+async def gas_deposit_amount_choice(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Gas deposits are available to user accounts.", show_alert=True)
+        return
+    telegram_id = int(call.from_user.id)
+    choice = str(call.data.rsplit(":", 1)[-1])
+    if choice == "custom":
+        _pending_gas_deposits.add(telegram_id)
+        _pending_gas_deposit_messages[telegram_id] = {
+            "chat_id": int(call.message.chat.id),
+            "message_id": int(call.message.message_id),
+        }
+        await call.message.edit_text(
+            "<b>Custom USD Gas Deposit</b>\n\nEnter your USD amount.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="← Back", callback_data="gas:deposit")
+            ]]),
+        )
+        await call.answer()
+        return
+    if choice not in {"500", "1000", "2500", "5000"}:
+        await call.answer("Invalid deposit amount.", show_alert=True)
+        return
+    usd_amount = normalize_usd(choice)
+    naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN")
+    naira_credit_usd = naira_to_usd(naira_amount)
+    await call.message.edit_text(
+        "<b>Choose Gas Deposit Method</b>\n\n"
+        f"USD value: <code>\${usd_amount:,.2f}</code>\n"
+        f"Naira payment: <code>₦{int(naira_amount):,}</code> · Gas credit: <code>\${naira_credit_usd:,.2f}</code>\n\n"
+        "Choose how you want to pay.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
+            InlineKeyboardButton(style="success", text="Naira", callback_data=f"gas:naira:{format(usd_amount, 'f')}"),
+            InlineKeyboardButton(style="success", text="Crypto", callback_data=f"gas:crypto:{format(usd_amount, 'f')}"),
         ]]),
     )
     await call.answer()
