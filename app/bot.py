@@ -9585,6 +9585,45 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     try:
         reserved = await gas_service.reserve_purchase(call.from_user.id, quote_id)
     except GasError as exc:
+        if "insufficient usd gas balance" in str(exc).lower():
+            try:
+                await gas_service.begin_native_payment(call.from_user.id, quote_id)
+                checkout = await paystack_service.create_native_gas_checkout(
+                    call.from_user.id, quote_id, Decimal(str(current_quote["total_debit_usd"]))
+                )
+                await gas_service.attach_native_payment_reference(quote_id, checkout["reference"])
+                amount_ngn = int(checkout["amount_ngn"])
+                payment_text = (
+                    "<b>Native Gas · Naira Pay</b>\n\n"
+                    f"<b>Deliver:</b> <code>{format_native_amount(current_quote['native_amount'])} {html.escape(str(current_quote['asset']))}</code>\n"
+                    f"<b>Network:</b> <code>{html.escape(str(current_quote['network']))}</code>\n"
+                    f"<b>Total:</b> <code>₦{amount_ngn:,}</code>\n\n"
+                    "Your native Gas will be sent automatically after Paystack verifies payment."
+                )
+                keyboard = InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])]
+                    if checkout.get("checkout_type") == "hosted" else
+                    [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")]
+                ])
+                if checkout.get("checkout_type") != "hosted":
+                    payment_text += (
+                        f"\n\n<b>Bank:</b> <code>{html.escape(str(checkout['bank_name']))}</code>"
+                        f"\n<b>Name:</b> <code>{html.escape(str(checkout['account_name']))}</code>"
+                        f"\n<b>Account:</b> <code>{html.escape(str(checkout['account_number']))}</code>"
+                        f"\n\n<code>Transfer the exact amount. Delivery starts after verification.</code>"
+                    )
+                await _gas_edit_text(
+                    call.message, payment_text, parse_mode=ParseMode.HTML,
+                    reply_markup=keyboard, disable_web_page_preview=True,
+                )
+                await paystack_service.attach_checkout_message(
+                    checkout["reference"], call.message.chat.id, call.message.message_id
+                )
+                await call.answer()
+            except (GasError, PaystackError, ValueError) as payment_exc:
+                logger.exception("[GAS] Could not create native Gas Naira checkout for quote %s", quote_id)
+                await call.answer(str(payment_exc)[:180], show_alert=True)
+            return
         if "expired" in str(exc).lower() and str(current_quote.get("status")) == "quoted":
             session_deadline = current_quote.get("session_expires_at") or current_quote.get("expires_at")
             if session_deadline <= datetime.now(timezone.utc):
