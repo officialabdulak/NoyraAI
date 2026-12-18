@@ -1,5 +1,7 @@
+import asyncio
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 from decimal import Decimal
 
 from app.gas_pricing import (
@@ -41,6 +43,69 @@ class GasPricingQuoteTests(unittest.TestCase):
 
     def test_service_fee_is_two_percent(self):
         self.assertEqual(SERVICE_FEE_RATE, Decimal("0.02"))
+
+
+class _FakePriceResponse:
+    def __init__(self, status_code=200, payload=None, headers=None):
+        self.status_code = status_code
+        self._payload = payload or {"binancecoin": {"usd": 900}}
+        self.headers = headers or {}
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class _FakeAsyncClient:
+    def __init__(self, response):
+        self.response = response
+        self.calls = 0
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def get(self, *_args, **_kwargs):
+        self.calls += 1
+        return self.response
+
+
+class GasPriceServiceCacheTests(unittest.IsolatedAsyncioTestCase):
+    async def test_price_cache_reuses_price_for_sixty_seconds(self):
+        from app.gas_pricing import GasPriceService
+
+        client = _FakeAsyncClient(_FakePriceResponse())
+        service = GasPriceService()
+        with patch("app.gas_pricing.httpx.AsyncClient", return_value=client):
+            first = await service.get_market_price_usd("BNB")
+            second = await service.get_market_price_usd("BNB")
+
+        self.assertEqual(first, Decimal("900"))
+        self.assertEqual(second, first)
+        self.assertEqual(client.calls, 1)
+
+    async def test_rate_limit_uses_retry_after_and_prevents_retry_storm(self):
+        from app.gas_pricing import GasPriceService
+
+        client = _FakeAsyncClient(
+            _FakePriceResponse(status_code=429, headers={"Retry-After": "45"})
+        )
+        service = GasPriceService()
+        loop = asyncio.get_running_loop()
+        before = loop.time()
+        with patch("app.gas_pricing.httpx.AsyncClient", return_value=client):
+            with self.assertRaises(GasPricingError):
+                await service.get_market_price_usd("BNB")
+            with self.assertRaises(GasPricingError):
+                await service.get_market_price_usd("BNB")
+
+        self.assertEqual(client.calls, 1)
+        self.assertGreaterEqual(service._rate_limited_until, before + 44)
 
 
 if __name__ == "__main__":
