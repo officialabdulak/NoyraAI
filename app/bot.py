@@ -9110,15 +9110,81 @@ async def gas_buy_start(call: CallbackQuery):
     }
     await _gas_edit_text(call.message,
         "<b>Buy Native Gas</b>\n\n"
-        "Enter the USD value of native gas you want delivered. "
-        "Noyra will show the live market rate, 2% service fee, estimated network fee and total debit before you confirm.\n\n"
-        "Send /cancel to stop.",
+        "Choose a USD amount. Noyra shows the live rate, service fee and network fee before confirmation.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="$1", callback_data="gas:amount_preset:1"),
+                InlineKeyboardButton(style="success", text="$2", callback_data="gas:amount_preset:2"),
+            ],
+            [InlineKeyboardButton(style="success", text="Custom", callback_data="gas:amount_custom")],
+            [
+                InlineKeyboardButton(style="success", text="$5", callback_data="gas:amount_preset:5"),
+                InlineKeyboardButton(style="success", text="$10", callback_data="gas:amount_preset:10"),
+            ],
+            [InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy_back")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:amount_custom")
+async def gas_buy_custom_amount(call: CallbackQuery):
+    pending = _pending_gas_purchase_inputs.get(int(call.from_user.id))
+    if not pending or pending.get("step") != "amount":
+        await call.answer("Start a new Gas purchase first.", show_alert=True)
+        return
+    await _gas_edit_text(
+        call.message,
+        "<b>Custom Amount</b>\n\nEnter the USD amount of native gas you want to buy.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+            InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy")
         ]]),
     )
     await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:amount_preset:"))
+async def gas_buy_amount_preset(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    pending = _pending_gas_purchase_inputs.get(telegram_id)
+    if not pending or pending.get("step") != "amount":
+        await call.answer("Start a new Gas purchase first.", show_alert=True)
+        return
+    try:
+        usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
+    except (GasError, InvalidOperation, ValueError):
+        await call.answer("Invalid amount.", show_alert=True)
+        return
+    pending["usd_amount"] = format(usd_amount, "f")
+    pending["step"] = "asset"
+    testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
+    await _gas_edit_text(
+        call.message,
+        "<b>Choose Native Asset</b>\n\n"
+        f"<b>USD value:</b> <code>${usd_amount:,.2f}</code>\n"
+        "Choose the asset you want delivered.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="ETH · Sepolia Testnet" if testnet_mode else "ETH · Ethereum", callback_data="gas:asset:ETH"),
+                InlineKeyboardButton(style="success", text="BNB · BNB Testnet" if testnet_mode else "BNB · BNB Smart Chain", callback_data="gas:asset:BNB"),
+            ],
+            [
+                InlineKeyboardButton(style="success", text="SOL · Solana Devnet" if testnet_mode else "SOL · Solana", callback_data="gas:asset:SOL"),
+                InlineKeyboardButton(style="success", text="TON · TON Testnet" if testnet_mode else "TON · TON Mainnet", callback_data="gas:asset:TON"),
+            ],
+            [InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:buy_back")
+async def gas_buy_back(call: CallbackQuery):
+    _pending_gas_purchase_inputs.pop(int(call.from_user.id), None)
+    await gas_open(call)
 
 
 @router.callback_query(F.data == "gas:buy_cancel")
