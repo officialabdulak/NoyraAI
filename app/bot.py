@@ -9254,7 +9254,7 @@ async def _expire_native_gas_quote_session(
             return
         await _gas_bot_edit_message_text(
             bot,
-            "<b>Gas quote expired</b>\\n\\n"
+            "<b>Gas quote expired</b>\n\n"
             "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
             chat_id=chat_id,
             message_id=message_id,
@@ -9338,7 +9338,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
                 await _gas_edit_text(
                     call.message,
-                    "<b>Gas quote expired</b>\\n\\n"
+                    "<b>Gas quote expired</b>\n\n"
                     "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9380,12 +9380,12 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     else "Mainnet"
                 )
                 await _gas_edit_text(call.message,
-                    f"<b>Confirm {html.escape(asset)} Gas</b>\\n\\n"
-                    f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\\n\\n"
-                    f"<b>To:</b> <code>{html.escape(destination)}</code>\\n\\n"
-                    f"<b>Receive:</b> <code>{format_native_amount(refreshed.native_amount)} {html.escape(asset)}</code>\\n\\n"
-                    f"<b>Fees:</b> <code>${refreshed.service_fee_usd:,.2f} + {format_native_amount(refreshed.network_fee_native)} {html.escape(asset)}</code>\\n\\n"
-                    f"<b>Total:</b> <code>${refreshed.total_debit_usd:,.2f}</code>\\n\\n"
+                    f"<b>Confirm {html.escape(asset)} Gas</b>\n\n"
+                    f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\n\n"
+                    f"<b>To:</b> <code>{html.escape(destination)}</code>\n\n"
+                    f"<b>Receive:</b> <code>{format_native_amount(refreshed.native_amount)} {html.escape(asset)}</code>\n\n"
+                    f"<b>Fees:</b> <code>${refreshed.service_fee_usd:,.2f} + {format_native_amount(refreshed.network_fee_native)} {html.escape(asset)}</code>\n\n"
+                    f"<b>Total:</b> <code>${refreshed.total_debit_usd:,.2f}</code>\n\n"
                     "<i>Expires in 60s. No debit until confirmed.</i>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
