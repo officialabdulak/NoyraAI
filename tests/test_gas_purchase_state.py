@@ -298,7 +298,7 @@ def test_saved_chain_id_overrides_later_admin_network_mode(monkeypatch):
 
 
 def test_sol_is_enabled_only_with_a_separate_solana_adapter():
-    assert supported_native_assets() == ("ETH", "BNB", "SOL")
+    assert supported_native_assets() == ("ETH", "BNB", "SOL", "TON")
     assert SolanaNativeGasAdapter().validate_destination(
         "11111111111111111111111111111111"
     ) == "11111111111111111111111111111111"
