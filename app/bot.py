@@ -8630,11 +8630,8 @@ async def gas_deposit_start(call: CallbackQuery):
         await call.answer("Gas deposits are available to user accounts.", show_alert=True)
         return
     telegram_id = int(call.from_user.id)
-    _pending_gas_deposits.add(telegram_id)
-    _pending_gas_deposit_messages[telegram_id] = {
-        "chat_id": int(call.message.chat.id),
-        "message_id": int(call.message.message_id),
-    }
+    _pending_gas_deposits.discard(telegram_id)
+    _pending_gas_deposit_messages.pop(telegram_id, None)
     await call.message.edit_text(
         "<b>Deposit USD Gas</b>\n\n"
         "Choose an amount. $1 = ₦1,600.",
