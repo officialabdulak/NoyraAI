@@ -89,7 +89,7 @@ _NETWORKS: dict[str, dict[str, Any]] = {
 # token symbol alone. Public RPCs are defaults; each endpoint is chain-ID checked.
 _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
     8453: {"network": "Base", "asset": "ETH", "rpc_url": "https://base-rpc.publicnode.com", "explorer": "https://basescan.org", "poa": False},
-    42161: {"network": "Arbitrum One", "asset": "ETH", "rpc_url": "https://arbitrum-one-rpc.publicnode.com", "explorer": "https://arbiscan.io", "poa": False},
+    42161: {"network": "Arbitrum One", "asset": "ETH", "rpc_url": "https://arb1.arbitrum.io/rpc", "rpc_fallback_urls": ["https://arbitrum.drpc.org", "https://1rpc.io/arb", "https://arbitrum-one-rpc.publicnode.com"], "explorer": "https://arbiscan.io", "poa": False},
     10: {"network": "Optimism", "asset": "ETH", "rpc_url": "https://optimism-rpc.publicnode.com", "explorer": "https://optimistic.etherscan.io", "poa": False},
     137: {"network": "Polygon PoS", "asset": "POL", "rpc_url": "https://polygon-bor-rpc.publicnode.com", "explorer": "https://polygonscan.com", "poa": False},
     43114: {"network": "Avalanche C-Chain", "asset": "AVAX", "rpc_url": "https://avalanche-c-chain-rpc.publicnode.com", "explorer": "https://snowtrace.io", "poa": False},
@@ -186,21 +186,48 @@ class EvmNativeGasAdapter:
         network = _network_config(symbol, chain_id)
         if not network:
             raise GasNetworkError("This EVM network is not enabled in Noyra's verified network registry.")
-        rpc_url = str(network.get("rpc_url") or getattr(get_settings(), network.get("rpc_setting", ""), "") or "").strip()
-        if not rpc_url.startswith("https://"):
+
+        configured_url = str(
+            network.get("rpc_url")
+            or getattr(get_settings(), network.get("rpc_setting", ""), "")
+            or ""
+        ).strip()
+        rpc_urls = list(dict.fromkeys(
+            url for url in [configured_url, *network.get("rpc_fallback_urls", [])]
+            if isinstance(url, str) and url.startswith("https://")
+        ))
+        if not rpc_urls:
             raise GasNetworkError(f"The {network['network']} RPC endpoint is not configured securely.")
-        w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 20}))
-        if network["poa"]:
-            w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
-        connected = await asyncio.to_thread(w3.is_connected)
-        if not connected:
-            raise GasNetworkError(f"Could not connect to {network['network']} RPC.")
-        chain_id = int(await asyncio.to_thread(lambda: w3.eth.chain_id))
-        if chain_id != int(network["chain_id"]):
-            raise GasNetworkError(
-                f"The {network['network']} RPC returned chain ID {chain_id}; expected {network['chain_id']}."
-            )
-        return w3, network
+
+        failures: list[str] = []
+        for rpc_url in rpc_urls:
+            try:
+                w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 20}))
+                if network["poa"]:
+                    w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
+                connected = await asyncio.to_thread(w3.is_connected)
+                if not connected:
+                    raise RuntimeError("endpoint is unreachable")
+                actual_chain_id = int(await asyncio.to_thread(lambda: w3.eth.chain_id))
+                if actual_chain_id != int(network["chain_id"]):
+                    raise RuntimeError(
+                        f"wrong chain ID {actual_chain_id}; expected {network['chain_id']}"
+                    )
+                # Probe a normal read method as well as eth_chainId. Some public
+                # RPCs accept the handshake but reject transaction/receipt reads.
+                await asyncio.to_thread(lambda: w3.eth.get_block("latest"))
+                return w3, network
+            except Exception as exc:
+                failures.append(f"{rpc_url}: {type(exc).__name__}: {exc}")
+                logger.warning(
+                    "[GAS] %s RPC endpoint failed validation; trying the next endpoint (%s)",
+                    network["network"], rpc_url,
+                )
+
+        detail = "; ".join(failures[-3:])
+        raise GasNetworkError(
+            f"Could not connect to a working {network['network']} RPC endpoint. {detail}"
+        )
 
     async def estimate_transfer(
         self,
