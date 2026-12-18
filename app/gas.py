@@ -61,8 +61,7 @@ class GasService:
     def _test_mode_enabled(telegram_id: int | None = None) -> bool:
         settings = get_settings()
         return bool(
-            settings.GAS_NATIVE_PURCHASES_ENABLED
-            and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
+            settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
             and (telegram_id is None or int(telegram_id) in settings.super_admin_ids)
         )
 
