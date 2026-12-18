@@ -9195,7 +9195,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "GNO": {"name": "Gnosis", "asset": "XDAI", "chain_id": 100, "aliases": ("gnosis chain", "xdai"), "enabled": True},
     "MNT": {"name": "Mantle", "asset": "MNT", "chain_id": 5000, "aliases": ("mantle network",), "enabled": True},
     "LINEA": {"name": "Linea", "asset": "ETH", "chain_id": 59144, "aliases": ("linea mainnet",), "enabled": True},
-    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "chain_id": 324, "aliases": ("zksync", "zk sync"), "enabled": True},
+    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "aliases": ("zksync", "zk sync"), "enabled": False},
     "SCROLL": {"name": "Scroll", "asset": "ETH", "chain_id": 534352, "aliases": ("scroll mainnet",), "enabled": True},
     "MODE": {"name": "Mode", "asset": "ETH", "chain_id": 34443, "aliases": ("mode network",), "enabled": True},
     "BLAST": {"name": "Blast", "asset": "ETH", "chain_id": 81457, "aliases": ("blast mainnet",), "enabled": True},
