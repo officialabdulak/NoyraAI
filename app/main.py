@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import FastAPI
 
 from .api import router as api_router
-from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once, gas_reconciliation_worker
+from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, restore_native_gas_quote_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once, gas_reconciliation_worker
 from .config import get_settings
 from .secure_config import load_encrypted_settings, set_encrypted_setting
 from .db import close, connect, pool
@@ -432,6 +432,11 @@ async def lifespan(app: FastAPI):
             "Set the current Telegram bot token in Railway variables."
         )
     bot = Bot(token=settings.BOT_TOKEN)
+    try:
+        restored_gas_quotes = await restore_native_gas_quote_sessions(bot)
+        logger.info("Restored %s active native Gas quote refresh session(s)", restored_gas_quotes)
+    except Exception:
+        logger.exception("Could not restore active native Gas quote refresh sessions")
     # Only promote a Railway-supplied token to the encrypted recovery copy
     # after Telegram validates it. If validation fails, the prior DB backup
     # remains untouched and startup fails safely rather than replacing it.
