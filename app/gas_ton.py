@@ -82,7 +82,9 @@ class TonNativeGasAdapter:
             raise GasNetworkError("Send the 24-word TON recovery phrase.")
         try:
             raw = " ".join(words)
-            sdk_client = ToncenterClient(network=self._sdk_network())
+            # Setup always displays the canonical Mainnet address for comparison
+            # with Tonkeeper, even while the purchase adapter is in testnet mode.
+            sdk_client = ToncenterClient(network=NetworkGlobalID.MAINNET)
             wallet, _, _, _ = WalletV5R1.from_mnemonic(
                 sdk_client,
                 raw,
