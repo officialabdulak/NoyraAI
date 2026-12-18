@@ -9241,6 +9241,33 @@ async def gas_buy_choose_asset(call: CallbackQuery):
     await call.answer()
 
 
+async def _expire_native_gas_quote_session(
+    bot, telegram_id: int, session_id: str, chat_id: int, message_id: int, deadline,
+) -> None:
+    """Best-effort UI expiry; the persisted database deadline remains authoritative."""
+    try:
+        delay = max(0.0, (deadline - datetime.now(timezone.utc)).total_seconds())
+        if delay:
+            await asyncio.sleep(delay)
+        expired = await gas_service.expire_purchase_quote_session(telegram_id, session_id)
+        if not expired:
+            return
+        await _gas_bot_edit_message_text(
+            bot,
+            "<b>Gas quote expired</b>\\n\\n"
+            "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
+            chat_id=chat_id,
+            message_id=message_id,
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+        )
+    except Exception:
+        logger.info("[GAS] Could not edit expired quote session %s", session_id, exc_info=True)
+
+
 @router.callback_query(F.data.startswith("gas:quote_cancel:"))
 async def gas_purchase_quote_cancel(call: CallbackQuery):
     quote_id = call.data.rsplit(":", 1)[-1]
@@ -9302,6 +9329,25 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         reserved = await gas_service.reserve_purchase(call.from_user.id, quote_id)
     except GasError as exc:
         if "expired" in str(exc).lower() and str(current_quote.get("status")) == "quoted":
+            session_deadline = current_quote.get("session_expires_at") or current_quote.get("expires_at")
+            if session_deadline <= datetime.now(timezone.utc):
+                session_id = current_quote.get("session_id")
+                if session_id:
+                    await gas_service.expire_purchase_quote_session(call.from_user.id, str(session_id))
+                else:
+                    await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
+                await _gas_edit_text(
+                    call.message,
+                    "<b>Gas quote expired</b>\\n\\n"
+                    "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                    ]]),
+                )
+                await call.answer("Quote session expired.", show_alert=True)
+                return
             await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
             try:
                 asset = str(current_quote["asset"])
@@ -9325,17 +9371,22 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     max_fee_per_gas=estimate.max_fee_per_gas,
                     wallet_address=estimate.wallet_address,
                     explorer_url=estimate.explorer_url,
+                    session_id=str(current_quote["session_id"]),
+                    session_expires_at=session_deadline,
+                )
+                network_label = (
+                    "Testnet"
+                    if any(term in str(refreshed.network).lower() for term in ("testnet", "sepolia", "devnet"))
+                    else "Mainnet"
                 )
                 await _gas_edit_text(call.message,
-                    "<b>Your Gas quote was refreshed</b>\n\n"
-                    f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(refreshed.network)}</code>\n"
-                    f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
-                    f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${refreshed.market_price_usd:,.2f}</code>\n"
-                    f"<b>Native amount delivered:</b> <code>{format_native_amount(refreshed.native_amount)} {html.escape(asset)}</code>\n"
-                    f"<b>Service fee (2%):</b> <code>${refreshed.service_fee_usd:,.2f}</code>\n"
-                    f"<b>Network fee:</b> <code>{format_native_amount(refreshed.network_fee_native)} {html.escape(asset)} · ${refreshed.network_fee_usd:,.2f}</code>\n"
-                    f"<b>Total USD Gas debit:</b> <code>${refreshed.total_debit_usd:,.2f}</code>\n\n"
-                    "<i>This refreshed quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
+                    f"<b>Confirm {html.escape(asset)} Gas</b>\\n\\n"
+                    f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\\n\\n"
+                    f"<b>To:</b> <code>{html.escape(destination)}</code>\\n\\n"
+                    f"<b>Receive:</b> <code>{format_native_amount(refreshed.native_amount)} {html.escape(asset)}</code>\\n\\n"
+                    f"<b>Fees:</b> <code>${refreshed.service_fee_usd:,.2f} + {format_native_amount(refreshed.network_fee_native)} {html.escape(asset)}</code>\\n\\n"
+                    f"<b>Total:</b> <code>${refreshed.total_debit_usd:,.2f}</code>\\n\\n"
+                    "<i>Expires in 60s. No debit until confirmed.</i>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(style="success", text="Confirm Purchase", callback_data=f"gas:quote_confirm:{saved['id']}"),
@@ -18078,6 +18129,14 @@ async def generate_from_text(
                 ]]),
                 disable_web_page_preview=True,
             )
+            asyncio.create_task(_expire_native_gas_quote_session(
+                message.bot,
+                telegram_id,
+                str(saved["session_id"]),
+                chat_id,
+                message_id,
+                saved["session_expires_at"],
+            ))
             return
 
     if message.text and message.from_user.id in _pending_gas_deposits:
