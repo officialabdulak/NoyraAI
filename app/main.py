@@ -121,12 +121,12 @@ async def _register_bot_commands_until_success() -> None:
     """Register Telegram commands without making bot startup depend on Telegram availability."""
     commands = [
         BotCommand(command="start", description="Open your Noyra dashboard"),
+        BotCommand(command="help", description="Get help using Noyra AI"),
         BotCommand(command="credits", description="View your credits and daily free allowance"),
         BotCommand(command="purchase", description="Buy Noyra credits"),
         BotCommand(command="referral", description="Get your referral link and rewards"),
         BotCommand(command="gift", description="Gift transferable credits to a friend"),
         BotCommand(command="support", description="Contact Noyra Support"),
-        BotCommand(command="sendvote", description="Resend the feature vote to users who have not voted"),
     ]
     retry_delay = 15
     while True:
