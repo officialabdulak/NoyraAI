@@ -13605,11 +13605,15 @@ async def reply_admin_provider_api_key(call: CallbackQuery):
         await call.answer("Send API credentials only in your private chat with Noyra.", show_alert=True)
         return
     provider = call.data.rsplit(":", 1)[-1]
-    if provider not in {"deepseek", "twitterapi"}:
+    providers = {
+        "deepseek": ("deepseek_api_key", "DeepSeek"),
+        "twitterapi": ("twitterapi_api_key", "TwitterAPI.io"),
+        "coingecko": ("coingecko_api_key", "CoinGecko"),
+    }
+    if provider not in providers:
         await call.answer("Unknown API provider.", show_alert=True)
         return
-    action = "deepseek_api_key" if provider == "deepseek" else "twitterapi_api_key"
-    label = "DeepSeek" if provider == "deepseek" else "TwitterAPI.io"
+    action, label = providers[provider]
     _pending_admin_actions[int(call.from_user.id)] = action
     await call.message.answer(
         f"<b>{label} API Key</b>\n\nSend the new API key in this private chat. It will be encrypted in Noyra's shared database, and your input message will be deleted.\n\nSend /cancel to stop.",
@@ -13694,6 +13698,9 @@ async def reply_admin_status(
         rows.append([
             InlineKeyboardButton(style="success", text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
             InlineKeyboardButton(style="success", text="TwitterAPI.io API", callback_data="reply_admin:api_key:twitterapi"),
+        ])
+        rows.append([
+            InlineKeyboardButton(style="success", text="CoinGecko API", callback_data="reply_admin:api_key:coingecko"),
         ])
     if role == "super_admin":
         maintenance_button = InlineKeyboardButton(
@@ -14231,7 +14238,7 @@ async def _handle_pending_admin_action(
         )
         return True
 
-    if action in {"deepseek_api_key", "twitterapi_api_key"}:
+    if action in {"deepseek_api_key", "twitterapi_api_key", "coingecko_api_key"}:
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
             return False
@@ -14242,11 +14249,14 @@ async def _handle_pending_admin_action(
             _pending_admin_actions.pop(message.from_user.id, None)
             await message.answer("API key setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:status"))
             return True
-        if not raw or raw == "0":
-            await message.answer("Send a valid API key, or /cancel.")
+        if len(raw) < 8 or len(raw) > 500 or raw == "0":
+            await message.answer("That API key length looks invalid. Send it again or /cancel.")
             return True
-        setting_key = "DEEPSEEK_API_KEY" if action == "deepseek_api_key" else "TWITTERAPI_IO_API_KEY"
-        label = "DeepSeek" if action == "deepseek_api_key" else "TwitterAPI.io"
+        setting_key, label = {
+            "deepseek_api_key": ("DEEPSEEK_API_KEY", "DeepSeek"),
+            "twitterapi_api_key": ("TWITTERAPI_IO_API_KEY", "TwitterAPI.io"),
+            "coingecko_api_key": ("COINGECKO_API_KEY", "CoinGecko"),
+        }[action]
         _pending_admin_actions.pop(message.from_user.id, None)
         try:
             await message.delete()
