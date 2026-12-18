@@ -8609,6 +8609,119 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
     """Recover broadcast native Gas purchases after process restarts or RPC timeouts."""
     while True:
         try:
+            # Paystack-paid native Gas orders are fulfilled from durable DB state.
+            # The quote's tx hash is persisted before broadcast, so retries never resend it.
+            await pool().execute(
+                """UPDATE paystack_transactions pt
+                   SET fulfilled_at=NOW(),fulfillment_claimed_at=NULL,updated_at=NOW()
+                   FROM gas_purchase_quotes q
+                   WHERE pt.gas_quote_id=q.id AND pt.purpose='gas_native'
+                     AND pt.status='paid' AND pt.fulfilled_at IS NULL
+                     AND q.status='completed'"""
+            )
+            paid_orders = await pool().fetch(
+                """WITH candidates AS (
+                       SELECT pt.id FROM paystack_transactions pt
+                       JOIN gas_purchase_quotes q ON q.id=pt.gas_quote_id
+                       WHERE pt.purpose='gas_native' AND pt.status='paid'
+                         AND pt.fulfilled_at IS NULL AND pt.fulfillment_failed_at IS NULL
+                         AND q.status IN ('payment_pending','paid_reserved')
+                         AND (pt.fulfillment_claimed_at IS NULL
+                              OR pt.fulfillment_claimed_at<NOW()-INTERVAL '5 minutes')
+                       ORDER BY pt.paid_at ASC
+                       FOR UPDATE OF pt SKIP LOCKED LIMIT 5
+                   )
+                   UPDATE paystack_transactions pt
+                   SET fulfillment_claimed_at=NOW(),updated_at=NOW()
+                   FROM candidates c WHERE pt.id=c.id
+                   RETURNING pt.*"""
+            )
+            for payment in paid_orders:
+                telegram_id = int(payment["telegram_id"])
+                quote_id = str(payment["gas_quote_id"])
+                try:
+                    quote = await gas_service.reserve_paid_native_purchase(
+                        telegram_id, quote_id, str(payment["reference"])
+                    )
+                    if str(quote["status"]) == "completed":
+                        await pool().execute(
+                            "UPDATE paystack_transactions SET fulfilled_at=NOW(),fulfillment_claimed_at=NULL,updated_at=NOW() WHERE id=$1",
+                            payment["id"],
+                        )
+                        continue
+                    if str(quote["status"]) == "broadcast":
+                        # Existing chain reconciliation owns this transaction.
+                        await pool().execute(
+                            "UPDATE paystack_transactions SET fulfillment_claimed_at=NULL,updated_at=NOW() WHERE id=$1",
+                            payment["id"],
+                        )
+                        continue
+                    estimate = NativeTransferEstimate(
+                        asset=str(quote["asset"]), network=str(quote["network"]),
+                        chain_id=int(quote["chain_id"]),
+                        explorer_url=str(quote.get("explorer_url") or ""),
+                        wallet_address=str(quote.get("wallet_address") or ""),
+                        destination_address=str(quote["destination_address"]),
+                        gas_limit=int(quote["gas_limit"]),
+                        max_fee_per_gas=int(quote["max_fee_per_gas"]),
+                        network_fee_native=Decimal(str(quote["native_network_fee"])),
+                        network_fee_usd=Decimal(str(quote["network_fee_usd"])),
+                    )
+
+                    async def persist_paid_transfer(tx_hash: str, encrypted_signed_tx: str) -> None:
+                        await gas_service.mark_purchase_broadcast(
+                            telegram_id, quote_id, tx_hash, encrypted_signed_tx
+                        )
+
+                    result = await native_gas_adapter.broadcast_transfer(
+                        str(quote["asset"]), str(quote["destination_address"]),
+                        Decimal(str(quote["native_amount"])), estimate,
+                        persist_before_broadcast=persist_paid_transfer,
+                    )
+                    completed = await gas_service.complete_purchase(
+                        telegram_id, quote_id, result.tx_hash, result.network_fee_native
+                    )
+                    await pool().execute(
+                        """UPDATE paystack_transactions SET fulfilled_at=NOW(),
+                           fulfillment_claimed_at=NULL,updated_at=NOW() WHERE id=$1""",
+                        payment["id"],
+                    )
+                    await _notify_gas_purchase_buyer(bot, completed)
+                    await _notify_gas_purchase_admins(bot, completed)
+                except GasNetworkError as exc:
+                    if exc.definitive_failure:
+                        await pool().execute(
+                            """UPDATE gas_purchase_quotes SET status='failed',failure_reason=$2,
+                               reconcile_claimed_at=NULL,updated_at=NOW()
+                               WHERE id=$1 AND status IN ('paid_reserved','broadcast')""",
+                            uuid.UUID(quote_id), str(exc)[:500],
+                        )
+                        await pool().execute(
+                            """UPDATE paystack_transactions SET fulfillment_failed_at=NOW(),
+                               fulfillment_claimed_at=NULL,updated_at=NOW() WHERE id=$1""",
+                            payment["id"],
+                        )
+                        try:
+                            await bot.send_message(
+                                telegram_id,
+                                "<b>Your Naira payment was verified, but the native Gas transfer needs manual review.</b>\n\n"
+                                "Your payment is recorded safely. Please contact Noyra Support; no duplicate transfer or automatic USD credit was created.",
+                                parse_mode=ParseMode.HTML,
+                            )
+                        except Exception:
+                            logger.exception("[GAS] Could not notify user about paid transfer failure %s", quote_id)
+                    else:
+                        await pool().execute(
+                            "UPDATE paystack_transactions SET fulfillment_claimed_at=NULL,updated_at=NOW() WHERE id=$1",
+                            payment["id"],
+                        )
+                        logger.warning("[GAS] Paid native transfer %s remains pending reconciliation: %s", quote_id, exc)
+                except Exception:
+                    await pool().execute(
+                        "UPDATE paystack_transactions SET fulfillment_claimed_at=NULL,updated_at=NOW() WHERE id=$1",
+                        payment["id"],
+                    )
+                    logger.exception("[GAS] Paid native Gas fulfilment failed for quote %s", quote_id)
             stale_gas_deposits = await pool().fetch(
                 """SELECT pi.id,pi.telegram_id
                    FROM payment_intents pi
