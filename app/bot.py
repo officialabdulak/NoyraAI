@@ -64,6 +64,7 @@ from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
 from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd, format_native_amount
+from .gas_receipts import get_or_create_receipt_token
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
 from .volboo import VolbooError, volboo_service
@@ -8544,7 +8545,12 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
     telegram_id = int(quote["telegram_id"])
     try:
         balance = await gas_service.get_balance(telegram_id)
-        message = _gas_purchase_complete_message(quote, balance)
+        receipt_token = await get_or_create_receipt_token(quote_id, balance)
+        receipt_url = f"https://noyra-gas-receipts.vercel.app/r/{receipt_token}"
+        message = (
+            "Your Gas purchase was completed successfully.\\n\\n"
+            f'<a href="{html.escape(receipt_url, quote=True)}">Your Gas Receipt</a>'
+        )
         await bot.send_message(
             telegram_id, message, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
