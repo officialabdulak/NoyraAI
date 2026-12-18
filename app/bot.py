@@ -5127,6 +5127,14 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
     key_saved = bool(str(settings.GAS_WALLET_PRIVATE_KEY or "").strip())
     treasury_saved = bool(str(settings.TREASURY_ADDRESS or "").strip())
     sol_key_saved = bool(str(settings.GAS_SOLANA_WALLET_PRIVATE_KEY or "").strip())
+    ton_key_saved = bool(str(settings.GAS_TON_WALLET_MNEMONIC or "").strip())
+    ton_api_saved = bool(str(settings.TONCENTER_API_KEY or "").strip())
+    ton_address = "Not configured"
+    if ton_key_saved:
+        try:
+            ton_address = native_gas_adapter.ton.validate_private_key(settings.GAS_TON_WALLET_MNEMONIC)
+        except GasNetworkError:
+            ton_address = "Saved phrase needs validation"
     sol_address = "Not configured"
     if sol_key_saved:
         try:
@@ -5145,6 +5153,9 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         f"<b>EVM Wallet Address:</b> <code>{html.escape(address)}</code>\n"
         f"<b>Solana Hot Wallet Key:</b> {'Saved encrypted' if sol_key_saved else 'Not configured'}\n"
         f"<b>Solana Wallet Address:</b> <code>{html.escape(sol_address)}</code>\n"
+        f"<b>TON Hot Wallet:</b> {'Saved encrypted' if ton_key_saved else 'Not configured'}\n"
+        f"<b>TON Wallet Address:</b> <code>{html.escape(ton_address)}</code>\n"
+        f"<b>TON Center API Key:</b> {'Saved encrypted' if ton_api_saved else 'Not configured'}\n"
         f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n"
         f"<b>Native Purchases:</b> {'ENABLED' if settings.GAS_NATIVE_PURCHASES_ENABLED else 'DISABLED'}\n"
         f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n\n"
@@ -5159,6 +5170,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Set / Update EVM Hot Wallet Key", callback_data="reply_admin:gas_wallet_key")],
             [InlineKeyboardButton(style="success", text="Set / Update Solana Hot Wallet Key", callback_data="reply_admin:gas_solana_wallet_key")],
+            [InlineKeyboardButton(style="success", text="Set / Update TON Hot Wallet Phrase", callback_data="reply_admin:gas_ton_wallet_key")],
+            [InlineKeyboardButton(style="success", text="Set / Update TON Center API Key", callback_data="reply_admin:gas_ton_api_key")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
@@ -5231,6 +5244,44 @@ async def admin_gas_wallet_key(call: CallbackQuery):
         "encrypt the key in Neon runtime config, and delete your input message.\n\n"
         "The same EVM hot wallet can operate on Ethereum and BNB Smart Chain. "
         "Never send this key in a group. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_ton_wallet_key")
+async def admin_gas_ton_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a TON recovery phrase.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_ton_wallet_mnemonic"
+    await call.message.answer(
+        "<b>Set TON Gas Hot Wallet</b>\n\n"
+        "Send the 24-word TON Wallet V4R2 recovery phrase in this private chat. "
+        "Noyra will validate the derived wallet address, encrypt the phrase in Neon runtime config, "
+        "and delete your input message.\n\n"
+        "Never send this phrase in a group or share it with anyone. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_ton_api_key")
+async def admin_gas_ton_api_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering the TON Center API key.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_toncenter_api_key"
+    await call.message.answer(
+        "<b>Set TON Center API Key</b>\n\n"
+        "Send the TON Center API key in this private chat. Noyra will encrypt it in Neon runtime config "
+        "and delete your input message. Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
     )
     await call.answer()
@@ -8366,6 +8417,8 @@ def _gas_transaction_url(quote: dict[str, Any], tx_hash: str) -> str:
         cluster = "devnet" if "devnet" in str(quote.get("network") or "").lower() else "mainnet-beta"
         suffix = f"?cluster={cluster}" if cluster != "mainnet-beta" else ""
         return f"{explorer}/tx/{tx_hash}{suffix}"
+    if str(quote.get("asset") or "").upper() == "TON":
+        return f"{explorer}/{tx_hash}"
     return f"{explorer}/tx/{tx_hash}"
 
 async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
@@ -8963,6 +9016,11 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         else "Solana Devnet" if testnet_mode and asset == "SOL"
         else "Ethereum" if asset == "ETH"
         else "BNB Smart Chain" if asset == "BNB"
+        else "Solana Devnet" if testnet_mode and asset == "SOL"
+        else "TON Testnet" if testnet_mode and asset == "TON"
+        else "Ethereum" if asset == "ETH"
+        else "BNB Smart Chain" if asset == "BNB"
+        else "TON Mainnet" if asset == "TON"
         else "Solana"
     )
     await call.message.edit_text(
@@ -13561,6 +13619,86 @@ async def _handle_pending_admin_action(
         )
         return True
 
+    if action == "gas_ton_wallet_mnemonic":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the TON recovery phrase only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("TON Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        try:
+            address = native_gas_adapter.ton.validate_private_key(raw)
+        except GasNetworkError as exc:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(f"{html.escape(str(exc))} Send the 24-word phrase again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_TON_WALLET_MNEMONIC", " ".join(raw.split()))
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted TON wallet phrase; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the TON wallet phrase. The previous wallet remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>TON Gas hot wallet saved securely.</b>\n\n"
+            f"Wallet V4R2 address: <code>{html.escape(address)}</code>\n"
+            "The recovery phrase is encrypted in Neon runtime config and will not be shown again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
+    if action == "gas_toncenter_api_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the TON Center API key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("TON Center API key setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        if len(raw) < 8 or len(raw) > 500:
+            await message.answer("That API key length looks invalid. Send it again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("TONCENTER_API_KEY", raw)
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted TON Center API key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the TON Center API key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>TON Center API key saved encrypted.</b>\n\nTON native purchases will use TON Center API v2, not Alchemy.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
     if action == "gas_solana_wallet_key":
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
@@ -17575,7 +17713,7 @@ async def generate_from_text(
                     ],
                     [
                         InlineKeyboardButton(style="success", text="SOL · Solana Devnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "SOL · Solana", callback_data="gas:asset:SOL"),
-                        InlineKeyboardButton(style="success", text="TON · Coming Soon", callback_data="gas:asset:TON"),
+                        InlineKeyboardButton(style="success", text="TON · TON Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "TON · TON Mainnet", callback_data="gas:asset:TON"),
                     ],
                     [InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")],
                 ]),
