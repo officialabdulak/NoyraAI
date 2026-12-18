@@ -17,6 +17,7 @@ def default_gas_settings(monkeypatch):
             GAS_TEST_CREDITS_ENABLED=False,
             GAS_NATIVE_PURCHASES_ENABLED=False,
             GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+            super_admin_ids={123},
         ),
     )
 from app.gas_networks import (
@@ -220,6 +221,7 @@ def test_grant_test_credit_touches_only_test_account_and_ledger(monkeypatch):
         GAS_TEST_CREDITS_ENABLED=True,
         GAS_NATIVE_PURCHASES_ENABLED=True,
         GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
     ))
     monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
 
