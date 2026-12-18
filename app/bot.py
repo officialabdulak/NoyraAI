@@ -9712,10 +9712,10 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 amount_ngn = int(checkout["amount_ngn"])
                 payment_text = (
                     "<b>Native Gas · Naira Pay</b>\n\n"
-                    f"<b>Deliver:</b> <code>{format_native_amount(current_quote['native_amount'])} {html.escape(str(current_quote['asset']))}</code>\n"
+                    f"<code>{format_native_amount(current_quote['native_amount'])} {html.escape(str(current_quote['asset']))}</code> · <i>Deliver amount</i>\n"
                     f"<b>Network:</b> <code>{html.escape(str(current_quote['network']))}</code>\n"
-                    f"<b>Total:</b> <code>₦{amount_ngn:,}</code>\n\n"
-                    "Your native Gas will be sent automatically after Paystack verifies payment."
+                    f"<b>Total to pay:</b> <code>₦{amount_ngn:,}</code>\n\n"
+                    f"Pay securely with Paystack. Your {html.escape(str(current_quote['asset']))} will be sent automatically after payment is confirmed."
                 )
                 keyboard = InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])]
