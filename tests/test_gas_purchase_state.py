@@ -257,6 +257,27 @@ def test_test_credit_reserve_uses_only_isolated_test_account_and_ledger(monkeypa
     assert conn.test_ledger[0][1][1] == Decimal("-10.20000000")
 
 
+def test_test_credit_mode_blocks_non_admin_native_spending(monkeypatch):
+    quote = _quote_row()
+    quote["network"] = "Ethereum Sepolia"
+    quote["chain_id"] = 11155111
+    conn = FakeConnection(quote, "25", test_balance="25")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=True,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
+    ))
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    with pytest.raises(GasError, match="locked"):
+        asyncio.run(GasService().reserve_purchase(456, str(quote["id"])))
+
+    assert conn.balance == Decimal("25")
+    assert conn.test_balance == Decimal("25")
+    assert not conn.ledger and not conn.test_ledger
+
+
 def test_test_credit_mode_rejects_mainnet_quote_without_touching_either_balance(monkeypatch):
     quote = _quote_row()
     conn = FakeConnection(quote, "25")
