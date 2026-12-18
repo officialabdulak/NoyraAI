@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from .db import pool
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
+from .gas_receipts import get_receipt
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -19,6 +20,21 @@ async def health():
         "ok": True,
         "service": "noyra-ai",
     }
+
+
+@router.get("/gas/receipts/{token}")
+async def gas_receipt(token: str):
+    """Return the limited public fields for a completed purchase using its unguessable receipt token."""
+    if len(token) < 32 or len(token) > 128:
+        return JSONResponse({"ok": False, "message": "Receipt not found."}, status_code=404)
+    try:
+        receipt = await get_receipt(token)
+    except Exception:
+        logger.exception("Gas receipt lookup failed")
+        return JSONResponse({"ok": False, "message": "Receipt is temporarily unavailable."}, status_code=503)
+    if not receipt:
+        return JSONResponse({"ok": False, "message": "Receipt not found."}, status_code=404)
+    return {"ok": True, "receipt": receipt}
 
 
 async def _process_volboo_event(transaction_reference: str) -> None:
