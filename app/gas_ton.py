@@ -140,15 +140,34 @@ class TonNativeGasAdapter:
         return body["result"]
 
     async def _wallet_info(self, address: str) -> dict[str, Any]:
-        result = await self._request("getWalletInformation", {"address": address})
-        if not isinstance(result, dict) or result.get("wallet") is not True:
-            raise GasNetworkError("The configured TON address is not a recognized wallet contract.")
-        if str(result.get("account_state") or "").lower() != "active":
+        # getWalletInformation's generic "wallet" flag does not reliably
+        # recognize Wallet V5R1. Read the account state/balance separately,
+        # then prove wallet compatibility by successfully executing its
+        # standard seqno get-method on TON Center.
+        account = await self._request("getAddressInformation", {"address": address})
+        if not isinstance(account, dict):
+            raise GasNetworkError("TON Center returned invalid account information.")
+        state = str(account.get("state") or account.get("account_state") or "").lower()
+        if state != "active":
             raise GasNetworkError("The TON Gas hot wallet must be deployed and active before purchases can be enabled.")
+
+        method = await self._request(
+            "runGetMethod",
+            {"address": address, "method": "seqno", "stack": []},
+        )
+        if not isinstance(method, dict) or int(method.get("exit_code", -1)) != 0:
+            raise GasNetworkError("The configured TON address does not expose a valid wallet seqno method.")
+        stack = method.get("stack")
         try:
-            seqno = int(result["seqno"])
-            balance = int(result["balance"])
-        except (KeyError, TypeError, ValueError) as exc:
+            first = stack[0]
+            if not isinstance(first, (list, tuple)) or len(first) < 2 or str(first[0]).lower() != "num":
+                raise ValueError("invalid seqno stack value")
+            raw_seqno = str(first[1]).strip()
+            seqno = int(raw_seqno, 0) if raw_seqno.lower().startswith(("0x", "-0x")) else int(raw_seqno)
+            balance = int(account["balance"])
+            if seqno < 0 or balance < 0:
+                raise ValueError("negative wallet data")
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise GasNetworkError("TON Center did not return valid wallet sequence and balance data.") from exc
         return {"seqno": seqno, "balance": balance}
 
