@@ -50,6 +50,15 @@ class GasService:
             and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
         )
 
+    @staticmethod
+    def _is_testnet_quote(quote: Any) -> bool:
+        expected_chain_ids = {"ETH": 11155111, "BNB": 97, "SOL": 101, "TON": -3}
+        asset = str(quote.get("asset") or "").upper()
+        try:
+            return asset in expected_chain_ids and int(quote.get("chain_id")) == expected_chain_ids[asset]
+        except (TypeError, ValueError):
+            return False
+
     async def get_balance(self, telegram_id: int) -> Decimal:
         test_mode = self._test_mode_enabled()
         accounts_table = "gas_test_accounts" if test_mode else "gas_accounts"
@@ -172,6 +181,8 @@ class GasService:
                 test_mode = self._test_mode_enabled()
                 if settings.GAS_TEST_CREDITS_ENABLED and not test_mode:
                     raise GasError("Test credits are locked unless native purchases are enabled in testnet-only mode.")
+                if test_mode and not self._is_testnet_quote(quote):
+                    raise GasError("Test USD Gas can only pay for a verified testnet quote.")
                 accounts_table = "gas_test_accounts" if test_mode else "gas_accounts"
                 ledger_table = "gas_test_ledger" if test_mode else "gas_ledger"
                 await conn.execute(
