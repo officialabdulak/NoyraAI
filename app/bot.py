@@ -8817,9 +8817,10 @@ async def gas_choose_crypto(call: CallbackQuery):
         ])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")])
     await call.message.edit_text(
-        "<b>Crypto Pay · USD Gas Deposit</b>\n\n"
-        f"<b>USD Gas:</b> <code>${usd_amount:,.2f}</code>\n"
-        "Choose one of the currently enabled crypto deposit networks.",
+        "<b><code>Crypto Pay · USD Gas Deposit</code></b>\n\n"
+        "<b><code>USD Gas:</code></b>\n"
+        f"<code>${usd_amount:,.2f}</code>\n\n"
+        "<code>Select the Network and asset you wanna deposit with.</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
