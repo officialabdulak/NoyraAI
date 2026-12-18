@@ -107,6 +107,8 @@ class Settings(BaseSettings):
     WALLET_ENCRYPTION_KEY_PREVIOUS: str = ""
     GAS_WALLET_PRIVATE_KEY: str = ""
     GAS_SOLANA_WALLET_PRIVATE_KEY: str = ""
+    GAS_TON_WALLET_MNEMONIC: str = ""
+    TONCENTER_API_KEY: str = ""
     SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
     SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"
     GAS_NATIVE_PURCHASES_ENABLED: bool = False
