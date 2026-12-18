@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import PrintButton from "./PrintButton";
 
 type Receipt = {
   asset: string;
@@ -82,7 +83,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
 
         <div className="receipt-actions">
           {receipt.tx_url ? <a className="primary-action" href={receipt.tx_url} target="_blank" rel="noreferrer">View on block explorer <span>↗</span></a> : null}
-          <button className="secondary-action" onClick={undefined} type="button" data-print="true">Print / Save PDF</button>
+          <PrintButton />
         </div>
         <div className="receipt-foot">This receipt was issued by Noyra. Keep this link private.</div>
       </article>
