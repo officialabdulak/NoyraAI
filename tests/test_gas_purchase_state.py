@@ -281,11 +281,13 @@ def test_test_credit_mode_blocks_non_admin_native_spending(monkeypatch):
     assert not conn.ledger and not conn.test_ledger
 
 
-def test_super_admin_bypasses_test_credit_lock_and_uses_normal_gas_balance(monkeypatch):
+def test_super_admin_uses_testnet_balance_when_native_purchases_are_disabled(monkeypatch):
     quote = _quote_row()
+    quote["network"] = "Ethereum Sepolia"
+    quote["chain_id"] = 11155111
     conn = FakeConnection(quote, "25", test_balance="25")
     monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
-        GAS_TEST_CREDITS_ENABLED=True,
+        GAS_TEST_CREDITS_ENABLED=False,
         GAS_NATIVE_PURCHASES_ENABLED=False,
         GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
         super_admin_ids={123},
@@ -295,11 +297,11 @@ def test_super_admin_bypasses_test_credit_lock_and_uses_normal_gas_balance(monke
     result = asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
 
     assert result["status"] == "reserved"
-    assert result["test_only"] is False
-    assert conn.balance == Decimal("14.80000000")
-    assert conn.test_balance == Decimal("25")
-    assert len(conn.ledger) == 1
-    assert not conn.test_ledger
+    assert result["test_only"] is True
+    assert conn.balance == Decimal("25")
+    assert conn.test_balance == Decimal("14.80000000")
+    assert not conn.ledger
+    assert len(conn.test_ledger) == 1
 
 
 def test_super_admin_uses_testnet_balance_when_test_credits_toggle_is_off(monkeypatch):
@@ -426,6 +428,30 @@ def test_testnet_is_the_default_native_purchase_network(monkeypatch):
     assert eth["rpc_setting"] == "ETHEREUM_SEPOLIA_RPC_URL"
     assert bnb["chain_id"] == 97
     assert bnb["rpc_setting"] == "BNB_TESTNET_RPC_URL"
+
+
+def test_native_purchase_enable_flag_does_not_override_selected_network_mode(monkeypatch):
+    from app import gas_networks
+
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(
+            GAS_NATIVE_PURCHASES_ENABLED=True,
+            GAS_NATIVE_PURCHASES_TESTNET_ONLY=False,
+        ),
+    )
+    assert gas_networks._network_config("ETH")["chain_id"] == 1
+
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(
+            GAS_NATIVE_PURCHASES_ENABLED=False,
+            GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        ),
+    )
+    assert gas_networks._network_config("ETH")["chain_id"] == 11155111
 
 
 def test_complete_purchase_refunds_unused_network_fee(monkeypatch):
