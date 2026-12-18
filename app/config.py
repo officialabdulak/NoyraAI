@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     THE_OWLET_API_URL: str = "https://the-owlet.com/api/v2"
     RSS_API_KEY: str = ""
     RSS_API_URL: str = "https://reallysimplesocial.com/api/v2"
+    # CoinGecko Demo/paid API key; managed through encrypted System / Bot Status.
+    COINGECKO_API_KEY: str = ""
 
     # Personal Telegram account Raid Reader (set secrets in Railway only)
     TELEGRAM_API_ID: int = 0
