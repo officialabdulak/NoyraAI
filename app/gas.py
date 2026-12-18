@@ -140,13 +140,13 @@ class GasService:
         session_id: str | None = None,
         session_expires_at: datetime | None = None,
     ) -> dict[str, Any]:
-        """Persist a 60-second quote inside a maximum 15-minute owner-bound session."""
+        """Persist a 60-second quote inside a maximum 5-minute owner-bound session."""
         destination = str(destination_address or "").strip()
         if not destination:
             raise GasError("Enter a destination wallet address.")
         quote_id = uuid.uuid4()
         normalized_session_id = uuid.UUID(str(session_id)) if session_id else uuid.uuid4()
-        session_deadline = session_expires_at or (quote.quoted_at + timedelta(minutes=15))
+        session_deadline = session_expires_at or (quote.quoted_at + timedelta(minutes=5))
         if session_deadline.tzinfo is None:
             session_deadline = session_deadline.replace(tzinfo=timezone.utc)
         session_deadline = session_deadline.astimezone(timezone.utc)
@@ -452,7 +452,7 @@ class GasService:
     async def expire_purchase_quote_session(
         self, telegram_id: int, session_id: str
     ) -> dict[str, Any] | None:
-        """Expire an entire quote session only after its persisted 15-minute deadline."""
+        """Expire an entire quote session only after its persisted 5-minute deadline."""
         try:
             normalized_session_id = uuid.UUID(str(session_id))
         except (TypeError, ValueError):
