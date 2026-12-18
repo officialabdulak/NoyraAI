@@ -386,7 +386,7 @@ class GasService:
         rows = await pool().fetch(
             """WITH candidates AS (
                    SELECT id FROM gas_purchase_quotes
-                   WHERE tx_hash IS NULL
+                   WHERE tx_hash IS NULL AND payment_reference IS NULL
                      AND (
                          (status='reserved' AND updated_at < NOW()-INTERVAL '5 minutes')
                          OR (status='failed' AND (reconcile_claimed_at IS NULL OR reconcile_claimed_at < NOW()-INTERVAL '5 minutes'))
@@ -563,7 +563,7 @@ class GasService:
         row = await pool().fetchrow(
             """UPDATE gas_purchase_quotes
                SET status='broadcast',tx_hash=$3,encrypted_signed_tx=$4,updated_at=NOW()
-               WHERE id=$1 AND telegram_id=$2 AND status IN ('reserved','broadcast')
+               WHERE id=$1 AND telegram_id=$2 AND status IN ('reserved','paid_reserved','broadcast')
                  AND (tx_hash IS NULL OR tx_hash=$3)
                RETURNING *""",
             uuid.UUID(str(quote_id)), int(telegram_id), tx, signed,
