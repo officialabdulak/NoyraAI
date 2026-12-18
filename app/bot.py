@@ -9170,6 +9170,47 @@ async def gas_buy_custom_amount(call: CallbackQuery):
     await call.answer()
 
 
+def _native_asset_picker_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(style="success", text="ETH", callback_data="gas:asset:ETH"),
+         InlineKeyboardButton(style="success", text="BNB", callback_data="gas:asset:BNB")],
+        [InlineKeyboardButton(style="success", text="Search", callback_data="gas:asset_search")],
+        [InlineKeyboardButton(style="success", text="SOL", callback_data="gas:asset:SOL"),
+         InlineKeyboardButton(style="success", text="TON", callback_data="gas:asset:TON")],
+        [InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy")],
+    ])
+
+
+def _native_asset_search_keyboard(assets: list[str]) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(style="success", text=asset, callback_data=f"gas:asset:{asset}")]
+            for asset in assets]
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _find_native_asset_matches(query: str) -> list[str]:
+    raw = str(query or "").strip().upper()
+    aliases = {"ETHEREUM": "ETH", "SEPOLIA": "ETH", "BSC": "BNB",
+               "BNB SMART CHAIN": "BNB", "BINANCE": "BNB", "SOLANA": "SOL",
+               "THE OPEN NETWORK": "TON", "TONCOIN": "TON"}
+    exact = aliases.get(raw, raw)
+    supported = tuple(supported_native_assets())
+    if exact in supported:
+        return [exact]
+    return [asset for asset in supported if raw and raw in asset]
+
+
+async def _show_native_asset_picker(message, usd_amount: Decimal) -> None:
+    await _gas_edit_text(
+        message,
+        "<b>Choose Native Asset</b>\n\n"
+        f"<b>USD value:</b> <code>\${usd_amount:,.2f}</code>\n"
+        "Choose the Gas token you want to buy.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_native_asset_picker_keyboard(),
+    )
+
+
 @router.callback_query(F.data.startswith("gas:amount_preset:"))
 async def gas_buy_amount_preset(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
@@ -9184,25 +9225,7 @@ async def gas_buy_amount_preset(call: CallbackQuery):
         return
     pending["usd_amount"] = format(usd_amount, "f")
     pending["step"] = "asset"
-    testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
-    await _gas_edit_text(
-        call.message,
-        "<b>Choose Native Asset</b>\n\n"
-        f"<b>USD value:</b> <code>${usd_amount:,.2f}</code>\n"
-        "Choose the Gas Token  you want to Buy.",
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [
-                InlineKeyboardButton(style="success", text="ETH · Sepolia Testnet" if testnet_mode else "ETH · Ethereum", callback_data="gas:asset:ETH"),
-                InlineKeyboardButton(style="success", text="BNB · BNB Testnet" if testnet_mode else "BNB · BNB Smart Chain", callback_data="gas:asset:BNB"),
-            ],
-            [
-                InlineKeyboardButton(style="success", text="SOL · Solana Devnet" if testnet_mode else "SOL · Solana", callback_data="gas:asset:SOL"),
-                InlineKeyboardButton(style="success", text="TON · TON Testnet" if testnet_mode else "TON · TON Mainnet", callback_data="gas:asset:TON"),
-            ],
-            [InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy")],
-        ]),
-    )
+    await _show_native_asset_picker(call.message, usd_amount)
     await call.answer()
 
 
@@ -9222,6 +9245,36 @@ async def gas_buy_cancel(call: CallbackQuery):
             InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
         ]]),
     )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:asset_search")
+async def gas_native_asset_search_start(call: CallbackQuery):
+    pending = _pending_gas_purchase_inputs.get(int(call.from_user.id))
+    if not pending or pending.get("step") != "asset":
+        await call.answer("Start a new Gas purchase first.", show_alert=True)
+        return
+    pending["step"] = "network_search"
+    await _gas_edit_text(
+        call.message,
+        "<b>Search Network</b>\n\nType a network or asset symbol, e.g. ETH, BNB, SOL or TON.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker"),
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel"),
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:asset_picker")
+async def gas_native_asset_picker_back(call: CallbackQuery):
+    pending = _pending_gas_purchase_inputs.get(int(call.from_user.id))
+    if not pending or pending.get("step") not in {"asset", "network_search"}:
+        await call.answer("Start a new Gas purchase first.", show_alert=True)
+        return
+    pending["step"] = "asset"
+    await _show_native_asset_picker(call.message, normalize_usd(pending.get("usd_amount", "0")))
     await call.answer()
 
 
@@ -18182,30 +18235,38 @@ async def generate_from_text(
                 pass
             pending["usd_amount"] = format(usd_amount, "f")
             pending["step"] = "asset"
-            await _gas_bot_edit_message_text(message.bot,
+            await _gas_bot_edit_message_text(
+                message.bot,
                 "<b>Choose Native Asset</b>\n\n"
-                f"<b>USD value:</b> <code>${usd_amount:,.2f}</code>\n"
-                "Choose the network asset you want delivered.",
+                f"<b>USD value:</b> <code>\${usd_amount:,.2f}</code>\n"
+                "Choose the Gas token you want to buy.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [
-                        InlineKeyboardButton(
-                            style="success",
-                            text="ETH · Sepolia Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "ETH · Ethereum",
-                            callback_data="gas:asset:ETH",
-                        ),
-                        InlineKeyboardButton(
-                            style="success",
-                            text="BNB · BNB Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "BNB · BNB Smart Chain",
-                            callback_data="gas:asset:BNB",
-                        ),
-                    ],
-                    [
-                        InlineKeyboardButton(style="success", text="SOL · Solana Devnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "SOL · Solana", callback_data="gas:asset:SOL"),
-                        InlineKeyboardButton(style="success", text="TON · TON Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "TON · TON Mainnet", callback_data="gas:asset:TON"),
-                    ],
-                    [InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")],
-                ]),
+                reply_markup=_native_asset_picker_keyboard(),
+            )
+            return
+        if pending.get("step") == "network_search":
+            matches = _find_native_asset_matches(raw)
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            if not matches:
+                await _gas_bot_edit_message_text(
+                    message.bot,
+                    "<b>Network not available yet.</b>\n\nTry ETH, BNB, SOL or TON. Other networks appear once configured and enabled.",
+                    chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="Search Again", callback_data="gas:asset_search"),
+                        InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker"),
+                    ]]),
+                )
+                pending["step"] = "asset"
+                return
+            pending["step"] = "asset"
+            await _gas_bot_edit_message_text(
+                message.bot, "<b>Select Network</b>\n\nChoose the matching native asset to continue.",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                reply_markup=_native_asset_search_keyboard(matches),
             )
             return
         if pending.get("step") == "address":
