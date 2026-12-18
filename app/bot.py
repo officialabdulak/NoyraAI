@@ -4980,7 +4980,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
             f"<b>Cache counters:</b> <code>{cache_tracked_calls:,}/{total_calls:,}</code> calls"
             if total_calls else "No API calls recorded"
         ),
-        f"<b>Estimated cost:</b> <code>${total_cost:.6f}</code>" if priced_rows else "<b>Estimated cost:</b> Not available",
+        f"<b>Estimated cost:</b> <code>${total_cost:.2f}</code>" if priced_rows else "<b>Estimated cost:</b> Not available",
         "",
         f"<b>Latest usage · Page {page + 1}/{total_pages}</b>",
         "<i>15 most recent grouped logs · 5 per page</i>",
@@ -5004,7 +5004,7 @@ async def admin_ai_usage_report(call: CallbackQuery):
             mode = str(row.get("mode") or "basic").replace("_", " ").title()
             request_type = str(row.get("request_type") or "request").replace("_", " ").title()
             cost = row.get("estimated_cost_usd")
-            cost_text = f"${float(cost):.6f}" if cost is not None else "Cost unavailable"
+            cost_text = f"${float(cost):.2f}" if cost is not None else "Cost unavailable"
             cache_calls = int(row.get("cache_counter_calls") or 0)
             if cache_calls:
                 cache_text = (
@@ -8437,8 +8437,8 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
             f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
             f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
             + (f"<b>Actual network fee:</b> <code>{html.escape(str(actual_fee))} {html.escape(str(quote['asset']))}</code>\n" if actual_fee is not None else "")
-            + f"<b>Total debited:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.8f} USD</code>\n"
-            f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+            + f"<b>Total debited:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>\n"
+            f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
             f"{tx_link}"
         )
         await bot.send_message(
@@ -8474,7 +8474,7 @@ async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
         f"<b>Asset:</b> <code>{html.escape(str(quote['asset']))}</code>\n"
         f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
         f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
-        f"<b>Total debit:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.8f} USD</code>\n"
+        f"<b>Total debit:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>\n"
         f"{tx_link}"
     )
     all_sent = True
@@ -8536,7 +8536,7 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                     await bot.send_message(
                         telegram_id,
                         "<b>Gas purchase reservation expired and was refunded.</b>\n\n"
-                        f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                        f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                             InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -8586,7 +8586,7 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                                 "<b>Gas transaction failed and was refunded.</b>\n\n"
                                 f"{html.escape(str(exc))}\n"
                                 + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(quote['asset']))}</code>\n" if exc.actual_network_fee_native > 0 else "")
-                                + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                                + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                                 parse_mode=ParseMode.HTML,
                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                                     InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -8624,7 +8624,7 @@ async def gas_open(call: CallbackQuery):
         return
     await call.message.edit_text(
         "<b>Noyra Gas</b>\n\n"
-        f"<b>Available Balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+        f"<b>Available Balance:</b> <code>${balance:,.2f} USD</code>\n\n"
         "Keep a separate USD balance for native network gas.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -8696,7 +8696,7 @@ async def gas_choose_naira(call: CallbackQuery):
     if checkout.get("checkout_type") == "hosted":
         checkout_text = (
             "<code>Naira Pay · USD Gas Deposit</code>\n\n"
-            f"<b>USD Gas credit:</b> <code>${credited_usd:,.8f}</code>\n"
+            f"<b>USD Gas credit:</b> <code>${credited_usd:,.2f}</code>\n"
             f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
             "<code>Conversion rate: ₦1,600 = $1 USD</code>\n\n"
             "Complete your secure Paystack checkout below."
@@ -8710,7 +8710,7 @@ async def gas_choose_naira(call: CallbackQuery):
     else:
         checkout_text = (
             "<b>Naira Pay · USD Gas Deposit</b>\n\n"
-            f"<b>USD Gas credit:</b> <code>${credited_usd:,.8f}</code>\n"
+            f"<b>USD Gas credit:</b> <code>${credited_usd:,.2f}</code>\n"
             f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
             f"<b>Bank:</b> <code>{html.escape(str(checkout['bank_name']))}</code>\n"
             f"<b>Account name:</b> <code>{html.escape(str(checkout['account_name']))}</code>\n"
@@ -8786,7 +8786,7 @@ async def gas_choose_crypto(call: CallbackQuery):
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")])
     await call.message.edit_text(
         "<b>Crypto Pay · USD Gas Deposit</b>\n\n"
-        f"<b>USD Gas:</b> <code>${usd_amount:,.8f}</code>\n"
+        f"<b>USD Gas:</b> <code>${usd_amount:,.2f}</code>\n"
         "Choose one of the currently enabled crypto deposit networks.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
@@ -8903,7 +8903,7 @@ async def gas_check_crypto_payment(call: CallbackQuery):
         await call.message.edit_text(
             "<b>Gas Deposit Confirmed</b>\n\n"
             f"<b>Received:</b> <code>{html.escape(received)} {html.escape(str(result.get('symbol') or intent.get('token_symbol') or 'USD'))}</code>\n"
-            f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
+            f"<b>Available balance:</b> <code>${balance:,.2f} USD</code>\n"
             + (tx_link if tx_link else ""),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9119,11 +9119,11 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     "<b>Your Gas quote was refreshed</b>\n\n"
                     f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(refreshed.network)}</code>\n"
                     f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
-                    f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${refreshed.market_price_usd:,.8f}</code>\n"
+                    f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${refreshed.market_price_usd:,.2f}</code>\n"
                     f"<b>Native amount delivered:</b> <code>{refreshed.native_amount} {html.escape(asset)}</code>\n"
-                    f"<b>Service fee (2%):</b> <code>${refreshed.service_fee_usd:,.8f}</code>\n"
-                    f"<b>Network fee:</b> <code>{refreshed.network_fee_native} {html.escape(asset)} · ${refreshed.network_fee_usd:,.8f}</code>\n"
-                    f"<b>Total USD Gas debit:</b> <code>${refreshed.total_debit_usd:,.8f}</code>\n\n"
+                    f"<b>Service fee (2%):</b> <code>${refreshed.service_fee_usd:,.2f}</code>\n"
+                    f"<b>Network fee:</b> <code>{refreshed.network_fee_native} {html.escape(asset)} · ${refreshed.network_fee_usd:,.2f}</code>\n"
+                    f"<b>Total USD Gas debit:</b> <code>${refreshed.total_debit_usd:,.2f}</code>\n\n"
                     "<i>This refreshed quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9163,7 +9163,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         await call.message.edit_text(
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(reserved['native_amount']))} {html.escape(str(reserved['asset']))}</code>\n"
-            f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
+            f"<b>Available balance:</b> <code>${balance:,.2f} USD</code>\n"
             f"{tx_link}",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9220,7 +9220,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             )
             await call.message.edit_text(
                 "<b>Native Gas purchases were disabled.</b>\n\n"
-                f"Your reservation was refunded. Available balance: <code>${balance:,.8f} USD</code>",
+                f"Your reservation was refunded. Available balance: <code>${balance:,.2f} USD</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                     InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -9245,8 +9245,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(asset)}</code>\n"
             f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
             f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(asset)}</code>\n"
-            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
-            f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.2f} USD</code>\n"
+            f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
             f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
         )
         await call.message.edit_text(
@@ -9278,7 +9278,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     "<b>Gas purchase failed and was refunded.</b>\n\n"
                     f"{html.escape(str(exc))}\n"
                     + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
-                    + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                    + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -9311,7 +9311,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 )
                 await call.message.edit_text(
                     "<b>Gas purchase could not be started.</b>\n\n"
-                    f"Your reservation was refunded. Balance: <code>${balance:,.8f} USD</code>",
+                    f"Your reservation was refunded. Balance: <code>${balance:,.2f} USD</code>",
                     parse_mode=ParseMode.HTML,
                 )
             except Exception:
@@ -9348,7 +9348,7 @@ async def gas_purchase_check(call: CallbackQuery):
         await call.message.edit_text(
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
-            f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
+            f"<b>Available balance:</b> <code>${balance:,.2f} USD</code>\n"
             f"{tx_link}",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9426,8 +9426,8 @@ async def gas_purchase_check(call: CallbackQuery):
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
             f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(str(completed['asset']))}</code>\n"
-            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
-            f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.2f} USD</code>\n"
+            f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
             f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>',
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9451,7 +9451,7 @@ async def gas_purchase_check(call: CallbackQuery):
                     "<b>Gas transaction failed and was refunded.</b>\n\n"
                     f"{html.escape(str(exc))}\n"
                     + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
-                    + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                    + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
@@ -9497,7 +9497,7 @@ async def gas_admin_buyers(call: CallbackQuery):
                 f"\nUser: <code>{int(row['telegram_id'])}</code>"
                 f"\nNetwork: {html.escape(str(row['network']))}"
                 f"\nDelivered: <code>{html.escape(str(row['native_amount']))} {html.escape(str(row['asset']))}</code>"
-                f"\nDebit: <code>${Decimal(str(row['final_debit_usd'])):,.8f}</code> · {html.escape(status)}{tx_link}"
+                f"\nDebit: <code>${Decimal(str(row['final_debit_usd'])):,.2f}</code> · {html.escape(status)}{tx_link}"
             )
         body = "\n".join(lines)
     await call.message.edit_text(
@@ -17695,7 +17695,7 @@ async def generate_from_text(
             pending["step"] = "asset"
             await message.bot.edit_message_text(
                 "<b>Choose Native Asset</b>\n\n"
-                f"<b>USD value:</b> <code>${usd_amount:,.8f}</code>\n"
+                f"<b>USD value:</b> <code>${usd_amount:,.2f}</code>\n"
                 "Choose the network asset you want delivered.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -17788,11 +17788,11 @@ async def generate_from_text(
                 "<b>Review Native Gas Quote</b>\n\n"
                 f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(quote.network)}</code>\n"
                 f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
-                f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${quote.market_price_usd:,.8f}</code>\n"
+                f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${quote.market_price_usd:,.2f}</code>\n"
                 f"<b>Native amount delivered:</b> <code>{quote.native_amount} {html.escape(asset)}</code>\n"
-                f"<b>Service fee (2%):</b> <code>${quote.service_fee_usd:,.8f}</code>\n"
-                f"<b>Network fee:</b> <code>{quote.network_fee_native} {html.escape(asset)} · ${quote.network_fee_usd:,.8f}</code>\n"
-                f"<b>Total USD Gas debit:</b> <code>${quote.total_debit_usd:,.8f}</code>\n\n"
+                f"<b>Service fee (2%):</b> <code>${quote.service_fee_usd:,.2f}</code>\n"
+                f"<b>Network fee:</b> <code>{quote.network_fee_native} {html.escape(asset)} · ${quote.network_fee_usd:,.2f}</code>\n"
+                f"<b>Total USD Gas debit:</b> <code>${quote.total_debit_usd:,.2f}</code>\n\n"
                 "<i>This quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -17840,8 +17840,8 @@ async def generate_from_text(
         naira_credit_usd = naira_to_usd(naira_amount)
         await message.bot.edit_message_text(
             "<b>Choose Gas Deposit Method</b>\n\n"
-            f"USD value: <code>${usd_amount:,.8f}</code>\n"
-            f"Naira payment: <code>₦{int(naira_amount):,}</code> · Gas credit: <code>${naira_credit_usd:,.8f}</code>\n\n"
+            f"USD value: <code>${usd_amount:,.2f}</code>\n"
+            f"Naira payment: <code>₦{int(naira_amount):,}</code> · Gas credit: <code>${naira_credit_usd:,.2f}</code>\n\n"
             "Choose how you want to pay.",
             chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
