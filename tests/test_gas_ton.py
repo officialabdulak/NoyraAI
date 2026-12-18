@@ -1,5 +1,6 @@
 import unittest
 from decimal import Decimal
+from unittest.mock import patch
 
 from app.gas_networks import supported_native_assets
 from ton_core import Address, NetworkGlobalID
@@ -44,6 +45,17 @@ class TonNativeGasAdapterTests(unittest.TestCase):
             self.adapter._raw_address(first),
             self.adapter._raw_address(second),
         )
+
+
+    def test_wallet_derivation_uses_supported_sdk_signature(self):
+        fake_wallet = type("Wallet", (), {"address": Address("0:" + ("11" * 32))})()
+        with patch("app.gas_ton.ToncenterClient") as client_cls, patch(
+            "app.gas_ton.WalletV5R1.from_mnemonic",
+            return_value=(fake_wallet, None, None, []),
+        ) as derive:
+            address = self.adapter.validate_private_key(" ".join(["abandon"] * 23 + ["art"]))
+        self.assertEqual(address, fake_wallet.address.to_str(is_bounceable=False))
+        self.assertEqual(derive.call_args.kwargs, {"validate": True, "workchain": 0})
 
     def test_message_hash_match_supports_hex_and_base64(self):
         raw = bytes(range(32))
