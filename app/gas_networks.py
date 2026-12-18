@@ -94,6 +94,16 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
     base = _NETWORKS.get(symbol)
     if not base:
         return None
+    # Base Sepolia is selected explicitly by its persisted chain ID. It must
+    # never fall through to Ethereum Sepolia just because both use native ETH.
+    if symbol == "ETH" and chain_id is not None and int(chain_id) == 84532:
+        return {
+            **base,
+            "network": "Base Sepolia",
+            "chain_id": 84532,
+            "rpc_setting": "BASE_SEPOLIA_RPC_URL",
+            "explorer": "https://sepolia.basescan.org",
+        }
     settings = get_settings()
     testnet = {
         "ETH": {
@@ -179,6 +189,8 @@ class EvmNativeGasAdapter:
         destination: str,
         native_amount: Decimal | int | str,
         market_price_usd: Decimal | int | str,
+        *,
+        chain_id: int | None = None,
     ) -> NativeTransferEstimate:
         symbol = str(asset or "").strip().upper()
         target = validate_native_destination(symbol, destination)
@@ -186,7 +198,7 @@ class EvmNativeGasAdapter:
         market_price = Decimal(str(market_price_usd))
         if not amount.is_finite() or amount <= 0 or not market_price.is_finite() or market_price <= 0:
             raise GasNetworkError("The native transfer amount or market price is invalid.")
-        w3, network = await self._web3(symbol)
+        w3, network = await self._web3(symbol, chain_id)
         account = _hot_account()
         amount_wei = int(amount * WEI_PER_NATIVE)
         gas_price = int(await asyncio.to_thread(lambda: w3.eth.gas_price))
