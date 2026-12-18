@@ -50,6 +50,43 @@ class GasService:
         return Decimal(str(row["balance_usd"]))
 
 
+    async def grant_test_credit(self, telegram_id: int, amount_usd: Decimal | int | str) -> Decimal:
+        """Grant a Super Admin's own test-only USD Gas balance with an auditable ledger entry."""
+        amount = normalize_usd(amount_usd)
+        if amount > Decimal("1000"):
+            raise GasError("A test credit grant cannot exceed $1,000.")
+        reference = f"gas-test-credit:{int(telegram_id)}:{uuid.uuid4()}"
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "INSERT INTO gas_accounts(telegram_id) VALUES($1) ON CONFLICT(telegram_id) DO NOTHING",
+                    int(telegram_id),
+                )
+                account = await conn.fetchrow(
+                    "SELECT balance_usd FROM gas_accounts WHERE telegram_id=$1 FOR UPDATE",
+                    int(telegram_id),
+                )
+                new_balance = Decimal(str(account["balance_usd"])) + amount
+                await conn.execute(
+                    "UPDATE gas_accounts SET balance_usd=$2,updated_at=NOW() WHERE telegram_id=$1",
+                    int(telegram_id), new_balance,
+                )
+                await conn.execute(
+                    """INSERT INTO gas_ledger(
+                           telegram_id,amount_usd,balance_after_usd,entry_type,
+                           reference,description,metadata
+                       ) VALUES($1,$2,$3,'adjustment',$4,$5,$6::jsonb)""",
+                    int(telegram_id), amount, new_balance, reference,
+                    "Super Admin testnet USD Gas credit",
+                    json.dumps({
+                        "test_only": True,
+                        "grant_type": "super_admin_test_credit",
+                        "telegram_id": int(telegram_id),
+                        "amount_usd": str(amount),
+                    }),
+                )
+                return new_balance
+
     async def persist_purchase_quote(
         self,
         telegram_id: int,
