@@ -8377,7 +8377,7 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
         balance = await gas_service.get_balance(telegram_id)
         tx_hash = str(quote.get("tx_hash") or "")
         explorer = str(quote.get("explorer_url") or "").rstrip("/")
-        tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
+    tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
         actual_fee = quote.get("actual_network_fee_native")
         message = (
             "<b>Gas Purchase Complete</b>\n\n"
