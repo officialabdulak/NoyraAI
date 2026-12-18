@@ -9187,7 +9187,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "SOL": {"name": "Solana", "asset": "SOL", "aliases": ("sol", "solana devnet"), "enabled": True},
     "TON": {"name": "TON", "asset": "TON", "aliases": ("toncoin", "the open network"), "enabled": True},
     "OP": {"name": "Optimism", "asset": "ETH", "aliases": ("optimism", "op mainnet"), "enabled": False},
-    "BASE": {"name": "Base", "asset": "ETH", "aliases": ("base chain", "base mainnet"), "enabled": False},
+    "BASE": {"name": "Base", "asset": "ETH", "aliases": ("base chain", "base sepolia", "base mainnet"), "enabled": True},
     "ARB": {"name": "Arbitrum One", "asset": "ETH", "aliases": ("arbitrum", "arbitrum one"), "enabled": False},
     "POL": {"name": "Polygon PoS", "asset": "POL", "aliases": ("polygon", "matic"), "enabled": False},
     "AVAX": {"name": "Avalanche C-Chain", "asset": "AVAX", "aliases": ("avalanche", "avax c chain"), "enabled": False},
@@ -9333,29 +9333,45 @@ async def gas_buy_choose_asset(call: CallbackQuery):
     if not pending or pending.get("step") != "asset":
         await call.answer("Start a new Gas purchase first.", show_alert=True)
         return
-    asset = call.data.rsplit(":", 1)[-1].upper()
-    if asset not in supported_native_assets():
+
+    network_id = call.data.rsplit(":", 1)[-1].upper()
+    network_choice = _NATIVE_GAS_NETWORK_CATALOG.get(network_id)
+    if not network_choice:
+        await call.answer("This network is not available yet.", show_alert=True)
+        return
+
+    testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
+    if network_id == "BASE":
+        if not testnet_mode:
+            await call.answer("Base mainnet purchases are not enabled yet.", show_alert=True)
+            return
+        asset = "ETH"
+        chain_id = 84532
+        network_label = "Base Sepolia"
+    elif network_id in supported_native_assets():
+        asset = network_id
+        chain_id = None
+        network_label = (
+            "Ethereum Sepolia" if testnet_mode and asset == "ETH"
+            else "BNB Smart Chain Testnet" if testnet_mode and asset == "BNB"
+            else "Solana Devnet" if testnet_mode and asset == "SOL"
+            else "TON Testnet" if testnet_mode and asset == "TON"
+            else "Ethereum" if asset == "ETH"
+            else "BNB Smart Chain" if asset == "BNB"
+            else "TON Mainnet" if asset == "TON"
+            else "Solana"
+        )
+    else:
         await call.answer(
-            f"{asset} native purchases are not enabled yet. Its own wallet signer and receipt verifier are still being completed.",
+            f"{network_choice['name']} native purchases are coming soon.",
             show_alert=True,
         )
         return
+
     pending["asset"] = asset
+    pending["chain_id"] = chain_id
+    pending["network_id"] = network_id
     pending["step"] = "address"
-    testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
-    network_label = (
-        "Ethereum Sepolia" if testnet_mode and asset == "ETH"
-        else "BNB Smart Chain Testnet" if testnet_mode and asset == "BNB"
-        else "Solana Devnet" if testnet_mode and asset == "SOL"
-        else "Ethereum" if asset == "ETH"
-        else "BNB Smart Chain" if asset == "BNB"
-        else "Solana Devnet" if testnet_mode and asset == "SOL"
-        else "TON Testnet" if testnet_mode and asset == "TON"
-        else "Ethereum" if asset == "ETH"
-        else "BNB Smart Chain" if asset == "BNB"
-        else "TON Mainnet" if asset == "TON"
-        else "Solana"
-    )
     await _gas_edit_text(call.message,
         f"<b>Buy {asset} · {network_label}</b>\n\n"
         f"Enter the destination wallet address to receive your {asset}.",
@@ -9365,7 +9381,6 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         ]]),
     )
     await call.answer()
-
 
 async def _native_gas_quote_text(quote_row: dict) -> str:
     asset = str(quote_row["asset"])
@@ -9377,7 +9392,7 @@ async def _native_gas_quote_text(quote_row: dict) -> str:
     )
     return (
         f"<b>Confirm {html.escape(asset)} Gas</b>\n\n"
-        f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\n\n"
+        f"<b>Network:</b> <code>{html.escape(network)}</code>\n\n"
         f"<b>To:</b> <code>{html.escape(str(quote_row['destination_address']))}</code>\n\n"
         f"<b>Receive:</b> <code>{format_native_amount(quote_row['native_amount'])} {html.escape(asset)}</code>\n\n"
         f"<b>Fees:</b> <code>${Decimal(str(quote_row['service_fee_usd'])):,.2f} + "
@@ -9395,7 +9410,8 @@ async def _refresh_native_gas_quote_once(telegram_id: int, quote_row: dict) -> d
     market_price = await gas_price_service.get_market_price_usd(asset)
     base_quote = calculate_gas_quote(asset, usd_amount, market_price)
     estimate = await native_gas_adapter.estimate_transfer(
-        asset, destination, base_quote.native_amount, market_price
+        asset, destination, base_quote.native_amount, market_price,
+        chain_id=int(quote_row["chain_id"]) if quote_row.get("chain_id") is not None else None,
     )
     refreshed = calculate_gas_quote(
         asset, usd_amount, market_price,
@@ -18343,7 +18359,8 @@ async def generate_from_text(
                 market_price = await gas_price_service.get_market_price_usd(asset)
                 base_quote = calculate_gas_quote(asset, usd_amount, market_price)
                 estimate = await native_gas_adapter.estimate_transfer(
-                    asset, destination, base_quote.native_amount, market_price
+                    asset, destination, base_quote.native_amount, market_price,
+                    chain_id=int(pending["chain_id"]) if pending.get("chain_id") is not None else None,
                 )
                 quote = calculate_gas_quote(
                     asset, usd_amount, market_price,
@@ -18389,7 +18406,7 @@ async def generate_from_text(
             )
             await _gas_bot_edit_message_text(message.bot,
                 f"<b>Confirm {html.escape(asset)} Gas</b>\n\n"
-                f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\n\n"
+                f"<b>Network:</b> <code>{html.escape(str(quote.network))}</code>\n\n"
                 f"<b>To:</b> <code>{html.escape(destination)}</code>\n\n"
                 f"<b>Receive:</b> <code>{format_native_amount(quote.native_amount)} {html.escape(asset)}</code>\n\n"
                 f"<b>Fees:</b> <code>${quote.service_fee_usd:,.2f} + {format_native_amount(quote.network_fee_native)} {html.escape(asset)}</code>\n\n"
