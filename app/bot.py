@@ -9430,7 +9430,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
                 await _gas_edit_text(
                     call.message,
-                    "<b>Gas quote expired</b>\n\n"
+                    "<b>Gas quote expired</b>\\n\\n"
                     "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9441,52 +9441,12 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 await call.answer("Quote session expired.", show_alert=True)
                 return
             try:
-                # The 15-second background refresh is primary. If Confirm wins
-                # the race with an expired 60-second quote, refresh immediately.
+                # Background refresh remains primary; this is only the stale-quote fallback.
                 refreshed = await _refresh_native_gas_quote_once(
                     call.from_user.id, current_quote
                 )
                 if not refreshed:
-                    # The background task may have refreshed it first.
-                    refreshed = await gas_service.get_purchase_quote(
-                        call.from_user.id, quote_id
-                    )
-                now = datetime.now(timezone.utc)
-                if (
-                    not refreshed
-                    or str(refreshed.get("status")) != "quoted"
-                    or refreshed["expires_at"] <= now
-                    or (refreshed.get("session_expires_at") or refreshed["expires_at"]) <= now
-                ):
-                    raise GasError("A fresh quote is not available yet.")
-                await _gas_edit_text(
-                    call.message,
-                    await _native_gas_quote_text(refreshed),
-                    parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=True,
-                )
-                # Reserve only after the refreshed quote is displayed and still valid.
-                reserved = await gas_service.reserve_purchase(
-                    call.from_user.id, quote_id
-                )
-            except Exception as refresh_exc:
-                logger.warning(
-                    "[GAS] Immediate quote refresh failed for quote %s",
-                    quote_id, exc_info=True,
-                )
-                await call.answer(
-                    "Couldn't refresh this quote. Please try Confirm again.",
-                    show_alert=True,
-                )
-                return
-            try:
-                # The 15-second background refresh is primary. If Confirm wins
-                # the race with an expired 60-second quote, refresh immediately.
-                refreshed = await _refresh_native_gas_quote_once(
-                    call.from_user.id, current_quote
-                )
-                if not refreshed:
-                    # The background task may have refreshed it first.
+                    # The background task may have refreshed the row first.
                     refreshed = await gas_service.get_purchase_quote(
                         call.from_user.id, quote_id
                     )
@@ -9515,7 +9475,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 )
                 return
             try:
-                # This retry is the first point where USD Gas can be reserved.
+                # No balance is reserved until the fresh quote passes this check.
                 reserved = await gas_service.reserve_purchase(
                     call.from_user.id, quote_id
                 )
@@ -9531,15 +9491,16 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 )
                 return
         else:
-        await call.answer(str(exc), show_alert=True)
-        await _gas_edit_text(call.message,
-            f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
-            ]]),
-        )
-        return
+            await call.answer(str(exc), show_alert=True)
+            await _gas_edit_text(
+                call.message,
+                f"<b>Gas quote unavailable.</b>\\n\\n{html.escape(str(exc))}",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                ]]),
+            )
+            return
     if str(reserved.get("status")) == "completed":
         balance = await gas_service.get_balance(call.from_user.id)
         tx_hash = str(reserved.get("tx_hash") or "")
