@@ -9261,6 +9261,32 @@ async def _native_gas_quote_text(quote_row: dict) -> str:
     )
 
 
+async def _refresh_native_gas_quote_once(telegram_id: int, quote_row: dict) -> dict | None:
+    """Fetch a fresh market/network quote and update the same live quote row."""
+    asset = str(quote_row["asset"])
+    destination = str(quote_row["destination_address"])
+    usd_amount = Decimal(str(quote_row["requested_usd"]))
+    market_price = await gas_price_service.get_market_price_usd(asset)
+    base_quote = calculate_gas_quote(asset, usd_amount, market_price)
+    estimate = await native_gas_adapter.estimate_transfer(
+        asset, destination, base_quote.native_amount, market_price
+    )
+    refreshed = calculate_gas_quote(
+        asset, usd_amount, market_price,
+        network_fee_usd=estimate.network_fee_usd,
+        network_fee_native=estimate.network_fee_native,
+        network=estimate.network,
+    )
+    return await gas_service.refresh_purchase_quote(
+        telegram_id, str(quote_row["id"]), refreshed,
+        chain_id=estimate.chain_id,
+        gas_limit=estimate.gas_limit,
+        max_fee_per_gas=estimate.max_fee_per_gas,
+        wallet_address=estimate.wallet_address,
+        explorer_url=estimate.explorer_url,
+    )
+
+
 async def _refresh_native_gas_quote_session(
     bot, telegram_id: int, quote_id: str, chat_id: int, message_id: int,
     session_id: str, deadline,
@@ -9277,28 +9303,7 @@ async def _refresh_native_gas_quote_session(
             if not existing or str(existing.get("status")) != "quoted":
                 return
             try:
-                asset = str(existing["asset"])
-                destination = str(existing["destination_address"])
-                usd_amount = Decimal(str(existing["requested_usd"]))
-                market_price = await gas_price_service.get_market_price_usd(asset)
-                base_quote = calculate_gas_quote(asset, usd_amount, market_price)
-                estimate = await native_gas_adapter.estimate_transfer(
-                    asset, destination, base_quote.native_amount, market_price
-                )
-                refreshed = calculate_gas_quote(
-                    asset, usd_amount, market_price,
-                    network_fee_usd=estimate.network_fee_usd,
-                    network_fee_native=estimate.network_fee_native,
-                    network=estimate.network,
-                )
-                updated = await gas_service.refresh_purchase_quote(
-                    telegram_id, quote_id, refreshed,
-                    chain_id=estimate.chain_id,
-                    gas_limit=estimate.gas_limit,
-                    max_fee_per_gas=estimate.max_fee_per_gas,
-                    wallet_address=estimate.wallet_address,
-                    explorer_url=estimate.explorer_url,
-                )
+                updated = await _refresh_native_gas_quote_once(telegram_id, existing)
                 if not updated:
                     return
                 await _gas_bot_edit_message_text(
@@ -9435,17 +9440,53 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 )
                 await call.answer("Quote session expired.", show_alert=True)
                 return
-            await call.answer("This quote is refreshing. Please try Confirm again in a moment.", show_alert=True)
+            try:
+                # Background refresh remains primary; this is only the stale-quote fallback.
+                refreshed = await _refresh_native_gas_quote_once(
+                    call.from_user.id, current_quote
+                )
+                if not refreshed:
+                    # The background task may have refreshed the row first.
+                    refreshed = await gas_service.get_purchase_quote(
+                        call.from_user.id, quote_id
+                    )
+                now = datetime.now(timezone.utc)
+                if (
+                    not refreshed
+                    or str(refreshed.get("status")) != "quoted"
+                    or refreshed["expires_at"] <= now
+                    or (refreshed.get("session_expires_at") or refreshed["expires_at"]) <= now
+                ):
+                    raise GasError("A fresh quote is not available yet.")
+                await _gas_edit_text(
+                    call.message,
+                    await _native_gas_quote_text(refreshed),
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                logger.warning(
+                    "[GAS] Immediate quote refresh failed for quote %s",
+                    quote_id, exc_info=True,
+                )
+                await call.answer(
+                    "Couldn't refresh this quote. Please try Confirm again.",
+                    show_alert=True,
+                )
+                return
+            await call.answer("Quote refreshed. Please confirm the updated quote.")
             return
-        await call.answer(str(exc), show_alert=True)
-        await _gas_edit_text(call.message,
-            f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
-            ]]),
-        )
-        return
+        else:
+            await call.answer(str(exc), show_alert=True)
+            await _gas_edit_text(
+                call.message,
+                f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                ]]),
+            )
+            return
     if str(reserved.get("status")) == "completed":
         balance = await gas_service.get_balance(call.from_user.id)
         tx_hash = str(reserved.get("tx_hash") or "")

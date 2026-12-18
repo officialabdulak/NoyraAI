@@ -1683,6 +1683,9 @@ async def connect(database_url: str, initialize_schema: bool = True) -> asyncpg.
             min_size=1,
             max_size=10,
             command_timeout=30,
+            # Avoid stale prepared-statement plans after Neon/Postgres schema
+            # changes invalidate cached result descriptions on pooled sessions.
+            statement_cache_size=0,
             server_settings={"timezone": "UTC"},
         )
 
