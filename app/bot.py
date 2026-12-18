@@ -9181,24 +9181,72 @@ def _native_asset_picker_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-def _native_asset_search_keyboard(assets: list[str]) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(style="success", text=asset, callback_data=f"gas:asset:{asset}")]
-            for asset in assets]
+_NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
+    "ETH": {"name": "Ethereum", "asset": "ETH", "aliases": ("ethereum", "mainnet", "sepolia"), "enabled": True},
+    "BNB": {"name": "BNB Smart Chain", "asset": "BNB", "aliases": ("bsc", "binance", "bnb chain"), "enabled": True},
+    "SOL": {"name": "Solana", "asset": "SOL", "aliases": ("sol", "solana devnet"), "enabled": True},
+    "TON": {"name": "TON", "asset": "TON", "aliases": ("toncoin", "the open network"), "enabled": True},
+    "OP": {"name": "Optimism", "asset": "ETH", "aliases": ("optimism", "op mainnet"), "enabled": False},
+    "BASE": {"name": "Base", "asset": "ETH", "aliases": ("base chain", "base mainnet"), "enabled": False},
+    "ARB": {"name": "Arbitrum One", "asset": "ETH", "aliases": ("arbitrum", "arbitrum one"), "enabled": False},
+    "POL": {"name": "Polygon PoS", "asset": "POL", "aliases": ("polygon", "matic"), "enabled": False},
+    "AVAX": {"name": "Avalanche C-Chain", "asset": "AVAX", "aliases": ("avalanche", "avax c chain"), "enabled": False},
+    "CELO": {"name": "Celo", "asset": "CELO", "aliases": ("celo mainnet",), "enabled": False},
+    "GNO": {"name": "Gnosis", "asset": "xDAI", "aliases": ("gnosis chain", "xdai"), "enabled": False},
+    "MNT": {"name": "Mantle", "asset": "MNT", "aliases": ("mantle network",), "enabled": False},
+    "LINEA": {"name": "Linea", "asset": "ETH", "aliases": ("linea mainnet",), "enabled": False},
+    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "aliases": ("zksync", "zk sync"), "enabled": False},
+    "SCROLL": {"name": "Scroll", "asset": "ETH", "aliases": ("scroll mainnet",), "enabled": False},
+    "MODE": {"name": "Mode", "asset": "ETH", "aliases": ("mode network",), "enabled": False},
+    "BLAST": {"name": "Blast", "asset": "ETH", "aliases": ("blast mainnet",), "enabled": False},
+    "SONIC": {"name": "Sonic", "asset": "S", "aliases": ("sonic chain",), "enabled": False},
+    "FANTOM": {"name": "Fantom Opera", "asset": "FTM", "aliases": ("fantom", "opera"), "enabled": False},
+    "SEI": {"name": "Sei", "asset": "SEI", "aliases": ("sei network",), "enabled": False},
+    "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
+    "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
+    "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
+    "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": False},
+    "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": False},
+    "ADA": {"name": "Cardano", "asset": "ADA", "aliases": ("cardano",), "enabled": False},
+    "DOT": {"name": "Polkadot", "asset": "DOT", "aliases": ("polkadot",), "enabled": False},
+    "ATOM": {"name": "Cosmos Hub", "asset": "ATOM", "aliases": ("cosmos", "cosmos hub"), "enabled": False},
+}
+
+
+def _native_asset_search_keyboard(network_ids: list[str]) -> InlineKeyboardMarkup:
+    rows = []
+    for network_id in network_ids:
+        network = _NATIVE_GAS_NETWORK_CATALOG[network_id]
+        status = "" if network["enabled"] else " · Coming soon"
+        label = f"{network['name']} · {network['asset']}{status}"
+        rows.append([InlineKeyboardButton(
+            style="success" if network["enabled"] else "secondary",
+            text=label[:64],
+            callback_data=f"gas:asset:{network_id}",
+        )])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _find_native_asset_matches(query: str) -> list[str]:
-    raw = str(query or "").strip().upper()
-    aliases = {"ETHEREUM": "ETH", "SEPOLIA": "ETH", "BSC": "BNB",
-               "BNB SMART CHAIN": "BNB", "BINANCE": "BNB", "SOLANA": "SOL",
-               "THE OPEN NETWORK": "TON", "TONCOIN": "TON"}
-    exact = aliases.get(raw, raw)
-    supported = tuple(supported_native_assets())
-    if exact in supported:
+    raw = str(query or "").strip().casefold()
+    if not raw:
+        return []
+    exact_aliases = {
+        alias.casefold(): network_id
+        for network_id, network in _NATIVE_GAS_NETWORK_CATALOG.items()
+        for alias in (network_id, network["name"], network["asset"], *network["aliases"])
+    }
+    exact = exact_aliases.get(raw)
+    if exact:
         return [exact]
-    return [asset for asset in supported if raw and raw in asset]
-
+    return [
+        network_id
+        for network_id, network in _NATIVE_GAS_NETWORK_CATALOG.items()
+        if any(raw in str(value).casefold() for value in (
+            network_id, network["name"], network["asset"], *network["aliases"]
+        ))
+    ]
 
 async def _show_native_asset_picker(message, usd_amount: Decimal) -> None:
     await _gas_edit_text(
