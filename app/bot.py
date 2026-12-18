@@ -9700,7 +9700,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     except GasError as exc:
         if (
             "insufficient usd gas balance" in str(exc).lower()
-            and not (bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) and is_super_admin)
+            and not bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
         ):
             try:
                 await gas_service.begin_native_payment(call.from_user.id, quote_id)
