@@ -201,28 +201,43 @@ async def persist_bot_token(token: str) -> None:
     logger.info("Verified Telegram bot token encrypted backup updated; token was not logged.")
 
 
-async def set_encrypted_setting(setting_key: str, value: Any) -> None:
-    """Persist a registered application setting using authenticated encryption."""
-    if setting_key not in Settings.model_fields or setting_key in _EXCLUDED_KEYS:
+async def set_encrypted_settings(values: dict[str, Any]) -> None:
+    """Validate and atomically persist multiple registered settings using AES-GCM."""
+    if not values:
+        return
+    if any(
+        setting_key not in Settings.model_fields or setting_key in _EXCLUDED_KEYS
+        for setting_key in values
+    ):
         raise ValueError("Unknown or reserved Noyra configuration setting.")
     current = get_settings().model_dump()
-    current[setting_key] = value
+    current.update(values)
     try:
-        normalized = getattr(Settings.model_validate(current), setting_key)
+        validated = Settings.model_validate(current)
     except Exception:
-        raise ValueError("Invalid value for the requested Noyra setting.") from None
+        raise ValueError("Invalid value for the requested Noyra settings.") from None
     cipher = _cipher()
-    encrypted_value = _encrypt(cipher, setting_key, normalized)
-    await pool().execute(
-        """
-        INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
-        VALUES($1, $2, NOW())
-        ON CONFLICT(setting_key) DO UPDATE
-        SET encrypted_value=EXCLUDED.encrypted_value, updated_at=NOW()
-        """,
-        setting_key,
-        encrypted_value,
-    )
-    # Keep the shared cached Settings object in sync for modules/services
-    # already imported in this process; the next startup also reloads DB values.
-    get_settings().__dict__.update(Settings.model_validate(current).__dict__)
+    encrypted_values = [
+        (setting_key, _encrypt(cipher, setting_key, getattr(validated, setting_key)))
+        for setting_key in values
+    ]
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            for setting_key, encrypted_value in encrypted_values:
+                await conn.execute(
+                    """
+                    INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+                    VALUES($1, $2, NOW())
+                    ON CONFLICT(setting_key) DO UPDATE
+                    SET encrypted_value=EXCLUDED.encrypted_value, updated_at=NOW()
+                    """,
+                    setting_key,
+                    encrypted_value,
+                )
+    # Keep the shared cached Settings object in sync without a restart.
+    get_settings().__dict__.update(validated.__dict__)
+
+
+async def set_encrypted_setting(setting_key: str, value: Any) -> None:
+    """Persist one registered application setting using authenticated encryption."""
+    await set_encrypted_settings({setting_key: value})

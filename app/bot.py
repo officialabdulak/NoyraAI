@@ -3399,7 +3399,7 @@ async def gas_test_credit_command(message: Message, command: CommandObject):
         await message.answer("Use this private command in your chat with Noyra.")
         return
     if not settings.GAS_TEST_CREDITS_ENABLED:
-        await message.answer("Test USD Gas credits are disabled. Enable GAS_TEST_CREDITS_ENABLED in the test environment first.")
+        await message.answer("Test USD Gas credits are disabled. Enable Gas Testnet from System / Bot Status first.")
         return
     if not settings.GAS_NATIVE_PURCHASES_ENABLED or not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
         await message.answer("Test credits are locked. Native purchases must be enabled in testnet-only mode.")
@@ -13407,6 +13407,11 @@ async def reply_admin_status(
     raid_reader_credentials = reader_credentials_ready()
     oaaketh_settings = get_settings()
     oaaketh_token_saved = bool(str(oaaketh_settings.OAAKETH_BOT_TOKEN or "").strip())
+    gas_testnet_enabled = bool(
+        oaaketh_settings.GAS_TEST_CREDITS_ENABLED
+        and oaaketh_settings.GAS_NATIVE_PURCHASES_ENABLED
+        and oaaketh_settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
+    )
     oaaketh_runtime_status = (
         f"RUNNING · @{oaaketh_runtime.username}"
         if oaaketh_runtime.running and oaaketh_runtime.username
@@ -13423,6 +13428,7 @@ async def reply_admin_status(
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>EVM Gas Hot Wallet:</b> {'Configured' if str(get_settings().GAS_WALLET_PRIVATE_KEY or '').strip() else 'Not configured'} (encrypted)\n"
+        f"<b>Gas Testnet Credits:</b> {'● ON' if gas_testnet_enabled else '○ OFF'} (encrypted)\n"
         f"<b>Treasury:</b> {'Configured' if str(get_settings().TREASURY_ADDRESS or '').strip() else 'Not configured'}\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
@@ -13494,6 +13500,13 @@ async def reply_admin_status(
                 ],
             ])
     if role == "super_admin":
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=f"Gas Testnet {'ON' if gas_testnet_enabled else 'OFF'}",
+                callback_data="reply_admin:gas_testnet_toggle",
+            )
+        ])
         rows.append([InlineKeyboardButton(style="success", text="Gas Wallet Settings", callback_data="reply_admin:gas_wallets")])
         rows.append([InlineKeyboardButton(style="success", text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
@@ -13509,6 +13522,50 @@ async def reply_admin_status(
 
 
 
+
+
+@router.callback_query(F.data == "reply_admin:gas_testnet_toggle")
+async def reply_admin_gas_testnet_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Manage Gas testnet mode only in your private Noyra chat.", show_alert=True)
+        return
+
+    settings = get_settings()
+    currently_enabled = bool(
+        settings.GAS_TEST_CREDITS_ENABLED
+        and settings.GAS_NATIVE_PURCHASES_ENABLED
+        and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
+    )
+    enable = not currently_enabled
+    try:
+        await secure_config.set_encrypted_settings({
+            "GAS_TEST_CREDITS_ENABLED": enable,
+            "GAS_NATIVE_PURCHASES_ENABLED": enable,
+            # This is deliberately never disabled by this control.
+            "GAS_NATIVE_PURCHASES_TESTNET_ONLY": True,
+        })
+    except Exception:
+        logger.exception("[GAS TESTNET CONFIG] Could not persist encrypted controls.")
+        await call.answer("Could not save encrypted Gas settings. No mode change was confirmed.", show_alert=True)
+        return
+
+    await call.answer(
+        "Testnet Gas mode enabled." if enable else "Testnet Gas mode disabled.",
+        show_alert=True,
+    )
+    await call.message.edit_text(
+        "<b>Gas Testnet Controls Updated</b>\n\n"
+        f"Test USD Gas credits: <b>{'ON' if enable else 'OFF'}</b>\n"
+        f"Native purchases: <b>{'ON' if enable else 'OFF'}</b>\n"
+        "<b>Testnet-only protection:</b> ON\n\n"
+        "All three settings were saved encrypted in Neon and are active immediately. "
+        "No Railway variables or live Gas balances were changed.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+    )
 
 
 @router.callback_query(F.data == "reply_admin:oaaketh_token")
