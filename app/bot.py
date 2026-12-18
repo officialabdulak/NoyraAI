@@ -18399,11 +18399,6 @@ async def generate_from_text(
                 _pending_gas_purchase_inputs.pop(telegram_id, None)
                 return
             _pending_gas_purchase_inputs.pop(telegram_id, None)
-            network_label = (
-                "Testnet"
-                if any(term in str(quote.network).lower() for term in ("testnet", "sepolia", "devnet"))
-                else "Mainnet"
-            )
             await _gas_bot_edit_message_text(message.bot,
                 f"<b>Confirm {html.escape(asset)} Gas</b>\n\n"
                 f"<b>Network:</b> <code>{html.escape(str(quote.network))}</code>\n\n"
