@@ -70,7 +70,8 @@ class PaystackService:
         id UUID PRIMARY KEY,
         reference TEXT NOT NULL UNIQUE,
         telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
-        purpose TEXT NOT NULL CHECK (purpose IN ('credits','subscription','gas')),
+        purpose TEXT NOT NULL CHECK (purpose IN ('credits','subscription','gas','gas_native')),
+        gas_quote_id UUID,
         credits BIGINT,
         plan_id TEXT,
         subscription_intent_id UUID,
@@ -100,7 +101,7 @@ class PaystackService:
         credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE,
         CHECK ((purpose='credits' AND credits IS NOT NULL AND credits > 0 AND plan_id IS NULL)
             OR (purpose='subscription' AND credits IS NULL AND plan_id IS NOT NULL)
-            OR (purpose='gas' AND credits IS NULL AND plan_id IS NULL))
+            OR (purpose IN ('gas','gas_native') AND credits IS NULL AND plan_id IS NULL))
     );
     CREATE INDEX IF NOT EXISTS ix_paystack_transactions_user_created
       ON paystack_transactions(telegram_id,created_at DESC);
@@ -127,7 +128,10 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS checkout_deleted_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ,
               ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ,
-              ADD COLUMN IF NOT EXISTS credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE
+              ADD COLUMN IF NOT EXISTS credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE,
+              ADD COLUMN IF NOT EXISTS gas_quote_id UUID,
+              ADD COLUMN IF NOT EXISTS fulfillment_claimed_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS fulfilled_at TIMESTAMPTZ
         """)
         await pool().execute("""
             ALTER TABLE paystack_transactions
@@ -137,12 +141,12 @@ class PaystackService:
         await pool().execute("""
             ALTER TABLE paystack_transactions
               ADD CONSTRAINT paystack_transactions_purpose_check
-                CHECK (purpose IN ('credits','subscription','gas')),
+                CHECK (purpose IN ('credits','subscription','gas','gas_native')),
               ADD CONSTRAINT paystack_transactions_check
                 CHECK (
                   (purpose='credits' AND credits IS NOT NULL AND credits > 0 AND plan_id IS NULL)
                   OR (purpose='subscription' AND credits IS NULL AND plan_id IS NOT NULL)
-                  OR (purpose='gas' AND credits IS NULL AND plan_id IS NULL)
+                  OR (purpose IN ('gas','gas_native') AND credits IS NULL AND plan_id IS NULL)
                 )
         """)
         # Preserve the whitelist snapshot for special-rate checkouts created before
@@ -234,6 +238,7 @@ class PaystackService:
         subscription_intent_id: uuid.UUID | None = None,
         credit_purchase_whitelisted: bool = False,
         fixed_ngn_per_usd: Decimal | None = None,
+        gas_quote_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         self._require_ready(require_rate=fixed_ngn_per_usd is None)
         if amount_ngn < 1:
@@ -253,6 +258,7 @@ class PaystackService:
             "credits": int(credits) if credits is not None else None,
             "plan_id": plan_id,
             "credit_purchase_whitelisted": bool(credit_purchase_whitelisted),
+            "gas_quote_id": str(gas_quote_id) if gas_quote_id else None,
         }
         # A newly opened Naira checkout replaces the previous checkout screen,
         # but old pending references remain verifiable if a transfer arrives late.
@@ -264,11 +270,11 @@ class PaystackService:
         await pool().execute(
             """INSERT INTO paystack_transactions(
                  id,reference,telegram_id,purpose,credits,plan_id,subscription_intent_id,
-                 amount_ngn,amount_kobo,ngn_per_usd,status,account_expires_at,credit_purchase_whitelisted
-               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11,$12)""",
+                 amount_ngn,amount_kobo,ngn_per_usd,status,account_expires_at,credit_purchase_whitelisted,gas_quote_id
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11,$12,$13)""",
             payment_id, reference, int(telegram_id), purpose, credits, plan_id,
             subscription_intent_id, Decimal(amount_ngn), amount_kobo, rate, expires_at,
-            bool(credit_purchase_whitelisted),
+            bool(credit_purchase_whitelisted), gas_quote_id,
         )
         body = {
             "email": self._customer_email(telegram_id),
@@ -479,6 +485,17 @@ class PaystackService:
             purpose="gas",
             amount_ngn=amount_ngn,
             fixed_ngn_per_usd=NGN_PER_USD,
+        )
+
+    async def create_native_gas_checkout(self, telegram_id: int, quote_id: str, total_usd: Decimal) -> dict[str, Any]:
+        """Create a Paystack checkout linked to one immutable native Gas quote."""
+        self._require_ready()
+        amount_ngn = int((Decimal(str(total_usd)) * self._rate()).to_integral_value(rounding=ROUND_CEILING))
+        if amount_ngn < 1 or amount_ngn > 100_000_000:
+            raise PaystackError("The native Gas checkout amount is outside Paystack limits.")
+        return await self._initialize(
+            telegram_id=int(telegram_id), purpose="gas_native", amount_ngn=amount_ngn,
+            gas_quote_id=uuid.UUID(str(quote_id)),
         )
 
     async def create_subscription_checkout(self, telegram_id: int, plan_id: str) -> dict[str, Any]:
@@ -882,6 +899,18 @@ class PaystackService:
                         )
                         if not activated_subscription:
                             raise PaystackError("The subscription checkout could not be matched. Contact Noyra Support.")
+                    elif str(locked["purpose"]) == "gas_native":
+                        if not locked["gas_quote_id"]:
+                            raise PaystackError("The native Gas checkout is missing its quote link.")
+                        quote = await conn.fetchrow(
+                            "SELECT id,telegram_id,total_debit_usd,status FROM gas_purchase_quotes WHERE id=$1 FOR UPDATE",
+                            locked["gas_quote_id"],
+                        )
+                        if not quote or int(quote["telegram_id"]) != telegram_id or str(quote["status"]) != "payment_pending":
+                            raise PaystackError("This native Gas quote is no longer payable. Contact Noyra Support.")
+                        expected_ngn = (Decimal(str(quote["total_debit_usd"])) * Decimal(str(locked["ngn_per_usd"]))).to_integral_value(rounding=ROUND_CEILING)
+                        if Decimal(str(locked["amount_ngn"])) < expected_ngn:
+                            raise PaystackError("The native Gas checkout amount does not cover its saved quote.")
                     elif str(locked["purpose"]) == "gas":
                         await gas_service.credit_naira_after_verification(
                             conn, reference, telegram_id, amount_ngn
