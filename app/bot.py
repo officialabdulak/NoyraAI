@@ -1566,7 +1566,10 @@ REPLY_STYLE_META = {
 async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = False) -> InlineKeyboardMarkup:
     # Super Admin receives subscriber dashboard access without a paid plan.
     has_active_subscription = is_super_admin or bool(await subscriptions.get_subscription(telegram_id))
-    rows = [
+    rows = []
+    if is_super_admin:
+        rows.append([InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open")])
+    rows.extend([
         [
             InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
             InlineKeyboardButton(style="success", text="Gas", callback_data="gas:open"),
@@ -1576,12 +1579,9 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
             InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
             InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
         ],
-    ]
+    ])
     if is_super_admin:
-        rows.extend([
-            [InlineKeyboardButton(style="success", text="System", callback_data="super_admin:system")],
-            [InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open")],
-        ])
+        rows.append([InlineKeyboardButton(style="success", text="System", callback_data="super_admin:system")])
     elif not has_active_subscription:
         rows.append([InlineKeyboardButton(style="success", text="Subscribe", callback_data="subscribe:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
