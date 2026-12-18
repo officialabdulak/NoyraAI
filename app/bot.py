@@ -9220,7 +9220,7 @@ def _native_asset_search_keyboard(network_ids: list[str]) -> InlineKeyboardMarku
         status = "" if network["enabled"] else " · Coming soon"
         label = f"{network['name']} · {network['asset']}{status}"
         rows.append([InlineKeyboardButton(
-            style="success" if network["enabled"] else "secondary",
+            style="success",
             text=label[:64],
             callback_data=f"gas:asset:{network_id}",
         )])
@@ -9235,7 +9235,7 @@ def _find_native_asset_matches(query: str) -> list[str]:
     exact_aliases = {
         alias.casefold(): network_id
         for network_id, network in _NATIVE_GAS_NETWORK_CATALOG.items()
-        for alias in (network_id, network["name"], network["asset"], *network["aliases"])
+        for alias in (network_id, network["name"], *network["aliases"])
     }
     exact = exact_aliases.get(raw)
     if exact:
