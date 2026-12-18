@@ -170,6 +170,40 @@ class GasService:
         )
         return dict(row)
 
+    async def refresh_purchase_quote(
+        self,
+        telegram_id: int,
+        quote_id: str,
+        quote: Any,
+        *,
+        chain_id: int | None = None,
+        gas_limit: int | None = None,
+        max_fee_per_gas: int | None = None,
+        wallet_address: str | None = None,
+        explorer_url: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Refresh an existing live quote in place without changing its ID or session."""
+        row = await pool().fetchrow(
+            """UPDATE gas_purchase_quotes
+               SET network=$3,chain_id=$4,wallet_address=$5,explorer_url=$6,
+                   service_fee_usd=$7,network_fee_usd=$8,total_debit_usd=$9,
+                   market_price_usd=$10,native_amount=$11,native_network_fee=$12,
+                   gas_limit=$13,max_fee_per_gas=$14,quoted_at=$15,
+                   expires_at=LEAST($16,session_expires_at),updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status='quoted'
+                 AND session_expires_at>NOW()
+               RETURNING *""",
+            uuid.UUID(str(quote_id)), int(telegram_id), str(quote.network),
+            int(chain_id) if chain_id is not None else None,
+            str(wallet_address or ""), str(explorer_url or ""),
+            quote.service_fee_usd, quote.network_fee_usd, quote.total_debit_usd,
+            quote.market_price_usd, quote.native_amount, quote.network_fee_native,
+            int(gas_limit) if gas_limit is not None else None,
+            int(max_fee_per_gas) if max_fee_per_gas is not None else None,
+            quote.quoted_at, quote.expires_at,
+        )
+        return dict(row) if row else None
+
     async def get_purchase_quote(self, telegram_id: int, quote_id: str) -> dict[str, Any] | None:
         try:
             normalized_id = uuid.UUID(str(quote_id))
