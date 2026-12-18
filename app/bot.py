@@ -13685,7 +13685,7 @@ async def reply_admin_status(
         f"<b>Oaaketh System Bot:</b> {html.escape(oaaketh_runtime_status)} · Token {'saved' if oaaketh_token_saved else 'missing'}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
-        f"<b>CoinGecko API:</b> {'Configured' if str(get_settings().COINGECKO_API_KEY or '').strip() else 'Not configured'} (encrypted)\\n"
+        f"<b>CoinGecko API:</b> {'Configured' if str(get_settings().COINGECKO_API_KEY or '').strip() else 'Not configured'} (encrypted)\n"
         f"<b>EVM Gas Hot Wallet:</b> {'Configured' if str(get_settings().GAS_WALLET_PRIVATE_KEY or '').strip() else 'Not configured'} (encrypted)\n"
         f"<b>Gas Testnet Credits:</b> {'● ON' if gas_testnet_enabled else '○ OFF'} (encrypted)\n"
         f"<b>Treasury:</b> {'Configured' if str(get_settings().TREASURY_ADDRESS or '').strip() else 'Not configured'}\n"
