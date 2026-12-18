@@ -8,7 +8,7 @@ from typing import Any, Callable, Awaitable
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from ton_core import Address, MnemonicType, NetworkGlobalID, WalletV5Params
+from ton_core import Address, NetworkGlobalID, WalletV5Params
 from tonutils.clients import ToncenterClient
 from tonutils.contracts import TONTransferBuilder, WalletV5R1
 
@@ -61,12 +61,11 @@ class TonNativeGasAdapter:
                 " ".join(self._mnemonics()),
                 validate=True,
                 workchain=0,
-                mnemonic_type=MnemonicType.TON,
             )
             return wallet
         except Exception as exc:
             raise GasNetworkError(
-                "The configured TON recovery phrase is invalid for Wallet V5R1."
+                f"Could not derive the TON Wallet V5R1 address ({type(exc).__name__})."
             ) from exc
 
     @staticmethod
@@ -90,12 +89,11 @@ class TonNativeGasAdapter:
                 raw,
                 validate=True,
                 workchain=0,
-                mnemonic_type=MnemonicType.TON,
             )
             return wallet.address.to_str(is_bounceable=False)
         except Exception as exc:
             raise GasNetworkError(
-                "That recovery phrase is not valid for the TON-native Wallet V5R1 derivation."
+                f"Could not validate the TON Wallet V5R1 derivation ({type(exc).__name__})."
             ) from exc
 
     def validate_destination(self, destination: str) -> str:
