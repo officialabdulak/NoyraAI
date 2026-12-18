@@ -244,6 +244,7 @@ def test_test_credit_reserve_uses_only_isolated_test_account_and_ledger(monkeypa
         GAS_TEST_CREDITS_ENABLED=True,
         GAS_NATIVE_PURCHASES_ENABLED=True,
         GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
     ))
     monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
 
@@ -285,6 +286,7 @@ def test_test_credit_mode_rejects_mainnet_quote_without_touching_either_balance(
         GAS_TEST_CREDITS_ENABLED=True,
         GAS_NATIVE_PURCHASES_ENABLED=True,
         GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
     ))
     monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
 
