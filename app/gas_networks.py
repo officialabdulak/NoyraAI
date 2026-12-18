@@ -115,7 +115,12 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
         selected_chain_id = int(chain_id)
         extra = _EXTRA_EVM_NETWORKS.get(selected_chain_id)
         if extra:
-            return dict(extra) if str(extra["asset"]).upper() == symbol else None
+            if str(extra["asset"]).upper() != symbol:
+                return None
+            # The registry key is the authoritative chain ID. Include it in
+            # the resolved config so RPC validation and signed transactions
+            # work for every additional EVM network.
+            return {**extra, "chain_id": selected_chain_id}
         base = _NETWORKS.get(symbol)
         if not base:
             return None
