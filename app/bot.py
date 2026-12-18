@@ -9250,13 +9250,13 @@ async def _native_gas_quote_text(quote_row: dict) -> str:
         else "Mainnet"
     )
     return (
-        f"<b>Confirm {html.escape(asset)} Gas</b>\\n\\n"
-        f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\\n\\n"
-        f"<b>To:</b> <code>{html.escape(str(quote_row['destination_address']))}</code>\\n\\n"
-        f"<b>Receive:</b> <code>{format_native_amount(quote_row['native_amount'])} {html.escape(asset)}</code>\\n\\n"
-        f"<b>Fees:</b> <code>${Decimal(str(quote_row['service_fee_usd'])):,.2f} + "
-        f"{format_native_amount(quote_row['native_network_fee'])} {html.escape(asset)}</code>\\n\\n"
-        f"<b>Total:</b> <code>${Decimal(str(quote_row['total_debit_usd'])):,.2f}</code>\\n\\n"
+        f"<b>Confirm {html.escape(asset)} Gas</b>\n\n"
+        f"<b>Asset:</b> <code>{html.escape(asset)} · {network_label}</code>\n\n"
+        f"<b>To:</b> <code>{html.escape(str(quote_row['destination_address']))}</code>\n\n"
+        f"<b>Receive:</b> <code>{format_native_amount(quote_row['native_amount'])} {html.escape(asset)}</code>\n\n"
+        f"<b>Fees:</b> <code>\${Decimal(str(quote_row['service_fee_usd'])):,.2f} + "
+        f"{format_native_amount(quote_row['native_network_fee'])} {html.escape(asset)}</code>\n\n"
+        f"<b>Total:</b> <code>\${Decimal(str(quote_row['total_debit_usd'])):,.2f}</code>\n\n"
         "<i>Expires in 60s. No debit until confirmed.</i>"
     )
 
@@ -9266,7 +9266,6 @@ async def _refresh_native_gas_quote_session(
     session_id: str, deadline, initial_quote: dict,
 ) -> None:
     """Refresh the same quote row and only edit its displayed values every 15 seconds."""
-    current = dict(initial_quote)
     try:
         while datetime.now(timezone.utc) < deadline:
             await asyncio.sleep(min(15.0, max(
@@ -9277,44 +9276,45 @@ async def _refresh_native_gas_quote_session(
             existing = await gas_service.get_purchase_quote(telegram_id, quote_id)
             if not existing or str(existing.get("status")) != "quoted":
                 return
-            asset = str(existing["asset"])
-            destination = str(existing["destination_address"])
-            usd_amount = Decimal(str(existing["requested_usd"]))
-            market_price = await gas_price_service.get_market_price_usd(asset)
-            base_quote = calculate_gas_quote(asset, usd_amount, market_price)
-            estimate = await native_gas_adapter.estimate_transfer(
-                asset, destination, base_quote.native_amount, market_price
-            )
-            refreshed = calculate_gas_quote(
-                asset, usd_amount, market_price,
-                network_fee_usd=estimate.network_fee_usd,
-                network_fee_native=estimate.network_fee_native,
-                network=estimate.network,
-            )
-            updated = await gas_service.refresh_purchase_quote(
-                telegram_id, quote_id, refreshed,
-                chain_id=estimate.chain_id,
-                gas_limit=estimate.gas_limit,
-                max_fee_per_gas=estimate.max_fee_per_gas,
-                wallet_address=estimate.wallet_address,
-                explorer_url=estimate.explorer_url,
-            )
-            if not updated:
-                return
-            current = updated
-            await _gas_bot_edit_message_text(
-                bot, await _native_gas_quote_text(current),
-                chat_id=chat_id, message_id=message_id,
-                parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
-            )
+            try:
+                asset = str(existing["asset"])
+                destination = str(existing["destination_address"])
+                usd_amount = Decimal(str(existing["requested_usd"]))
+                market_price = await gas_price_service.get_market_price_usd(asset)
+                base_quote = calculate_gas_quote(asset, usd_amount, market_price)
+                estimate = await native_gas_adapter.estimate_transfer(
+                    asset, destination, base_quote.native_amount, market_price
+                )
+                refreshed = calculate_gas_quote(
+                    asset, usd_amount, market_price,
+                    network_fee_usd=estimate.network_fee_usd,
+                    network_fee_native=estimate.network_fee_native,
+                    network=estimate.network,
+                )
+                updated = await gas_service.refresh_purchase_quote(
+                    telegram_id, quote_id, refreshed,
+                    chain_id=estimate.chain_id,
+                    gas_limit=estimate.gas_limit,
+                    max_fee_per_gas=estimate.max_fee_per_gas,
+                    wallet_address=estimate.wallet_address,
+                    explorer_url=estimate.explorer_url,
+                )
+                if not updated:
+                    return
+                await _gas_bot_edit_message_text(
+                    bot, await _native_gas_quote_text(updated),
+                    chat_id=chat_id, message_id=message_id,
+                    parse_mode=ParseMode.HTML,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                logger.warning(
+                    "[GAS] Live quote refresh failed for session %s; retaining the last quote",
+                    session_id, exc_info=True,
+                )
+                continue
     except asyncio.CancelledError:
         raise
-    except Exception:
-        logger.warning(
-            "[GAS] Live quote refresh failed for session %s; keeping the last persisted quote",
-            session_id, exc_info=True,
-        )
     finally:
         if datetime.now(timezone.utc) >= deadline:
             try:
@@ -9322,7 +9322,7 @@ async def _refresh_native_gas_quote_session(
                 if expired:
                     await _gas_bot_edit_message_text(
                         bot,
-                        "<b>Gas quote expired</b>\\n\\n"
+                        "<b>Gas quote expired</b>\n\n"
                         "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
                         chat_id=chat_id, message_id=message_id,
                         parse_mode=ParseMode.HTML,
