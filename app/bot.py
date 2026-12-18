@@ -9350,6 +9350,35 @@ async def _refresh_native_gas_quote_session(
                 logger.info("[GAS] Could not finalize quote session %s", session_id, exc_info=True)
 
 
+async def restore_native_gas_quote_sessions(bot) -> int:
+    """Resume durable live quote refreshes after a bot process restart."""
+    rows = await gas_service.list_active_quote_messages()
+    restored = 0
+    for row in rows:
+        try:
+            asyncio.create_task(
+                _refresh_native_gas_quote_session(
+                    bot,
+                    int(row["telegram_id"]),
+                    str(row["id"]),
+                    int(row["telegram_chat_id"]),
+                    int(row["telegram_message_id"]),
+                    str(row["session_id"]),
+                    row["session_expires_at"],
+                ),
+                name=f"noyra-gas-quote-refresh-{str(row['id'])[:8]}",
+            )
+            restored += 1
+        except Exception:
+            logger.exception(
+                "[GAS] Could not restore quote refresh task for quote %s",
+                row.get("id"),
+            )
+    if restored:
+        logger.info("[GAS] Restored %s active native Gas quote refresh session(s)", restored)
+    return restored
+
+
 @router.callback_query(F.data.startswith("gas:quote_cancel:"))
 async def gas_purchase_quote_cancel(call: CallbackQuery):
     quote_id = call.data.rsplit(":", 1)[-1]
@@ -18218,6 +18247,9 @@ async def generate_from_text(
                     InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:quote_cancel:{saved['id']}"),
                 ]]),
                 disable_web_page_preview=True,
+            )
+            await gas_service.attach_quote_message(
+                telegram_id, str(saved["id"]), chat_id, message_id
             )
             asyncio.create_task(_refresh_native_gas_quote_session(
                 message.bot, telegram_id, str(saved["id"]), chat_id, message_id,

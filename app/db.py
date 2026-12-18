@@ -1657,6 +1657,8 @@ ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS buyer_notification_sent
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS explorer_url TEXT;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS telegram_chat_id BIGINT;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS telegram_message_id BIGINT;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS session_id UUID;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS session_expires_at TIMESTAMPTZ;
 UPDATE gas_purchase_quotes SET session_id=id WHERE session_id IS NULL;
