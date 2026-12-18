@@ -9092,8 +9092,12 @@ async def gas_buy_start(call: CallbackQuery):
         return
     settings = get_settings()
     is_super_admin = await role_for(call.from_user.id) == "super_admin"
-    if not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
-        await call.answer("Native Gas testing is locked outside testnet-only mode.", show_alert=True)
+    if (
+        not bool(settings.GAS_NATIVE_PURCHASES_ENABLED)
+        and is_super_admin
+        and not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
+    ):
+        await call.answer("Super Admin bypass is available only in testnet mode.", show_alert=True)
         return
     if not bool(settings.GAS_NATIVE_PURCHASES_ENABLED) and not is_super_admin:
         await call.answer("Noyra Gas Fee Purchase is Coming soon...", show_alert=True)
@@ -9206,7 +9210,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     is_super_admin = await role_for(call.from_user.id) == "super_admin"
     if (
         not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED)
-        and not is_super_admin
+        and (not is_super_admin or not bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY))
         and str(current_quote.get("status")) in {"quoted", "reserved"}
     ):
         if str(current_quote.get("status")) == "quoted":
@@ -9356,7 +9360,10 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
     try:
         if (
             not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED)
-            and not await role_for(call.from_user.id) == "super_admin"
+            and (
+                await role_for(call.from_user.id) != "super_admin"
+                or not bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
+            )
         ):
             balance = await gas_service.refund_purchase(
                 call.from_user.id, quote_id,
