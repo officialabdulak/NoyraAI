@@ -215,6 +215,33 @@ class GasService:
         )
         return dict(row) if row else None
 
+    async def attach_quote_message(
+        self, telegram_id: int, quote_id: str, chat_id: int, message_id: int
+    ) -> bool:
+        """Persist the Telegram message that displays a quote for restart recovery."""
+        result = await pool().execute(
+            """UPDATE gas_purchase_quotes
+               SET telegram_chat_id=$3,telegram_message_id=$4,updated_at=NOW()
+               WHERE id=$1 AND telegram_id=$2 AND status='quoted'
+                 AND session_expires_at>NOW()""",
+            uuid.UUID(str(quote_id)), int(telegram_id), int(chat_id), int(message_id),
+        )
+        return result.endswith("1")
+
+    async def list_active_quote_messages(self, limit: int = 500) -> list[dict[str, Any]]:
+        """Return active quote messages that can be resumed after a process restart."""
+        rows = await pool().fetch(
+            """SELECT * FROM gas_purchase_quotes
+               WHERE status='quoted'
+                 AND session_expires_at>NOW()
+                 AND telegram_chat_id IS NOT NULL
+                 AND telegram_message_id IS NOT NULL
+               ORDER BY created_at ASC
+               LIMIT $1""",
+            max(1, min(int(limit), 1000)),
+        )
+        return [dict(row) for row in rows]
+
     async def reserve_purchase(self, telegram_id: int, quote_id: str) -> dict[str, Any]:
         """Atomically reserve the quoted USD amount and create one immutable debit."""
         try:
