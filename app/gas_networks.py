@@ -97,7 +97,6 @@ _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
     100: {"network": "Gnosis", "asset": "XDAI", "rpc_url": "https://rpc.gnosischain.com", "explorer": "https://gnosisscan.io", "poa": True},
     5000: {"network": "Mantle", "asset": "MNT", "rpc_url": "https://rpc.mantle.xyz", "explorer": "https://mantlescan.xyz", "poa": False},
     59144: {"network": "Linea", "asset": "ETH", "rpc_url": "https://rpc.linea.build", "explorer": "https://lineascan.build", "poa": False},
-    324: {"network": "zkSync Era", "asset": "ETH", "rpc_url": "https://mainnet.era.zksync.io", "explorer": "https://explorer.zksync.io", "poa": False},
     534352: {"network": "Scroll", "asset": "ETH", "rpc_url": "https://rpc.scroll.io", "explorer": "https://scrollscan.com", "poa": False},
     34443: {"network": "Mode", "asset": "ETH", "rpc_url": "https://mainnet.mode.network", "explorer": "https://modescan.io", "poa": False},
     81457: {"network": "Blast", "asset": "ETH", "rpc_url": "https://rpc.blast.io", "explorer": "https://blastscan.io", "poa": False},
