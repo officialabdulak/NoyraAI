@@ -1625,6 +1625,8 @@ CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     native_network_fee NUMERIC(36,18) NOT NULL DEFAULT 0 CHECK (native_network_fee >= 0),
     gas_limit BIGINT,
     max_fee_per_gas NUMERIC(78,0),
+    session_id UUID NOT NULL,
+    session_expires_at TIMESTAMPTZ NOT NULL,
     status TEXT NOT NULL DEFAULT 'quoted'
         CHECK (status IN ('quoted','reserved','broadcast','completed','refunded','expired','failed')),
     tx_hash TEXT UNIQUE,
@@ -1655,6 +1657,13 @@ ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS buyer_notification_sent
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS explorer_url TEXT;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS session_id UUID;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS session_expires_at TIMESTAMPTZ;
+UPDATE gas_purchase_quotes SET session_id=id WHERE session_id IS NULL;
+UPDATE gas_purchase_quotes SET session_expires_at=expires_at WHERE session_expires_at IS NULL;
+ALTER TABLE gas_purchase_quotes ALTER COLUMN session_id SET NOT NULL;
+ALTER TABLE gas_purchase_quotes ALTER COLUMN session_expires_at SET NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_session ON gas_purchase_quotes(session_id, status);
 CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_user_created
 ON gas_purchase_quotes(telegram_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_reconcile

@@ -197,6 +197,8 @@ def _quote_row(status="quoted", expires_in_seconds=60, total="10.20000000"):
         "native_network_fee": Decimal("0"),
         "status": status,
         "expires_at": datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds),
+        "session_id": __import__("uuid").uuid4(),
+        "session_expires_at": datetime.now(timezone.utc) + timedelta(minutes=15),
     }
 
 
@@ -312,6 +314,21 @@ def test_reserve_purchase_rejects_insufficient_balance_without_debit(monkeypatch
 
 def test_reserve_purchase_rejects_expired_quote(monkeypatch):
     quote = _quote_row(expires_in_seconds=-1)
+    conn = FakeConnection(quote, "25")
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    with pytest.raises(GasError, match="expired"):
+        asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
+
+    assert conn.balance == Decimal("25")
+    assert not conn.ledger
+
+
+def test_reserve_purchase_rejects_quote_after_session_deadline(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    quote = _quote_row(expires_in_seconds=30)
+    quote["session_expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=1)
     conn = FakeConnection(quote, "25")
     monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
 
