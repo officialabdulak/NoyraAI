@@ -131,7 +131,8 @@ class PaystackService:
               ADD COLUMN IF NOT EXISTS credit_purchase_whitelisted BOOLEAN NOT NULL DEFAULT FALSE,
               ADD COLUMN IF NOT EXISTS gas_quote_id UUID,
               ADD COLUMN IF NOT EXISTS fulfillment_claimed_at TIMESTAMPTZ,
-              ADD COLUMN IF NOT EXISTS fulfilled_at TIMESTAMPTZ
+              ADD COLUMN IF NOT EXISTS fulfilled_at TIMESTAMPTZ,
+              ADD COLUMN IF NOT EXISTS fulfillment_failed_at TIMESTAMPTZ
         """)
         await pool().execute("""
             ALTER TABLE paystack_transactions
