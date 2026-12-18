@@ -2,6 +2,8 @@ import unittest
 from decimal import Decimal
 
 from app.gas_networks import supported_native_assets
+from ton_core import Address, NetworkGlobalID, WalletV5SubwalletID
+
 from app.gas_ton import TON_NETWORK_FEE_RESERVE, TonNativeGasAdapter
 
 
@@ -22,6 +24,26 @@ class TonNativeGasAdapterTests(unittest.TestCase):
 
     def test_ton_network_fee_reserve_is_positive(self):
         self.assertGreater(TON_NETWORK_FEE_RESERVE, Decimal("0"))
+
+    def test_v5_network_id_is_selected_from_network_mode(self):
+        self.assertEqual(self.adapter._sdk_network(), NetworkGlobalID.TESTNET)
+
+    def test_v5_address_normalization_ignores_bounceable_flag(self):
+        raw = "0:" + ("11" * 32)
+        bounceable = Address(raw).to_str(is_bounceable=True)
+        non_bounceable = Address(raw).to_str(is_bounceable=False)
+        self.assertEqual(
+            self.adapter._raw_address(bounceable),
+            self.adapter._raw_address(non_bounceable),
+        )
+
+    def test_v5_address_normalization_keeps_account_identity(self):
+        first = "0:" + ("11" * 32)
+        second = "0:" + ("22" * 32)
+        self.assertNotEqual(
+            self.adapter._raw_address(first),
+            self.adapter._raw_address(second),
+        )
 
     def test_message_hash_match_supports_hex_and_base64(self):
         raw = bytes(range(32))
