@@ -9310,6 +9310,16 @@ async def _refresh_native_gas_quote_session(
                     bot, await _native_gas_quote_text(updated),
                     chat_id=chat_id, message_id=message_id,
                     parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(
+                            style="success", text="Confirm Purchase",
+                            callback_data=f"gas:quote_confirm:{quote_id}",
+                        ),
+                        InlineKeyboardButton(
+                            style="success", text="Cancel",
+                            callback_data=f"gas:quote_cancel:{quote_id}",
+                        ),
+                    ]]),
                     disable_web_page_preview=True,
                 )
             except Exception:
@@ -9462,6 +9472,16 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     call.message,
                     await _native_gas_quote_text(refreshed),
                     parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(
+                            style="success", text="Confirm Purchase",
+                            callback_data=f"gas:quote_confirm:{quote_id}",
+                        ),
+                        InlineKeyboardButton(
+                            style="success", text="Cancel",
+                            callback_data=f"gas:quote_cancel:{quote_id}",
+                        ),
+                    ]]),
                     disable_web_page_preview=True,
                 )
             except Exception:
