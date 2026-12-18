@@ -688,6 +688,9 @@ class PaystackService:
         return deleted
 
     async def _notify_paid_transaction(self, row, bot) -> bool:
+        if str(row["purpose"]) == "gas_native":
+            # Native Gas gets its buyer receipt only after the chain transfer is confirmed.
+            return False
         if bot is None:
             return False
         reference = str(row["reference"])
@@ -796,6 +799,8 @@ class PaystackService:
             if str(claimed["purpose"]) == "credits"
             else "Product: <b>USD Gas Deposit</b>\n"
             if str(claimed["purpose"]) == "gas"
+            else "Product: <b>Native Gas Delivery</b>\n"
+            if str(claimed["purpose"]) == "gas_native"
             else f"Plan: <b>{html.escape(str(claimed['plan_id'] or 'Subscription'))}</b>\n"
         )
         message = (
