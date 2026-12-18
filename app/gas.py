@@ -61,8 +61,7 @@ class GasService:
     def _test_mode_enabled(telegram_id: int | None = None) -> bool:
         settings = get_settings()
         return bool(
-            settings.GAS_TEST_CREDITS_ENABLED
-            and settings.GAS_NATIVE_PURCHASES_ENABLED
+            settings.GAS_NATIVE_PURCHASES_ENABLED
             and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
             and (telegram_id is None or int(telegram_id) in settings.super_admin_ids)
         )
@@ -89,7 +88,7 @@ class GasService:
 
     async def grant_test_credit(self, telegram_id: int, amount_usd: Decimal | int | str) -> Decimal:
         """Grant test funds only to the isolated test account and ledger."""
-        if not self._test_mode_enabled(telegram_id):
+        if not get_settings().GAS_TEST_CREDITS_ENABLED or not self._test_mode_enabled(telegram_id):
             raise GasError("Test USD Gas credits are not enabled in testnet-only mode.")
         amount = normalize_usd(amount_usd)
         if amount > Decimal("1000"):

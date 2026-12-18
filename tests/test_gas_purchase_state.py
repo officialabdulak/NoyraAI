@@ -302,6 +302,39 @@ def test_super_admin_bypasses_test_credit_lock_and_uses_normal_gas_balance(monke
     assert not conn.test_ledger
 
 
+def test_super_admin_uses_testnet_balance_when_test_credits_toggle_is_off(monkeypatch):
+    quote = _quote_row()
+    quote["network"] = "Ethereum Sepolia"
+    quote["chain_id"] = 11155111
+    conn = FakeConnection(quote, "25", test_balance="25")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=False,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
+    ))
+    monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
+
+    result = asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
+
+    assert result["test_only"] is True
+    assert conn.balance == Decimal("25")
+    assert conn.test_balance == Decimal("14.80000000")
+    assert not conn.ledger
+    assert len(conn.test_ledger) == 1
+
+
+def test_test_credit_grants_still_require_test_credits_toggle(monkeypatch):
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=False,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
+        super_admin_ids={123},
+    ))
+    with pytest.raises(GasError, match="Test USD Gas credits are not enabled"):
+        asyncio.run(GasService().grant_test_credit(123, "10"))
+
+
 def test_non_admin_remains_locked_when_native_testnet_purchases_are_disabled(monkeypatch):
     quote = _quote_row()
     conn = FakeConnection(quote, "25", test_balance="25")
