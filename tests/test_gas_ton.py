@@ -3,7 +3,7 @@ from unittest.mock import patch
 from decimal import Decimal
 
 from app.gas_networks import supported_native_assets
-from ton_core import Address, NetworkGlobalID
+from ton_core import Address, NetworkGlobalID, WorkchainID
 
 from app.gas_ton import TON_NETWORK_FEE_RESERVE, TonNativeGasAdapter
 
@@ -54,7 +54,7 @@ class TonNativeGasAdapterTests(unittest.TestCase):
         ) as derive:
             address = self.adapter.validate_private_key(" ".join(["abandon"] * 23 + ["art"]))
         self.assertEqual(address, fake_wallet.address.to_str(is_bounceable=False))
-        self.assertEqual(derive.call_args.kwargs, {"validate": True, "workchain": 0})
+        self.assertEqual(derive.call_args.kwargs, {"validate": True, "workchain": WorkchainID.BASECHAIN})
 
     def test_message_hash_match_supports_hex_and_base64(self):
         raw = bytes(range(32))
