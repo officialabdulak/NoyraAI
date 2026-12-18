@@ -205,6 +205,12 @@ def _quote_row(status="quoted", expires_in_seconds=60, total="10.20000000"):
 def test_reserve_purchase_atomically_debits_gas_and_writes_one_ledger_entry(monkeypatch):
     quote = _quote_row()
     conn = FakeConnection(quote, "25")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=False,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=False,
+        super_admin_ids=set(),
+    ))
     monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
 
     result = asyncio.run(GasService().reserve_purchase(123, str(quote["id"])))
@@ -378,6 +384,12 @@ def test_test_credit_mode_rejects_mainnet_quote_without_touching_either_balance(
 def test_reserve_purchase_rejects_insufficient_balance_without_debit(monkeypatch):
     quote = _quote_row()
     conn = FakeConnection(quote, "5")
+    monkeypatch.setattr(gas_module, "get_settings", lambda: SimpleNamespace(
+        GAS_TEST_CREDITS_ENABLED=False,
+        GAS_NATIVE_PURCHASES_ENABLED=True,
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=False,
+        super_admin_ids=set(),
+    ))
     monkeypatch.setattr(gas_module, "pool", lambda: FakePool(conn))
 
     with pytest.raises(GasError, match="Insufficient"):
