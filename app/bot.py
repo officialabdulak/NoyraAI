@@ -13656,7 +13656,7 @@ async def _handle_pending_admin_action(
             pass
         await message.answer(
             "<b>TON Gas hot wallet saved securely.</b>\n\n"
-            f"Wallet V5R1 address: <code>{html.escape(address)}</code>\n"
+            f"Wallet V5R1 Mainnet address: <code>{html.escape(address)}</code>\n"
             "The recovery phrase is encrypted in Neon runtime config and will not be shown again.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
