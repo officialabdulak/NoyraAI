@@ -8634,7 +8634,7 @@ async def gas_deposit_start(call: CallbackQuery):
     _pending_gas_deposit_messages.pop(telegram_id, None)
     await call.message.edit_text(
         "<b>Deposit USD Gas</b>\n\n"
-        "Choose an amount.",
+        "Choose an amount. 1,600 = $1",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
