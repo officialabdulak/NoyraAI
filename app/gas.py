@@ -679,6 +679,8 @@ class GasService:
                 if not quote:
                     raise GasError("This Gas purchase could not be found.")
                 status = str(quote["status"])
+                if quote.get("payment_reference"):
+                    raise GasError("A Naira-paid native Gas order cannot be refunded as USD Gas. Use Paystack refund reconciliation.")
                 test_only = bool(quote.get("test_only", False))
                 accounts_table = "gas_test_accounts" if test_only else "gas_accounts"
                 ledger_table = "gas_test_ledger" if test_only else "gas_ledger"
