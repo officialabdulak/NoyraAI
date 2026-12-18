@@ -62,6 +62,9 @@ from .twitter import extract_tweet_links, parse_tweet_url
 from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
+from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
+from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
+from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
@@ -283,6 +286,8 @@ _DURABLE_WORKFLOW_DICTS = (
     "_pending_support_open",
     "_pending_support_closes",
     "_pending_credit_purchase_messages",
+    "_pending_gas_deposit_messages",
+    "_pending_gas_purchase_inputs",
     "_pending_payment_method_action",
     "_pending_feedback_drafts",
     "_pending_feedback_messages",
@@ -296,6 +301,7 @@ _DURABLE_WORKFLOW_SETS = (
     "_pending_persona_filters",
     "_pending_support_tickets",
     "_pending_credit_purchases",
+    "_pending_gas_deposits",
     "_pending_referral_campaign_time",
     "_pending_referral_campaign_milestone",
     "_pending_feedback",
@@ -611,6 +617,9 @@ _pending_support_open: dict[int, dict] = {}
 _pending_support_closes: dict[int, dict] = {}
 _pending_credit_purchases: set[int] = set()
 _pending_credit_purchase_messages: dict[int, dict[str, int]] = {}
+_pending_gas_deposits: set[int] = set()
+_pending_gas_deposit_messages: dict[int, dict[str, int]] = {}
+_pending_gas_purchase_inputs: dict[int, dict[str, Any]] = {}
 _pending_payment_method_add: dict[int, dict[str, str]] = {}
 _pending_payment_method_action: dict[int, bool] = {}
 _pending_referral_campaign_time: set[int] = set()
@@ -1576,7 +1585,7 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
             [InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open")],
             [
                 InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-                InlineKeyboardButton(style="success", text="Help", callback_data="user_help:open"),
+                InlineKeyboardButton(style="success", text="Gas", callback_data="gas:open"),
             ],
         ])
     else:
@@ -1586,7 +1595,7 @@ async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = Fal
                 InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
                 InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
             ],
-            [InlineKeyboardButton(style="success", text="Help", callback_data="user_help:open")],
+            [InlineKeyboardButton(style="success", text="Gas", callback_data="gas:open")],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -5110,6 +5119,192 @@ async def _show_paystack_admin(call: CallbackQuery) -> None:
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), disable_web_page_preview=True)
 
 
+async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    settings = get_settings()
+    key_saved = bool(str(settings.GAS_WALLET_PRIVATE_KEY or "").strip())
+    treasury_saved = bool(str(settings.TREASURY_ADDRESS or "").strip())
+    sol_key_saved = bool(str(settings.GAS_SOLANA_WALLET_PRIVATE_KEY or "").strip())
+    ton_key_saved = bool(str(settings.GAS_TON_WALLET_MNEMONIC or "").strip())
+    ton_api_saved = bool(str(settings.TONCENTER_API_KEY or "").strip())
+    ton_address = "Not configured"
+    if ton_key_saved:
+        try:
+            ton_address = native_gas_adapter.ton.validate_private_key(settings.GAS_TON_WALLET_MNEMONIC)
+        except GasNetworkError:
+            ton_address = "Saved phrase needs validation"
+    sol_address = "Not configured"
+    if sol_key_saved:
+        try:
+            sol_address = native_gas_adapter.solana.validate_private_key(settings.GAS_SOLANA_WALLET_PRIVATE_KEY)
+        except GasNetworkError:
+            sol_address = "Saved key needs validation"
+    address = "Not configured"
+    if key_saved:
+        try:
+            address = payment_service.validate_gas_wallet_private_key(settings.GAS_WALLET_PRIVATE_KEY)
+        except PaymentError:
+            address = "Saved key needs validation"
+    body = (
+        "<b>Gas Wallet Settings</b>\n\n"
+        f"<b>EVM Hot Wallet Key:</b> {'Saved encrypted' if key_saved else 'Not configured'}\n"
+        f"<b>EVM Wallet Address:</b> <code>{html.escape(address)}</code>\n"
+        f"<b>Solana Hot Wallet Key:</b> {'Saved encrypted' if sol_key_saved else 'Not configured'}\n"
+        f"<b>Solana Wallet Address:</b> <code>{html.escape(sol_address)}</code>\n"
+        f"<b>TON Hot Wallet:</b> {'Saved encrypted' if ton_key_saved else 'Not configured'}\n"
+        f"<b>TON Wallet Address:</b> <code>{html.escape(ton_address)}</code>\n"
+        f"<b>TON Center API Key:</b> {'Saved encrypted' if ton_api_saved else 'Not configured'}\n"
+        f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n"
+        f"<b>Native Purchases:</b> {'ENABLED' if settings.GAS_NATIVE_PURCHASES_ENABLED else 'DISABLED'}\n"
+        f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n\n"
+        "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
+        "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
+    )
+    purchase_label = "Disable Native Purchases" if settings.GAS_NATIVE_PURCHASES_ENABLED else "Enable Native Purchases"
+    network_label = "Switch to Mainnet" if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else "Switch to Testnet"
+    network_callback = "reply_admin:gas_mainnet_confirm" if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else "reply_admin:gas_network_mode:testnet"
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Set / Update EVM Hot Wallet Key", callback_data="reply_admin:gas_wallet_key")],
+            [InlineKeyboardButton(style="success", text="Set / Update Solana Hot Wallet Key", callback_data="reply_admin:gas_solana_wallet_key")],
+            [InlineKeyboardButton(style="success", text="Set / Update TON Hot Wallet Phrase", callback_data="reply_admin:gas_ton_wallet_key")],
+            [InlineKeyboardButton(style="success", text="Set / Update TON Center API Key", callback_data="reply_admin:gas_ton_api_key")],
+            [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
+            [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
+        ]),
+    )
+
+
+@router.callback_query(F.data == "reply_admin:gas_wallets")
+async def admin_gas_wallets(call: CallbackQuery):
+    await _show_gas_wallet_admin(call)
+    await call.answer()
+
+
+
+@router.callback_query(F.data == "reply_admin:gas_purchases_toggle")
+async def admin_gas_purchases_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    current = bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED)
+    await secure_config.set_encrypted_setting("GAS_NATIVE_PURCHASES_ENABLED", not current)
+    await _show_gas_wallet_admin(call)
+    await call.answer("Native Gas purchases enabled." if not current else "Native Gas purchases disabled.")
+
+
+@router.callback_query(F.data == "reply_admin:gas_mainnet_confirm")
+async def admin_gas_mainnet_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Switch Gas Purchases to Mainnet?</b>\n\n"
+        "This will use real Ethereum and BNB Smart Chain networks. A confirmed purchase can broadcast a real transaction from the configured EVM hot wallet.\n\n"
+        "Only continue after testnet checks and wallet funding controls are complete.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Confirm Mainnet", callback_data="reply_admin:gas_network_mode:mainnet")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:gas_wallets")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:gas_network_mode:"))
+async def admin_gas_network_mode(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    mode = call.data.rsplit(":", 1)[-1]
+    if mode not in {"mainnet", "testnet"}:
+        await call.answer("Invalid Gas network mode.", show_alert=True)
+        return
+    await secure_config.set_encrypted_setting("GAS_NATIVE_PURCHASES_TESTNET_ONLY", mode == "testnet")
+    await _show_gas_wallet_admin(call)
+    await call.answer("Gas network set to " + mode.upper())
+
+
+@router.callback_query(F.data == "reply_admin:gas_wallet_key")
+async def admin_gas_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_evm_wallet_key"
+    await call.message.answer(
+        "<b>Set EVM Gas Hot Wallet Key</b>\n\n"
+        "Send the EVM private key in this private chat. Noyra will validate the derived public address, "
+        "encrypt the key in Neon runtime config, and delete your input message.\n\n"
+        "The same EVM hot wallet can operate on Ethereum and BNB Smart Chain. "
+        "Never send this key in a group. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_ton_wallet_key")
+async def admin_gas_ton_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a TON recovery phrase.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_ton_wallet_mnemonic"
+    await call.message.answer(
+        "<b>Set TON Gas Hot Wallet</b>\n\n"
+        "Send the 24-word TON Wallet V4R2 recovery phrase in this private chat. "
+        "Noyra will validate the derived wallet address, encrypt the phrase in Neon runtime config, "
+        "and delete your input message.\n\n"
+        "Never send this phrase in a group or share it with anyone. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_ton_api_key")
+async def admin_gas_ton_api_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering the TON Center API key.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_toncenter_api_key"
+    await call.message.answer(
+        "<b>Set TON Center API Key</b>\n\n"
+        "Send the TON Center API key in this private chat. Noyra will encrypt it in Neon runtime config "
+        "and delete your input message. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_solana_wallet_key")
+async def admin_gas_solana_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a Solana wallet key.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_solana_wallet_key"
+    await call.message.answer(
+        "<b>Set Solana Gas Hot Wallet Key</b>\n\n"
+        "Send a Solana base58 secret key or 64-byte JSON secret-key array in this private chat. "
+        "Noyra will validate the public address, encrypt the key in Neon runtime config, and delete your input message.\n\n"
+        "This key is separate from the EVM wallet. Never send it in a group. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
 @router.callback_query(F.data == "reply_admin:paystack")
 async def admin_paystack_home(call: CallbackQuery):
     await _show_paystack_admin(call)
@@ -8210,6 +8405,1133 @@ async def user_dashboard_open(call: CallbackQuery):
         await call.answer()
     else:
         await call.answer("Your account is unavailable.", show_alert=True)
+
+
+
+
+def _gas_transaction_url(quote: dict[str, Any], tx_hash: str) -> str:
+    explorer = str(quote.get("explorer_url") or "").rstrip("/")
+    if not explorer or not tx_hash:
+        return ""
+    if str(quote.get("asset") or "").upper() == "SOL":
+        cluster = "devnet" if "devnet" in str(quote.get("network") or "").lower() else "mainnet-beta"
+        suffix = f"?cluster={cluster}" if cluster != "mainnet-beta" else ""
+        return f"{explorer}/tx/{tx_hash}{suffix}"
+    if str(quote.get("asset") or "").upper() == "TON":
+        return f"{explorer}/{tx_hash}"
+    return f"{explorer}/tx/{tx_hash}"
+
+async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
+    quote_id = str(quote["id"])
+    if not await gas_service.claim_purchase_alert(quote_id, "buyer"):
+        return False
+    telegram_id = int(quote["telegram_id"])
+    try:
+        balance = await gas_service.get_balance(telegram_id)
+        tx_hash = str(quote.get("tx_hash") or "")
+        explorer = str(quote.get("explorer_url") or "").rstrip("/")
+        tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
+        actual_fee = quote.get("actual_network_fee_native")
+        message = (
+            "<b>Gas Purchase Complete</b>\n\n"
+            f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+            f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
+            + (f"<b>Actual network fee:</b> <code>{html.escape(str(actual_fee))} {html.escape(str(quote['asset']))}</code>\n" if actual_fee is not None else "")
+            + f"<b>Total debited:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.8f} USD</code>\n"
+            f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+            f"{tx_link}"
+        )
+        await bot.send_message(
+            telegram_id, message, parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+        await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        return True
+    except Exception:
+        await gas_service.finish_purchase_alert(quote_id, "buyer", False)
+        logger.exception("[GAS] Buyer purchase alert failed for Telegram ID %s", telegram_id)
+        return False
+
+
+async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
+    quote_id = str(quote["id"])
+    if not await gas_service.claim_purchase_alert(quote_id, "admin"):
+        return False
+    admin_ids = sorted(get_settings().super_admin_ids)
+    if not admin_ids:
+        await gas_service.finish_purchase_alert(quote_id, "admin", True)
+        return True
+    tx_hash = str(quote.get("tx_hash") or "")
+    explorer = str(quote.get("explorer_url") or "").rstrip("/")
+    tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
+    message = (
+        "<b>Native Gas Purchase</b>\n\n"
+        f"<b>Buyer:</b> <code>{int(quote['telegram_id'])}</code>\n"
+        f"<b>Asset:</b> <code>{html.escape(str(quote['asset']))}</code>\n"
+        f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
+        f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+        f"<b>Total debit:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.8f} USD</code>\n"
+        f"{tx_link}"
+    )
+    all_sent = True
+    for admin_id in admin_ids:
+        try:
+            await bot.send_message(
+                int(admin_id), message, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="Gas Buyers", callback_data="gas:buyers"),
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                ]]),
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            all_sent = False
+            logger.exception("[GAS] Super Admin purchase alert failed for %s", admin_id)
+    await gas_service.finish_purchase_alert(quote_id, "admin", all_sent)
+    return all_sent
+
+
+async def gas_reconciliation_worker(bot: Bot) -> None:
+    """Recover broadcast native Gas purchases after process restarts or RPC timeouts."""
+    while True:
+        try:
+            stale_gas_deposits = await pool().fetch(
+                """SELECT pi.id,pi.telegram_id
+                   FROM payment_intents pi
+                   JOIN payments p ON p.intent_id=pi.id
+                   WHERE pi.purpose='gas' AND pi.status='sweeping'
+                     AND p.status IN ('sweep_failed','sweeping')
+                     AND p.updated_at < NOW()-INTERVAL '10 minutes'
+                   ORDER BY p.updated_at ASC LIMIT 10"""
+            )
+            for deposit_intent in stale_gas_deposits:
+                try:
+                    await payment_service.check_payment(
+                        int(deposit_intent["telegram_id"]), str(deposit_intent["id"])
+                    )
+                except PaymentError as exc:
+                    logger.info(
+                        "[GAS] Deposit sweep %s remains pending reconciliation: %s",
+                        deposit_intent["id"], exc,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[GAS] Deposit sweep recovery failed for intent %s",
+                        deposit_intent["id"],
+                    )
+            stale = await gas_service.claim_stale_reserved_purchase_quotes(10)
+            for quote in stale:
+                telegram_id = int(quote["telegram_id"])
+                quote_id = str(quote["id"])
+                try:
+                    balance = await gas_service.refund_purchase(
+                        telegram_id, quote_id,
+                        "The purchase was not broadcast before its reservation expired.",
+                        confirmed_failure=True,
+                    )
+                    await bot.send_message(
+                        telegram_id,
+                        "<b>Gas purchase reservation expired and was refunded.</b>\n\n"
+                        f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                        ]]),
+                    )
+                except Exception:
+                    logger.exception("[GAS] Stale reservation refund failed for quote %s", quote_id)
+            pending = await gas_service.claim_pending_purchase_quotes(10)
+            for quote in pending:
+                quote_id = str(quote["id"])
+                telegram_id = int(quote["telegram_id"])
+                try:
+                    estimate = NativeTransferEstimate(
+                        asset=str(quote["asset"]),
+                        network=str(quote["network"]),
+                        chain_id=int(quote["chain_id"]),
+                        explorer_url=str(quote.get("explorer_url") or ""),
+                        wallet_address=str(quote.get("wallet_address") or ""),
+                        destination_address=str(quote["destination_address"]),
+                        gas_limit=int(quote["gas_limit"]),
+                        max_fee_per_gas=int(quote["max_fee_per_gas"]),
+                        network_fee_native=Decimal(str(quote["native_network_fee"])),
+                        network_fee_usd=Decimal(str(quote["network_fee_usd"])),
+                    )
+                    result = await native_gas_adapter.reconcile_saved_transfer(
+                        str(quote["asset"]), str(quote["destination_address"]),
+                        Decimal(str(quote["native_amount"])), str(quote["tx_hash"]),
+                        str(quote["encrypted_signed_tx"]), estimate,
+                    )
+                    if result is None:
+                        await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+                        continue
+                    completed = await gas_service.complete_purchase(
+                        telegram_id, quote_id, result.tx_hash, result.network_fee_native
+                    )
+                    await _notify_gas_purchase_buyer(bot, completed)
+                    await _notify_gas_purchase_admins(bot, completed)
+                except GasNetworkError as exc:
+                    if exc.definitive_failure:
+                        try:
+                            balance = await gas_service.refund_purchase(
+                                telegram_id, quote_id, str(exc), confirmed_failure=True,
+                                actual_network_fee_native=exc.actual_network_fee_native,
+                            )
+                            await bot.send_message(
+                                telegram_id,
+                                "<b>Gas transaction failed and was refunded.</b>\n\n"
+                                f"{html.escape(str(exc))}\n"
+                                + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(quote['asset']))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                                + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                                parse_mode=ParseMode.HTML,
+                                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                                ]]),
+                            )
+                        except Exception:
+                            logger.exception("[GAS] Recovery refund failed for quote %s", quote_id)
+                            await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+                    else:
+                        await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+                except Exception:
+                    logger.exception("[GAS] Could not reconcile pending purchase %s", quote_id)
+                    await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
+            completed_unnotified = await gas_service.list_unnotified_completed_purchases(20)
+            for completed_quote in completed_unnotified:
+                await _notify_gas_purchase_buyer(bot, completed_quote)
+                await _notify_gas_purchase_admins(bot, completed_quote)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[GAS] Reconciliation worker iteration failed")
+        await asyncio.sleep(30)
+
+
+@router.callback_query(F.data == "gas:open")
+async def gas_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Gas is available to user accounts.", show_alert=True)
+        return
+    try:
+        balance = await gas_service.get_balance(call.from_user.id)
+    except Exception:
+        logger.exception("[GAS] Could not load balance for Telegram ID %s", call.from_user.id)
+        await call.answer("Gas is temporarily unavailable. Please try again.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Noyra Gas</b>\n\n"
+        f"<b>Available Balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+        "Keep a separate USD balance for native network gas.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Deposit", callback_data="gas:deposit"),
+                InlineKeyboardButton(style="success", text="Buy Gas", callback_data="gas:buy"),
+            ],
+            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:deposit")
+async def gas_deposit_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Gas deposits are available to user accounts.", show_alert=True)
+        return
+    telegram_id = int(call.from_user.id)
+    _pending_gas_deposits.add(telegram_id)
+    _pending_gas_deposit_messages[telegram_id] = {
+        "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<b>Deposit USD Gas</b>\n\n"
+        "Enter the amount in USD. You can pay with Naira or supported crypto tokens.\n"
+        "Naira conversion: ₦1,600 = $1 USD.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:cancel_input")
+async def gas_cancel_input(call: CallbackQuery):
+    _pending_gas_deposits.discard(int(call.from_user.id))
+    _pending_gas_deposit_messages.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>Gas deposit cancelled.</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:naira:"))
+async def gas_choose_naira(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    try:
+        usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
+        if usd_amount > Decimal("100000000"):
+            raise GasError("The maximum Gas deposit is $100,000,000.")
+        amount_ngn = int((usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN"))
+        if amount_ngn < 1:
+            raise GasError("The Naira equivalent is below ₦1. Choose a larger amount or use Crypto.")
+        credited_usd = naira_to_usd(amount_ngn)
+        checkout = await paystack_service.create_gas_checkout(call.from_user.id, amount_ngn)
+    except (GasError, PaystackError, ValueError) as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    if checkout.get("checkout_type") == "hosted":
+        checkout_text = (
+            "<code>Naira Pay · USD Gas Deposit</code>\n\n"
+            f"<b>USD Gas credit:</b> <code>${credited_usd:,.8f}</code>\n"
+            f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
+            "<code>Conversion rate: ₦1,600 = $1 USD</code>\n\n"
+            "Complete your secure Paystack checkout below."
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])],
+            [
+                InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
+            ],
+        ])
+    else:
+        checkout_text = (
+            "<b>Naira Pay · USD Gas Deposit</b>\n\n"
+            f"<b>USD Gas credit:</b> <code>${credited_usd:,.8f}</code>\n"
+            f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
+            f"<b>Bank:</b> <code>{html.escape(str(checkout['bank_name']))}</code>\n"
+            f"<b>Account name:</b> <code>{html.escape(str(checkout['account_name']))}</code>\n"
+            f"<b>Account number:</b> <code>{html.escape(str(checkout['account_number']))}</code>\n"
+            f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n\n"
+            "Your USD Gas balance is credited only after Paystack verifies the payment."
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
+        ]])
+    await call.message.edit_text(
+        checkout_text, parse_mode=ParseMode.HTML, reply_markup=keyboard,
+        disable_web_page_preview=True,
+    )
+    await paystack_service.attach_checkout_message(
+        checkout["reference"], call.message.chat.id, call.message.message_id
+    )
+    await call.answer()
+
+
+
+@router.callback_query(F.data.startswith("gas:naira_close:"))
+async def gas_naira_close_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    reference = call.data.rsplit(":", 1)[-1]
+    try:
+        checkout = await paystack_service.close_checkout(call.from_user.id, reference)
+    except PaystackError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    if str(checkout.get("status") or "") == "paid":
+        await call.answer("This payment has already been completed.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Gas Naira checkout closed.</b>\n\nNo USD Gas was credited.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer("Checkout closed.")
+
+
+@router.callback_query(F.data.startswith("gas:crypto:"))
+async def gas_choose_crypto(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    try:
+        usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
+        if usd_amount > Decimal("100000000"):
+            raise GasError("The maximum Gas deposit is $100,000,000.")
+        methods = await payment_service.list_methods(enabled_only=True)
+    except (GasError, PaymentError, ValueError) as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    if not methods:
+        await call.answer("No crypto payment networks are currently enabled.", show_alert=True)
+        return
+    rows = []
+    ordered = sorted(methods, key=lambda m: (str(m.get("token_symbol") or ""), str(m.get("network_name") or "")))
+    for i in range(0, len(ordered), 2):
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=_payment_method_button_label(method),
+                callback_data=f"gas:method:{format(usd_amount, 'f')}:{int(method['id'])}",
+            )
+            for method in ordered[i:i+2]
+        ])
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")])
+    await call.message.edit_text(
+        "<b>Crypto Pay · USD Gas Deposit</b>\n\n"
+        f"<b>USD Gas:</b> <code>${usd_amount:,.8f}</code>\n"
+        "Choose one of the currently enabled crypto deposit networks.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:method:"))
+async def gas_create_crypto_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    try:
+        _, _, usd_text, method_text = call.data.split(":")
+        usd_amount = normalize_usd(usd_text)
+        method_id = int(method_text)
+        intent = await payment_service.create_gas_intent(call.from_user.id, usd_amount, method_id)
+    except (ValueError, GasError, PaymentError) as exc:
+        await call.answer(str(exc)[:180], show_alert=True)
+        return
+    method = intent["method"]
+    expires = intent.get("expires_at")
+    expires_text = expires.strftime("%d %b %Y, %H:%M UTC") if expires else "30 minutes"
+    await call.message.edit_text(
+        "<b>Crypto Pay · USD Gas Deposit</b>\n\n"
+        f"<b>Deposit:</b> <code>{html.escape(str(intent['display_amount']))} {html.escape(str(method['token_symbol']))}</code>\n"
+        f"<b>Network:</b> <code>{html.escape(str(method['network_name']))}</code>\n"
+        f"<b>USD Gas value:</b> <code>${html.escape(str(intent['display_usd']))}</code>\n\n"
+        f"<b>Deposit address:</b>\n<code>{html.escape(str(intent['deposit_address']))}</code>\n\n"
+        f"<b>Expires:</b> <code>{html.escape(expires_text)}</code>\n"
+        "Send the exact token amount on the selected network. Your USD Gas is credited only after the funds are swept to Treasury.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"gas:check:{intent['id']}")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:cancel:{intent['id']}")],
+        ]),
+        disable_web_page_preview=True,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:cancel:"))
+async def gas_cancel_crypto_checkout(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    intent_id = call.data.rsplit(":", 1)[-1]
+    intent = await payment_service.get_intent(call.from_user.id, intent_id)
+    if not intent or str(intent.get("purpose") or "") != "gas":
+        await call.answer("Gas checkout not found.", show_alert=True)
+        return
+    try:
+        await payment_service.cancel_intent(call.from_user.id, intent_id)
+    except PaymentError as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Gas crypto checkout closed.</b>\n\n"
+        "If you already sent funds, do not create another deposit. Contact Support so the payment can be checked.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer("Checkout closed.")
+
+
+@router.callback_query(F.data.startswith("gas:check:"))
+async def gas_check_crypto_payment(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    intent_id = call.data.rsplit(":", 1)[-1]
+    intent = await payment_service.get_intent(call.from_user.id, intent_id)
+    if not intent or str(intent.get("purpose") or "") != "gas":
+        await call.answer("Gas checkout not found.", show_alert=True)
+        return
+    await call.answer("Checking the network…")
+    await call.message.edit_text(
+        "<b>Checking Gas deposit…</b>\nPlease wait while Noyra verifies the payment and Treasury sweep.",
+        parse_mode=ParseMode.HTML,
+    )
+    try:
+        result = await payment_service.check_payment(call.from_user.id, intent_id)
+    except PaymentError as exc:
+        await call.message.edit_text(
+            "<b>Gas deposit not confirmed yet.</b>\n"
+            f"{html.escape(str(exc))}\n\n"
+            "Your Gas balance has not been credited.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+        return
+    except Exception:
+        logger.exception("[GAS] Crypto payment check failed for Telegram ID %s", call.from_user.id)
+        await call.message.edit_text(
+            "<b>Couldn't check the Gas deposit.</b>\nPlease retry shortly. Your balance remains unchanged until verification and sweep complete.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+        return
+    if result.get("already_paid") or result.get("sweep_tx_hash"):
+        balance = await gas_service.get_balance(call.from_user.id)
+        tx_hash = str(result.get("sweep_tx_hash") or "").strip()
+        explorer = str(intent.get("explorer_url") or "").rstrip("/")
+        tx_link = f'<b>Treasury sweep:</b> <a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open transaction</a>' if tx_hash and explorer else ""
+        received = str(result.get("amount") or intent.get("gas_amount_usd") or "")
+        await call.message.edit_text(
+            "<b>Gas Deposit Confirmed</b>\n\n"
+            f"<b>Received:</b> <code>{html.escape(received)} {html.escape(str(result.get('symbol') or intent.get('token_symbol') or 'USD'))}</code>\n"
+            f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
+            + (tx_link if tx_link else ""),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+    elif result.get("pending_confirmations"):
+        current = int(result.get("current_confirmations") or 0)
+        required = int(result.get("required_confirmations") or 0)
+        confirmed_amount = html.escape(str(result.get("confirmed_amount") or "0"))
+        pending_amount = html.escape(str(result.get("pending_amount") or "0"))
+        symbol = html.escape(str(result.get("symbol") or intent.get("token_symbol") or "USD"))
+        await call.message.edit_text(
+            "<b>Gas deposit detected · Waiting for confirmations</b>\n\n"
+            f"<b>Confirmed amount:</b> <code>{confirmed_amount} {symbol}</code>\n"
+            f"<b>Still confirming:</b> <code>{pending_amount} {symbol}</code>\n"
+            f"<b>Confirmations:</b> <code>{current}/{required}</code>\n\n"
+            "Noyra will sweep the deposit only after the full balance reaches the required confirmations. "
+            "No USD Gas has been credited yet.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+    elif result.get("sweeping"):
+        await call.message.edit_text(
+            "<b>Gas deposit confirmed.</b>\n\n"
+            "The Treasury sweep is still being processed. No USD Gas is credited until the sweep is verified.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+    else:
+        await call.message.edit_text(
+            "<b>Gas deposit not detected yet.</b>\nWait a minute, then check again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+            ]),
+        )
+
+
+
+@router.callback_query(F.data == "gas:buy")
+async def gas_buy_start(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Gas purchases are available to user accounts.", show_alert=True)
+        return
+    if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
+        await call.answer("Native Gas purchases are currently disabled. A Super Admin must enable them in Gas Wallet Settings.", show_alert=True)
+        return
+    telegram_id = int(call.from_user.id)
+    _pending_gas_purchase_inputs[telegram_id] = {
+        "step": "amount",
+        "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<b>Buy Native Gas</b>\n\n"
+        "Enter the USD value of native gas you want delivered. "
+        "Noyra will show the live market rate, 2% service fee, estimated network fee and total debit before you confirm.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "gas:buy_cancel")
+async def gas_buy_cancel(call: CallbackQuery):
+    _pending_gas_purchase_inputs.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>Gas purchase cancelled.</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:asset:"))
+async def gas_buy_choose_asset(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    pending = _pending_gas_purchase_inputs.get(telegram_id)
+    if not pending or pending.get("step") != "asset":
+        await call.answer("Start a new Gas purchase first.", show_alert=True)
+        return
+    asset = call.data.rsplit(":", 1)[-1].upper()
+    if asset not in supported_native_assets():
+        await call.answer(
+            f"{asset} native purchases are not enabled yet. Its own wallet signer and receipt verifier are still being completed.",
+            show_alert=True,
+        )
+        return
+    pending["asset"] = asset
+    pending["step"] = "address"
+    testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
+    network_label = (
+        "Ethereum Sepolia" if testnet_mode and asset == "ETH"
+        else "BNB Smart Chain Testnet" if testnet_mode and asset == "BNB"
+        else "Solana Devnet" if testnet_mode and asset == "SOL"
+        else "Ethereum" if asset == "ETH"
+        else "BNB Smart Chain" if asset == "BNB"
+        else "Solana Devnet" if testnet_mode and asset == "SOL"
+        else "TON Testnet" if testnet_mode and asset == "TON"
+        else "Ethereum" if asset == "ETH"
+        else "BNB Smart Chain" if asset == "BNB"
+        else "TON Mainnet" if asset == "TON"
+        else "Solana"
+    )
+    await call.message.edit_text(
+        f"<b>Buy {asset} · {network_label}</b>\n\n"
+        "Send the destination wallet address. Noyra will delete your address message and prepare a 60-second quote.\n\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+        ]]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gas:quote_cancel:"))
+async def gas_purchase_quote_cancel(call: CallbackQuery):
+    quote_id = call.data.rsplit(":", 1)[-1]
+    cancelled = await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
+    if not cancelled:
+        quote = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
+        if quote and str(quote.get("status")) in {"reserved", "broadcast", "completed"}:
+            await call.answer("This purchase is already processing and cannot be cancelled safely.", show_alert=True)
+            return
+        await call.answer("This quote is no longer active.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Gas quote cancelled.</b>\n\nNo balance was reserved or deducted.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+        ]]),
+    )
+    await call.answer("Quote cancelled.")
+
+
+@router.callback_query(F.data.startswith("gas:quote_confirm:"))
+async def gas_purchase_quote_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This quote belongs to a user account.", show_alert=True)
+        return
+    quote_id = call.data.rsplit(":", 1)[-1]
+    current_quote = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
+    if not current_quote:
+        await call.answer("Gas quote not found.", show_alert=True)
+        return
+    if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED) and str(current_quote.get("status")) in {"quoted", "reserved"}:
+        if str(current_quote.get("status")) == "quoted":
+            await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
+        elif not current_quote.get("tx_hash"):
+            try:
+                await gas_service.refund_purchase(
+                    call.from_user.id, quote_id, "Native Gas purchases were disabled before broadcast.",
+                    confirmed_failure=True,
+                )
+            except Exception:
+                logger.exception("[GAS] Could not release disabled purchase reservation %s", quote_id)
+        await call.message.edit_text(
+            "<b>Native Gas purchases are disabled.</b>\n\n"
+            "The quote was cancelled and any unbroadcast reservation was released.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            ]]),
+        )
+        await call.answer()
+        return
+    try:
+        reserved = await gas_service.reserve_purchase(call.from_user.id, quote_id)
+    except GasError as exc:
+        if "expired" in str(exc).lower() and str(current_quote.get("status")) == "quoted":
+            await gas_service.cancel_purchase_quote(call.from_user.id, quote_id)
+            try:
+                asset = str(current_quote["asset"])
+                usd_amount = Decimal(str(current_quote["requested_usd"]))
+                destination = str(current_quote["destination_address"])
+                market_price = await gas_price_service.get_market_price_usd(asset)
+                base_quote = calculate_gas_quote(asset, usd_amount, market_price)
+                estimate = await native_gas_adapter.estimate_transfer(
+                    asset, destination, base_quote.native_amount, market_price
+                )
+                refreshed = calculate_gas_quote(
+                    asset, usd_amount, market_price,
+                    network_fee_usd=estimate.network_fee_usd,
+                    network_fee_native=estimate.network_fee_native,
+                    network=estimate.network,
+                )
+                saved = await gas_service.persist_purchase_quote(
+                    call.from_user.id, refreshed, destination,
+                    chain_id=estimate.chain_id,
+                    gas_limit=estimate.gas_limit,
+                    max_fee_per_gas=estimate.max_fee_per_gas,
+                    wallet_address=estimate.wallet_address,
+                    explorer_url=estimate.explorer_url,
+                )
+                await call.message.edit_text(
+                    "<b>Your Gas quote was refreshed</b>\n\n"
+                    f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(refreshed.network)}</code>\n"
+                    f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
+                    f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${refreshed.market_price_usd:,.8f}</code>\n"
+                    f"<b>Native amount delivered:</b> <code>{refreshed.native_amount} {html.escape(asset)}</code>\n"
+                    f"<b>Service fee (2%):</b> <code>${refreshed.service_fee_usd:,.8f}</code>\n"
+                    f"<b>Network fee:</b> <code>{refreshed.network_fee_native} {html.escape(asset)} · ${refreshed.network_fee_usd:,.8f}</code>\n"
+                    f"<b>Total USD Gas debit:</b> <code>${refreshed.total_debit_usd:,.8f}</code>\n\n"
+                    "<i>This refreshed quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="Confirm Purchase", callback_data=f"gas:quote_confirm:{saved['id']}"),
+                        InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:quote_cancel:{saved['id']}"),
+                    ]]),
+                    disable_web_page_preview=True,
+                )
+                await call.answer("Quote refreshed.")
+                return
+            except Exception as refresh_exc:
+                logger.exception("[GAS] Could not refresh expired quote %s", quote_id)
+                await call.message.edit_text(
+                    "<b>Couldn't refresh the Gas quote.</b>\n\n"
+                    f"{html.escape(str(refresh_exc))}\nNo USD Gas was reserved.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    ]]),
+                )
+                await call.answer("Quote refresh failed.", show_alert=True)
+                return
+        await call.answer(str(exc), show_alert=True)
+        await call.message.edit_text(
+            f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            ]]),
+        )
+        return
+    if str(reserved.get("status")) == "completed":
+        balance = await gas_service.get_balance(call.from_user.id)
+        tx_hash = str(reserved.get("tx_hash") or "")
+        explorer = str(reserved.get("explorer_url") or "").rstrip("/")
+        tx_link = f'<a href="{html.escape(_gas_transaction_url(reserved, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
+        await call.message.edit_text(
+            "<b>Gas Purchase Complete</b>\n\n"
+            f"<b>Delivered:</b> <code>{html.escape(str(reserved['native_amount']))} {html.escape(str(reserved['asset']))}</code>\n"
+            f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
+            f"{tx_link}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
+            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_admins(call.bot, reserved)
+        await call.answer()
+        return
+
+    if str(reserved.get("status")) == "broadcast":
+        await call.message.edit_text(
+            "<b>Gas transaction is already being processed.</b>\n\n"
+            "Noyra has saved the transaction hash. Check its network status below; no second transfer will be created.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Check Transaction", callback_data=f"gas:purchase_check:{quote_id}"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+        )
+        await call.answer()
+        return
+
+    asset = str(reserved["asset"])
+    destination = str(reserved["destination_address"])
+    estimate = NativeTransferEstimate(
+        asset=asset,
+        network=str(reserved["network"]),
+        chain_id=int(reserved["chain_id"]),
+        explorer_url=str(reserved.get("explorer_url") or ""),
+        wallet_address=str(reserved.get("wallet_address") or ""),
+        destination_address=destination,
+        gas_limit=int(reserved["gas_limit"]),
+        max_fee_per_gas=int(reserved["max_fee_per_gas"]),
+        network_fee_native=Decimal(str(reserved["native_network_fee"])),
+        network_fee_usd=Decimal(str(reserved["network_fee_usd"])),
+    )
+    await call.answer("Confirming and sending native Gas…")
+    await call.message.edit_text(
+        "<b>Gas purchase processing.</b>\n\n"
+        "Your USD Gas has been reserved. Noyra is submitting and verifying the native transfer.",
+        parse_mode=ParseMode.HTML,
+    )
+    try:
+        if not bool(get_settings().GAS_NATIVE_PURCHASES_ENABLED):
+            balance = await gas_service.refund_purchase(
+                call.from_user.id, quote_id,
+                "Native Gas purchases were disabled before transaction broadcast.",
+                confirmed_failure=True,
+            )
+            await call.message.edit_text(
+                "<b>Native Gas purchases were disabled.</b>\n\n"
+                f"Your reservation was refunded. Available balance: <code>${balance:,.8f} USD</code>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                ]]),
+            )
+            return
+
+        async def persist_before_broadcast(tx_hash: str, encrypted_signed_tx: str) -> None:
+            await gas_service.mark_purchase_broadcast(
+                call.from_user.id, quote_id, tx_hash, encrypted_signed_tx
+            )
+
+        result = await native_gas_adapter.broadcast_transfer(
+            asset, destination, Decimal(str(reserved["native_amount"])), estimate,
+            persist_before_broadcast=persist_before_broadcast,
+        )
+        completed = await gas_service.complete_purchase(call.from_user.id, quote_id, result.tx_hash, result.network_fee_native)
+        balance = await gas_service.get_balance(call.from_user.id)
+        tx_url = _gas_transaction_url(completed, result.tx_hash)
+        success_text = (
+            "<b>Gas Purchase Complete</b>\n\n"
+            f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(asset)}</code>\n"
+            f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
+            f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(asset)}</code>\n"
+            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
+            f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+            f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
+        )
+        await call.message.edit_text(
+            success_text, parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
+            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_admins(call.bot, completed)
+    except GasNetworkError as exc:
+        current = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
+        safe_to_refund = bool(
+            current and (
+                str(current.get("status")) == "reserved" and not current.get("tx_hash")
+                or exc.definitive_failure
+            )
+        )
+        if safe_to_refund:
+            try:
+                balance = await gas_service.refund_purchase(
+                    call.from_user.id, quote_id, str(exc), confirmed_failure=True,
+                    actual_network_fee_native=exc.actual_network_fee_native,
+                )
+                await call.message.edit_text(
+                    "<b>Gas purchase failed and was refunded.</b>\n\n"
+                    f"{html.escape(str(exc))}\n"
+                    + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                    + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    ]]),
+                )
+            except Exception:
+                logger.exception("[GAS] Refund reconciliation failed for quote %s", quote_id)
+                await call.message.edit_text(
+                    "<b>Gas purchase needs support review.</b>\n\nThe transaction was not marked successful and the reservation remains protected.",
+                    parse_mode=ParseMode.HTML,
+                )
+        else:
+            await gas_service.release_purchase_reconciliation_claim(call.from_user.id, quote_id)
+            await call.message.edit_text(
+                "<b>Gas transaction is still being reconciled.</b>\n\n"
+                f"{html.escape(str(exc))}\n"
+                "Your reserved balance will not be released until Noyra confirms the transaction outcome.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                ]]),
+            )
+    except Exception:
+        logger.exception("[GAS] Purchase orchestration failed for quote %s", quote_id)
+        current = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
+        if current and str(current.get("status")) == "reserved" and not current.get("tx_hash"):
+            try:
+                balance = await gas_service.refund_purchase(
+                    call.from_user.id, quote_id, "Purchase could not be started.", confirmed_failure=True
+                )
+                await call.message.edit_text(
+                    "<b>Gas purchase could not be started.</b>\n\n"
+                    f"Your reservation was refunded. Balance: <code>${balance:,.8f} USD</code>",
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception:
+                logger.exception("[GAS] Pre-broadcast refund failed for quote %s", quote_id)
+                await call.message.edit_text(
+                    "<b>Gas purchase needs support review.</b>\nYour reserved balance remains protected.",
+                    parse_mode=ParseMode.HTML,
+                )
+        else:
+            await call.message.edit_text(
+                "<b>Gas purchase is awaiting transaction reconciliation.</b>\n"
+                "Your reservation remains protected while the transaction outcome is checked.",
+                parse_mode=ParseMode.HTML,
+            )
+
+
+
+@router.callback_query(F.data.startswith("gas:purchase_check:"))
+async def gas_purchase_check(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("This Gas purchase belongs to a user account.", show_alert=True)
+        return
+    quote_id = call.data.rsplit(":", 1)[-1]
+    quote = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
+    if not quote:
+        await call.answer("Gas purchase not found.", show_alert=True)
+        return
+    status = str(quote.get("status") or "")
+    if status == "completed":
+        balance = await gas_service.get_balance(call.from_user.id)
+        tx_hash = str(quote.get("tx_hash") or "")
+        explorer = str(quote.get("explorer_url") or "").rstrip("/")
+        tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
+        await call.message.edit_text(
+            "<b>Gas Purchase Complete</b>\n\n"
+            f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
+            f"<b>Available balance:</b> <code>${balance:,.8f} USD</code>\n"
+            f"{tx_link}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
+            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_admins(call.bot, quote)
+        await call.answer()
+        return
+    if status == "reserved" and not quote.get("tx_hash"):
+        await call.message.edit_text(
+            "<b>Gas purchase reservation is ready.</b>\n\n"
+            "No transaction hash has been recorded yet. You can safely retry the same purchase.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Continue Purchase", callback_data=f"gas:quote_confirm:{quote_id}"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+        )
+        await call.answer()
+        return
+    if status != "broadcast" or not quote.get("tx_hash") or not quote.get("encrypted_signed_tx"):
+        await call.answer("This purchase is not awaiting a transaction check.", show_alert=True)
+        return
+    claimed = await gas_service.claim_purchase_for_reconciliation(call.from_user.id, quote_id)
+    if not claimed:
+        await call.answer("This transaction is already being checked. Try again shortly.", show_alert=True)
+        return
+    quote = claimed
+
+    estimate = NativeTransferEstimate(
+        asset=str(quote["asset"]),
+        network=str(quote["network"]),
+        chain_id=int(quote["chain_id"]),
+        explorer_url=str(quote.get("explorer_url") or ""),
+        wallet_address=str(quote.get("wallet_address") or ""),
+        destination_address=str(quote["destination_address"]),
+        gas_limit=int(quote["gas_limit"]),
+        max_fee_per_gas=int(quote["max_fee_per_gas"]),
+        network_fee_native=Decimal(str(quote["native_network_fee"])),
+        network_fee_usd=Decimal(str(quote["network_fee_usd"])),
+    )
+    await call.answer("Checking saved transaction…")
+    try:
+        result = await native_gas_adapter.reconcile_saved_transfer(
+            str(quote["asset"]), str(quote["destination_address"]),
+            Decimal(str(quote["native_amount"])), str(quote["tx_hash"]),
+            str(quote["encrypted_signed_tx"]), estimate,
+        )
+        if result is None:
+            await gas_service.release_purchase_reconciliation_claim(call.from_user.id, quote_id)
+            explorer = str(quote.get("explorer_url") or "").rstrip("/")
+            tx_url = f"{explorer}/tx/{quote['tx_hash']}" if explorer else ""
+            await call.message.edit_text(
+                "<b>Gas transaction is still pending.</b>\n\n"
+                "The saved transaction has not received a confirmed receipt. Your reservation remains protected.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:purchase_check:{quote_id}")],
+                    [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+                ]),
+                disable_web_page_preview=True,
+            )
+            return
+        completed = await gas_service.complete_purchase(
+            call.from_user.id, quote_id, result.tx_hash, result.network_fee_native
+        )
+        balance = await gas_service.get_balance(call.from_user.id)
+        tx_url = _gas_transaction_url(completed, result.tx_hash)
+        await call.message.edit_text(
+            "<b>Gas Purchase Complete</b>\n\n"
+            f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
+            f"<b>Actual network fee:</b> <code>{result.network_fee_native} {html.escape(str(completed['asset']))}</code>\n"
+            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.8f} USD</code>\n"
+            f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>\n\n"
+            f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>',
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            ]]),
+            disable_web_page_preview=True,
+        )
+        if await gas_service.claim_purchase_alert(quote_id, "buyer"):
+            await gas_service.finish_purchase_alert(quote_id, "buyer", True)
+        await _notify_gas_purchase_admins(call.bot, completed)
+    except GasNetworkError as exc:
+        current = await gas_service.get_purchase_quote(call.from_user.id, quote_id)
+        if exc.definitive_failure:
+            try:
+                balance = await gas_service.refund_purchase(
+                    call.from_user.id, quote_id, str(exc), confirmed_failure=True,
+                    actual_network_fee_native=exc.actual_network_fee_native,
+                )
+                await call.message.edit_text(
+                    "<b>Gas transaction failed and was refunded.</b>\n\n"
+                    f"{html.escape(str(exc))}\n"
+                    + (f"<b>Network fee paid:</b> <code>{exc.actual_network_fee_native} {html.escape(str(current.get('asset') or 'native'))}</code>\n" if exc.actual_network_fee_native > 0 else "")
+                    + f"<b>Available Gas balance:</b> <code>${balance:,.8f} USD</code>",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    ]]),
+                )
+            except Exception:
+                logger.exception("[GAS] Failed transaction refund reconciliation failed for quote %s", quote_id)
+                await call.message.edit_text(
+                    "<b>Gas purchase requires support review.</b>\nThe reserved balance remains protected.",
+                    parse_mode=ParseMode.HTML,
+                )
+        else:
+            await gas_service.release_purchase_reconciliation_claim(call.from_user.id, quote_id)
+            await call.message.edit_text(
+                "<b>Gas transaction is still being reconciled.</b>\n\n"
+                f"{html.escape(str(exc))}\n"
+                "The reservation remains protected.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:purchase_check:{quote_id}"),
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                ]]),
+            )
+
+
+@router.callback_query(F.data == "gas:buyers")
+async def gas_admin_buyers(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"admin", "super_admin"}:
+        await call.answer("Admin access is required.", show_alert=True)
+        return
+    rows = await gas_service.list_recent_purchases(25)
+    if not rows:
+        body = "<b>Gas Buyers</b>\n\nNo native Gas purchases have been recorded yet."
+    else:
+        lines = ["<b>Recent Gas Purchases</b>"]
+        for row in rows:
+            status = str(row["status"]).upper()
+            tx_hash = str(row.get("tx_hash") or "")
+            explorer = str(row.get("explorer_url") or "").rstrip("/")
+            tx_link = f' · <a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Tx</a>' if tx_hash and explorer else ""
+            lines.append(
+                f"\n<code>{str(row['id'])[:8].upper()}</code> · <b>{html.escape(str(row['asset']))}</b>"
+                f"\nUser: <code>{int(row['telegram_id'])}</code>"
+                f"\nNetwork: {html.escape(str(row['network']))}"
+                f"\nDelivered: <code>{html.escape(str(row['native_amount']))} {html.escape(str(row['asset']))}</code>"
+                f"\nDebit: <code>${Decimal(str(row['final_debit_usd'])):,.8f}</code> · {html.escape(status)}{tx_link}"
+            )
+        body = "\n".join(lines)
+    await call.message.edit_text(
+        body, parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Refresh", callback_data="gas:buyers"),
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        ]]),
+    )
+    await call.answer()
+
+
+
+
+
+
+
+@router.message(Command("help"))
+async def user_help_command(message: Message):
+    if not message.from_user or await role_for(message.from_user.id) not in {"user", "admin", "super_admin"}:
+        return
+    await message.answer(
+        "<b>How to Use Noyra AI</b>\n\n"
+        "Use your dashboard to access reply generation, credits, plans and Gas. "
+        "For assistance, contact Support or open the Help guide below.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(style="success", text="Support", callback_data="user_support:start"),
+                InlineKeyboardButton(style="success", text="Help", callback_data="user_help:faq"),
+            ],
+            [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
+        ]),
+    )
 
 
 @router.callback_query(F.data == "user_help:open")
@@ -11967,6 +13289,8 @@ async def reply_admin_status(
         f"<b>Oaaketh System Bot:</b> {html.escape(oaaketh_runtime_status)} · Token {'saved' if oaaketh_token_saved else 'missing'}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
+        f"<b>EVM Gas Hot Wallet:</b> {'Configured' if str(get_settings().GAS_WALLET_PRIVATE_KEY or '').strip() else 'Not configured'} (encrypted)\n"
+        f"<b>Treasury:</b> {'Configured' if str(get_settings().TREASURY_ADDRESS or '').strip() else 'Not configured'}\n"
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
@@ -12037,6 +13361,7 @@ async def reply_admin_status(
                 ],
             ])
     if role == "super_admin":
+        rows.append([InlineKeyboardButton(style="success", text="Gas Wallet Settings", callback_data="reply_admin:gas_wallets")])
         rows.append([InlineKeyboardButton(style="success", text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
@@ -12291,6 +13616,174 @@ async def _handle_pending_admin_action(
             "No Railway variable or database reset is required.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+        )
+        return True
+
+    if action == "gas_ton_wallet_mnemonic":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the TON recovery phrase only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("TON Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        try:
+            address = native_gas_adapter.ton.validate_private_key(raw)
+        except GasNetworkError as exc:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(f"{html.escape(str(exc))} Send the 24-word phrase again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_TON_WALLET_MNEMONIC", " ".join(raw.split()))
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted TON wallet phrase; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the TON wallet phrase. The previous wallet remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>TON Gas hot wallet saved securely.</b>\n\n"
+            f"Wallet V4R2 address: <code>{html.escape(address)}</code>\n"
+            "The recovery phrase is encrypted in Neon runtime config and will not be shown again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
+    if action == "gas_toncenter_api_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the TON Center API key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("TON Center API key setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        if len(raw) < 8 or len(raw) > 500:
+            await message.answer("That API key length looks invalid. Send it again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("TONCENTER_API_KEY", raw)
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted TON Center API key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the TON Center API key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>TON Center API key saved encrypted.</b>\n\nTON native purchases will use TON Center API v2, not Alchemy.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
+    if action == "gas_solana_wallet_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the Solana hot-wallet key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Solana Gas wallet key update cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        try:
+            address = native_gas_adapter.solana.validate_private_key(raw)
+        except GasNetworkError as exc:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(f"{html.escape(str(exc))} Send the key again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_SOLANA_WALLET_PRIVATE_KEY", raw)
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted Solana hot-wallet key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the Solana hot-wallet key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>Solana Gas hot-wallet key saved securely.</b>\n\n"
+            f"Public address: <code>{html.escape(address)}</code>\n"
+            "The private key is encrypted in Neon runtime config and will not be shown again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
+    if action == "gas_evm_wallet_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the EVM hot-wallet key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Gas wallet key update cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        try:
+            address = payment_service.validate_gas_wallet_private_key(raw)
+        except PaymentError as exc:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(f"{html.escape(str(exc))} Send the key again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_WALLET_PRIVATE_KEY", raw)
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted EVM hot-wallet key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the EVM hot-wallet key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>EVM Gas hot-wallet key saved securely.</b>\n\n"
+            f"Public address: <code>{html.escape(address)}</code>\n"
+            "The private key is encrypted in Neon runtime config and will not be shown again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
         return True
 
@@ -16157,6 +17650,205 @@ async def generate_from_text(
             return
 
     if message.text and await _handle_payment_method_add_input(message):
+        return
+
+
+    if message.text and message.from_user.id in _pending_gas_purchase_inputs:
+        telegram_id = int(message.from_user.id)
+        pending = _pending_gas_purchase_inputs.get(telegram_id, {})
+        chat_id = int(pending.get("chat_id", message.chat.id))
+        message_id = int(pending.get("message_id", 0))
+        raw = message.text.strip()
+        if raw.lower() == "/cancel":
+            _pending_gas_purchase_inputs.pop(telegram_id, None)
+            await message.bot.edit_message_text(
+                "<b>Gas purchase cancelled.</b>", chat_id=chat_id, message_id=message_id,
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                ]]),
+            )
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return
+        if pending.get("step") == "amount":
+            try:
+                usd_amount = normalize_usd(raw)
+                if usd_amount > Decimal("100000000"):
+                    raise GasError("The maximum native Gas purchase is $100,000,000.")
+            except (GasError, InvalidOperation, ValueError):
+                await message.bot.edit_message_text(
+                    "<b>Invalid purchase amount.</b>\n\nEnter a positive USD amount up to $100,000,000.",
+                    chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+                    ]]),
+                )
+                return
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            pending["usd_amount"] = format(usd_amount, "f")
+            pending["step"] = "asset"
+            await message.bot.edit_message_text(
+                "<b>Choose Native Asset</b>\n\n"
+                f"<b>USD value:</b> <code>${usd_amount:,.8f}</code>\n"
+                "Choose the network asset you want delivered.",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            style="success",
+                            text="ETH · Sepolia Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "ETH · Ethereum",
+                            callback_data="gas:asset:ETH",
+                        ),
+                        InlineKeyboardButton(
+                            style="success",
+                            text="BNB · BNB Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "BNB · BNB Smart Chain",
+                            callback_data="gas:asset:BNB",
+                        ),
+                    ],
+                    [
+                        InlineKeyboardButton(style="success", text="SOL · Solana Devnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "SOL · Solana", callback_data="gas:asset:SOL"),
+                        InlineKeyboardButton(style="success", text="TON · TON Testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "TON · TON Mainnet", callback_data="gas:asset:TON"),
+                    ],
+                    [InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")],
+                ]),
+            )
+            return
+        if pending.get("step") == "address":
+            asset = str(pending.get("asset") or "")
+            try:
+                destination = native_gas_adapter.validate_native_destination(asset, raw)
+                usd_amount = normalize_usd(pending.get("usd_amount", "0"))
+            except (GasNetworkError, GasError, InvalidOperation, ValueError) as exc:
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                await message.bot.edit_message_text(
+                    f"<b>Invalid destination address.</b>\n\n{html.escape(str(exc))}\nSend a valid address or /cancel.",
+                    chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+                    ]]),
+                )
+                return
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            try:
+                market_price = await gas_price_service.get_market_price_usd(asset)
+                base_quote = calculate_gas_quote(asset, usd_amount, market_price)
+                estimate = await native_gas_adapter.estimate_transfer(
+                    asset, destination, base_quote.native_amount, market_price
+                )
+                quote = calculate_gas_quote(
+                    asset, usd_amount, market_price,
+                    network_fee_usd=estimate.network_fee_usd,
+                    network_fee_native=estimate.network_fee_native,
+                    network=estimate.network,
+                )
+                saved = await gas_service.persist_purchase_quote(
+                    telegram_id, quote, destination,
+                    chain_id=estimate.chain_id,
+                    gas_limit=estimate.gas_limit,
+                    max_fee_per_gas=estimate.max_fee_per_gas,
+                    wallet_address=estimate.wallet_address,
+                    explorer_url=estimate.explorer_url,
+                )
+            except (GasPricingError, GasNetworkError, GasError) as exc:
+                await message.bot.edit_message_text(
+                    f"<b>Couldn't prepare a Gas quote.</b>\n\n{html.escape(str(exc))}\n\n"
+                    "No USD Gas was reserved. Please try again.",
+                    chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    ]]),
+                )
+                _pending_gas_purchase_inputs.pop(telegram_id, None)
+                return
+            except Exception:
+                logger.exception("[GAS] Could not create purchase quote for Telegram ID %s", telegram_id)
+                await message.bot.edit_message_text(
+                    "<b>Couldn't prepare a Gas quote.</b>\n\nNo USD Gas was reserved. Please try again.",
+                    chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    ]]),
+                )
+                _pending_gas_purchase_inputs.pop(telegram_id, None)
+                return
+            _pending_gas_purchase_inputs.pop(telegram_id, None)
+            await message.bot.edit_message_text(
+                "<b>Review Native Gas Quote</b>\n\n"
+                f"<b>Asset:</b> <code>{html.escape(asset)} · {html.escape(quote.network)}</code>\n"
+                f"<b>Destination:</b> <code>{html.escape(destination)}</code>\n"
+                f"<b>Market rate:</b> <code>1 {html.escape(asset)} = ${quote.market_price_usd:,.8f}</code>\n"
+                f"<b>Native amount delivered:</b> <code>{quote.native_amount} {html.escape(asset)}</code>\n"
+                f"<b>Service fee (2%):</b> <code>${quote.service_fee_usd:,.8f}</code>\n"
+                f"<b>Network fee:</b> <code>{quote.network_fee_native} {html.escape(asset)} · ${quote.network_fee_usd:,.8f}</code>\n"
+                f"<b>Total USD Gas debit:</b> <code>${quote.total_debit_usd:,.8f}</code>\n\n"
+                "<i>This quote expires in 60 seconds. Your balance is reserved only after you confirm.</i>",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="Confirm Purchase", callback_data=f"gas:quote_confirm:{saved['id']}"),
+                    InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:quote_cancel:{saved['id']}"),
+                ]]),
+                disable_web_page_preview=True,
+            )
+            return
+
+    if message.text and message.from_user.id in _pending_gas_deposits:
+        telegram_id = int(message.from_user.id)
+        raw = message.text.strip()
+        pending_message = _pending_gas_deposit_messages.get(telegram_id, {})
+        chat_id = int(pending_message.get("chat_id", message.chat.id))
+        message_id = int(pending_message.get("message_id", 0))
+        if raw.lower() == "/cancel":
+            _pending_gas_deposits.discard(telegram_id)
+            _pending_gas_deposit_messages.pop(telegram_id, None)
+            await message.bot.edit_message_text(
+                "<b>Gas deposit cancelled.</b>",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+            )
+            return
+        try:
+            usd_amount = normalize_usd(raw)
+            if usd_amount > Decimal("100000000"):
+                raise GasError("The maximum Gas deposit is $100,000,000.")
+        except (GasError, InvalidOperation, ValueError):
+            await message.bot.edit_message_text(
+                "<b>Invalid Gas deposit amount.</b>\n\nEnter a positive USD amount up to $100,000,000.",
+                chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
+                ]]),
+            )
+            return
+        try:
+            await message.delete()
+        except Exception:
+            logger.debug("Could not delete Gas deposit amount message for Telegram ID %s", telegram_id)
+        _pending_gas_deposits.discard(telegram_id)
+        _pending_gas_deposit_messages.pop(telegram_id, None)
+        naira_amount = (usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN")
+        naira_credit_usd = naira_to_usd(naira_amount)
+        await message.bot.edit_message_text(
+            "<b>Choose Gas Deposit Method</b>\n\n"
+            f"USD value: <code>${usd_amount:,.8f}</code>\n"
+            f"Naira payment: <code>₦{int(naira_amount):,}</code> · Gas credit: <code>${naira_credit_usd:,.8f}</code>\n\n"
+            "Choose how you want to pay.",
+            chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="Naira", callback_data=f"gas:naira:{format(usd_amount, 'f')}"),
+                InlineKeyboardButton(style="success", text="Crypto", callback_data=f"gas:crypto:{format(usd_amount, 'f')}"),
+            ]]),
+        )
         return
 
     if message.text and message.from_user.id in _pending_credit_purchases:

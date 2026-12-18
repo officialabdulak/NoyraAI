@@ -1,0 +1,735 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_CEILING
+from typing import Any, Awaitable, Callable
+
+from eth_account import Account
+from eth_account.signers.local import LocalAccount
+from cryptography.fernet import Fernet, InvalidToken
+from web3 import Web3
+from web3.middleware import ExtraDataToPOAMiddleware
+from web3.exceptions import TransactionNotFound
+from solders.hash import Hash
+from solders.keypair import Keypair
+from solders.message import Message
+from solders.pubkey import Pubkey
+from solders.system_program import TransferParams, transfer
+from solders.transaction import Transaction
+import httpx
+
+from .config import get_settings
+
+
+WEI_PER_NATIVE = Decimal(10) ** 18
+
+
+class GasNetworkError(RuntimeError):
+    """A chain operation failed; definitive_failure controls safe refunds."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        definitive_failure: bool = False,
+        actual_network_fee_native: Decimal | int | str = "0",
+        manual_review: bool = False,
+    ):
+        super().__init__(message)
+        self.definitive_failure = bool(definitive_failure)
+        self.actual_network_fee_native = Decimal(str(actual_network_fee_native))
+        self.manual_review = bool(manual_review)
+
+
+@dataclass(frozen=True)
+class NativeTransferEstimate:
+    asset: str
+    network: str
+    chain_id: int
+    explorer_url: str
+    wallet_address: str
+    destination_address: str
+    gas_limit: int
+    max_fee_per_gas: int
+    network_fee_native: Decimal
+    network_fee_usd: Decimal
+
+
+@dataclass(frozen=True)
+class NativeTransferResult:
+    tx_hash: str
+    explorer_url: str
+    gas_used: int
+    effective_gas_price: int
+    network_fee_native: Decimal
+
+
+_NETWORKS: dict[str, dict[str, Any]] = {
+    "ETH": {
+        "network": "Ethereum",
+        "chain_id": 1,
+        "rpc_setting": "ETHEREUM_RPC_URL",
+        "explorer": "https://etherscan.io",
+        "poa": False,
+    },
+    "BNB": {
+        "network": "BNB Smart Chain",
+        "chain_id": 56,
+        "rpc_setting": "BNB_RPC_URL",
+        "explorer": "https://bscscan.com",
+        "poa": True,
+    },
+}
+
+
+def supported_evm_assets() -> tuple[str, ...]:
+    return tuple(_NETWORKS)
+
+
+def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] | None:
+    symbol = str(asset or "").strip().upper()
+    base = _NETWORKS.get(symbol)
+    if not base:
+        return None
+    settings = get_settings()
+    testnet = {
+        "ETH": {
+            **base,
+            "network": "Ethereum Sepolia",
+            "chain_id": 11155111,
+            "rpc_setting": "ETHEREUM_SEPOLIA_RPC_URL",
+            "explorer": "https://sepolia.etherscan.io",
+        },
+        "BNB": {
+            **base,
+            "network": "BNB Smart Chain Testnet",
+            "chain_id": 97,
+            "rpc_setting": "BNB_TESTNET_RPC_URL",
+            "explorer": "https://testnet.bscscan.com",
+        },
+    }[symbol]
+    if chain_id is not None:
+        if int(chain_id) == int(base["chain_id"]):
+            return dict(base)
+        if int(chain_id) == int(testnet["chain_id"]):
+            return dict(testnet)
+        return None
+    return dict(testnet if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else base)
+
+def validate_native_destination(asset: str, destination: str) -> str:
+    symbol = str(asset or "").strip().upper()
+    if symbol not in _NETWORKS:
+        raise GasNetworkError("Native purchases are not yet available for this asset.")
+    if not Web3.is_address(str(destination or "").strip()):
+        raise GasNetworkError(f"Enter a valid {symbol} destination address.")
+    return Web3.to_checksum_address(str(destination).strip())
+
+
+def _hot_account() -> LocalAccount:
+    settings = get_settings()
+    private_key = str(settings.GAS_WALLET_PRIVATE_KEY or "").strip()
+    if not private_key or private_key == "0":
+        raise GasNetworkError("The EVM Gas hot wallet is not configured.")
+    try:
+        return Account.from_key(private_key)
+    except Exception as exc:
+        raise GasNetworkError("The configured EVM Gas hot wallet key is invalid.") from exc
+
+
+def _fernet() -> Fernet:
+    key = str(get_settings().WALLET_ENCRYPTION_KEY or "").strip()
+    if not key:
+        raise GasNetworkError("The wallet encryption key is not configured.")
+    try:
+        return Fernet(key.encode())
+    except Exception as exc:
+        raise GasNetworkError("The wallet encryption key is invalid.") from exc
+
+
+class EvmNativeGasAdapter:
+    """Native ETH/BNB transfer adapter with quote-bound fees and receipt checks."""
+
+    async def _web3(self, asset: str, chain_id: int | None = None) -> tuple[Web3, dict[str, Any]]:
+        symbol = str(asset or "").strip().upper()
+        network = _network_config(symbol, chain_id)
+        if not network:
+            raise GasNetworkError("Only ETH and BNB native transfers are enabled in this adapter.")
+        rpc_url = str(getattr(get_settings(), network["rpc_setting"], "") or "").strip()
+        if not rpc_url.startswith("https://"):
+            raise GasNetworkError(f"The {network['network']} RPC endpoint is not configured securely.")
+        w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 20}))
+        if network["poa"]:
+            w3.middleware_onion.inject(ExtraDataToPOAMiddleware, layer=0)
+        connected = await asyncio.to_thread(w3.is_connected)
+        if not connected:
+            raise GasNetworkError(f"Could not connect to {network['network']} RPC.")
+        chain_id = int(await asyncio.to_thread(lambda: w3.eth.chain_id))
+        if chain_id != int(network["chain_id"]):
+            raise GasNetworkError(
+                f"The {network['network']} RPC returned chain ID {chain_id}; expected {network['chain_id']}."
+            )
+        return w3, network
+
+    async def estimate_transfer(
+        self,
+        asset: str,
+        destination: str,
+        native_amount: Decimal | int | str,
+        market_price_usd: Decimal | int | str,
+    ) -> NativeTransferEstimate:
+        symbol = str(asset or "").strip().upper()
+        target = validate_native_destination(symbol, destination)
+        amount = Decimal(str(native_amount))
+        market_price = Decimal(str(market_price_usd))
+        if not amount.is_finite() or amount <= 0 or not market_price.is_finite() or market_price <= 0:
+            raise GasNetworkError("The native transfer amount or market price is invalid.")
+        w3, network = await self._web3(symbol)
+        account = _hot_account()
+        amount_wei = int(amount * WEI_PER_NATIVE)
+        gas_price = int(await asyncio.to_thread(lambda: w3.eth.gas_price))
+        # Reserve a 20% price buffer at quote time and use this exact ceiling
+        # when signing, so the eventual network fee cannot exceed the quote.
+        max_fee_per_gas = max(1, int(Decimal(gas_price) * Decimal("1.20")))
+        draft = {
+            "from": account.address,
+            "to": target,
+            "value": amount_wei,
+            "chainId": int(network["chain_id"]),
+            "gasPrice": max_fee_per_gas,
+        }
+        estimate = int(await asyncio.to_thread(w3.eth.estimate_gas, draft))
+        gas_limit = max(21000, int(Decimal(estimate) * Decimal("1.20")))
+        fee_wei = gas_limit * max_fee_per_gas
+        fee_native = Decimal(fee_wei) / WEI_PER_NATIVE
+        fee_usd = (fee_native * market_price).quantize(
+            Decimal("0.00000001"), rounding=ROUND_CEILING
+        )
+        wallet_balance = int(await asyncio.to_thread(w3.eth.get_balance, account.address))
+        if wallet_balance < amount_wei + fee_wei:
+            raise GasNetworkError("The EVM Gas hot wallet does not have enough funds for this transfer and network fee.")
+        return NativeTransferEstimate(
+            asset=symbol,
+            network=str(network["network"]),
+            chain_id=int(network["chain_id"]),
+            explorer_url=str(network["explorer"]),
+            wallet_address=account.address,
+            destination_address=target,
+            gas_limit=gas_limit,
+            max_fee_per_gas=max_fee_per_gas,
+            network_fee_native=fee_native,
+            network_fee_usd=fee_usd,
+        )
+
+    async def broadcast_transfer(
+        self,
+        asset: str,
+        destination: str,
+        native_amount: Decimal | int | str,
+        estimate: NativeTransferEstimate,
+        *,
+        persist_before_broadcast: Callable[[str, str], Awaitable[None]],
+    ) -> NativeTransferResult:
+        symbol = str(asset or "").strip().upper()
+        target = validate_native_destination(symbol, destination)
+        if symbol != estimate.asset or target != estimate.destination_address:
+            raise GasNetworkError("The saved Gas quote does not match the requested transfer.")
+        w3, network = await self._web3(symbol, estimate.chain_id)
+        if int(network["chain_id"]) != int(estimate.chain_id):
+            raise GasNetworkError("The saved Gas quote is for a different network.")
+        account = _hot_account()
+        if account.address.lower() != str(estimate.wallet_address).lower():
+            raise GasNetworkError("The EVM hot wallet changed after this quote was created.")
+        amount_wei = int(Decimal(str(native_amount)) * WEI_PER_NATIVE)
+        nonce = int(await asyncio.to_thread(w3.eth.get_transaction_count, account.address, "pending"))
+        tx = {
+            "from": account.address,
+            "to": target,
+            "value": amount_wei,
+            "nonce": nonce,
+            "chainId": int(network["chain_id"]),
+            "gas": int(estimate.gas_limit),
+            "gasPrice": int(estimate.max_fee_per_gas),
+        }
+        required = amount_wei + int(estimate.gas_limit) * int(estimate.max_fee_per_gas)
+        balance = int(await asyncio.to_thread(w3.eth.get_balance, account.address))
+        if balance < required:
+            raise GasNetworkError("The EVM Gas hot-wallet balance changed and no longer covers this quote.")
+        signed = account.sign_transaction(tx)
+        raw = bytes(signed.raw_transaction)
+        tx_hash = Web3.to_hex(Web3.keccak(raw))
+        try:
+            encrypted_raw = _fernet().encrypt(raw).decode("utf-8")
+        except Exception as exc:
+            raise GasNetworkError("Could not securely prepare the signed Gas transaction.") from exc
+
+        # The quote state and deterministic transaction hash are stored before
+        # broadcast. A retry can resend the exact same signed transaction.
+        await persist_before_broadcast(tx_hash, encrypted_raw)
+        try:
+            submitted = await asyncio.to_thread(w3.eth.send_raw_transaction, raw)
+            if Web3.to_hex(submitted).lower() != tx_hash.lower():
+                raise GasNetworkError("The RPC returned an unexpected transaction hash.")
+        except Exception as exc:
+            # A timeout or 'already known' response is ambiguous; never refund
+            # until the saved hash has a confirmed failed receipt.
+            try:
+                await asyncio.to_thread(w3.eth.get_transaction, tx_hash)
+            except Exception:
+                raise GasNetworkError(
+                    "The transaction broadcast result is uncertain. The reservation remains held while Noyra checks the saved hash."
+                ) from exc
+
+        try:
+            receipt = await asyncio.to_thread(w3.eth.wait_for_transaction_receipt, tx_hash, 180)
+        except Exception as exc:
+            raise GasNetworkError(
+                "The transaction was broadcast but its receipt is still pending. The reservation remains held."
+            ) from exc
+        gas_used = int(receipt.get("gasUsed", 0))
+        effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
+        actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
+        if int(receipt.get("status", 0)) != 1:
+            raise GasNetworkError(
+                "The native Gas transaction failed on-chain.",
+                definitive_failure=True,
+                actual_network_fee_native=actual_fee_native,
+            )
+        transaction = await asyncio.to_thread(w3.eth.get_transaction, tx_hash)
+        if (
+            Web3.to_checksum_address(transaction["to"]) != target
+            or int(transaction["value"]) != amount_wei
+            or int(transaction["chainId"]) != int(network["chain_id"])
+        ):
+            raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.", manual_review=True)
+        if actual_fee_native > estimate.network_fee_native:
+            raise GasNetworkError(
+                "The confirmed network fee exceeded the reserved quote; manual reconciliation is required.",
+                manual_review=True,
+            )
+        return NativeTransferResult(
+            tx_hash=tx_hash,
+            explorer_url=str(network["explorer"]),
+            gas_used=gas_used,
+            effective_gas_price=effective_price,
+            network_fee_native=actual_fee_native,
+        )
+
+    async def reconcile_saved_transfer(
+        self,
+        asset: str,
+        destination: str,
+        native_amount: Decimal | int | str,
+        tx_hash: str,
+        encrypted_signed_tx: str,
+        estimate: NativeTransferEstimate,
+    ) -> NativeTransferResult | None:
+        """Check or safely rebroadcast the exact persisted transaction after a restart."""
+        symbol = str(asset or "").strip().upper()
+        target = validate_native_destination(symbol, destination)
+        if symbol != estimate.asset or target != estimate.destination_address:
+            raise GasNetworkError("The saved Gas transaction does not match its quote.")
+        w3, network = await self._web3(symbol, estimate.chain_id)
+        if int(network["chain_id"]) != int(estimate.chain_id):
+            raise GasNetworkError("The saved Gas transaction belongs to a different chain.")
+        expected_hash = Web3.to_hex(hexstr=str(tx_hash)).lower()
+        try:
+            receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, expected_hash)
+        except TransactionNotFound:
+            try:
+                await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
+                return None
+            except Exception:
+                raw = self.decrypt_saved_transaction(encrypted_signed_tx)
+                try:
+                    submitted = await asyncio.to_thread(w3.eth.send_raw_transaction, raw)
+                    if Web3.to_hex(submitted).lower() != expected_hash:
+                        raise GasNetworkError("The RPC returned an unexpected hash for the saved transaction.")
+                except Exception:
+                    try:
+                        await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
+                        return None
+                    except Exception as exc:
+                        raise GasNetworkError(
+                            "The saved transaction is not currently visible on the network. Its reservation remains held for manual reconciliation."
+                        ) from exc
+                return None
+        gas_used = int(receipt.get("gasUsed", 0))
+        effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
+        actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
+        if int(receipt.get("status", 0)) != 1:
+            raise GasNetworkError(
+                "The native Gas transaction failed on-chain.",
+                definitive_failure=True,
+                actual_network_fee_native=actual_fee_native,
+            )
+        transaction = await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
+        amount_wei = int(Decimal(str(native_amount)) * WEI_PER_NATIVE)
+        if (
+            Web3.to_checksum_address(transaction["to"]) != target
+            or int(transaction["value"]) != amount_wei
+            or int(transaction["chainId"]) != int(network["chain_id"])
+        ):
+            raise GasNetworkError("The confirmed transaction does not match the saved Gas purchase.")
+        if actual_fee_native > estimate.network_fee_native:
+            raise GasNetworkError("The actual network fee exceeded the reserved quote.", manual_review=True)
+        return NativeTransferResult(
+            tx_hash=expected_hash,
+            explorer_url=str(network["explorer"]),
+            gas_used=gas_used,
+            effective_gas_price=effective_price,
+            network_fee_native=actual_fee_native,
+        )
+
+    def decrypt_saved_transaction(self, encrypted_signed_tx: str) -> bytes:
+        try:
+            return _fernet().decrypt(str(encrypted_signed_tx).encode("utf-8"))
+        except (InvalidToken, ValueError, TypeError) as exc:
+            raise GasNetworkError("The saved signed Gas transaction could not be authenticated.") from exc
+
+
+evm_native_gas_adapter = EvmNativeGasAdapter()
+
+
+SOL_LAMPORTS_PER_SOL = Decimal(10) ** 9
+SOLANA_SYSTEM_PROGRAM = "11111111111111111111111111111111"
+
+
+class SolanaNativeGasAdapter:
+    """SOL native transfer adapter using a separate encrypted Solana signer."""
+
+    def _network(self) -> dict[str, Any]:
+        settings = get_settings()
+        testnet = bool(settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY)
+        return {
+            "network": "Solana Devnet" if testnet else "Solana",
+            "chain_id": 101 if testnet else 1,
+            "rpc_url": str(
+                settings.SOLANA_DEVNET_RPC_URL if testnet
+                else settings.SOLANA_MAINNET_RPC_URL
+            ).strip(),
+            "explorer": "https://explorer.solana.com",
+            "cluster": "devnet" if testnet else "mainnet-beta",
+        }
+
+    def _keypair(self) -> Keypair:
+        raw = str(get_settings().GAS_SOLANA_WALLET_PRIVATE_KEY or "").strip()
+        if not raw or raw == "0":
+            raise GasNetworkError("The separate Solana Gas hot wallet is not configured.")
+        try:
+            if raw.startswith("["):
+                values = json.loads(raw)
+                if not isinstance(values, list) or len(values) not in {32, 64}:
+                    raise ValueError("Invalid secret-key array.")
+                return Keypair.from_bytes(bytes(int(v) for v in values))
+            return Keypair.from_base58_string(raw)
+        except Exception as exc:
+            raise GasNetworkError("The configured Solana hot-wallet key is invalid.") from exc
+
+    def validate_private_key(self, value: str) -> str:
+        raw = str(value or "").strip()
+        try:
+            if raw.startswith("["):
+                values = json.loads(raw)
+                if not isinstance(values, list) or len(values) not in {32, 64}:
+                    raise ValueError("Invalid secret-key array.")
+                keypair = Keypair.from_bytes(bytes(int(v) for v in values))
+            else:
+                keypair = Keypair.from_base58_string(raw)
+            return str(keypair.pubkey())
+        except Exception as exc:
+            raise GasNetworkError(
+                "Send a valid Solana base58 secret key or a 64-byte JSON secret-key array."
+            ) from exc
+
+    def validate_destination(self, destination: str) -> str:
+        try:
+            return str(Pubkey.from_string(str(destination or "").strip()))
+        except Exception as exc:
+            raise GasNetworkError("Enter a valid Solana wallet address.") from exc
+
+    async def _rpc(self, method: str, params: list[Any]) -> Any:
+        network = self._network()
+        url = network["rpc_url"]
+        if not url.startswith("https://"):
+            raise GasNetworkError("The Solana RPC endpoint must use HTTPS.")
+        try:
+            async with httpx.AsyncClient(timeout=25) as client:
+                response = await client.post(
+                    url,
+                    json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except Exception as exc:
+            raise GasNetworkError(f"Could not reach {network['network']} RPC.") from exc
+        if payload.get("error"):
+            raise GasNetworkError(f"{network['network']} RPC rejected {method}: {payload['error'].get('message', 'request failed')}")
+        if "result" not in payload:
+            raise GasNetworkError(f"{network['network']} RPC returned an invalid {method} response.")
+        return payload["result"]
+
+    async def _latest_blockhash(self) -> tuple[Hash, int]:
+        result = await self._rpc("getLatestBlockhash", [{"commitment": "confirmed"}])
+        value = (result or {}).get("value") or {}
+        try:
+            return Hash.from_string(value["blockhash"]), int(value["lastValidBlockHeight"])
+        except Exception as exc:
+            raise GasNetworkError("Solana RPC did not return a valid recent blockhash.") from exc
+
+    def _build_transaction(
+        self, keypair: Keypair, destination: str, lamports: int, blockhash: Hash
+    ) -> tuple[Message, Transaction]:
+        target = Pubkey.from_string(self.validate_destination(destination))
+        instruction = transfer(TransferParams(
+            from_pubkey=keypair.pubkey(), to_pubkey=target, lamports=int(lamports)
+        ))
+        message = Message.new_with_blockhash([instruction], keypair.pubkey(), blockhash)
+        transaction = Transaction.new_unsigned(message)
+        transaction.sign([keypair], blockhash)
+        return message, transaction
+
+    async def estimate_transfer(
+        self, asset: str, destination: str, native_amount: Decimal | int | str,
+        market_price_usd: Decimal | int | str,
+    ) -> NativeTransferEstimate:
+        if str(asset).upper() != "SOL":
+            raise GasNetworkError("The Solana adapter only supports SOL.")
+        target = self.validate_destination(destination)
+        amount = Decimal(str(native_amount))
+        price = Decimal(str(market_price_usd))
+        if not amount.is_finite() or amount <= 0 or not price.is_finite() or price <= 0:
+            raise GasNetworkError("The SOL amount or live market price is invalid.")
+        keypair = self._keypair()
+        blockhash, _ = await self._latest_blockhash()
+        lamports = int(amount * SOL_LAMPORTS_PER_SOL)
+        if lamports <= 0:
+            raise GasNetworkError("The SOL amount is below the network's smallest unit.")
+        message, _ = self._build_transaction(keypair, target, lamports, blockhash)
+        encoded_message = base64.b64encode(bytes(message)).decode("ascii")
+        fee_result = await self._rpc(
+            "getFeeForMessage", [encoded_message, {"commitment": "confirmed", "encoding": "base64"}]
+        )
+        fee_value = (fee_result or {}).get("value")
+        if fee_value is None or int(fee_value) <= 0:
+            raise GasNetworkError("Solana RPC could not provide a valid network fee estimate.")
+        fee_lamports = int((Decimal(int(fee_value)) * Decimal("1.20")).to_integral_value(rounding=ROUND_CEILING))
+        balance_result = await self._rpc("getBalance", [str(keypair.pubkey()), {"commitment": "confirmed"}])
+        balance = int(((balance_result or {}).get("value") or 0))
+        if balance < lamports + fee_lamports:
+            raise GasNetworkError("The Solana Gas hot wallet does not have enough SOL for this transfer and network fee.")
+        fee_native = Decimal(fee_lamports) / SOL_LAMPORTS_PER_SOL
+        fee_usd = (fee_native * price).quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
+        network = self._network()
+        return NativeTransferEstimate(
+            asset="SOL", network=network["network"], chain_id=network["chain_id"],
+            explorer_url=network["explorer"], wallet_address=str(keypair.pubkey()),
+            destination_address=target, gas_limit=1, max_fee_per_gas=fee_lamports,
+            network_fee_native=fee_native, network_fee_usd=fee_usd,
+        )
+
+    def _decrypt(self, encrypted: str) -> bytes:
+        return EvmNativeGasAdapter().decrypt_saved_transaction(encrypted)
+
+    def _validate_saved_raw(
+        self, raw: bytes, tx_hash: str, estimate: NativeTransferEstimate,
+        destination: str, native_amount: Decimal | int | str,
+    ) -> Transaction:
+        try:
+            tx = Transaction.from_bytes(raw)
+            if not tx.signatures or str(tx.signatures[0]) != str(tx_hash):
+                raise ValueError("Signature mismatch.")
+            message = tx.message
+            if str(message.account_keys[0]) != str(estimate.wallet_address):
+                raise ValueError("Sender mismatch.")
+            if len(message.instructions) != 1:
+                raise ValueError("Unexpected instruction count.")
+            instruction = message.instructions[0]
+            if str(message.account_keys[instruction.program_id_index]) != SOLANA_SYSTEM_PROGRAM:
+                raise ValueError("Unexpected program.")
+            accounts = bytes(instruction.accounts)
+            data = bytes(instruction.data)
+            expected_lamports = int(Decimal(str(native_amount)) * SOL_LAMPORTS_PER_SOL)
+            if (
+                len(accounts) != 2 or accounts[0] != 0 or accounts[1] != 1
+                or str(message.account_keys[1]) != self.validate_destination(destination)
+                or len(data) != 12
+                or int.from_bytes(data[:4], "little") != 2
+                or int.from_bytes(data[4:], "little") != expected_lamports
+            ):
+                raise ValueError("Transfer payload mismatch.")
+            return tx
+        except GasNetworkError:
+            raise
+        except Exception as exc:
+            raise GasNetworkError("The saved Solana transaction does not match its quote.", manual_review=True) from exc
+
+    async def _wait_for_result(
+        self, tx_hash: str, estimate: NativeTransferEstimate, timeout_seconds: int = 180
+    ) -> NativeTransferResult | None:
+        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        while asyncio.get_running_loop().time() < deadline:
+            status_result = await self._rpc(
+                "getSignatureStatuses", [[tx_hash], {"searchTransactionHistory": True}]
+            )
+            statuses = (status_result or {}).get("value") or []
+            status = statuses[0] if statuses else None
+            if status:
+                if status.get("err") is not None:
+                    tx_result = await self._rpc(
+                        "getTransaction", [tx_hash, {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 0}]
+                    )
+                    meta = (tx_result or {}).get("meta") or {}
+                    fee_native = Decimal(int(meta.get("fee") or 0)) / SOL_LAMPORTS_PER_SOL
+                    raise GasNetworkError(
+                        "The SOL transfer failed on-chain.",
+                        definitive_failure=True, actual_network_fee_native=fee_native,
+                    )
+                confirmation = str(status.get("confirmationStatus") or "")
+                if confirmation in {"confirmed", "finalized"}:
+                    tx_result = await self._rpc(
+                        "getTransaction", [tx_hash, {"encoding": "json", "commitment": "confirmed", "maxSupportedTransactionVersion": 0}]
+                    )
+                    tx_value = (tx_result or {}).get("meta")
+                    if not tx_value:
+                        raise GasNetworkError("Solana confirmed the signature but transaction details are not available yet.")
+                    fee_lamports = int(tx_value.get("fee") or 0)
+                    actual_fee = Decimal(fee_lamports) / SOL_LAMPORTS_PER_SOL
+                    if actual_fee > estimate.network_fee_native:
+                        raise GasNetworkError("The actual SOL network fee exceeded the reserved quote; manual reconciliation is required.", manual_review=True)
+                    return NativeTransferResult(
+                        tx_hash=tx_hash, explorer_url=estimate.explorer_url,
+                        gas_used=1, effective_gas_price=fee_lamports,
+                        network_fee_native=actual_fee,
+                    )
+            await asyncio.sleep(2)
+        return None
+
+    async def broadcast_transfer(
+        self, asset: str, destination: str, native_amount: Decimal | int | str,
+        estimate: NativeTransferEstimate, *,
+        persist_before_broadcast: Callable[[str, str], Awaitable[None]],
+    ) -> NativeTransferResult:
+        if str(asset).upper() != "SOL" or estimate.asset != "SOL":
+            raise GasNetworkError("The saved quote is not a SOL purchase.")
+        target = self.validate_destination(destination)
+        keypair = self._keypair()
+        if str(keypair.pubkey()) != str(estimate.wallet_address):
+            raise GasNetworkError("The Solana hot wallet changed after this quote was created.")
+        lamports = int(Decimal(str(native_amount)) * SOL_LAMPORTS_PER_SOL)
+        blockhash, _ = await self._latest_blockhash()
+        message, tx = self._build_transaction(keypair, target, lamports, blockhash)
+        encoded_message = base64.b64encode(bytes(message)).decode("ascii")
+        fee_result = await self._rpc(
+            "getFeeForMessage", [encoded_message, {"commitment": "confirmed", "encoding": "base64"}]
+        )
+        fee = (fee_result or {}).get("value")
+        if fee is None or int(fee) > int(estimate.max_fee_per_gas):
+            raise GasNetworkError("The SOL network fee changed beyond the confirmed quote. Request a new quote.")
+        balance_result = await self._rpc("getBalance", [str(keypair.pubkey()), {"commitment": "confirmed"}])
+        if int((balance_result or {}).get("value") or 0) < lamports + int(estimate.max_fee_per_gas):
+            raise GasNetworkError("The Solana hot-wallet balance no longer covers this quote.")
+        raw = bytes(tx)
+        signature = str(tx.signatures[0])
+        encrypted = EvmNativeGasAdapter()._fernet().encrypt(raw).decode("utf-8")
+        await persist_before_broadcast(signature, encrypted)
+        try:
+            submitted = await self._rpc(
+                "sendTransaction", [base64.b64encode(raw).decode("ascii"), {
+                    "encoding": "base64", "skipPreflight": False,
+                    "preflightCommitment": "confirmed", "maxRetries": 3,
+                }]
+            )
+            if str(submitted) != signature:
+                raise GasNetworkError("Solana RPC returned an unexpected transaction signature.", manual_review=True)
+        except GasNetworkError:
+            # The persisted signature is authoritative; query before treating
+            # a transport/RPC error as a failed send.
+            status = await self._rpc("getSignatureStatuses", [[signature], {"searchTransactionHistory": True}])
+            if not ((status or {}).get("value") or [None])[0]:
+                raise GasNetworkError("SOL broadcast outcome is uncertain. The saved signature remains under reconciliation.")
+        result = await self._wait_for_result(signature, estimate)
+        if result is None:
+            raise GasNetworkError("SOL transaction was broadcast but is still awaiting confirmation. The reservation remains held.")
+        return result
+
+    async def reconcile_saved_transfer(
+        self, asset: str, destination: str, native_amount: Decimal | int | str,
+        tx_hash: str, encrypted_signed_tx: str, estimate: NativeTransferEstimate,
+    ) -> NativeTransferResult | None:
+        if str(asset).upper() != "SOL" or estimate.asset != "SOL":
+            raise GasNetworkError("The saved quote is not a SOL purchase.")
+        raw = self._decrypt(encrypted_signed_tx)
+        self._validate_saved_raw(raw, tx_hash, estimate, destination, native_amount)
+        status_result = await self._rpc(
+            "getSignatureStatuses", [[tx_hash], {"searchTransactionHistory": True}]
+        )
+        status = ((status_result or {}).get("value") or [None])[0]
+        if status is None:
+            try:
+                submitted = await self._rpc(
+                    "sendTransaction", [base64.b64encode(raw).decode("ascii"), {
+                        "encoding": "base64", "skipPreflight": False,
+                        "preflightCommitment": "confirmed", "maxRetries": 3,
+                    }]
+                )
+                if str(submitted) != str(tx_hash):
+                    raise GasNetworkError("The Solana RPC returned an unexpected saved signature.", manual_review=True)
+            except GasNetworkError:
+                check = await self._rpc("getSignatureStatuses", [[tx_hash], {"searchTransactionHistory": True}])
+                if not ((check or {}).get("value") or [None])[0]:
+                    raise GasNetworkError("The saved SOL transaction is not visible yet; its reservation remains held.")
+            return None
+        return await self._wait_for_result(tx_hash, estimate, timeout_seconds=10)
+
+    def decrypt_saved_transaction(self, encrypted_signed_tx: str) -> bytes:
+        return self._decrypt(encrypted_signed_tx)
+
+
+class NativeGasAdapter:
+    """Dispatches each native asset to its own chain-specific signer and verifier."""
+
+    def __init__(self) -> None:
+        self.evm = EvmNativeGasAdapter()
+        self.solana = SolanaNativeGasAdapter()
+        # Import lazily to keep the TON adapter's shared result/error types acyclic.
+        from .gas_ton import ton_native_gas_adapter
+        self.ton = ton_native_gas_adapter
+
+    def validate_native_destination(self, asset: str, destination: str) -> str:
+        if str(asset).upper() == "SOL":
+            return self.solana.validate_destination(destination)
+        if str(asset).upper() == "TON":
+            return self.ton.validate_destination(destination)
+        return validate_native_destination(asset, destination)
+
+    async def estimate_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferEstimate:
+        if str(asset).upper() == "SOL":
+            return await self.solana.estimate_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "TON":
+            return await self.ton.estimate_transfer(asset, *args, **kwargs)
+        return await self.evm.estimate_transfer(asset, *args, **kwargs)
+
+    async def broadcast_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult:
+        if str(asset).upper() == "SOL":
+            return await self.solana.broadcast_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "TON":
+            return await self.ton.broadcast_transfer(asset, *args, **kwargs)
+        return await self.evm.broadcast_transfer(asset, *args, **kwargs)
+
+    async def reconcile_saved_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult | None:
+        if str(asset).upper() == "SOL":
+            return await self.solana.reconcile_saved_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "TON":
+            return await self.ton.reconcile_saved_transfer(asset, *args, **kwargs)
+        return await self.evm.reconcile_saved_transfer(asset, *args, **kwargs)
+
+
+def supported_native_assets() -> tuple[str, ...]:
+    return (*supported_evm_assets(), "SOL", "TON")
+
+
+native_gas_adapter = NativeGasAdapter()
+

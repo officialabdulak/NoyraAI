@@ -106,12 +106,22 @@ class Settings(BaseSettings):
     # Supplied directly by Railway and deliberately excluded from encrypted runtime config.
     WALLET_ENCRYPTION_KEY_PREVIOUS: str = ""
     GAS_WALLET_PRIVATE_KEY: str = ""
+    GAS_SOLANA_WALLET_PRIVATE_KEY: str = ""
+    GAS_TON_WALLET_MNEMONIC: str = ""
+    TONCENTER_API_KEY: str = ""
+    SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
+    SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"
+    GAS_NATIVE_PURCHASES_ENABLED: bool = False
+    GAS_NATIVE_PURCHASES_TESTNET_ONLY: bool = True
+    ETHEREUM_SEPOLIA_RPC_URL: str = "https://ethereum-sepolia-rpc.publicnode.com"
+    BNB_TESTNET_RPC_URL: str = "https://data-seed-prebsc-1-s1.binance.org:8545"
     TREASURY_ADDRESS: str = ""
     CREDITS_PER_USD: int = 1000
     CREDITS_PER_SUCCESSFUL_REPLY: int = 1
     BASE_RPC_URL: str = "https://mainnet.base.org"
     ARBITRUM_RPC_URL: str = "https://arb1.arbitrum.io/rpc"
     ETHEREUM_RPC_URL: str = "https://ethereum-rpc.publicnode.com"
+    BNB_RPC_URL: str = "https://bsc-dataseed.binance.org"
     PAYMENT_CONFIRMATIONS: int = 12
 
     # Logging

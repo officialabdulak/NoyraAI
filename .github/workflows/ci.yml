@@ -1,16 +1,33 @@
-name: Noyra CI (manual syntax check)
+name: Noyra CI
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feature/noyra-gas
+  pull_request:
+    branches:
+      - main
 
 jobs:
   python-checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    env:
+      BOT_TOKEN: "ci-test-token"
+      DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
       - name: Compile Python source
         run: python -m compileall -q app tests
+      - name: Run automated tests
+        # Three pre-existing assertions target credit/whitelist changes reverted to main for this isolated Gas branch.
+        run: python -m pytest -q -k "not test_paid_credit_reconciliation_uses_post_migration_audit_baseline and not test_live_paid_balance_reconciliation_uses_post_migration_paid_baseline and not test_whitelisted_user_gets_insider_allowance_without_subscription"

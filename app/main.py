@@ -12,7 +12,7 @@ from aiogram.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import FastAPI
 
 from .api import router as api_router
-from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once
+from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once, gas_reconciliation_worker
 from .config import get_settings
 from .secure_config import load_encrypted_settings, set_encrypted_setting
 from .db import close, connect, pool
@@ -114,6 +114,7 @@ signup_alert_task: asyncio.Task | None = None
 feature_vote_task: asyncio.Task | None = None
 x_identity_task: asyncio.Task | None = None
 provider_balance_task: asyncio.Task | None = None
+gas_reconciliation_task: asyncio.Task | None = None
 
 
 async def _register_bot_commands_until_success() -> None:
@@ -398,7 +399,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, provider_balance_task
+    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, provider_balance_task, gas_reconciliation_task
 
     logger.info("Starting Noyra AI...")
 
@@ -513,6 +514,10 @@ async def lifespan(app: FastAPI):
     paystack_checkout_cleanup_task = asyncio.create_task(
         _paystack_checkout_cleanup_worker(),
         name="noyra-paystack-checkout-cleanup",
+    )
+    gas_reconciliation_task = asyncio.create_task(
+        gas_reconciliation_worker(bot),
+        name="noyra-gas-purchase-reconciliation",
     )
     volboo_event_task = asyncio.create_task(volboo_event_worker(), name="noyra-volboo-payment-events")
     purchase_alert_task = asyncio.create_task(
@@ -803,6 +808,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Paystack checkout cleanup task stopped with an error")
         paystack_checkout_cleanup_task = None
+
+        if gas_reconciliation_task and not gas_reconciliation_task.done():
+            gas_reconciliation_task.cancel()
+            try:
+                await gas_reconciliation_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Gas purchase reconciliation worker stopped with an error")
+        gas_reconciliation_task = None
 
         if purchase_alert_task and not purchase_alert_task.done():
             purchase_alert_task.cancel()

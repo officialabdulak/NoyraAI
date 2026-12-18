@@ -1544,6 +1544,101 @@ INSERT INTO x_views_bonus_campaigns(
 VALUES('feedback_reward_202612','Noyra Feedback Reward',50,90,0)
 ON CONFLICT(campaign_id) DO NOTHING;
 
+
+-- Gas deposit wallets are distinct from the wallets used for Credits Crypto Pay.
+CREATE TABLE IF NOT EXISTS gas_payment_wallet_generations (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    generation INTEGER NOT NULL,
+    address TEXT NOT NULL UNIQUE,
+    encrypted_private_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','retired')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(telegram_id,generation)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_gas_payment_wallet_active_user
+ON gas_payment_wallet_generations(telegram_id) WHERE status='active';
+
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS gas_amount_usd NUMERIC(20,8);
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS gas_scan_from_block BIGINT;
+
+-- Noyra Gas uses its own USD balance and immutable ledger. It never touches credits.
+CREATE TABLE IF NOT EXISTS gas_accounts (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    balance_usd NUMERIC(20,8) NOT NULL DEFAULT 0 CHECK (balance_usd >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS gas_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    amount_usd NUMERIC(20,8) NOT NULL CHECK (amount_usd <> 0),
+    balance_after_usd NUMERIC(20,8) NOT NULL CHECK (balance_after_usd >= 0),
+    entry_type TEXT NOT NULL CHECK (entry_type IN ('crypto_deposit','naira_deposit','gas_purchase','refund','adjustment')),
+    reference TEXT NOT NULL UNIQUE,
+    source_payment_id BIGINT UNIQUE REFERENCES payments(id) ON DELETE RESTRICT,
+    description TEXT NOT NULL,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_gas_ledger_user_created
+ON gas_ledger(telegram_id, created_at DESC);
+
+
+CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
+    id UUID PRIMARY KEY,
+    telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    asset TEXT NOT NULL CHECK (asset IN ('ETH','BNB','SOL','TON')),
+    network TEXT NOT NULL,
+    chain_id BIGINT,
+    destination_address TEXT NOT NULL,
+    wallet_address TEXT,
+    explorer_url TEXT,
+    requested_usd NUMERIC(20,8) NOT NULL CHECK (requested_usd > 0),
+    service_fee_usd NUMERIC(20,8) NOT NULL CHECK (service_fee_usd >= 0),
+    network_fee_usd NUMERIC(20,8) NOT NULL CHECK (network_fee_usd >= 0),
+    total_debit_usd NUMERIC(20,8) NOT NULL CHECK (total_debit_usd > 0),
+    market_price_usd NUMERIC(30,12) NOT NULL CHECK (market_price_usd > 0),
+    native_amount NUMERIC(36,18) NOT NULL CHECK (native_amount > 0),
+    native_network_fee NUMERIC(36,18) NOT NULL DEFAULT 0 CHECK (native_network_fee >= 0),
+    gas_limit BIGINT,
+    max_fee_per_gas NUMERIC(78,0),
+    status TEXT NOT NULL DEFAULT 'quoted'
+        CHECK (status IN ('quoted','reserved','broadcast','completed','refunded','expired','failed')),
+    tx_hash TEXT UNIQUE,
+    encrypted_signed_tx TEXT,
+    actual_network_fee_native NUMERIC(36,18),
+    actual_network_fee_usd NUMERIC(20,8),
+    actual_total_debit_usd NUMERIC(20,8),
+    reconcile_claimed_at TIMESTAMPTZ,
+    buyer_notification_claimed_at TIMESTAMPTZ,
+    buyer_notification_sent_at TIMESTAMPTZ,
+    admin_notification_claimed_at TIMESTAMPTZ,
+    admin_notification_sent_at TIMESTAMPTZ,
+    failure_reason TEXT,
+    quoted_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS wallet_address TEXT;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_native NUMERIC(36,18);
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_usd NUMERIC(20,8);
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_total_debit_usd NUMERIC(20,8);
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS reconcile_claimed_at TIMESTAMPTZ;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS buyer_notification_claimed_at TIMESTAMPTZ;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS buyer_notification_sent_at TIMESTAMPTZ;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS admin_notification_claimed_at TIMESTAMPTZ;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS admin_notification_sent_at TIMESTAMPTZ;
+ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS explorer_url TEXT;
+CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_user_created
+ON gas_purchase_quotes(telegram_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_gas_purchase_quotes_reconcile
+ON gas_purchase_quotes(status, updated_at)
+WHERE status IN ('reserved','broadcast');
+
+
 """
 
 
