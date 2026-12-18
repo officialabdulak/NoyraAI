@@ -134,11 +134,11 @@ class FakeConnection:
             return {"balance_usd": self.test_balance}
         if "SELECT balance_usd FROM gas_accounts" in sql:
             return {"balance_usd": self.balance}
-        if "UPDATE gas_purchase_quotes" in sql and "status='payment_pending'" in sql:
-            self.quote["status"] = "payment_pending"
-            return dict(self.quote)
-        if "UPDATE gas_purchase_quotes" in sql and "status='paid_reserved'" in sql:
+        if "UPDATE gas_purchase_quotes" in sql and "SET status='paid_reserved'" in sql:
             self.quote["status"] = "paid_reserved"
+            return dict(self.quote)
+        if "UPDATE gas_purchase_quotes" in sql and "SET status='payment_pending'" in sql:
+            self.quote["status"] = "payment_pending"
             return dict(self.quote)
         if "UPDATE gas_purchase_quotes" in sql and "status='reserved'" in sql:
             self.quote["status"] = "reserved"
