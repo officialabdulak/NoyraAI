@@ -8682,8 +8682,8 @@ async def gas_deposit_amount_choice(call: CallbackQuery):
     naira_credit_usd = naira_to_usd(naira_amount)
     await call.message.edit_text(
         "<b>Choose Gas Deposit Method</b>\n\n"
-        f"USD value: <code>\${usd_amount:,.2f}</code>\n"
-        f"Naira payment: <code>₦{int(naira_amount):,}</code> · Gas credit: <code>\${naira_credit_usd:,.2f}</code>\n\n"
+        f"USD value: <code>${usd_amount:,.2f}</code>\n"
+        f"Naira payment: <code>₦{int(naira_amount):,}</code> · Gas credit: <code>${naira_credit_usd:,.2f}</code>\n\n"
         "Choose how you want to pay.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
