@@ -5260,7 +5260,7 @@ async def admin_gas_ton_wallet_key(call: CallbackQuery):
     _pending_admin_actions[int(call.from_user.id)] = "gas_ton_wallet_mnemonic"
     await call.message.answer(
         "<b>Set TON Gas Hot Wallet</b>\n\n"
-        "Send the 24-word TON Wallet V4R2 recovery phrase in this private chat. "
+        "Send the 24-word TON Wallet V5R1 recovery phrase in this private chat. "
         "Noyra will validate the derived wallet address, encrypt the phrase in Neon runtime config, "
         "and delete your input message.\n\n"
         "Never send this phrase in a group or share it with anyone. Send /cancel to stop.",
@@ -13656,7 +13656,7 @@ async def _handle_pending_admin_action(
             pass
         await message.answer(
             "<b>TON Gas hot wallet saved securely.</b>\n\n"
-            f"Wallet V4R2 address: <code>{html.escape(address)}</code>\n"
+            f"Wallet V5R1 Mainnet address: <code>{html.escape(address)}</code>\n"
             "The recovery phrase is encrypted in Neon runtime config and will not be shown again.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
