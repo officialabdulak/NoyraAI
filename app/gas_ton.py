@@ -8,7 +8,7 @@ from typing import Any, Callable, Awaitable
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from ton_core import Address, NetworkGlobalID, WalletV5Params
+from ton_core import Address, NetworkGlobalID, WalletV5Params, WorkchainID
 from tonutils.clients import ToncenterClient
 from tonutils.contracts import TONTransferBuilder, WalletV5R1
 
@@ -60,7 +60,7 @@ class TonNativeGasAdapter:
                 sdk_client,
                 " ".join(self._mnemonics()),
                 validate=True,
-                workchain=0,
+                workchain=WorkchainID.BASECHAIN,
             )
             return wallet
         except Exception as exc:
@@ -88,7 +88,7 @@ class TonNativeGasAdapter:
                 sdk_client,
                 raw,
                 validate=True,
-                workchain=0,
+                workchain=WorkchainID.BASECHAIN,
             )
             return wallet.address.to_str(is_bounceable=False)
         except Exception as exc:
