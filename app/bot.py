@@ -8628,8 +8628,8 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                          AND q.status IN ('payment_pending','paid_reserved')
                          AND (pt.fulfillment_claimed_at IS NULL
                               OR pt.fulfillment_claimed_at<NOW()-INTERVAL '5 minutes')
-                       ORDER BY pt.paid_at ASC
-                       FOR UPDATE OF pt SKIP LOCKED LIMIT 5
+                       ORDER BY pt.paid_at ASC LIMIT 5
+                       FOR UPDATE OF pt SKIP LOCKED
                    )
                    UPDATE paystack_transactions pt
                    SET fulfillment_claimed_at=NOW(),updated_at=NOW()
