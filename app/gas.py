@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
@@ -137,19 +137,27 @@ class GasService:
         max_fee_per_gas: int | None = None,
         wallet_address: str | None = None,
         explorer_url: str | None = None,
+        session_id: str | None = None,
+        session_expires_at: datetime | None = None,
     ) -> dict[str, Any]:
-        """Persist an owner-bound, short-lived quote before showing Confirm."""
+        """Persist a 60-second quote inside a maximum 15-minute owner-bound session."""
         destination = str(destination_address or "").strip()
         if not destination:
             raise GasError("Enter a destination wallet address.")
         quote_id = uuid.uuid4()
+        normalized_session_id = uuid.UUID(str(session_id)) if session_id else uuid.uuid4()
+        session_deadline = session_expires_at or (quote.quoted_at + timedelta(minutes=15))
+        if session_deadline.tzinfo is None:
+            session_deadline = session_deadline.replace(tzinfo=timezone.utc)
+        session_deadline = session_deadline.astimezone(timezone.utc)
+        quote_expiry = min(quote.expires_at, session_deadline)
         row = await pool().fetchrow(
             """INSERT INTO gas_purchase_quotes(
                    id,telegram_id,asset,network,chain_id,destination_address,
                    wallet_address,explorer_url,requested_usd,service_fee_usd,network_fee_usd,total_debit_usd,
                    market_price_usd,native_amount,native_network_fee,gas_limit,
-                   max_fee_per_gas,quoted_at,expires_at
-               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                   max_fee_per_gas,session_id,quoted_at,expires_at,session_expires_at
+               ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
                RETURNING *""",
             quote_id, int(telegram_id), str(quote.asset), str(quote.network),
             int(chain_id) if chain_id is not None else None, destination,
@@ -158,7 +166,7 @@ class GasService:
             quote.total_debit_usd, quote.market_price_usd, quote.native_amount,
             quote.network_fee_native, int(gas_limit) if gas_limit is not None else None,
             int(max_fee_per_gas) if max_fee_per_gas is not None else None,
-            quote.quoted_at, quote.expires_at,
+            normalized_session_id, quote.quoted_at, quote_expiry, session_deadline,
         )
         return dict(row)
 
@@ -192,7 +200,9 @@ class GasService:
                     return dict(quote)
                 if status != "quoted":
                     raise GasError("This Gas quote is no longer available.")
-                if quote["expires_at"] <= datetime.now(timezone.utc):
+                now = datetime.now(timezone.utc)
+                session_deadline = quote.get("session_expires_at") or quote["expires_at"]
+                if quote["expires_at"] <= now or session_deadline <= now:
                     raise GasError("This Gas quote has expired. Request a fresh quote.")
                 settings = get_settings()
                 test_mode = self._test_mode_enabled(telegram_id)
@@ -360,7 +370,7 @@ class GasService:
         )
 
     async def cancel_purchase_quote(self, telegram_id: int, quote_id: str) -> bool:
-        """Cancel an unreserved quote; reserved purchases must use refund reconciliation."""
+        """Cancel every unreserved quote in the session; reserved purchases need reconciliation."""
         try:
             normalized_id = uuid.UUID(str(quote_id))
         except (TypeError, ValueError):
@@ -368,11 +378,44 @@ class GasService:
         row = await pool().fetchrow(
             """UPDATE gas_purchase_quotes
                SET status='expired',updated_at=NOW()
-               WHERE id=$1 AND telegram_id=$2 AND status='quoted'
+               WHERE telegram_id=$1 AND status='quoted'
+                 AND session_id=(
+                     SELECT session_id FROM gas_purchase_quotes
+                     WHERE id=$2 AND telegram_id=$1
+                 )
                RETURNING id""",
-            normalized_id, int(telegram_id),
+            int(telegram_id), normalized_id,
         )
         return bool(row)
+
+    async def expire_purchase_quote_session(
+        self, telegram_id: int, session_id: str
+    ) -> dict[str, Any] | None:
+        """Expire an entire quote session only after its persisted 15-minute deadline."""
+        try:
+            normalized_session_id = uuid.UUID(str(session_id))
+        except (TypeError, ValueError):
+            return None
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                latest = await conn.fetchrow(
+                    """SELECT * FROM gas_purchase_quotes
+                       WHERE telegram_id=$1 AND session_id=$2
+                       ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
+                    int(telegram_id), normalized_session_id,
+                )
+                if not latest or str(latest["status"]) != "quoted":
+                    return None
+                deadline = latest.get("session_expires_at") or latest["expires_at"]
+                if deadline > datetime.now(timezone.utc):
+                    return None
+                await conn.execute(
+                    """UPDATE gas_purchase_quotes
+                       SET status='expired',updated_at=NOW()
+                       WHERE telegram_id=$1 AND session_id=$2 AND status='quoted'""",
+                    int(telegram_id), normalized_session_id,
+                )
+                return dict(latest)
 
     async def list_recent_purchases(self, limit: int = 20) -> list[dict[str, Any]]:
         rows = await pool().fetch(
