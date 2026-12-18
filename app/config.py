@@ -117,6 +117,7 @@ class Settings(BaseSettings):
     GAS_NATIVE_PURCHASES_TESTNET_ONLY: bool = True
     GAS_TEST_CREDITS_ENABLED: bool = False
     ETHEREUM_SEPOLIA_RPC_URL: str = "https://ethereum-sepolia-rpc.publicnode.com"
+    BASE_SEPOLIA_RPC_URL: str = "https://sepolia.base.org"
     BNB_TESTNET_RPC_URL: str = "https://data-seed-prebsc-1-s1.binance.org:8545"
     TREASURY_ADDRESS: str = ""
     CREDITS_PER_USD: int = 1000
