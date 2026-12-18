@@ -9474,22 +9474,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     show_alert=True,
                 )
                 return
-            try:
-                # No balance is reserved until the fresh quote passes this check.
-                reserved = await gas_service.reserve_purchase(
-                    call.from_user.id, quote_id
-                )
-            except GasError as retry_exc:
-                await call.answer(str(retry_exc), show_alert=True)
-                await _gas_edit_text(
-                    call.message,
-                    f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(retry_exc))}",
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
-                    ]]),
-                )
-                return
+            await call.answer("Quote refreshed. Please confirm the updated quote.")
+            return
         else:
             await call.answer(str(exc), show_alert=True)
             await _gas_edit_text(
