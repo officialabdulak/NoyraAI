@@ -267,7 +267,8 @@ class GasService:
                     raise GasError("This Gas quote has expired. Request a fresh quote.")
                 settings = get_settings()
                 test_mode = self._test_mode_enabled(telegram_id)
-                if settings.GAS_TEST_CREDITS_ENABLED and not test_mode:
+                is_super_admin = int(telegram_id) in settings.super_admin_ids
+                if settings.GAS_TEST_CREDITS_ENABLED and not test_mode and not is_super_admin:
                     raise GasError("Test credits are locked unless native purchases are enabled in testnet-only mode.")
                 if test_mode and not self._is_testnet_quote(quote):
                     raise GasError("Test USD Gas can only pay for a verified testnet quote.")
