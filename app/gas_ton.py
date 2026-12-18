@@ -205,13 +205,13 @@ class TonNativeGasAdapter:
                 definitive_failure=True,
                 actual_network_fee_native=fee_native,
             )
-        expected = Address(destination).to_string(False)
+        expected = Address(destination).to_str(is_user_friendly=False)
         expected_nano = int(Decimal(str(native_amount)) * NANO_TON)
         outgoing = transaction.get("out_msgs") or []
         matched = False
         for message in outgoing:
             try:
-                actual_destination = Address(str(message.get("destination") or "")).to_string(False)
+                actual_destination = Address(str(message.get("destination") or "")).to_str(is_user_friendly=False)
                 actual_value = int(message.get("value") or 0)
             except Exception:
                 continue
