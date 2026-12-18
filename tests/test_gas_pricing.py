@@ -1,6 +1,7 @@
+import asyncio
 import unittest
-from unittest.mock import patch
 from datetime import datetime, timezone
+from unittest.mock import patch
 from decimal import Decimal
 
 from app.gas_pricing import (
@@ -42,11 +43,6 @@ class GasPricingQuoteTests(unittest.TestCase):
 
     def test_service_fee_is_two_percent(self):
         self.assertEqual(SERVICE_FEE_RATE, Decimal("0.02"))
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 
 
 class _FakePriceResponse:
@@ -100,6 +96,8 @@ class GasPriceServiceCacheTests(unittest.IsolatedAsyncioTestCase):
             _FakePriceResponse(status_code=429, headers={"Retry-After": "45"})
         )
         service = GasPriceService()
+        loop = asyncio.get_running_loop()
+        before = loop.time()
         with patch("app.gas_pricing.httpx.AsyncClient", return_value=client):
             with self.assertRaises(GasPricingError):
                 await service.get_market_price_usd("BNB")
@@ -107,4 +105,8 @@ class GasPriceServiceCacheTests(unittest.IsolatedAsyncioTestCase):
                 await service.get_market_price_usd("BNB")
 
         self.assertEqual(client.calls, 1)
-        self.assertGreaterEqual(service._rate_limited_until, 0)
+        self.assertGreaterEqual(service._rate_limited_until, before + 44)
+
+
+if __name__ == "__main__":
+    unittest.main()
