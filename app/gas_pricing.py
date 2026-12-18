@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from .config import get_settings
+
 
 COINGECKO_SIMPLE_PRICE_URL = "https://api.coingecko.com/api/v3/simple/price"
 SERVICE_FEE_RATE = Decimal("0.02")
@@ -154,13 +156,17 @@ class GasPriceService:
 
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(10.0)) as client:
+                    headers = {"accept": "application/json"}
+                    api_key = str(get_settings().COINGECKO_API_KEY or "").strip()
+                    if api_key:
+                        headers["x-cg-demo-api-key"] = api_key
                     response = await client.get(
                         COINGECKO_SIMPLE_PRICE_URL,
                         params={
                             "ids": str(config["coingecko_id"]),
                             "vs_currencies": "usd",
                         },
-                        headers={"accept": "application/json"},
+                        headers=headers,
                     )
                     if response.status_code == 429:
                         retry_after = response.headers.get("Retry-After")
