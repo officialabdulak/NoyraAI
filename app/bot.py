@@ -8546,7 +8546,7 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
     try:
         balance = await gas_service.get_balance(telegram_id)
         receipt_token = await get_or_create_receipt_token(quote_id, balance)
-        receipt_url = f"https://noyra-gas-receipts.vercel.app/r/{receipt_token}"
+        receipt_url = f"https://noyra-gas-receipt-web-production.up.railway.app/r/{receipt_token}"
         message = (
             "Your Gas purchase was completed successfully.\n\n"
             f'<a href="{html.escape(receipt_url, quote=True)}">Your Gas Receipt</a>'
