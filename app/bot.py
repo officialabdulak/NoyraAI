@@ -5126,6 +5126,13 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
     settings = get_settings()
     key_saved = bool(str(settings.GAS_WALLET_PRIVATE_KEY or "").strip())
     treasury_saved = bool(str(settings.TREASURY_ADDRESS or "").strip())
+    sol_key_saved = bool(str(settings.GAS_SOLANA_WALLET_PRIVATE_KEY or "").strip())
+    sol_address = "Not configured"
+    if sol_key_saved:
+        try:
+            sol_address = native_gas_adapter.solana.validate_private_key(settings.GAS_SOLANA_WALLET_PRIVATE_KEY)
+        except GasNetworkError:
+            sol_address = "Saved key needs validation"
     address = "Not configured"
     if key_saved:
         try:
@@ -5136,6 +5143,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         "<b>Gas Wallet Settings</b>\n\n"
         f"<b>EVM Hot Wallet Key:</b> {'Saved encrypted' if key_saved else 'Not configured'}\n"
         f"<b>EVM Wallet Address:</b> <code>{html.escape(address)}</code>\n"
+        f"<b>Solana Hot Wallet Key:</b> {'Saved encrypted' if sol_key_saved else 'Not configured'}\n"
+        f"<b>Solana Wallet Address:</b> <code>{html.escape(sol_address)}</code>\n"
         f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n"
         f"<b>Native Purchases:</b> {'ENABLED' if settings.GAS_NATIVE_PURCHASES_ENABLED else 'DISABLED'}\n"
         f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n\n"
@@ -5149,6 +5158,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(style="success", text="Set / Update EVM Hot Wallet Key", callback_data="reply_admin:gas_wallet_key")],
+            [InlineKeyboardButton(style="success", text="Set / Update Solana Hot Wallet Key", callback_data="reply_admin:gas_solana_wallet_key")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
@@ -5225,6 +5235,24 @@ async def admin_gas_wallet_key(call: CallbackQuery):
     )
     await call.answer()
 
+
+@router.callback_query(F.data == "reply_admin:gas_solana_wallet_key")
+async def admin_gas_solana_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a Solana wallet key.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_solana_wallet_key"
+    await call.message.answer(
+        "<b>Set Solana Gas Hot Wallet Key</b>\n\n"
+        "Send a Solana base58 secret key or 64-byte JSON secret-key array in this private chat. "
+        "Noyra will validate the public address, encrypt the key in Neon runtime config, and delete your input message.\n\n"
+        "This key is separate from the EVM wallet. Never send it in a group. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
 
 @router.callback_query(F.data == "reply_admin:paystack")
 async def admin_paystack_home(call: CallbackQuery):
@@ -13521,6 +13549,50 @@ async def _handle_pending_admin_action(
         )
         return True
 
+    if action == "gas_solana_wallet_key":
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Send the Solana hot-wallet key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Solana Gas wallet key update cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        try:
+            address = native_gas_adapter.solana.validate_private_key(raw)
+        except GasNetworkError as exc:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer(f"{html.escape(str(exc))} Send the key again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_SOLANA_WALLET_PRIVATE_KEY", raw)
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted Solana hot-wallet key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await message.answer("Could not securely save the Solana hot-wallet key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>Solana Gas hot-wallet key saved securely.</b>\n\n"
+            f"Public address: <code>{html.escape(address)}</code>\n"
+            "The private key is encrypted in Neon runtime config and will not be shown again.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
     if action == "gas_evm_wallet_key":
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
@@ -17490,7 +17562,7 @@ async def generate_from_text(
                         ),
                     ],
                     [
-                        InlineKeyboardButton(style="success", text="SOL · Coming Soon", callback_data="gas:asset:SOL"),
+                        InlineKeyboardButton(style="success", text="SOL · Solana Devnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "SOL · Solana", callback_data="gas:asset:SOL"),
                         InlineKeyboardButton(style="success", text="TON · Coming Soon", callback_data="gas:asset:TON"),
                     ],
                     [InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")],
@@ -17500,7 +17572,7 @@ async def generate_from_text(
         if pending.get("step") == "address":
             asset = str(pending.get("asset") or "")
             try:
-                destination = evm_native_gas_adapter.validate_native_destination(asset, raw)
+                destination = native_gas_adapter.validate_native_destination(asset, raw)
                 usd_amount = normalize_usd(pending.get("usd_amount", "0"))
             except (GasNetworkError, GasError, InvalidOperation, ValueError) as exc:
                 try:
