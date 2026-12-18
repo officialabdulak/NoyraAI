@@ -8506,6 +8506,37 @@ def _gas_transaction_url(quote: dict[str, Any], tx_hash: str) -> str:
         return f"{explorer}/{tx_hash}"
     return f"{explorer}/tx/{tx_hash}"
 
+def _gas_purchase_complete_message(quote: dict[str, Any], balance: Decimal) -> str:
+    tx_hash = str(quote.get("tx_hash") or "").strip()
+    tx_link = (
+        f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">View Transaction</a>'
+        if tx_hash else ""
+    )
+    actual_fee = quote.get("actual_network_fee_native")
+    lines = [
+        "<b>Gas Delivered Successfully</b>",
+        "",
+        f"<b>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</b>",
+        "",
+        "━━━━━━━━━━━━━━━━━━",
+        "<b>TRANSACTION RECEIPT</b>",
+        f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>",
+    ]
+    if actual_fee is not None:
+        lines.append(
+            f"<b>Actual network fee:</b> <code>{html.escape(format_native_amount(actual_fee))} "
+            f"{html.escape(str(quote['asset']))}</code>"
+        )
+    lines.extend([
+        f"<b>Total debited:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>",
+        f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
+        "",
+    ])
+    if tx_link:
+        lines.extend(["━━━━━━━━━━━━━━━━━━", tx_link])
+    return "\n".join(lines)
+
+
 async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
     quote_id = str(quote["id"])
     if not await gas_service.claim_purchase_alert(quote_id, "buyer"):
@@ -8513,19 +8544,7 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
     telegram_id = int(quote["telegram_id"])
     try:
         balance = await gas_service.get_balance(telegram_id)
-        tx_hash = str(quote.get("tx_hash") or "")
-        explorer = str(quote.get("explorer_url") or "").rstrip("/")
-        tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
-        actual_fee = quote.get("actual_network_fee_native")
-        message = (
-            "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
-            f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>\n"
-            + (f"<b>Actual network fee:</b> <code>{html.escape(format_native_amount(actual_fee))} {html.escape(str(quote['asset']))}</code>\n" if actual_fee is not None else "")
-            + f"<b>Total debited:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>\n"
-            f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
-            f"{tx_link}"
-        )
+        message = _gas_purchase_complete_message(quote, balance)
         await bot.send_message(
             telegram_id, message, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -9538,14 +9557,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             return
     if str(reserved.get("status")) == "completed":
         balance = await gas_service.get_balance(call.from_user.id)
-        tx_hash = str(reserved.get("tx_hash") or "")
-        explorer = str(reserved.get("explorer_url") or "").rstrip("/")
-        tx_link = f'<a href="{html.escape(_gas_transaction_url(reserved, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
         await _gas_edit_text(call.message,
-            "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(reserved['native_amount']))} {html.escape(str(reserved['asset']))}</code>\n"
-            f"<b>Available balance:</b> <code>${balance:,.2f} USD</code>\n"
-            f"{tx_link}",
+            _gas_purchase_complete_message(reserved, balance),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
