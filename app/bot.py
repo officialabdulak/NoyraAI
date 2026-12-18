@@ -9232,8 +9232,7 @@ async def gas_buy_choose_asset(call: CallbackQuery):
     )
     await _gas_edit_text(call.message,
         f"<b>Buy {asset} · {network_label}</b>\n\n"
-        "Send the destination wallet address. Noyra will delete your address message and prepare a 60-second quote.\n\n"
-        "Send /cancel to stop.",
+        "Enter the destination wallet address to receive your {asset}.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
