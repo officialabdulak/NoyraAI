@@ -711,8 +711,8 @@ class PaystackService:
                 balance = await gas_service.get_balance(telegram_id)
                 message = (
                     "<b>✓ Gas Deposit Confirmed</b>\n\n"
-                    f"Added: <b>${amount_usd:,.8f} USD Gas</b>\n"
-                    f"Available Gas: <b>${balance:,.8f} USD</b>\n\n"
+                    f"Added: <b>${amount_usd:,.2f} USD Gas</b>\n"
+                    f"Available Gas: <b>${balance:,.2f} USD</b>\n\n"
                     "Your Naira deposit has been verified successfully."
                 )
             else:
