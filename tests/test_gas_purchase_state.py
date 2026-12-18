@@ -426,7 +426,7 @@ def test_reserve_purchase_rejects_quote_after_session_deadline(monkeypatch):
     assert not conn.ledger
 
 
-def test_testnet_is_the_default_native_purchase_network(monkeypatch):
+def test_explicit_testnet_mode_selects_existing_testnets(monkeypatch):
     from app import gas_networks
 
     monkeypatch.setattr(
