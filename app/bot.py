@@ -8358,6 +8358,16 @@ async def user_dashboard_open(call: CallbackQuery):
 
 
 
+def _gas_transaction_url(quote: dict[str, Any], tx_hash: str) -> str:
+    explorer = str(quote.get("explorer_url") or "").rstrip("/")
+    if not explorer or not tx_hash:
+        return ""
+    if str(quote.get("asset") or "").upper() == "SOL":
+        cluster = "devnet" if "devnet" in str(quote.get("network") or "").lower() else "mainnet-beta"
+        suffix = f"?cluster={cluster}" if cluster != "mainnet-beta" else ""
+        return f"{explorer}/tx/{tx_hash}{suffix}"
+    return f"{explorer}/tx/{tx_hash}"
+
 async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
     quote_id = str(quote["id"])
     if not await gas_service.claim_purchase_alert(quote_id, "buyer"):
@@ -8367,7 +8377,7 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
         balance = await gas_service.get_balance(telegram_id)
         tx_hash = str(quote.get("tx_hash") or "")
         explorer = str(quote.get("explorer_url") or "").rstrip("/")
-        tx_link = f'<a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Transaction</a>' if tx_hash and explorer else "Transaction confirmed"
+        tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
         actual_fee = quote.get("actual_network_fee_native")
         message = (
             "<b>Gas Purchase Complete</b>\n\n"
@@ -8404,7 +8414,7 @@ async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
         return True
     tx_hash = str(quote.get("tx_hash") or "")
     explorer = str(quote.get("explorer_url") or "").rstrip("/")
-    tx_link = f'<a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Transaction</a>' if tx_hash and explorer else "Transaction confirmed"
+        tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
     message = (
         "<b>Native Gas Purchase</b>\n\n"
         f"<b>Buyer:</b> <code>{int(quote['telegram_id'])}</code>\n"
@@ -8949,9 +8959,11 @@ async def gas_buy_choose_asset(call: CallbackQuery):
     testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
     network_label = (
         "Ethereum Sepolia" if testnet_mode and asset == "ETH"
-        else "BNB Smart Chain Testnet" if testnet_mode
+        else "BNB Smart Chain Testnet" if testnet_mode and asset == "BNB"
+        else "Solana Devnet" if testnet_mode and asset == "SOL"
         else "Ethereum" if asset == "ETH"
-        else "BNB Smart Chain"
+        else "BNB Smart Chain" if asset == "BNB"
+        else "Solana"
     )
     await call.message.edit_text(
         f"<b>Buy {asset} · {network_label}</b>\n\n"
@@ -9089,7 +9101,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         balance = await gas_service.get_balance(call.from_user.id)
         tx_hash = str(reserved.get("tx_hash") or "")
         explorer = str(reserved.get("explorer_url") or "").rstrip("/")
-        tx_link = f'<a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Transaction</a>' if tx_hash and explorer else "Transaction confirmed"
+        tx_link = f'<a href="{html.escape(_gas_transaction_url(reserved, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
         await call.message.edit_text(
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(reserved['native_amount']))} {html.escape(str(reserved['asset']))}</code>\n"
@@ -9169,7 +9181,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         )
         completed = await gas_service.complete_purchase(call.from_user.id, quote_id, result.tx_hash, result.network_fee_native)
         balance = await gas_service.get_balance(call.from_user.id)
-        tx_url = f"{result.explorer_url.rstrip('/')}/tx/{result.tx_hash}"
+        tx_url = _gas_transaction_url(completed, result.tx_hash)
         success_text = (
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(asset)}</code>\n"
@@ -9274,7 +9286,7 @@ async def gas_purchase_check(call: CallbackQuery):
         balance = await gas_service.get_balance(call.from_user.id)
         tx_hash = str(quote.get("tx_hash") or "")
         explorer = str(quote.get("explorer_url") or "").rstrip("/")
-        tx_link = f'<a href="{html.escape(explorer + "/tx/" + tx_hash, quote=True)}">Open Transaction</a>' if tx_hash and explorer else "Transaction confirmed"
+        tx_link = f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">Open Transaction</a>' if tx_hash else "Transaction confirmed"
         await call.message.edit_text(
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>\n"
@@ -9351,7 +9363,7 @@ async def gas_purchase_check(call: CallbackQuery):
             call.from_user.id, quote_id, result.tx_hash, result.network_fee_native
         )
         balance = await gas_service.get_balance(call.from_user.id)
-        tx_url = f"{result.explorer_url.rstrip('/')}/tx/{result.tx_hash}"
+        tx_url = _gas_transaction_url(completed, result.tx_hash)
         await call.message.edit_text(
             "<b>Gas Purchase Complete</b>\n\n"
             f"<b>Delivered:</b> <code>{html.escape(str(completed['native_amount']))} {html.escape(str(completed['asset']))}</code>\n"
