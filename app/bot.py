@@ -3,6 +3,7 @@ from __future__ import annotations
 
 
 import asyncio
+import base64
 
 import html
 from html.parser import HTMLParser
@@ -14042,6 +14043,7 @@ async def reply_admin_status(
                 ],
             ])
     if role == "super_admin":
+        rows.append([InlineKeyboardButton(style="success", text="Set Receipt Logo", callback_data="reply_admin:receipt_logo")])
         rows.append([
             InlineKeyboardButton(
                 style="success",
@@ -14069,6 +14071,25 @@ async def reply_admin_status(
 
 
 
+
+
+@router.callback_query(F.data == "reply_admin:receipt_logo")
+async def reply_admin_receipt_logo(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Set the receipt logo only in your private Noyra chat.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "gas_receipt_logo"
+    await call.message.answer(
+        "<b>Set Noyra Receipt Logo</b>\\n\\n"
+        "Send a square PNG, JPG or WEBP image under 2 MB. It will appear beside Noyra AI on all Gas receipts, including older receipt links.\\n\\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_back_to_admin_keyboard("reply_admin:status"),
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data == "reply_admin:gas_testnet_toggle")
@@ -14201,6 +14222,47 @@ async def _handle_pending_admin_action(
         or ""
 
     ).strip()
+
+    if action == "gas_receipt_logo":
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Receipt logo setup cancelled.")
+            return True
+        image_file = message.photo[-1] if message.photo else message.document
+        if not image_file or (message.document and not str(message.document.mime_type or "").startswith("image/")):
+            await message.answer("Send a PNG, JPG or WEBP image, or /cancel.")
+            return True
+        if int(getattr(image_file, "file_size", 0) or 0) > 2_000_000:
+            await message.answer("That image is too large. Send an image under 2 MB.")
+            return True
+        try:
+            remote_file = await message.bot.get_file(image_file.file_id)
+            buffer = io.BytesIO()
+            await message.bot.download_file(remote_file.file_path, destination=buffer)
+            image_bytes = buffer.getvalue()
+            if not image_bytes or len(image_bytes) > 2_000_000:
+                raise ValueError("Invalid image size.")
+            if image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+                mime = "image/png"
+            elif image_bytes.startswith(b"\\xff\\xd8\\xff"):
+                mime = "image/jpeg"
+            elif image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+                mime = "image/webp"
+            else:
+                raise ValueError("Unsupported image format.")
+            data_url = f"data:{mime};base64," + base64.b64encode(image_bytes).decode("ascii")
+            await repository.set_bot_setting("gas_receipt_logo_data_url", data_url)
+        except Exception:
+            logger.exception("[GAS RECEIPT] Could not save receipt logo.")
+            await message.answer("I couldn't save that logo. Try a PNG, JPG or WEBP under 2 MB.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer("Noyra receipt logo updated. New and existing receipt links will use it.")
+        return True
 
     if action in {"credit_whitelist_add", "credit_whitelist_remove"}:
         if raw.lower() == "/cancel":
