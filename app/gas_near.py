@@ -180,6 +180,21 @@ NEAR_CHAIN_DB_SENTINEL = 0
 NEAR_EXPLORER = "https://nearblocks.io/txns/"
 
 
+async def _near_readiness_reserve(balance_yocto: int, amount_yocto: int, fee_yocto: int) -> None:
+    from decimal import Decimal
+    from . import gas_readiness
+    try:
+        await gas_readiness.enforce_reserve(
+            "NEAR", NEAR_CHAIN_DB_SENTINEL,
+            balance=Decimal(balance_yocto) / Decimal(YOCTO_PER_NEAR),
+            amount=Decimal(amount_yocto) / Decimal(YOCTO_PER_NEAR),
+            fee=Decimal(fee_yocto) / Decimal(YOCTO_PER_NEAR),
+        )
+    except gas_readiness.ReadinessError as exc:
+        from .gas_networks import GasNetworkError
+        raise GasNetworkError(str(exc)) from None
+
+
 def _near_environment() -> str:
     from .config import get_settings
     return "testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "mainnet"
@@ -377,7 +392,7 @@ class NearNativeGasAdapter:
     async def estimate_transfer(self, asset, destination, native_amount, market_price_usd, *, chain_id=None):
         from decimal import Decimal, ROUND_CEILING
         from .gas_networks import GasNetworkError, NativeTransferEstimate
-        from .gas_networks import _readiness_stage, _readiness_reserve
+        from .gas_networks import _readiness_stage
         symbol = str(asset or "").upper()
         if symbol != "NEAR":
             raise GasNetworkError("The NEAR adapter only supports native NEAR transfers.")
@@ -403,9 +418,7 @@ class NearNativeGasAdapter:
         fee_native = Decimal(fee_yocto) / Decimal(YOCTO_PER_NEAR)
         if balance < amount_yocto + fee_yocto:
             raise GasNetworkError("The NEAR Gas hot wallet does not have enough liquid funds for this transfer and protocol fee.")
-        await _readiness_reserve(
-            "NEAR", NEAR_CHAIN_DB_SENTINEL, balance, amount_yocto, fee_yocto,
-        )
+        await _near_readiness_reserve(balance, amount_yocto, fee_yocto)
         fee_usd = (fee_native * price).quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
         # gas_limit/max_fee_per_gas carry protocol gas units and yocto/gas for
         # generic quote persistence; chain_id=0 is a documented non-EVM sentinel.
@@ -465,7 +478,8 @@ class NearNativeGasAdapter:
         from decimal import Decimal
         from .gas_networks import GasNetworkError, NativeTransferResult
         tx = result.get("transaction") or {}
-        got_hash = str(tx.get("hash") or result.get("transaction_outcome", {}).get("id") or "")
+        tx_outcome = result.get("transaction_outcome") or {}
+        got_hash = str(tx.get("hash") or tx_outcome.get("id") or "")
         if got_hash != tx_hash or str(tx.get("signer_id") or "") != signer_id:
             raise GasNetworkError("The final NEAR transaction identity does not match the saved purchase.", manual_review=True)
         if str(tx.get("receiver_id") or "") != target:
@@ -521,8 +535,7 @@ class NearNativeGasAdapter:
             balance = await self._balance(signer_id, environment)
             if balance < amount_yocto + live_fee:
                 raise GasNetworkError("The NEAR Gas hot-wallet balance no longer covers this transfer and fee.")
-            from .gas_networks import _readiness_reserve
-            await _readiness_reserve("NEAR", NEAR_CHAIN_DB_SENTINEL, balance, amount_yocto, live_fee)
+            await _near_readiness_reserve(balance, amount_yocto, live_fee)
             signed = sign_transfer_transaction(
                 private_key=pair.to_bytes().hex(), signer_id=signer_id, receiver_id=target,
                 nonce=nonce, block_hash=block_hash, amount_yocto=amount_yocto,
