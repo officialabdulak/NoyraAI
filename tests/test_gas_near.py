@@ -87,7 +87,7 @@ class ContextClient:
     async def post(self, url, *, json):
         self.calls.append(json)
         if json["method"] == "query" and json["params"]["request_type"] == "view_access_key":
-            return RpcResponse({"result": {"nonce": 14}})
+            return RpcResponse({"result": {"nonce": 14, "permission": "FullAccess"}})
         if json["method"] == "status":
             return RpcResponse({"result": {"sync_info": {
                 "latest_block_hash": _base58_encode(bytes(range(32))),
