@@ -18,7 +18,7 @@ import app.gas as gas_module
 ADMIN, USER = 111, 222
 WALLET = "0x1111111111111111111111111111111111111111"
 TX = "0x" + "ab" * 32
-NON_ZK = ["aptos", "inj", "near", "ada", "dot", "atom"]
+NON_ZK = ["inj", "near", "ada", "dot", "atom"]
 LIVE = ["ETH", "BNB", "SOL", "TON", "OP", "BASE", "ARB", "POL", "AVAX", "CELO", "GNO", "MNT", "LINEA", "SCROLL",
         "MODE", "BLAST", "SONIC", "SEI", "OPBNB", "CRONOS", "BERACHAIN", "MONAD", "HYPEREVM", "TRX"]
 

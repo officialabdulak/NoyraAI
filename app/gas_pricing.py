@@ -26,6 +26,7 @@ ASSETS: dict[str, dict[str, Any]] = {
     "TON": {"coingecko_id": "the-open-network", "decimals": 9, "network": "TON"},
     "TRX": {"coingecko_id": "tron", "decimals": 6, "network": "TRON"},
     "SUI": {"coingecko_id": "sui", "decimals": 9, "network": "Sui"},
+    "APT": {"coingecko_id": "aptos", "decimals": 8, "network": "Aptos"},
     "XDAI": {"coingecko_id": "xdai", "decimals": 18, "network": "Gnosis"},
     "POL": {"coingecko_id": "polygon-ecosystem-token", "decimals": 18, "network": "Polygon PoS"},
     "AVAX": {"coingecko_id": "avalanche-2", "decimals": 18, "network": "Avalanche C-Chain"},
