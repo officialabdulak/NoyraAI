@@ -133,6 +133,46 @@ def _bech32_encode(hrp: str, payload: bytes) -> str:
     return hrp + "1" + "".join(alphabet[value] for value in data + checksum)
 
 
+
+def _bech32_decode(value: str) -> tuple[str, bytes]:
+    """Decode and checksum-verify a BIP-173 Bech32 address."""
+    alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    address = str(value or "").strip()
+    if not address or len(address) > 90 or (address.lower() != address and address.upper() != address):
+        raise GasWalletValidationError("That Bech32 address has invalid casing or length.")
+    address = address.lower()
+    separator = address.rfind("1")
+    if separator < 1 or separator + 7 > len(address):
+        raise GasWalletValidationError("That Bech32 address is malformed.")
+    hrp = address[:separator]
+    try:
+        data = [alphabet.index(char) for char in address[separator + 1:]]
+    except ValueError as exc:
+        raise GasWalletValidationError("That Bech32 address contains invalid characters.") from exc
+    expanded = [ord(char) >> 5 for char in hrp] + [0] + [ord(char) & 31 for char in hrp]
+    if _bech32_polymod(expanded + data) != 1:
+        raise GasWalletValidationError("That Bech32 address checksum is invalid.")
+    payload = bytes(_convert_bits(bytes(data[:-6]), 5, 8, pad=False))
+    return hrp, payload
+
+
+def validate_non_evm_destination(network: str, destination: str) -> str:
+    """Validate supported non-EVM destination formats without contacting an RPC."""
+    key = str(network or "").strip().lower()
+    address = str(destination or "").strip()
+    if key in {"inj", "atom"}:
+        expected_hrp = "inj" if key == "inj" else "cosmos"
+        hrp, payload = _bech32_decode(address)
+        if hrp != expected_hrp or len(payload) != 20:
+            raise GasWalletValidationError(f"Enter a valid {expected_hrp} Bech32 address.")
+        return address.lower()
+    if key == "near":
+        account = address.lower()
+        if not re.fullmatch(r"(?=.{2,64}$)[a-z0-9]+(?:[-_.][a-z0-9]+)*", account):
+            raise GasWalletValidationError("Enter a valid NEAR account ID.")
+        return account
+    raise GasWalletValidationError("Destination validation is not yet supported for this network.")
+
 def _cosmos_address(private_key: str, prefix: str) -> str:
     try:
         account = Account.from_key(_hex_seed(private_key))
