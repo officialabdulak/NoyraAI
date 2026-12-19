@@ -172,6 +172,12 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
         return dict(testnet) if testnet else None
     return dict(base)
 
+def _ensure_multichain_mainnet_enabled(network: dict[str, Any]) -> None:
+    wallet_key_id = str(network.get("wallet_key_id") or "")
+    if wallet_key_id.endswith(":mainnet") and not bool(get_settings().GAS_MULTICHAIN_MAINNET_ENABLED):
+        raise GasNetworkError("New multichain Mainnet transfers are locked pending testnet verification and explicit approval.")
+
+
 def validate_native_destination(asset: str, destination: str) -> str:
     symbol = str(asset or "").strip().upper()
     if symbol not in supported_evm_assets():
