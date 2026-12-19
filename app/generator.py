@@ -53,6 +53,7 @@ from .angles import choose_angle
 from .style import creator_style
 
 from . import repository
+from .provider_balance_monitor import check_reply_generation_provider_balances
 from .filter_words import find_filtered_phrase
 
 
@@ -195,6 +196,12 @@ async def generate_reply(
 
     if await _provider_generation_paused():
         raise RuntimeError("Noyra AI reply generation is temporarily paused. Please try again later.")
+
+    # Balance checks are advisory only: failures or low balances must never block replies.
+    try:
+        await check_reply_generation_provider_balances()
+    except Exception:
+        logger.exception("[REPLY_PROVIDER_BALANCE] Pre-generation balance check failed")
 
     try:
         generator = build_provider(settings.REPLY_GENERATOR_PROVIDER)
