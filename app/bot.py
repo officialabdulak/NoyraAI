@@ -33,6 +33,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton
 
 
 from .config import get_settings
+from .telegram_formatting import normalize_telegram_newlines
 from .db import pool
 from .credit_pricing import is_credit_purchase_whitelisted
 from .feature_vote import router as feature_vote_router
@@ -5191,21 +5192,26 @@ class _GasCopyMarkupParser(HTMLParser):
 
 def _gas_copy_markup(text: str) -> str:
     parser = _GasCopyMarkupParser()
-    parser.feed(str(text))
+    parser.feed(normalize_telegram_newlines(text))
     parser.close()
     return "".join(parser.parts)
 
 
+def _gas_html_kwargs(kwargs: dict) -> dict:
+    kwargs.setdefault("parse_mode", ParseMode.HTML)
+    return kwargs
+
+
 async def _gas_edit_text(message, text: str, **kwargs):
-    return await message.edit_text(_gas_copy_markup(text), **kwargs)
+    return await message.edit_text(_gas_copy_markup(text), **_gas_html_kwargs(kwargs))
 
 
 async def _gas_bot_edit_message_text(bot, text: str, **kwargs):
-    return await bot.edit_message_text(_gas_copy_markup(text), **kwargs)
+    return await bot.edit_message_text(_gas_copy_markup(text), **_gas_html_kwargs(kwargs))
 
 
 async def _gas_answer(message, text: str, **kwargs):
-    return await message.answer(_gas_copy_markup(text), **kwargs)
+    return await message.answer(_gas_copy_markup(text), **_gas_html_kwargs(kwargs))
 
 
 async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
