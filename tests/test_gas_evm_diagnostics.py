@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -29,8 +30,7 @@ class ReadOnlyAdapter:
         }
 
 
-@pytest.mark.asyncio
-async def test_evm_diagnostic_checks_chain_wallet_and_balance_without_write_methods(monkeypatch):
+def test_evm_diagnostic_checks_chain_wallet_and_balance_without_write_methods(monkeypatch):
     adapter = ReadOnlyAdapter()
     monkeypatch.setattr(gas_networks, "evm_native_gas_adapter", adapter)
     monkeypatch.setattr(
@@ -42,7 +42,7 @@ async def test_evm_diagnostic_checks_chain_wallet_and_balance_without_write_meth
         lambda config: SimpleNamespace(address="0x0000000000000000000000000000000000000001"),
     )
 
-    result = await diagnostics._check_one("ETH", 1, "mainnet")
+    result = asyncio.run(diagnostics._check_one("ETH", 1, "mainnet"))
 
     assert adapter.calls == [("ETH", 1, True)]
     assert result["rpc_ok"] is True
@@ -53,8 +53,7 @@ async def test_evm_diagnostic_checks_chain_wallet_and_balance_without_write_meth
     assert not any(hasattr(adapter, name) for name in ("sign", "broadcast", "send", "submit"))
 
 
-@pytest.mark.asyncio
-async def test_evm_diagnostic_reports_rpc_failure_without_leaking_endpoint(monkeypatch):
+def test_evm_diagnostic_reports_rpc_failure_without_leaking_endpoint(monkeypatch):
     adapter = ReadOnlyAdapter(fail=True)
     monkeypatch.setattr(gas_networks, "evm_native_gas_adapter", adapter)
     monkeypatch.setattr(
@@ -70,8 +69,7 @@ async def test_evm_diagnostic_reports_rpc_failure_without_leaking_endpoint(monke
     assert result["error"] == "RPC check failed: RuntimeError"
 
 
-@pytest.mark.asyncio
-async def test_evm_diagnostic_reports_missing_wallet_but_keeps_rpc_result(monkeypatch):
+def test_evm_diagnostic_reports_missing_wallet_but_keeps_rpc_result(monkeypatch):
     adapter = ReadOnlyAdapter()
     monkeypatch.setattr(gas_networks, "evm_native_gas_adapter", adapter)
     monkeypatch.setattr(
