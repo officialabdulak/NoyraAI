@@ -103,3 +103,19 @@ def test_cosmos_signing_rejects_invalid_amount_and_destination():
         gas_cosmos.build_signed_testnet_transfer(**common, amount=0)
     with pytest.raises(Exception):
         gas_cosmos.build_signed_testnet_transfer(**{**common, "destination": "cosmos1invalid"}, amount=1)
+
+
+
+def test_cosmos_adapter_targets_active_provider_testnet_and_stays_locked():
+    assert gas_cosmos.TESTNET_CHAIN_ID == "provider"
+    assert "provider-sentry-01.hub-testnet.polypore.xyz" in gas_cosmos.TESTNET_RPC
+    assert "provider-sentry-01.hub-testnet.polypore.xyz" in gas_cosmos.TESTNET_REST
+    assert gas_cosmos.MAINNET_BROADCAST_PERMITTED is False
+    assert gas_cosmos.TESTNET_BROADCAST_ENABLED is False
+    assert gas_cosmos.USER_PURCHASES_ENABLED is False
+
+
+def test_cosmos_tx_hash_is_sha256_uppercase():
+    raw = b"cosmos provider testnet tx"
+    import hashlib
+    assert gas_cosmos.cosmos_tx_hash(raw) == hashlib.sha256(raw).hexdigest().upper()
