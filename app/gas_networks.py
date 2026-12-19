@@ -1029,10 +1029,20 @@ async def verify_zksync_mainnet_readiness(adapter: "EvmNativeGasAdapter | None" 
         int(validation_tx, 16)
     except ValueError:
         raise GasNetworkError("No successful zkSync testnet validation transaction is recorded.") from None
-    test_w3, _ = await adapter._web3("ETH", ZKSYNC_TESTNET_CHAIN_ID, readiness_check=True)
+    test_w3, test_network = await adapter._web3("ETH", ZKSYNC_TESTNET_CHAIN_ID, readiness_check=True)
+    # The recorded transaction must be Noyra's own: sent from the zksync:testnet
+    # Gas wallet, and the receipt must be for exactly the recorded hash. A
+    # successful transaction by an unrelated account proves nothing.
+    test_account = _hot_account(test_network)
     try:
         test_receipt = await asyncio.to_thread(test_w3.eth.get_transaction_receipt, validation_tx)
-        test_ok = int(test_receipt.get("status", 0)) == 1
+        receipt_hash = Web3.to_hex(test_receipt.get("transactionHash")).lower()
+        receipt_from = Web3.to_checksum_address(test_receipt.get("from"))
+        test_ok = (
+            int(test_receipt.get("status", 0)) == 1
+            and receipt_hash == validation_tx.lower()
+            and receipt_from == test_account.address
+        )
     except Exception:
         test_ok = False
     if not test_ok:

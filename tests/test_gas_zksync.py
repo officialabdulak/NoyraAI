@@ -376,6 +376,8 @@ def test_zksync_mainnet_broadcast_blocked_before_any_rpc(monkeypatch, settings):
 
 KEY_ACCOUNT = Account.create()
 TESTNET_TX = "0x" + "ab" * 32
+TEST_ACCOUNT = Account.create()
+GOOD_RECEIPT = {"status": 1, "transactionHash": bytes.fromhex("ab" * 32), "from": TEST_ACCOUNT.address}
 
 
 @pytest.fixture
@@ -387,7 +389,7 @@ def ready(monkeypatch):
         GAS_MAINNET_BROADCAST_ENABLED=False,
         GAS_MULTICHAIN_MAINNET_ENABLED=False,
         WALLET_ENCRYPTION_KEY=Fernet.generate_key().decode(),
-        GAS_MULTICHAIN_WALLETS_JSON=json.dumps({"zksync:mainnet": KEY_ACCOUNT.key.hex()}),
+        GAS_MULTICHAIN_WALLETS_JSON=json.dumps({"zksync:mainnet": KEY_ACCOUNT.key.hex(), "zksync:testnet": TEST_ACCOUNT.key.hex()}),
         GAS_ZKSYNC_MAINNET_EXPECTED_ADDRESS=KEY_ACCOUNT.address,
         GAS_ZKSYNC_MIN_RESERVE_ETH="0.01",
         GAS_ZKSYNC_REPRESENTATIVE_TRANSFER_ETH="0.01",
@@ -399,7 +401,7 @@ def ready(monkeypatch):
 
 def readiness_adapter(monkeypatch, main_eth=None, test_receipt=None, wrong_chain=False, calls=None):
     main_eth = main_eth or FakeEth()
-    test_eth = SimpleNamespace(get_transaction_receipt=lambda h: (test_receipt if test_receipt is not None else {"status": 1}))
+    test_eth = SimpleNamespace(get_transaction_receipt=lambda h: (test_receipt if test_receipt is not None else GOOD_RECEIPT))
 
     async def fake_web3(self, asset, cid=None, *, readiness_check=False):
         if calls is not None:
@@ -580,3 +582,22 @@ def test_toggle_handler_keeps_lock_when_guard_fails_and_flips_when_it_passes(mon
     asyncio.run(bot.admin_gas_zksync_mainnet_toggle(Call()))
     assert writes[-1] == ("GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED", False)
     assert {k for k, _ in writes} == {"GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED"}
+
+
+@pytest.mark.parametrize("receipt", [
+    {**GOOD_RECEIPT, "from": Account.create().address},            # someone else's tx
+    {**GOOD_RECEIPT, "transactionHash": bytes.fromhex("cd" * 32)},  # receipt for another hash
+    {k: v for k, v in GOOD_RECEIPT.items() if k != "from"},          # malformed: no sender
+    {k: v for k, v in GOOD_RECEIPT.items() if k != "transactionHash"},
+    {**GOOD_RECEIPT, "status": "garbage"},
+    {**GOOD_RECEIPT, "from": "not-an-address"},
+])
+def test_toggle_guard_testnet_receipt_must_be_noyras_own_matching_tx(monkeypatch, ready, receipt):
+    with pytest.raises(GasNetworkError, match="not a confirmed success"):
+        verify(readiness_adapter(monkeypatch, test_receipt=receipt))
+
+
+def test_toggle_guard_requires_testnet_wallet_configured(monkeypatch, ready):
+    ready.GAS_MULTICHAIN_WALLETS_JSON = json.dumps({"zksync:mainnet": KEY_ACCOUNT.key.hex()})
+    with pytest.raises(GasNetworkError, match="not configured"):
+        verify(readiness_adapter(monkeypatch))
