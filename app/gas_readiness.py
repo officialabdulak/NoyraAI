@@ -284,7 +284,10 @@ class NearProbe:
 
     async def verify_testnet_transaction(self, tx_hash: str, sender: str) -> dict[str, Any]:
         from .gas_near import _near_actual_fee, _near_result_failure, near_native_gas_adapter
-        result = await near_native_gas_adapter._final_status(tx_hash, sender, "testnet")
+        # Mainnet readiness must re-verify the recorded Testnet purchase using
+        # the Testnet signer, never the Mainnet account supplied by evaluate().
+        testnet_signer = self.derived_address("testnet")
+        result = await near_native_gas_adapter._final_status(tx_hash, testnet_signer, "testnet")
         transaction = result.get("transaction") or {}
         price_result = await near_native_gas_adapter._rpc("gas_price", [None], environment="testnet")
         gas_price = int(price_result.get("gas_price") or 0)
