@@ -1,6 +1,8 @@
 import pytest
 
-from app.gas_wallets import GasWalletValidationError, validate_non_evm_wallet
+from solders.keypair import Keypair
+
+from app.gas_wallets import GasWalletValidationError, _base58_encode, validate_non_evm_wallet
 
 
 SEED = "01" * 32
@@ -31,3 +33,24 @@ def test_non_evm_wallet_rejects_invalid_private_key(network):
 def test_non_evm_wallet_rejects_unknown_network():
     with pytest.raises(GasWalletValidationError):
         validate_non_evm_wallet("unknown", SEED)
+
+
+def test_near_accepts_meteor_ed25519_base58_private_key():
+    pair = Keypair.from_seed(bytes.fromhex("01" * 32))
+    meteor_export = "ed25519:" + _base58_encode(bytes(pair))
+    address = validate_non_evm_wallet("near", meteor_export)
+    assert address == "ed25519:" + _base58_encode(bytes(pair.pubkey()))
+
+
+def test_near_accepts_64_byte_hex_secret_key():
+    pair = Keypair.from_seed(bytes.fromhex("02" * 32))
+    address = validate_non_evm_wallet("near", bytes(pair).hex())
+    assert address == "ed25519:" + _base58_encode(bytes(pair.pubkey()))
+
+
+def test_near_rejects_mismatched_64_byte_secret_key():
+    pair = Keypair.from_seed(bytes.fromhex("03" * 32))
+    mismatched = bytearray(bytes(pair))
+    mismatched[-1] ^= 1
+    with pytest.raises(GasWalletValidationError):
+        validate_non_evm_wallet("near", bytes(mismatched).hex())
