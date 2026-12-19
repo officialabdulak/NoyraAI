@@ -141,6 +141,14 @@ class FeeClient:
                         "transfer_cost": {
                             "send_not_sir": 30, "execution": 40,
                         },
+                        "create_account_cost": {
+                            "send_not_sir": 1, "execution": 2,
+                        },
+                        "add_key_cost": {
+                            "full_access_cost": {
+                                "send_not_sir": 3, "execution": 4,
+                            },
+                        },
                     },
                 }},
             }})
@@ -161,7 +169,7 @@ def test_near_fee_quote_includes_implicit_account_creation_charge():
     fee, _ = asyncio.run(
         gas_near._near_protocol_fee(FeeClient(), "https://rpc.mainnet.near.org", "a" * 64)
     )
-    assert fee == 20000
+    assert fee == 21300
 
 
 def test_near_actual_fee_sums_final_transaction_and_receipt_burns():
