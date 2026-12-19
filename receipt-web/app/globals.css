@@ -50,7 +50,7 @@ a{color:inherit}
 @media print{html,body{background:#fff!important;color:#111!important}.receipt-screen{min-height:0;padding:0;display:block}.ticket{width:100%;max-width:100%;box-shadow:none;clip-path:none;padding:20px 24px 30px;background:#fff}.receipt-actions{display:none!important}.ticket-field{break-inside:avoid}}
 
 /* Framed brand mark on the receipt */
-.noyra-logo-card{width:58px;height:58px;flex:none;display:grid;place-items:center;overflow:hidden;border:1px solid #e4e0d8;border-radius:15px;background:linear-gradient(145deg,#fff 0%,#f2f0eb 100%);box-shadow:0 2px 7px #1717170b,inset 0 1px 0 #fff}
+.noyra-logo-card{width:58px;height:58px;flex:none;display:grid;place-items:center;overflow:hidden;border:1px solid #292929;border-radius:15px;background:linear-gradient(145deg,#171717 0%,#050505 100%);box-shadow:0 3px 10px #0008,inset 0 1px 0 #ffffff12}
 .noyra-logo{width:42px;height:42px;object-fit:contain;display:block}
-.noyra-logo-card .noyra-fallback{width:42px;height:42px;border-radius:11px}
+.noyra-logo-card .noyra-fallback{width:42px;height:42px;border-radius:11px;background:#242424;border:1px solid #383838}
 @media(max-width:430px){.noyra-logo-card{width:48px;height:48px;border-radius:13px}.noyra-logo{width:36px;height:36px}.noyra-logo-card .noyra-fallback{width:36px;height:36px;border-radius:9px}}
