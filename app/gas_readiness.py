@@ -43,7 +43,7 @@ class NetworkSpec:
     catalogue_id: str
     name: str
     asset: str
-    chain_ids: dict[str, int | None]
+    chain_ids: dict[str, int | str | None]
     # Exact blocker per environment when no safe, complete adapter exists.
     adapter_blocker: str | None
 
@@ -59,8 +59,8 @@ NETWORKS: dict[str, NetworkSpec] = {
     "aptos": NetworkSpec("aptos", "APTOS", "Aptos", "APT", {"mainnet": 1, "testnet": 2}, None),
     "inj": NetworkSpec("inj", "INJ", "Injective", "INJ", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Cosmos-SDK protobuf signing with eth_secp256k1, account number and sequence, simulation fees; no wallet storage or RPC probe either")),
-    "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="NEAR protocol fee estimation, persist-before-broadcast transaction handling, execution/finality verification and restart recovery.")),
+    # NEAR's authoritative chain identity is the protocol chain_id string.
+    "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": "mainnet", "testnet": "testnet"}, None),
     "ada": NetworkSpec("ada", "ADA", "Cardano", "ADA", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="UTXO selection, CBOR transaction build, min-ADA and fee calculation, Ed25519 signing, UTXO-aware recovery; no wallet storage or RPC probe either")),
     "dot": NetworkSpec("dot", "DOT", "Polkadot", "DOT", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
