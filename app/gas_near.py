@@ -604,8 +604,11 @@ class NearNativeGasAdapter:
             raise GasNetworkError("The saved NEAR transaction does not match its quote.")
         payload = self._decrypt_payload(encrypted_signed_tx)
         environment = str(payload.get("environment") or "")
-        if environment not in {"mainnet", "testnet"} or environment != self._environment():
-            raise GasNetworkError("The saved NEAR transaction belongs to a different network environment.", manual_review=True)
+        if environment not in {"mainnet", "testnet"}:
+            raise GasNetworkError("The saved NEAR transaction has an invalid network environment.", manual_review=True)
+        expected_network = "NEAR Testnet" if environment == "testnet" else "NEAR Mainnet"
+        if str(estimate.network) != expected_network:
+            raise GasNetworkError("The saved NEAR transaction belongs to a different network than its quote.", manual_review=True)
         signer_id = str(payload.get("signer_id") or "")
         amount_yocto = int(payload.get("amount_yocto") or 0)
         if signer_id != str(estimate.wallet_address) or target != str(payload.get("receiver_id") or ""):
@@ -627,6 +630,8 @@ class NearNativeGasAdapter:
                 context = await self._signing_context(signer_id, public_key, environment)
                 if int(context[0]) > int(payload["nonce"]):
                     raise GasNetworkError("The NEAR access-key nonce advanced but the saved transaction is not verifiable; manual reconciliation is required.", manual_review=True)
+                if environment != self._environment():
+                    raise GasNetworkError("The saved NEAR transaction is from a different active Gas mode. Its status was checked, but automatic rebroadcast is paused for safety.", manual_review=True)
                 await _readiness_stage("NEAR", NEAR_CHAIN_DB_SENTINEL, "rebroadcast")
                 result = await self._rpc("send_tx", {
                     "signed_tx_base64": str(payload["signed_base64"]), "wait_until": "FINAL",
