@@ -787,5 +787,10 @@ def test_near_network_identity_and_probe_are_configured():
     assert gr.NETWORKS["near"].chain_ids == {"mainnet": "mainnet", "testnet": "testnet"}
     assert gr.NETWORKS["near"].adapter_blocker is None
     assert isinstance(gr.get_probe("near"), gr.NearProbe)
-    assert gr.classify("NEAR", 0, testnet_mode=True) == ("near", "testnet")
+    assert gr.classify("NEAR", -1, testnet_mode=True) == ("near", "testnet")
     assert gr.classify("NEAR", 0, testnet_mode=False) == ("near", "mainnet")
+
+
+def test_near_testnet_quote_uses_distinct_persisted_environment_id():
+    assert GasService._is_testnet_quote({"asset": "NEAR", "chain_id": -1})
+    assert not GasService._is_testnet_quote({"asset": "NEAR", "chain_id": 0})
