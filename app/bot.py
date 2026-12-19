@@ -5259,6 +5259,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         f"<b>Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
         f"<b>TRON Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
         f"<b>zkSync Era Mainnet:</b> {'ENABLED' if gas_readiness.is_unlocked(gas_readiness.cached_state(), 'zksync', 'mainnet') else 'DISABLED'}\n"
+        f"<b>Aptos Mainnet:</b> {'ENABLED' if gas_readiness.is_unlocked(gas_readiness.cached_state(), 'aptos', 'mainnet') else 'DISABLED'}\n"
+        f"<b>Aptos Testnet:</b> {'ENABLED' if gas_readiness.is_unlocked(gas_readiness.cached_state(), 'aptos', 'testnet') else 'DISABLED'}\n"
         "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
         "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
     )
