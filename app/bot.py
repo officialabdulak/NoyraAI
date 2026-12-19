@@ -70,7 +70,7 @@ from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
 from .gas_receipts import get_or_create_receipt_token
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
-from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet
+from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet, validate_near_destination
 from .gas_non_evm import probe_non_evm_network
 from . import gas_readiness
 from .volboo import VolbooError, volboo_service
@@ -5720,10 +5720,11 @@ async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
     _pending_admin_actions[int(call.from_user.id)] = f"gas_non_evm_wallet:{network}:{environment}"
     await call.message.answer(
         f"<b>Set {network.upper()} {environment.upper()} Gas Wallet</b>\n\n"
-        ("For NEAR, send the exported Ed25519 private key (usually starts with <code>ed25519:</code>), "
-         "or a 64-character hex seed. For TRON, SUI and Aptos, send a 64-character hex private seed. "
+        ("For NEAR, send your signer account ID followed by one space and the exported Ed25519 private key "
+         "(example: <code>account.near ed25519:...</code>), or a 64-character hex seed. "
+         "NEAR requires both the account ID and its access key. For TRON, SUI and Aptos, send a 64-character hex private seed. "
          "Do not send a recovery phrase. Noyra validates the key, encrypts it in Neon, and deletes your input. "
-         "Use separate Mainnet and Testnet keys. Transfers remain disabled until adapter testing passes. Send /cancel to stop."),
+         "Use separate Mainnet and Testnet keys. Mainnet purchases remain locked until explicitly approved. Send /cancel to stop."),
         parse_mode=ParseMode.HTML,
     )
     await call.answer()
@@ -9775,7 +9776,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
     "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
-    "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": False},
+    "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": True},
     "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": True},
     "ADA": {"name": "Cardano", "asset": "ADA", "aliases": ("cardano",), "enabled": False},
     "DOT": {"name": "Polkadot", "asset": "DOT", "aliases": ("polkadot",), "enabled": False},
@@ -9934,6 +9935,10 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         network_label = "Solana Devnet"
     elif chain_id is None and testnet_mode and asset == "TON":
         network_label = "TON Testnet"
+    elif chain_id is None and testnet_mode and asset == "NEAR":
+        network_label = "NEAR Testnet"
+    elif chain_id is None and asset == "NEAR":
+        network_label = "NEAR Mainnet"
     else:
         network_label = str(network_choice["name"])
     pending["asset"] = asset
