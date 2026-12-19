@@ -58,7 +58,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "sui": NetworkSpec("sui", "SUI", "Sui", "SUI", {"mainnet": 0x35834A8A, "testnet": 0x4C78ADAC}, None),
     "aptos": NetworkSpec("aptos", "APTOS", "Aptos", "APT", {"mainnet": 1, "testnet": 2}, None),
     "inj": NetworkSpec("inj", "INJ", "Injective", "INJ", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="Cosmos-SDK protobuf signing with eth_secp256k1, account number and sequence, simulation fees; no wallet storage or RPC probe either")),
+        need="Cosmos SDK protobuf TxRaw signing, account-number/sequence handling, simulation-based fees, persisted signed transactions, broadcast and reconciliation.")),
     "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Borsh transaction signing, access-key nonce and block-hash handling, fee estimation, tx-status recovery (no SDK)")),
     "ada": NetworkSpec("ada", "ADA", "Cardano", "ADA", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
