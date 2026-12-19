@@ -818,7 +818,7 @@ def test_dispatcher_strips_chain_id_for_apt(apt, monkeypatch):
 
 def test_aptos_asset_constraint_in_fresh_schema_and_migration():
     import app.db as db
-    assert open(db.__file__).read().count("'TRX','SUI','APT')") == 2
+    assert open(db.__file__).read().count("'TRX','SUI','APT','NEAR')") == 2
 
 
 def test_catalogue_entry_stays_disabled_and_testnet_quote_detection():
