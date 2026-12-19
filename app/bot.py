@@ -14603,6 +14603,61 @@ async def _handle_pending_admin_action(
         )
         return True
 
+    if action.startswith("gas_non_evm_wallet:"):
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await _gas_answer(message, "Send this wallet key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await _gas_answer(message, "Non-EVM Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        parts = action.split(":")
+        if len(parts) != 3 or parts[1] not in {"tron", "sui", "aptos", "near", "sei"} or parts[2] not in {"mainnet", "testnet"}:
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        network, environment = parts[1], parts[2]
+        key_id = f"{network}:{environment}"
+        try:
+            address = validate_non_evm_wallet(network, raw)
+            wallet_map = json.loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
+            if not isinstance(wallet_map, dict):
+                raise ValueError("invalid wallet map")
+            wallet_map[key_id] = raw.strip().lower().removeprefix("0x")
+        except (GasWalletValidationError, TypeError, ValueError):
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await _gas_answer(message, "That private key is invalid for this network. Send a 64-character hex seed/key or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_NON_EVM_WALLETS_JSON", json.dumps(wallet_map, separators=(",", ":")))
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted non-EVM wallet key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await _gas_answer(message, "Could not securely save this wallet key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await _gas_answer(
+            message,
+            f"<b>{network.upper()} {environment.upper()} wallet saved encrypted.</b>\\n\\n"
+            f"Public address: <code>{html.escape(address)}</code>\\n"
+            "The private key is never displayed or logged. Transfers remain disabled until adapter tests pass.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
     if action.startswith("gas_multichain_wallet:"):
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
