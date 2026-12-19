@@ -538,7 +538,7 @@ def test_saved_chain_id_overrides_later_admin_network_mode(monkeypatch):
 
 
 def test_sol_is_enabled_only_with_a_separate_solana_adapter():
-    assert {"ETH", "BNB", "SOL", "TON", "POL", "AVAX", "CELO", "XDAI", "MNT", "S"}.issubset(set(supported_native_assets()))
+    assert {"ETH", "BNB", "SOL", "TON", "POL", "AVAX", "CELO", "XDAI", "MNT", "S", "SEI"}.issubset(set(supported_native_assets()))
     assert SolanaNativeGasAdapter().validate_destination(
         "11111111111111111111111111111111"
     ) == "11111111111111111111111111111111"
@@ -556,9 +556,39 @@ def test_additional_evm_mainnets_resolve_only_by_their_chain_id(monkeypatch):
     assert _network_config("BNB", 8453) is None
 
 
+def test_sei_evm_mainnet_and_testnet_are_explicitly_chain_id_bound(monkeypatch):
+    from app.gas_networks import _network_config
+
+    monkeypatch.setattr(
+        "app.gas_networks.get_settings",
+        lambda: SimpleNamespace(GAS_NATIVE_PURCHASES_TESTNET_ONLY=True),
+    )
+    mainnet = _network_config("SEI", 1329)
+    testnet = _network_config("SEI", 1328)
+    assert mainnet["network"] == "Sei"
+    assert mainnet["wallet_key_id"] == "sei:mainnet"
+    assert mainnet["rpc_url"] == "https://evm-rpc.sei-apis.com"
+    assert testnet["network"] == "Sei Testnet"
+    assert testnet["wallet_key_id"] == "sei:testnet"
+    assert testnet["rpc_url"] == "https://evm-rpc-testnet.sei-apis.com"
+    assert _network_config("ETH", 1329) is None
+
+
+def test_sei_mainnet_requires_multichain_mainnet_approval(monkeypatch):
+    from app.gas_networks import GasNetworkError, _ensure_multichain_mainnet_enabled, _network_config
+
+    network = _network_config("SEI", 1329)
+    monkeypatch.setattr(
+        "app.gas_networks.get_settings",
+        lambda: SimpleNamespace(GAS_MULTICHAIN_MAINNET_ENABLED=False),
+    )
+    with pytest.raises(GasNetworkError, match="Mainnet transfers are locked"):
+        _ensure_multichain_mainnet_enabled(network)
+
+
 def test_additional_native_assets_have_explicit_price_sources():
     from app.gas_pricing import ASSETS
-    for symbol in ("POL", "AVAX", "CELO", "XDAI", "MNT", "S"):
+    for symbol in ("POL", "AVAX", "CELO", "XDAI", "MNT", "S", "SEI"):
         assert ASSETS[symbol]["coingecko_id"]
         assert ASSETS[symbol]["decimals"] == 18
 
