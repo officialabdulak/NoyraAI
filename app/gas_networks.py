@@ -94,7 +94,7 @@ _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
     8453: {"network": "Base", "asset": "ETH", "rpc_url": "https://base-rpc.publicnode.com", "explorer": "https://basescan.org", "poa": False},
     42161: {"network": "Arbitrum One", "asset": "ETH", "rpc_url": "https://arb1.arbitrum.io/rpc", "rpc_fallback_urls": ["https://arbitrum.drpc.org", "https://1rpc.io/arb", "https://arbitrum-one-rpc.publicnode.com"], "explorer": "https://arbiscan.io", "poa": False},
     10: {"network": "Optimism", "asset": "ETH", "rpc_url": "https://optimism-rpc.publicnode.com", "explorer": "https://optimistic.etherscan.io", "poa": False},
-    137: {"network": "Polygon PoS", "asset": "POL", "rpc_url": "https://polygon-bor-rpc.publicnode.com", "explorer": "https://polygonscan.com", "poa": False},
+    137: {"network": "Polygon PoS", "asset": "POL", "rpc_url": "https://polygon-bor-rpc.publicnode.com", "explorer": "https://polygonscan.com", "poa": True},
     43114: {"network": "Avalanche C-Chain", "asset": "AVAX", "rpc_url": "https://avalanche-c-chain-rpc.publicnode.com", "explorer": "https://snowtrace.io", "poa": False},
     42220: {"network": "Celo", "asset": "CELO", "rpc_url": "https://forno.celo.org", "explorer": "https://celoscan.io", "poa": False},
     100: {"network": "Gnosis", "asset": "XDAI", "rpc_url": "https://rpc.gnosischain.com", "explorer": "https://gnosisscan.io", "poa": True},

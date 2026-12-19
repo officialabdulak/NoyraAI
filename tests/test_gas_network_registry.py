@@ -39,6 +39,8 @@ def test_extra_evm_network_config_includes_authoritative_chain_id(
     assert config["network"] == network_name
     assert config["asset"] == asset
     assert config["rpc_url"].startswith("https://")
+    if chain_id == 137:
+        assert config["poa"] is True
 
 
 @pytest.mark.parametrize(("chain_id", "asset", "network_name"), EXTRA_EVM_NETWORKS)
