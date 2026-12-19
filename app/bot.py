@@ -69,6 +69,7 @@ from .gas_receipts import get_or_create_receipt_token
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
 from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet
+from .gas_non_evm import probe_non_evm_network
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
@@ -5291,6 +5292,10 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
             InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
         ])
+    non_evm_probe_rows = [
+        [InlineKeyboardButton(style="success", text=f"Check {label} Testnet RPC", callback_data=f"reply_admin:gas_non_evm_probe:{network}")]
+        for network, label in (("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"), ("near", "NEAR"))
+    ]
     await _gas_edit_text(call.message,
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -5300,6 +5305,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             [InlineKeyboardButton(style="success", text="Set / Update TON Center API Key", callback_data="reply_admin:gas_ton_api_key")],
             *multichain_rows,
             *non_evm_rows,
+            *non_evm_probe_rows,
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
@@ -5381,6 +5387,33 @@ async def admin_gas_multichain_wallet_key(call: CallbackQuery):
     )
     await call.answer()
 
+
+@router.callback_query(F.data.startswith("reply_admin:gas_non_evm_probe:"))
+async def admin_gas_non_evm_probe(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    network = call.data.rsplit(":", 1)[-1].lower()
+    if network not in {"tron", "sui", "aptos", "near"}:
+        await call.answer("Invalid network.", show_alert=True)
+        return
+    await call.answer("Checking testnet RPC...")
+    try:
+        result = await probe_non_evm_network(network, "testnet")
+        height = html.escape(str(result.get("height") or "available"))
+        label = html.escape(str(result.get("network") or network.upper()))
+        await _gas_edit_text(call.message,
+            f"<b>{label} RPC reachable.</b>\\n\\nLatest network height: <code>{height}</code>\\nRead-only check completed. No wallet key or funds were used.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+    except Exception as exc:
+        logger.warning("[GAS NETWORK] %s testnet RPC probe failed (%s).", network.upper(), type(exc).__name__)
+        await _gas_edit_text(call.message,
+            f"<b>{network.upper()} Testnet RPC unavailable.</b>\\n\\nTry again later or configure a dedicated RPC provider.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
 
 @router.callback_query(F.data.startswith("reply_admin:gas_non_evm_key:"))
 async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
