@@ -293,6 +293,9 @@ def _near_result_failure(result: dict) -> bool:
     status = result.get("status") or {}
     if isinstance(status, dict) and "Failure" in status:
         return True
+    transaction_status = ((result.get("transaction_outcome") or {}).get("outcome") or {}).get("status") or {}
+    if isinstance(transaction_status, dict) and "Failure" in transaction_status:
+        return True
     for item in result.get("receipts_outcome") or []:
         outcome_status = ((item.get("outcome") or {}).get("status") or {})
         if isinstance(outcome_status, dict) and "Failure" in outcome_status:
@@ -390,9 +393,9 @@ class NearNativeGasAdapter:
             account_id, public_key, _ = self._wallet(environment)
             if await self._identity(environment) != identity:
                 raise RuntimeError("NEAR RPC network identity changed during quote preparation.")
-            fee_yocto, gas_price = await self._fee_quote(target, environment)
+            protocol_fee_yocto, gas_price = await self._fee_quote(target, environment)
             # 20% protocol-fee headroom; actual settlement returns the unused reserve.
-            fee_yocto = (fee_yocto * 120 + 99) // 100
+            fee_yocto = (protocol_fee_yocto * 120 + 99) // 100
             amount_yocto = int((amount * YOCTO_PER_NEAR).to_integral_value(rounding=ROUND_CEILING))
             balance = await self._balance(account_id, environment)
         except Exception as exc:
@@ -406,8 +409,7 @@ class NearNativeGasAdapter:
         fee_usd = (fee_native * price).quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
         # gas_limit/max_fee_per_gas carry protocol gas units and yocto/gas for
         # generic quote persistence; chain_id=0 is a documented non-EVM sentinel.
-        protocol_fee, _ = await self._fee_quote(target, environment)
-        gas_units = max(1, int(protocol_fee))
+        gas_units = max(1, int(protocol_fee_yocto))
         return NativeTransferEstimate(
             asset="NEAR",
             network=f"NEAR {'Testnet' if environment == 'testnet' else 'Mainnet'}",
@@ -459,7 +461,7 @@ class NearNativeGasAdapter:
             except Exception as second:
                 raise second from first
 
-    def _verified_result(self, result: dict, tx_hash: str, signer_id: str, target: str, amount_yocto: int, fee_cap: int, gas_price: int):
+    def _verified_result(self, result: dict, tx_hash: str, signer_id: str, target: str, amount_yocto: int, fee_cap: int, gas_price: int, public_key: str = ""):
         from decimal import Decimal
         from .gas_networks import GasNetworkError, NativeTransferResult
         tx = result.get("transaction") or {}
@@ -468,6 +470,8 @@ class NearNativeGasAdapter:
             raise GasNetworkError("The final NEAR transaction identity does not match the saved purchase.", manual_review=True)
         if str(tx.get("receiver_id") or "") != target:
             raise GasNetworkError("The final NEAR receiver does not match the saved purchase.", manual_review=True)
+        if public_key and str(tx.get("public_key") or "") != public_key:
+            raise GasNetworkError("The final NEAR signer key does not match the encrypted wallet.", manual_review=True)
         actions = tx.get("actions") or []
         if len(actions) != 1 or "Transfer" not in actions[0]:
             raise GasNetworkError("The final NEAR transaction is not the expected single Transfer action.", manual_review=True)
@@ -550,7 +554,7 @@ class NearNativeGasAdapter:
                 raise GasNetworkError("The NEAR broadcast result is uncertain. The reservation remains held while Noyra checks the saved transaction hash.") from exc
         return self._verified_result(
             result, signed.transaction_hash, signer_id, target, amount_yocto,
-            int(payload["fee_cap_yocto"]), gas_price,
+            int(payload["fee_cap_yocto"]), gas_price, public_key,
         )
 
     async def reconcile_saved_transfer(self, asset, destination, native_amount, tx_hash, encrypted_signed_tx, estimate):
@@ -595,7 +599,7 @@ class NearNativeGasAdapter:
                 raise GasNetworkError("The saved NEAR transaction is not yet verifiable. Its reservation remains held.") from exc
         return self._verified_result(
             result, str(tx_hash), signer_id, target, amount_yocto,
-            int(payload["fee_cap_yocto"]), int(payload["gas_price"]),
+            int(payload["fee_cap_yocto"]), int(payload["gas_price"]), str(payload.get("public_key") or ""),
         )
 
     def decrypt_saved_transaction(self, encrypted_signed_tx: str) -> bytes:
