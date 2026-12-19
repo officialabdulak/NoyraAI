@@ -99,3 +99,66 @@ async def probe_tron_mainnet() -> dict[str, Any]:
         "broadcast_enabled": False,
         "user_purchases_enabled": False,
     }
+
+
+
+async def inspect_tron_mainnet_wallet(private_key: str) -> dict[str, Any]:
+    """Inspect a configured TRON Mainnet wallet and resources without signing or broadcasting."""
+    from .gas_wallets import validate_non_evm_wallet
+
+    address = validate_non_evm_wallet("tron", private_key)
+    config = non_evm_network_config("tron", "mainnet")
+    url = str(config["rpc_url"]).rstrip("/")
+    timeout = httpx.Timeout(15.0, connect=6.0)
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        account_response = await client.post(
+            url + "/wallet/getaccount",
+            json={"address": address, "visible": True},
+        )
+        account_response.raise_for_status()
+        account = account_response.json()
+        if not isinstance(account, dict):
+            raise RuntimeError("TRON RPC returned invalid account data.")
+
+        resource_response = await client.post(
+            url + "/wallet/getaccountresource",
+            json={"address": address, "visible": True},
+        )
+        resource_response.raise_for_status()
+        resources = resource_response.json()
+        if not isinstance(resources, dict):
+            raise RuntimeError("TRON RPC returned invalid account resource data.")
+
+        params_response = await client.post(url + "/wallet/getchainparameters", json={})
+        params_response.raise_for_status()
+        params_payload = params_response.json()
+        parameters = params_payload.get("chainParameter") if isinstance(params_payload, dict) else None
+        if not isinstance(parameters, list):
+            raise RuntimeError("TRON RPC returned invalid chain parameters.")
+
+    chain_parameters = {
+        str(item.get("key")): int(item.get("value") or 0)
+        for item in parameters
+        if isinstance(item, dict) and item.get("key")
+    }
+    balance_sun = int(account.get("balance") or 0)
+    free_limit = int(resources.get("freeNetLimit") or 0)
+    free_used = int(resources.get("freeNetUsed") or 0)
+    net_limit = int(resources.get("NetLimit") or 0)
+    net_used = int(resources.get("NetUsed") or 0)
+    return {
+        **config,
+        "wallet_address": address,
+        "account_activated": bool(account),
+        "balance_sun": balance_sun,
+        "balance_trx": str(balance_sun / 1_000_000),
+        "free_bandwidth_available": max(0, free_limit - free_used),
+        "staked_bandwidth_available": max(0, net_limit - net_used),
+        "transaction_fee_sun_per_bandwidth": chain_parameters.get("getTransactionFee"),
+        "latest_block_height": (await probe_tron_mainnet())["height"],
+        "diagnostic_mode": "read_only",
+        "signing_enabled": False,
+        "broadcast_enabled": False,
+        "user_purchases_enabled": False,
+    }
