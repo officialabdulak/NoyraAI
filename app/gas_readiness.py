@@ -56,8 +56,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "zksync": NetworkSpec("zksync", "ZKSYNC", "zkSync Era", "ETH", {"mainnet": 324, "testnet": 312}, None),
     # Sui chain IDs are the first four bytes of the genesis checkpoint digest (mainnet 35834a8a, testnet 4c78adac).
     "sui": NetworkSpec("sui", "SUI", "Sui", "SUI", {"mainnet": 0x35834A8A, "testnet": 0x4C78ADAC}, None),
-    "aptos": NetworkSpec("aptos", "APTOS", "Aptos", "APT", {"mainnet": 1, "testnet": 2}, _NO_ADAPTER.format(
-        need="BCS raw-transaction signing, sequence numbers, gas simulation, hash reconciliation (no SDK)")),
+    "aptos": NetworkSpec("aptos", "APTOS", "Aptos", "APT", {"mainnet": 1, "testnet": 2}, None),
     "inj": NetworkSpec("inj", "INJ", "Injective", "INJ", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Cosmos-SDK protobuf signing with eth_secp256k1, account number and sequence, simulation fees; no wallet storage or RPC probe either")),
     "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
@@ -69,7 +68,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "atom": NetworkSpec("atom", "ATOM", "Cosmos Hub", "ATOM", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Protobuf SignDoc signing, account number and sequence, gas simulation, tx-hash recovery; no wallet storage or RPC probe either")),
 }
-# Aptos chain IDs (1 mainnet, 2 testnet) come from the Aptos node `chain_id` field.
+# Aptos chain IDs (1 mainnet, 2 testnet) come from the Aptos node `chain_id` field (verified read-only).
 
 _ASSET_TO_KEY = {spec.asset: spec.key for spec in NETWORKS.values() if spec.key != "zksync"}
 _ZKSYNC_CHAIN_ENV = {324: "mainnet", 312: "testnet"}
@@ -249,6 +248,8 @@ def get_probe(network: str) -> ChainProbe | None:
         return ZkSyncProbe()
     if network == "sui":
         return SuiProbe()
+    if network == "aptos":
+        return AptosProbe()
     return None
 
 
@@ -361,6 +362,53 @@ class SuiProbe:
             "sender": str((tx.get("sender") or {}).get("address") or ""),
             "confirmations": depth,
             "fee_native": Decimal(net_fee_mist(((effects.get("gasEffects") or {}).get("gasSummary")) or {})) / MIST,
+        }
+
+
+class AptosProbe:
+    """Read-only Aptos access (REST reads and simulation). No sign or submit method."""
+
+    def _adapter(self):
+        from .gas_aptos import aptos_native_gas_adapter
+
+        return aptos_native_gas_adapter
+
+    def derived_address(self, environment: str) -> str:
+        return self._adapter().derived_address(check_environment(environment))
+
+    async def chain_identity(self, environment: str) -> int:
+        return await self._adapter().chain_identity(check_environment(environment))
+
+    async def native_balance(self, environment: str) -> Decimal:
+        from .gas_aptos import OCTA
+
+        env = check_environment(environment)
+        adapter = self._adapter()
+        return Decimal(await adapter.native_balance_octas(adapter.derived_address(env), env)) / OCTA
+
+    async def representative_fee(self, environment: str, transfer_native: Decimal) -> Decimal:
+        env = check_environment(environment)
+        adapter = self._adapter()
+        return await adapter.representative_fee_native(adapter.derived_address(env), transfer_native, env)
+
+    async def verify_testnet_transaction(self, tx_hash: str, sender: str) -> dict[str, Any]:
+        from .gas_aptos import OCTA, fee_octas
+
+        adapter = self._adapter()
+        tx, meta = await adapter.fetch_transaction(tx_hash, "testnet")
+        if not tx or str(tx.get("type")) != "user_transaction":
+            raise ReadinessError("The Aptos testnet transaction was not found or is still pending.")
+        status, block, _ = await adapter._request("GET", f"/blocks/by_version/{int(tx['version'])}", environment="testnet")
+        info = await adapter.ledger_info("testnet")
+        depth = 0
+        if status == 200 and isinstance(block, dict) and "block_height" in block:
+            depth = max(0, int(info.get("block_height", 0)) - int(block["block_height"]))
+        return {
+            "success": tx.get("success") is True and str(tx.get("vm_status")) == "Executed successfully",
+            "hash": str(tx.get("hash") or ""),
+            "sender": str(tx.get("sender") or ""),
+            "confirmations": depth,
+            "fee_native": Decimal(fee_octas(int(tx["gas_used"]), int(tx["gas_unit_price"]))) / OCTA,
         }
 
 

@@ -431,7 +431,7 @@ def test_sui_readiness_spec_and_probe_are_read_only():
     probe = gr.get_probe("sui")
     assert isinstance(probe, gr.SuiProbe)
     assert not any(hasattr(probe, name) for name in ("sign", "broadcast", "execute", "send"))
-    for other in ("aptos", "inj", "near", "ada", "dot", "atom"):
+    for other in ("inj", "near", "ada", "dot", "atom"):
         assert gr.get_probe(other) is None and gr.NETWORKS[other].adapter_blocker
 
 
@@ -486,4 +486,4 @@ def test_sui_stays_locked_by_default_and_needs_testnet_evidence(monkeypatch):
 
 def test_sui_schema_accepts_asset_and_catalogue_entry_is_disabled():
     import app.db as db
-    assert open(db.__file__).read().count("'TRX','SUI')") == 2  # fresh schema and idempotent migration
+    assert open(db.__file__).read().count("'TRX','SUI'") == 2  # fresh schema and idempotent migration
