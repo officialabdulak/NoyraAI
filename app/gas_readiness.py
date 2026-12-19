@@ -66,7 +66,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "dot": NetworkSpec("dot", "DOT", "Polkadot", "DOT", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="SCALE extrinsic encoding, metadata and runtime version, existential deposit, fee query; no wallet storage or RPC probe either")),
     "atom": NetworkSpec("atom", "ATOM", "Cosmos Hub", "ATOM", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="Protobuf SignDoc signing, account number and sequence, gas simulation, tx-hash recovery; no wallet storage or RPC probe either")),
+        need="Cosmos SDK protobuf TxRaw signing, account-number/sequence handling, simulation-based fees, persisted signed transactions, broadcast and reconciliation.")),
 }
 # Aptos chain IDs (1 mainnet, 2 testnet) come from the Aptos node `chain_id` field (verified read-only).
 
