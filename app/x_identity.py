@@ -138,26 +138,34 @@ async def get_linked_account(telegram_id: int) -> dict | None:
 
 async def fetch_x_profile(username: str) -> dict:
     clean = normalize_username(username)
-    settings = get_settings()
-    api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
-    base_url = str(settings.TWITTERAPI_IO_BASE_URL or "https://api.twitterapi.io").strip().rstrip("/")
-    if not api_key:
-        raise RuntimeError("X profile lookup is temporarily unavailable.")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
-        response = await client.get(
-            f"{base_url}/twitter/user/info",
-            headers={"X-API-Key": api_key},
-            params={"userName": clean},
-        )
-        response.raise_for_status()
-        payload = response.json()
-    if str(payload.get("status", "success")).lower() != "success":
-        raise ValueError("I couldn't find that X account. Check the username and try again.")
-    profile = payload.get("data") or payload.get("user") or payload
+    social_key = str(get_settings().SOCIALDATA_API_KEY or "").strip()
+    twitter_key = str(get_settings().TWITTERAPIS_API_KEY or "").strip()
+    timeout = httpx.Timeout(20, connect=8)
+    profile = None
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        if social_key:
+            response = await client.get(
+                f"https://api.socialdata.tools/twitter/user/{clean}",
+                headers={"Authorization": f"Bearer {social_key}", "Accept": "application/json"},
+            )
+            if response.status_code not in {404, 410}:
+                response.raise_for_status()
+                profile = response.json()
+        if not profile and twitter_key:
+            response = await client.get(
+                "https://api.twitterapis.com/twitter/user/info",
+                headers={"Authorization": f"Bearer {twitter_key}", "Accept": "application/json"},
+                params={"username": clean},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            profile = payload.get("user") or payload.get("data") or payload
+
     if not isinstance(profile, dict) or profile.get("unavailable"):
-        raise ValueError("That X account is unavailable. Check the username and try again.")
-    x_user_id = str(profile.get("id") or profile.get("userId") or "").strip()
-    canonical = str(profile.get("userName") or profile.get("username") or clean).strip().lstrip("@")
+        raise ValueError("I couldn't find that X account. Check the username and try again.")
+    x_user_id = str(profile.get("id_str") or profile.get("id") or profile.get("user_id") or "").strip()
+    canonical = str(profile.get("screen_name") or profile.get("username") or profile.get("userName") or clean).strip().lstrip("@")
     if not x_user_id or not canonical:
         raise ValueError("I couldn't read that X profile. Please try again.")
     return {"x_user_id": x_user_id, "x_username": canonical, "name": str(profile.get("name") or "")}
@@ -222,83 +230,72 @@ async def _tweet_has_reply_from_user(
     base_url: str,
     api_key: str,
 ) -> bool:
-    # Filter at the API so we only download replies from this handle, then
-    # confirm the stable numeric X user ID locally.
     cursor = ""
     seen_tweet_ids: set[str] = set()
-    # Search replies through cursor pagination instead of stopping after the
-    # first five pages. A busy conversation can bury the user's reply deeper.
-    # If the provider still has more pages after this safety cap, return an
-    # inconclusive error rather than incorrectly counting this tweet as a miss.
-    max_pages = 100
-    for page_number in range(max_pages):
-        params = {
-            "query": f"conversation_id:{conversation_id} from:{x_username}",
-            "queryType": "Latest",
-        }
+    for _ in range(100):
+        params = {"query": f"conversation_id:{conversation_id} from:{x_username}", "compact": "1"}
         if cursor:
             params["cursor"] = cursor
         response = await client.get(
-            f"{base_url}/twitter/tweet/advanced_search",
-            headers={"X-API-Key": api_key},
+            f"{base_url}/tweet/advanced_search",
+            headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
             params=params,
         )
         response.raise_for_status()
         payload = response.json()
-        if str(payload.get("status", "success")).lower() != "success":
-            raise RuntimeError(str(payload.get("msg") or "X reply search failed"))
         tweets = payload.get("tweets") or []
         if not tweets:
             return False
         for tweet in tweets:
             if not isinstance(tweet, dict):
                 continue
-            result_id = str(tweet.get("id") or "")
+            result_id = str(tweet.get("id") or tweet.get("id_str") or "")
             if result_id in seen_tweet_ids:
                 continue
             seen_tweet_ids.add(result_id)
             if _profile_author_id(tweet) != str(x_user_id):
                 continue
-            reply_to_id = str(tweet.get("inReplyToId") or tweet.get("in_reply_to_status_id_str") or "")
-            result_conversation_id = str(tweet.get("conversationId") or tweet.get("conversation_id") or "")
-            is_reply = bool(tweet.get("isReply") or reply_to_id)
+            reply_to_id = str(tweet.get("in_reply_to_status_id_str") or tweet.get("in_reply_to_status_id") or tweet.get("inReplyToId") or "")
+            result_conversation_id = str(tweet.get("conversation_id") or tweet.get("conversationId") or "")
+            is_reply = bool(tweet.get("is_reply") or tweet.get("isReply") or reply_to_id)
             belongs_to_conversation = result_conversation_id == str(tweet_id) or reply_to_id == str(tweet_id)
             if is_reply and belongs_to_conversation and result_id != str(tweet_id):
                 return True
-        if not payload.get("has_next_page"):
-            return False
         next_cursor = str(payload.get("next_cursor") or "")
         if not next_cursor or next_cursor == cursor:
-            raise RuntimeError("X reply search pagination returned an invalid cursor")
+            return False
         cursor = next_cursor
     raise RuntimeError("X reply search reached the 100-page safety cap; verification is inconclusive")
 
-
 async def fetch_current_x_username(x_user_id: str) -> str:
-    settings = get_settings()
-    api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
-    base_url = str(settings.TWITTERAPI_IO_BASE_URL or "https://api.twitterapi.io").strip().rstrip("/")
-    if not api_key:
-        raise RuntimeError("TwitterAPI.io API key is not configured")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=8)) as client:
-        response = await client.get(
-            f"{base_url}/twitter/user/batch_info_by_ids",
-            headers={"X-API-Key": api_key},
-            params={"userIds": str(x_user_id)},
-        )
-        response.raise_for_status()
-        payload = response.json()
-    if str(payload.get("status", "success")).lower() != "success":
-        raise RuntimeError(str(payload.get("msg") or "Could not refresh linked X profile"))
-    users = payload.get("users") or []
-    if not users and isinstance(payload.get("data"), dict):
-        users = payload["data"].get("users") or []
-    for user in users:
-        if isinstance(user, dict) and str(user.get("id") or "") == str(x_user_id):
-            username = str(user.get("userName") or "").strip().lstrip("@")
-            if username:
-                return username
-    raise RuntimeError("Linked X account could not be resolved by its stable user ID")
+    social_key = str(get_settings().SOCIALDATA_API_KEY or "").strip()
+    twitter_key = str(get_settings().TWITTERAPIS_API_KEY or "").strip()
+    timeout = httpx.Timeout(20, connect=8)
+    profile = None
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        if social_key:
+            response = await client.get(
+                f"https://api.socialdata.tools/twitter/user/{x_user_id}",
+                headers={"Authorization": f"Bearer {social_key}", "Accept": "application/json"},
+            )
+            if response.status_code not in {404, 410}:
+                response.raise_for_status()
+                profile = response.json()
+        if not profile and twitter_key:
+            response = await client.get(
+                "https://api.twitterapis.com/twitter/user/info_by_id",
+                headers={"Authorization": f"Bearer {twitter_key}", "Accept": "application/json"},
+                params={"user_id": str(x_user_id)},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            profile = payload.get("user") or payload.get("data") or payload
+    if not isinstance(profile, dict):
+        raise RuntimeError("Linked X account could not be resolved by its stable user ID")
+    username = str(profile.get("screen_name") or profile.get("username") or profile.get("userName") or "").strip().lstrip("@")
+    if not username:
+        raise RuntimeError("Linked X account could not be resolved by its stable user ID")
+    return username
 
 async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: datetime | None) -> list[str]:
     if initial:
@@ -327,45 +324,27 @@ async def _sample_tweet_ids(telegram_id: int, *, initial: bool, baseline: dateti
 
 async def _fetch_available_tweet_conversations(
     tweet_ids: list[str],
-    client: httpx.AsyncClient,
-    base_url: str,
-    api_key: str,
+    client: httpx.AsyncClient | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
 ) -> dict[str, str]:
-    settings = get_settings()
-    endpoint = str(settings.TWITTERAPI_IO_TWEET_ENDPOINT or "/twitter/tweets").strip()
-    if not endpoint.startswith("/"):
-        endpoint = "/" + endpoint
-    conversations: dict[str, str] = {}
-    for offset in range(0, len(tweet_ids), 50):
-        batch = tweet_ids[offset:offset + 50]
-        response = await client.get(
-            f"{base_url}{endpoint}",
-            headers={"X-API-Key": api_key},
-            params={"tweet_ids": ",".join(batch)},
-        )
-        response.raise_for_status()
-        payload = response.json()
-        if str(payload.get("status", "success")).lower() != "success":
-            raise RuntimeError(str(payload.get("msg") or "Could not validate submitted tweet links"))
-        for tweet in payload.get("tweets") or []:
-            if not isinstance(tweet, dict):
-                continue
-            tweet_id = str(tweet.get("id") or "")
-            if tweet_id in batch:
-                conversations[tweet_id] = str(tweet.get("conversationId") or tweet_id)
-    return conversations
+    from .twitter import fetch_tweets
 
+    fetched = await fetch_tweets(tweet_ids)
+    return {
+        tweet_id: str(tweet.get("conversation_id") or tweet_id)
+        for tweet_id, tweet in fetched.items()
+    }
 
 async def _verify_sample(tweet_ids: list[str], x_user_id: str, x_username: str) -> dict:
-    settings = get_settings()
-    api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
-    base_url = str(settings.TWITTERAPI_IO_BASE_URL or "https://api.twitterapi.io").strip().rstrip("/")
+    api_key = str(get_settings().TWITTERAPIS_API_KEY or "").strip()
     if not api_key:
-        raise RuntimeError("TwitterAPI.io API key is not configured")
+        raise RuntimeError("TwitterAPIs.com API key is not configured in encrypted settings.")
+    base_url = "https://api.twitterapis.com/twitter"
     semaphore = asyncio.Semaphore(5)
     timeout = httpx.Timeout(25, connect=8)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        available = await _fetch_available_tweet_conversations(tweet_ids, client, base_url, api_key)
+        available = await _fetch_available_tweet_conversations(tweet_ids)
         eligible_ids = list(available)
         if len(eligible_ids) < 10:
             return {
@@ -383,7 +362,11 @@ async def _verify_sample(tweet_ids: list[str], x_user_id: str, x_username: str) 
                     tweet_id, available[tweet_id], x_user_id, x_username,
                     client, base_url, api_key,
                 )
-        results = await asyncio.gather(*(check(tweet_id) for tweet_id in eligible_ids), return_exceptions=True)
+
+        results = await asyncio.gather(
+            *(check(tweet_id) for tweet_id in eligible_ids),
+            return_exceptions=True,
+        )
     errors = [item for item in results if isinstance(item, BaseException)]
     if errors:
         raise RuntimeError(f"{len(errors)} of {len(eligible_ids)} X reply searches failed; verification is inconclusive")
