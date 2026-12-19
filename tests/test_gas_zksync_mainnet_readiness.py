@@ -165,3 +165,27 @@ def test_zksync_validation_evidence_matches_recipient_amount_and_chain():
     assert "receiver" in gas_readiness._evidence_problems(
         purchase, wrong_receiver, "0x" + "11" * 20, chain["hash"]
     )
+
+
+
+def test_manual_zksync_mainnet_toggle_is_super_admin_only_and_skips_readiness(monkeypatch):
+    calls = []
+
+    async def fake_mutate(network, environment, action, actor, fn, *, expect_rev=None):
+        calls.append((network, environment, action, actor, fn({})))
+
+    monkeypatch.setattr(gas_readiness, "_mutate", fake_mutate)
+    monkeypatch.setattr(gas_readiness, "_require_super_admin", lambda actor: int(actor))
+
+    asyncio.run(gas_readiness.set_manual_enabled("zksync", "mainnet", 123, True))
+    asyncio.run(gas_readiness.set_manual_enabled("zksync", "mainnet", 123, False))
+
+    assert calls[0][2] == "manual_enable" and calls[0][4]["locked"] is False
+    assert calls[1][2] == "manual_disable" and calls[1][4]["locked"] is True
+
+
+@pytest.mark.parametrize("network,environment", [("aptos", "mainnet"), ("zksync", "testnet")])
+def test_manual_toggle_is_limited_to_zksync_mainnet(monkeypatch, network, environment):
+    monkeypatch.setattr(gas_readiness, "_require_super_admin", lambda actor: int(actor))
+    with pytest.raises(gas_readiness.ReadinessError):
+        asyncio.run(gas_readiness.set_manual_enabled(network, environment, 123, True))
