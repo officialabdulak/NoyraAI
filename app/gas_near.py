@@ -277,9 +277,21 @@ async def _near_protocol_fee(client, url: str, receiver_id: str) -> tuple[int, i
     prepaid_gas = receipt_exec + transfer_exec
     receipt_gas_price = max(gas_price, min_purchase_price)
     fee_yocto = send_gas * gas_price + prepaid_gas * receipt_gas_price
-    # Transfers to a new implicit account also incur the protocol account
-    # creation charge. Include it conservatively whenever the receiver is 64 hex chars.
+    # A transfer to a new implicit account is expanded by the protocol into
+    # CreateAccount + Transfer + AddFullAccessKey, plus account_creation_charge.
     if len(receiver_id) == 64 and all(ch in "0123456789abcdef" for ch in receiver_id.lower()):
+        for cost_name in ("create_account_cost",):
+            action_cost = actions.get(cost_name) or {}
+            if action_cost.get("send_not_sir") is None or action_cost.get("execution") is None:
+                raise RuntimeError("NEAR protocol configuration omitted implicit-account creation costs.")
+            fee_yocto += int(action_cost["send_not_sir"]) * gas_price
+            fee_yocto += int(action_cost["execution"]) * receipt_gas_price
+        add_key = actions.get("add_key_cost") or {}
+        full_access = add_key.get("full_access_cost") or {}
+        if full_access.get("send_not_sir") is None or full_access.get("execution") is None:
+            raise RuntimeError("NEAR protocol configuration omitted implicit-account access-key costs.")
+        fee_yocto += int(full_access["send_not_sir"]) * gas_price
+        fee_yocto += int(full_access["execution"]) * receipt_gas_price
         fee_yocto += int(protocol.get("account_creation_charge") or 0)
     return fee_yocto, gas_price
 
