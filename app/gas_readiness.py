@@ -324,7 +324,8 @@ class ZkSyncProbe:
     async def _w3(self, environment: str):
         from . import gas_networks
 
-        chain_id = NETWORKS["zksync"].chain_ids[environment]
+        env = check_environment(environment)
+        chain_id = NETWORKS["zksync"].chain_ids[env]
         w3, _ = await gas_networks.evm_native_gas_adapter._web3("ETH", chain_id, readiness_check=True)
         return w3
 
@@ -361,14 +362,23 @@ class ZkSyncProbe:
 
         w3 = await self._w3("testnet")
         receipt = await asyncio.to_thread(w3.eth.get_transaction_receipt, tx_hash)
+        transaction = await asyncio.to_thread(w3.eth.get_transaction, tx_hash)
         latest = int(await asyncio.to_thread(lambda: w3.eth.block_number))
         gas_used = int(receipt.get("gasUsed", 0))
         price = int(receipt.get("effectiveGasPrice", 0))
+        block_number = int(receipt.get("blockNumber", latest))
+        tx_chain_id = int(transaction.get("chainId", 0))
+        receiver = transaction.get("to")
         return {
-            "success": int(receipt.get("status", 0)) == 1,
+            "success": int(receipt.get("status", 0)) == 1
+                and tx_chain_id == NETWORKS["zksync"].chain_ids["testnet"]
+                and receiver is not None,
             "hash": Web3.to_hex(receipt.get("transactionHash")).lower(),
             "sender": Web3.to_checksum_address(receipt.get("from")),
-            "confirmations": max(0, latest - int(receipt.get("blockNumber", latest))),
+            "receiver": Web3.to_checksum_address(receiver) if receiver else "",
+            "amount_native": Decimal(int(transaction.get("value", 0))) / gas_networks.WEI_PER_NATIVE,
+            "chain_id": tx_chain_id,
+            "confirmations": max(0, latest - block_number + 1),
             "fee_native": Decimal(gas_used * price) / gas_networks.WEI_PER_NATIVE,
         }
 
@@ -627,6 +637,15 @@ def _evidence_problems(purchase: dict[str, Any] | None, chain: dict[str, Any], w
             return "The NEAR validation transaction receiver does not match the completed purchase."
         if Decimal(str(chain.get("amount_native") or 0)) != Decimal(str(purchase.get("native_amount") or 0)):
             return "The NEAR validation transaction amount does not match the completed purchase."
+    elif int(purchase.get("chain_id") or 0) == NETWORKS["zksync"].chain_ids["testnet"]:
+        if int(chain.get("chain_id") or 0) != NETWORKS["zksync"].chain_ids["testnet"]:
+            return "The zkSync validation transaction belongs to the wrong chain."
+        if str(chain.get("receiver") or "").lower() != str(purchase.get("destination_address") or "").lower():
+            return "The zkSync validation transaction receiver does not match the completed purchase."
+        if Decimal(str(chain.get("amount_native") or 0)) != Decimal(str(purchase.get("native_amount") or 0)):
+            return "The zkSync validation transaction amount does not match the completed purchase."
+        if int(chain.get("confirmations", 0)) < TESTNET_CONFIRMATIONS:
+            return f"The validation transaction has fewer than {TESTNET_CONFIRMATIONS} confirmations."
     elif int(chain.get("confirmations", 0)) < TESTNET_CONFIRMATIONS:
         return f"The validation transaction has fewer than {TESTNET_CONFIRMATIONS} confirmations."
     recorded = purchase.get("actual_network_fee_native")
