@@ -90,6 +90,33 @@ def _near_keypair(private_key: str) -> Keypair:
         raise GasWalletValidationError("That NEAR Ed25519 private key is invalid.") from exc
 
 
+
+def _bech32_decode(value: str) -> tuple[str, bytes]:
+    alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    address = str(value or "").strip()
+    if not address or len(address) > 90 or (address.lower() != address and address.upper() != address):
+        raise GasWalletValidationError("That Bech32 address has invalid casing or length.")
+    address = address.lower()
+    separator = address.rfind("1")
+    if separator < 1 or separator + 7 > len(address):
+        raise GasWalletValidationError("That Bech32 address is malformed.")
+    hrp = address[:separator]
+    try:
+        data = [alphabet.index(char) for char in address[separator + 1:]]
+    except ValueError as exc:
+        raise GasWalletValidationError("That Bech32 address contains invalid characters.") from exc
+    expanded = [ord(char) >> 5 for char in hrp] + [0] + [ord(char) & 31 for char in hrp]
+    if _bech32_polymod(expanded + data) != 1:
+        raise GasWalletValidationError("That Bech32 address checksum is invalid.")
+    return hrp, bytes(_convert_bits(bytes(data[:-6]), 5, 8, pad=False))
+
+
+def validate_cardano_destination(destination: str) -> str:
+    hrp, payload = _bech32_decode(destination)
+    if hrp != "addr_test" or len(payload) not in {29, 57} or payload[0] >> 4 not in {0, 2, 4, 6}:
+        raise GasWalletValidationError("Enter a valid Cardano Preprod address.")
+    return str(destination).strip().lower()
+
 def validate_non_evm_wallet(network: str, private_key: str) -> str:
     """Validate supported chain keys and derive their public address/key.
 
