@@ -20,14 +20,14 @@ class FakeAdapter:
             raise GasNetworkError("bad destination")
         return destination
 
-    async def estimate_transfer(self, asset, **kwargs):
+    async def estimate_transfer(self, asset, destination, amount, **kwargs):
         return SimpleNamespace(
             asset=asset,
-            destination_address="test:receiver",
+            destination_address=destination,
             network_fee_native=Decimal("0.01"),
         )
 
-    async def prepare_transfer(self, asset, **kwargs):
+    async def prepare_transfer(self, asset, destination, amount, **kwargs):
         self.events.append("prepare")
         return PreparedNativeTransfer(
             transaction_id="ABC123",
