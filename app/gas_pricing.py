@@ -30,6 +30,7 @@ ASSETS: dict[str, dict[str, Any]] = {
     "CELO": {"coingecko_id": "celo", "decimals": 18, "network": "Celo"},
     "MNT": {"coingecko_id": "mantle", "decimals": 18, "network": "Mantle"},
     "S": {"coingecko_id": "sonic-3", "decimals": 18, "network": "Sonic"},
+    "SEI": {"coingecko_id": "sei-network", "decimals": 18, "network": "Sei"},
 }
 
 
