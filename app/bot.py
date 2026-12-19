@@ -5366,49 +5366,47 @@ async def admin_gas_evm_diagnostics(call: CallbackQuery):
         logger.warning("[GAS EVM DIAGNOSTICS] Read-only check failed.", exc_info=True)
         await _gas_edit_text(
             call.message,
-            "<b>EVM diagnostics could not complete.</b>\\n\\nNo settings or wallet data were changed.",
+            "<b>EVM diagnostics could not complete.</b>\n\nNo settings or wallet data were changed.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
         return
 
-    lines = [
+    intro = [
         "<b>EVM Gas Network Diagnostics</b>",
-        "",
         "Read-only RPC, chain ID, public wallet address and native balance checks.",
         "No signing, broadcast, quote creation or settings changes.",
         "",
     ]
+    records = []
     for item in reports:
         status = "✓ RPC" if item.get("rpc_ok") else "✗ RPC"
         chain = item.get("observed_chain_id", item["chain_id"])
-        lines.append(
-            f"<b>{html.escape(item['network'])} · {item['environment'].upper()}</b> — "
-            f"{status} · chain {chain}"
-        )
+        record = [
+            f"<b>{html.escape(item['network'])} · {item['environment'].upper()}</b> — {status} · chain {chain}"
+        ]
         if item.get("wallet_address"):
-            lines.append(f"Wallet: <code>{html.escape(item['wallet_address'])}</code>")
+            record.append(f"Wallet: <code>{html.escape(item['wallet_address'])}</code>")
         else:
-            lines.append("Wallet: not configured / unavailable")
+            record.append("Wallet: not configured / unavailable")
         if item.get("balance") is not None:
-            lines.append(f"Balance: <code>{html.escape(item['balance'])} {html.escape(item['asset'])}</code>")
+            record.append(f"Balance: <code>{html.escape(item['balance'])} {html.escape(item['asset'])}</code>")
         if item.get("error"):
-            lines.append(f"Note: {html.escape(str(item['error'])[:120])}")
-        lines.append("")
+            record.append(f"Note: {html.escape(str(item['error'])[:120])}")
+        records.append("\n".join(record))
 
-    # Telegram messages are limited to 4096 characters. Keep every result,
-    # splitting only between network records.
+    # Telegram messages are limited to 4096 characters; split only between networks.
     chunks = []
-    current = []
-    for line in lines:
-        candidate = "\\n".join(current + [line])
-        if len(candidate) > 3400 and current:
-            chunks.append("\\n".join(current))
-            current = [line]
+    current = "\n".join(intro)
+    for record in records:
+        candidate = current + "\n\n" + record
+        if len(candidate) > 3400 and current != "\n".join(intro):
+            chunks.append(current)
+            current = record
         else:
-            current.append(line)
+            current = candidate
     if current:
-        chunks.append("\\n".join(current))
+        chunks.append(current)
 
     await _gas_edit_text(
         call.message,
