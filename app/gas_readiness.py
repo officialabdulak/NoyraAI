@@ -62,7 +62,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Borsh transaction signing, access-key nonce and block-hash handling, fee estimation, tx-status recovery (no SDK)")),
     "ada": NetworkSpec("ada", "ADA", "Cardano", "ADA", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="UTXO selection, CBOR transaction build, min-ADA and fee calculation, Ed25519 signing, UTXO-aware recovery; no wallet storage or RPC probe either")),
+        need="Cardano payment-key derivation, UTXO selection, CBOR transaction construction, min-ADA and fee calculation, signing, submit and UTXO-aware recovery.")),
     "dot": NetworkSpec("dot", "DOT", "Polkadot", "DOT", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="SCALE extrinsic encoding, metadata and runtime version, existential deposit, fee query; no wallet storage or RPC probe either")),
     "atom": NetworkSpec("atom", "ATOM", "Cosmos Hub", "ATOM", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
