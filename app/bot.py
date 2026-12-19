@@ -5329,6 +5329,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             *non_evm_probe_rows,
             [InlineKeyboardButton(style="success", text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
             [InlineKeyboardButton(style="success", text=("Disable zkSync Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "zksync", "mainnet") else "Enable zkSync Mainnet"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
+            [InlineKeyboardButton(style="success", text=("Disable Aptos Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "mainnet") else "Enable Aptos Mainnet"), callback_data="reply_admin:gas_aptos_mainnet_toggle")],
+            [InlineKeyboardButton(style="success", text=("Disable Aptos Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "testnet") else "Enable Aptos Testnet"), callback_data="reply_admin:gas_aptos_testnet_toggle")],
             [InlineKeyboardButton(style="success", text="Coming Soon Network Readiness", callback_data="gasr:list")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
@@ -5361,6 +5363,26 @@ async def admin_gas_zksync_mainnet_toggle(call: CallbackQuery):
     except Exception:
         logger.exception("[GAS ZKSYNC] Manual Mainnet toggle failed.")
         await call.answer("Could not change zkSync Mainnet state.", show_alert=True)
+
+
+@router.callback_query(F.data.in_({"reply_admin:gas_aptos_mainnet_toggle", "reply_admin:gas_aptos_testnet_toggle"}))
+async def admin_gas_aptos_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin" or not gas_readiness.is_super_admin(call.from_user.id):
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    environment = "mainnet" if call.data.endswith("_mainnet_toggle") else "testnet"
+    try:
+        state = await gas_readiness.load_state()
+        currently_enabled = gas_readiness.is_unlocked(state, "aptos", environment)
+        await gas_readiness.set_manual_enabled("aptos", environment, call.from_user.id, not currently_enabled)
+        await _show_gas_wallet_admin(call)
+        await call.answer(
+            f"Aptos {environment.title()} enabled." if not currently_enabled else f"Aptos {environment.title()} disabled.",
+            show_alert=True,
+        )
+    except Exception:
+        logger.exception("[GAS APTOS] Manual %s toggle failed.", environment)
+        await call.answer("Could not change Aptos network state.", show_alert=True)
 
 
 @router.callback_query(F.data == "reply_admin:gas_purchases_toggle")
@@ -5492,8 +5514,8 @@ async def admin_gasr_list(call: CallbackQuery):
     state = gas_readiness.cached_state()
     rows = []
     for key, spec in gas_readiness.NETWORKS.items():
-        if key == "zksync":
-            continue  # zkSync Mainnet has its own direct ON/OFF control in Gas Wallet Settings.
+        if key in {"zksync", "aptos"}:
+            continue  # zkSync and Aptos have direct ON/OFF controls in Gas Wallet Settings.
         rows.append([
             InlineKeyboardButton(
                 style="success",
@@ -9774,7 +9796,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "MONAD": {"name": "Monad", "asset": "MON", "chain_id": 143, "aliases": ("monad chain",), "enabled": True},
     "HYPEREVM": {"name": "HyperEVM", "asset": "HYPE", "chain_id": 999, "aliases": ("hyper evm",), "enabled": True},
     "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
-    "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
+    "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": True},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
     "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": True},
     "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": True},
