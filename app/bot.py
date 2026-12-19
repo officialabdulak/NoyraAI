@@ -5268,7 +5268,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
     multichain_rows = []
     for network_key, network_label in (
         ("opbnb", "opBNB"), ("cronos", "Cronos"), ("berachain", "Berachain"),
-        ("monad", "Monad"), ("hyperevm", "HyperEVM"),
+        ("monad", "Monad"), ("hyperevm", "HyperEVM"), ("sei", "Sei EVM"),
     ):
         multichain_rows.append([
             InlineKeyboardButton(
@@ -5285,7 +5285,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
     non_evm_rows = []
     for network_key, network_label in (
         ("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"),
-        ("near", "NEAR"), ("sei", "Sei"),
+        ("near", "NEAR"),
     ):
         non_evm_rows.append([
             InlineKeyboardButton(style="success", text=f"{network_label} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
@@ -5366,7 +5366,7 @@ async def admin_gas_multichain_wallet_key(call: CallbackQuery):
         await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
         return
     parts = call.data.split(":")
-    if len(parts) != 4 or parts[2] not in {"opbnb", "cronos", "berachain", "monad", "hyperevm"} or parts[3] not in {"mainnet", "testnet"}:
+    if len(parts) != 4 or parts[2] not in {"opbnb", "cronos", "berachain", "monad", "hyperevm", "sei"} or parts[3] not in {"mainnet", "testnet"}:
         await call.answer("Invalid network wallet selection.", show_alert=True)
         return
     key_id = f"{parts[2]}:{parts[3]}"
@@ -9428,7 +9428,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "BLAST": {"name": "Blast", "asset": "ETH", "chain_id": 81457, "aliases": ("blast mainnet",), "enabled": True},
     "SONIC": {"name": "Sonic", "asset": "S", "chain_id": 146, "aliases": ("sonic chain",), "enabled": True},
     "FANTOM": {"name": "Fantom Opera", "asset": "FTM", "aliases": ("fantom", "opera"), "enabled": False},
-    "SEI": {"name": "Sei", "asset": "SEI", "aliases": ("sei network",), "enabled": False},
+    "SEI": {"name": "Sei", "asset": "SEI", "chain_id": 1329, "aliases": ("sei network",), "enabled": True},
     "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
     "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
@@ -9572,7 +9572,11 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         return
     chain_id = network_choice.get("chain_id")
     testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
-    if chain_id is None and testnet_mode and asset == "ETH":
+    if network_id == "SEI" and testnet_mode:
+        chain_id = 1328
+    if network_id == "SEI" and testnet_mode:
+        network_label = "Sei Testnet"
+    elif chain_id is None and testnet_mode and asset == "ETH":
         network_label = "Ethereum Sepolia"
     elif chain_id is None and testnet_mode and asset == "BNB":
         network_label = "BNB Smart Chain Testnet"
@@ -14615,7 +14619,7 @@ async def _handle_pending_admin_action(
             await _gas_answer(message, "Non-EVM Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
             return True
         parts = action.split(":")
-        if len(parts) != 3 or parts[1] not in {"tron", "sui", "aptos", "near", "sei"} or parts[2] not in {"mainnet", "testnet"}:
+        if len(parts) != 3 or parts[1] not in {"tron", "sui", "aptos", "near"} or parts[2] not in {"mainnet", "testnet"}:
             _pending_admin_actions.pop(message.from_user.id, None)
             return False
         network, environment = parts[1], parts[2]
