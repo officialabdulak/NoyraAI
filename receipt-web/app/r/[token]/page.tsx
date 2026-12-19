@@ -48,7 +48,6 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
 
   return (
     <main className="receipt-screen">
-      <div className="printer-slot" aria-hidden="true" />
       <div className="ticket-feed">
         <div className="ticket-feed-inner">
           <article className="ticket" id="gas-receipt">
@@ -95,6 +94,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
           </article>
         </div>
       </div>
+      <div className="printer-slot" aria-hidden="true" />
       <PrintButton receipt={{
         logo: logoDataUrl, network: networkBrand.name, asset: receipt.asset,
         delivered: amount(receipt.native_amount, receipt.asset), date: dateLabel,
