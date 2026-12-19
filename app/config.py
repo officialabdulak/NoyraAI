@@ -90,10 +90,9 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-2.5-flash"
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com"
 
-    # TwitterAPI.io fallback
-    TWITTERAPI_IO_API_KEY: str = ""
-    TWITTERAPI_IO_BASE_URL: str = "https://api.twitterapi.io"
-    TWITTERAPI_IO_TWEET_ENDPOINT: str = "/twitter/tweets"
+    # X data providers; API keys are stored encrypted in Neon runtime config.
+    SOCIALDATA_API_KEY: str = ""
+    TWITTERAPIS_API_KEY: str = ""
 
     # Deterministic reply quality thresholds
     MAX_SEQUENCE_SIMILARITY: float = 0.78
