@@ -14050,7 +14050,8 @@ async def reply_admin_provider_api_key(call: CallbackQuery):
     provider = call.data.rsplit(":", 1)[-1]
     providers = {
         "deepseek": ("deepseek_api_key", "DeepSeek"),
-        "twitterapi": ("twitterapi_api_key", "TwitterAPI.io"),
+        "socialdata": ("socialdata_api_key", "SocialData"),
+        "twitterapis": ("twitterapis_api_key", "TwitterAPIs.com"),
         "coingecko": ("coingecko_api_key", "CoinGecko"),
     }
     if provider not in providers:
@@ -14125,6 +14126,8 @@ async def reply_admin_status(
         f"<b>Oaaketh System Bot:</b> {html.escape(oaaketh_runtime_status)} · Token {'saved' if oaaketh_token_saved else 'missing'}\n"
         f"<b>Owlet API:</b> {'Configured' if owlet_client.configured else 'Not configured'} (encrypted)\n"
         f"<b>Really Simple Social API:</b> {'Configured' if rss_client.configured else 'Not configured'} (encrypted)\n"
+        f"<b>SocialData API:</b> {'Configured' if str(get_settings().SOCIALDATA_API_KEY or '').strip() else 'Not configured'} (encrypted)\n"
+        f"<b>TwitterAPIs.com API:</b> {'Configured' if str(get_settings().TWITTERAPIS_API_KEY or '').strip() else 'Not configured'} (encrypted)\n"
         f"<b>CoinGecko API:</b> {'Configured' if str(get_settings().COINGECKO_API_KEY or '').strip() else 'Not configured'} (encrypted)\n"
         f"<b>EVM Gas Hot Wallet:</b> {'Configured' if str(get_settings().GAS_WALLET_PRIVATE_KEY or '').strip() else 'Not configured'} (encrypted)\n"
         f"<b>Gas Network:</b> {'TESTNET' if gas_testnet_enabled else 'MAINNET'} (encrypted)\n"
@@ -14139,9 +14142,10 @@ async def reply_admin_status(
     if role == "super_admin":
         rows.append([
             InlineKeyboardButton(style="success", text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
-            InlineKeyboardButton(style="success", text="TwitterAPI.io API", callback_data="reply_admin:api_key:twitterapi"),
+            InlineKeyboardButton(style="success", text="SocialData API", callback_data="reply_admin:api_key:socialdata"),
         ])
         rows.append([
+            InlineKeyboardButton(style="success", text="TwitterAPIs.com API", callback_data="reply_admin:api_key:twitterapis"),
             InlineKeyboardButton(style="success", text="CoinGecko API", callback_data="reply_admin:api_key:coingecko"),
         ])
     if role == "super_admin":
@@ -14871,7 +14875,7 @@ async def _handle_pending_admin_action(
         )
         return True
 
-    if action in {"deepseek_api_key", "twitterapi_api_key", "coingecko_api_key"}:
+    if action in {"deepseek_api_key", "socialdata_api_key", "twitterapis_api_key", "coingecko_api_key"}:
         if role != "super_admin":
             _pending_admin_actions.pop(message.from_user.id, None)
             return False
@@ -14887,7 +14891,8 @@ async def _handle_pending_admin_action(
             return True
         setting_key, label = {
             "deepseek_api_key": ("DEEPSEEK_API_KEY", "DeepSeek"),
-            "twitterapi_api_key": ("TWITTERAPI_IO_API_KEY", "TwitterAPI.io"),
+            "socialdata_api_key": ("SOCIALDATA_API_KEY", "SocialData"),
+            "twitterapis_api_key": ("TWITTERAPIS_API_KEY", "TwitterAPIs.com"),
             "coingecko_api_key": ("COINGECKO_API_KEY", "CoinGecko"),
         }[action]
         _pending_admin_actions.pop(message.from_user.id, None)

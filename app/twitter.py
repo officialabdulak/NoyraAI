@@ -21,14 +21,14 @@ logger = logging.getLogger(__name__)
 
 # Keep provider requests comfortably sized. This is intentionally
 # conservative and can be raised later if the provider account allows it.
-TWITTERAPI_BATCH_SIZE = 50
+X_DATA_BATCH_SIZE = 100
 
 # Multiple fallback batches may run concurrently for very large inputs.
-TWITTERAPI_BATCH_CONCURRENCY = 2
+X_DATA_BATCH_CONCURRENCY = 2
 
 # Temporary provider/network failures should not kill an entire large batch.
-TWITTERAPI_MAX_ATTEMPTS = 3
-TWITTERAPI_RETRY_BASE_SECONDS = 1.0
+X_DATA_MAX_ATTEMPTS = 3
+X_DATA_RETRY_BASE_SECONDS = 1.0
 
 
 @dataclass
@@ -142,452 +142,236 @@ def _chunks(
         ]
 
 
-class TwitterApiIo:
-    """
-    TwitterAPI.io fallback adapter.
+class SocialDataProvider:
+    """SocialData X-data adapter with documented 100-ID batch lookup."""
 
-    Single lookups still work through fetch_tweet(), while large Reply Bot
-    batches use fetch_tweets() so many tweet IDs can be retrieved per HTTP
-    request instead of making one request for every tweet.
-    """
+    BASE_URL = "https://api.socialdata.tools"
 
     def __init__(self):
-        settings = get_settings()
+        self.api_key = str(get_settings().SOCIALDATA_API_KEY or "").strip()
 
-        self.api_key = (
-            settings.TWITTERAPI_IO_API_KEY
-        )
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key)
 
-        self.base_url = (
-            settings.TWITTERAPI_IO_BASE_URL
-            .strip()
-            .rstrip("/")
-        )
+    @staticmethod
+    def _headers(api_key: str) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
 
-        self.endpoint = (
-            settings.TWITTERAPI_IO_TWEET_ENDPOINT
-            .strip()
-        )
+    async def fetch_tweet(self, tweet_id: str) -> dict | None:
+        if not self.configured:
+            return None
+        timeout = httpx.Timeout(30.0, connect=10.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(1, X_DATA_MAX_ATTEMPTS + 1):
+                try:
+                    response = await client.get(
+                        f"{self.BASE_URL}/twitter/tweets/{tweet_id}",
+                        headers=self._headers(self.api_key),
+                    )
+                    if response.status_code == 429 or response.status_code >= 500:
+                        if attempt < X_DATA_MAX_ATTEMPTS:
+                            await asyncio.sleep(X_DATA_RETRY_BASE_SECONDS * attempt)
+                            continue
+                    response.raise_for_status()
+                    return _normalize_tweet_response(response.json(), {str(tweet_id)}).get(str(tweet_id))
+                except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500 and exc.response.status_code != 429:
+                        logger.warning("[SOCIALDATA] Tweet lookup rejected for %s: HTTP %s", tweet_id, exc.response.status_code)
+                        return None
+                    if attempt == X_DATA_MAX_ATTEMPTS:
+                        logger.warning("[SOCIALDATA] Tweet lookup failed for %s: %s", tweet_id, exc)
+        return None
 
-    def _request_config(
-        self,
-    ) -> tuple[str, dict]:
-        if not self.api_key:
-            raise RuntimeError(
-                "TWITTERAPI_IO_API_KEY is not configured"
-            )
-
-        if not self.base_url:
-            raise RuntimeError(
-                "TWITTERAPI_IO_BASE_URL is not configured"
-            )
-
-        if not self.endpoint:
-            raise RuntimeError(
-                "TWITTERAPI_IO_TWEET_ENDPOINT is not configured"
-            )
-
-        endpoint = self.endpoint
-
-        if not endpoint.startswith("/"):
-            endpoint = (
-                f"/{endpoint}"
-            )
-
-        return (
-            f"{self.base_url}{endpoint}",
-            {
-                "X-API-Key": self.api_key,
-            },
-        )
-
-    async def fetch_tweet(
-        self,
-        tweet_id: str,
-    ) -> dict:
-        results = await self.fetch_tweets(
-            [
-                str(tweet_id)
-            ]
-        )
-
-        tweet = results.get(
-            str(tweet_id)
-        )
-
-        if not tweet:
-            raise RuntimeError(
-                "Tweet not found in TwitterAPI.io response"
-            )
-
-        return tweet
-
-    async def fetch_tweets(
-        self,
-        tweet_ids: list[str],
-    ) -> dict[str, dict]:
-        """
-        Fetch many tweet IDs efficiently and resiliently.
-
-        IDs are deduplicated and chunked. Provider calls are deliberately
-        bounded, retried for temporary failures, and isolated so one failed
-        chunk cannot make every tweet in a large batch fail.
-        """
-        clean_ids: list[str] = []
-        seen: set[str] = set()
-
-        for tweet_id in tweet_ids:
-            value = str(
-                tweet_id
-            ).strip()
-
-            if (
-                not value
-                or value in seen
-            ):
-                continue
-
-            seen.add(
-                value
-            )
-
-            clean_ids.append(
-                value
-            )
-
+    async def fetch_tweets(self, tweet_ids: list[str]) -> dict[str, dict]:
+        if not self.configured:
+            return {}
+        clean_ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
         if not clean_ids:
             return {}
 
-        url, headers = (
-            self._request_config()
-        )
-
-        semaphore = asyncio.Semaphore(
-            TWITTERAPI_BATCH_CONCURRENCY
-        )
-
-        timeout = httpx.Timeout(
-            30.0,
-            connect=10.0,
-        )
-
-        async with httpx.AsyncClient(
-            timeout=timeout
-        ) as client:
-
-            async def fetch_chunk(
-                ids: list[str],
-            ) -> dict[str, dict]:
-                async with semaphore:
-                    last_error: Exception | None = None
-
-                    for attempt in range(
-                        1,
-                        TWITTERAPI_MAX_ATTEMPTS + 1,
-                    ):
-                        try:
-                            response = await client.get(
-                                url,
-                                headers=headers,
-                                params={
-                                    "tweet_ids": ",".join(
-                                        ids
-                                    ),
-                                },
-                            )
-
-                            if (
-                                response.status_code == 429
-                                or response.status_code >= 500
-                            ):
-                                retry_after = response.headers.get(
-                                    "Retry-After"
-                                )
-
-                                try:
-                                    delay = float(
-                                        retry_after
-                                    )
-                                except (
-                                    TypeError,
-                                    ValueError,
-                                ):
-                                    delay = (
-                                        TWITTERAPI_RETRY_BASE_SECONDS
-                                        * attempt
-                                    )
-
-                                if (
-                                    attempt
-                                    < TWITTERAPI_MAX_ATTEMPTS
-                                ):
-                                    await asyncio.sleep(
-                                        max(
-                                            0.5,
-                                            delay,
-                                        )
-                                    )
-                                    continue
-
-                            response.raise_for_status()
-
-                            data = response.json()
-
-                            return self._extract_tweets(
-                                data,
-                                set(ids),
-                            )
-
-                        except (
-                            httpx.RequestError,
-                            httpx.HTTPStatusError,
-                            ValueError,
-                        ) as exc:
-                            last_error = exc
-
-                            if (
-                                attempt
-                                < TWITTERAPI_MAX_ATTEMPTS
-                            ):
-                                await asyncio.sleep(
-                                    TWITTERAPI_RETRY_BASE_SECONDS
-                                    * attempt
-                                )
-                                continue
-
-                    logger.warning(
-                        "[TWITTERAPI] Batch fetch failed for %s IDs: %s",
-                        len(ids),
-                        last_error,
-                    )
-                    return {}
-
-            tasks = [
-                asyncio.create_task(
-                    fetch_chunk(
-                        chunk
-                    )
-                )
-                for chunk in _chunks(
-                    clean_ids,
-                    TWITTERAPI_BATCH_SIZE,
-                )
-            ]
-
-            parts = await asyncio.gather(
-                *tasks,
-                return_exceptions=True,
-            )
-
         output: dict[str, dict] = {}
-
-        for part in parts:
-            if isinstance(
-                part,
-                Exception,
-            ):
-                logger.warning(
-                    "[TWITTERAPI] Isolated batch task failed: %s",
-                    part,
-                )
-                continue
-
-            output.update(
-                part
-            )
-
+        timeout = httpx.Timeout(30.0, connect=10.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for chunk in _chunks(clean_ids, 100):
+                for attempt in range(1, 4):
+                    try:
+                        response = await client.post(
+                            f"{self.BASE_URL}/twitter/tweets-by-ids",
+                            headers=self._headers(self.api_key),
+                            json={"ids": chunk},
+                        )
+                        if response.status_code == 429 or response.status_code >= 500:
+                            if attempt < 3:
+                                await asyncio.sleep(float(attempt))
+                                continue
+                        response.raise_for_status()
+                        data = response.json()
+                        output.update(_normalize_tweet_response(data, set(chunk)))
+                        break
+                    except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+                        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500 and exc.response.status_code != 429:
+                            logger.warning("[SOCIALDATA] Batch lookup rejected (%s IDs): HTTP %s", len(chunk), exc.response.status_code)
+                            break
+                        if attempt == 3:
+                            logger.warning("[SOCIALDATA] Batch lookup failed (%s IDs): %s", len(chunk), exc)
+                        else:
+                            await asyncio.sleep(float(attempt))
         return output
 
-    @classmethod
-    def _extract_tweets(
-        cls,
-        data,
-        requested_ids: set[str],
-    ) -> dict[str, dict]:
-        candidates = (
-            cls._collect_candidates(
-                data
-            )
-        )
 
-        output: dict[
-            str,
-            dict,
-        ] = {}
+class TwitterAPIsProvider:
+    """TwitterAPIs.com single-tweet lookup adapter."""
 
-        for item in candidates:
-            if not isinstance(
-                item,
-                dict,
-            ):
-                continue
+    ENDPOINT = "https://api.twitterapis.com/twitter/tweet/detail"
 
-            item_id = str(
-                item.get("id")
-                or item.get("tweet_id")
-                or item.get("tweetId")
-                or item.get("id_str")
-                or ""
-            ).strip()
+    def __init__(self):
+        self.api_key = str(get_settings().TWITTERAPIS_API_KEY or "").strip()
 
-            if (
-                not item_id
-                or item_id not in requested_ids
-            ):
-                continue
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key)
 
-            text = (
-                item.get("text")
-                or item.get("full_text")
-                or item.get("tweet_text")
-                or item.get("fullText")
-            )
-
-            if not text:
-                continue
-
-            author = (
-                item.get("author")
-                or item.get("user")
-                or item.get("user_info")
-                or {}
-            )
-
-            username = (
-                item.get("username")
-                or item.get("author_username")
-                or item.get("userName")
-            )
-
-            if (
-                not username
-                and isinstance(
-                    author,
-                    dict,
-                )
-            ):
-                username = (
-                    author.get("userName")
-                    or author.get("username")
-                    or author.get("screen_name")
-                )
-
-            clean_username = str(
-                username
-                or ""
-            ).strip().lstrip("@")
-
-            output[
-                item_id
-            ] = {
-                "tweet_id": item_id,
-                "text": str(
-                    text
-                ),
-                "username": clean_username,
-                "tweet_url": canonical_tweet_url(
-                    clean_username,
-                    item_id,
-                ),
-                "likes": int(item.get("likeCount") or item.get("favorite_count") or item.get("likes") or 0),
-                "replies": int(item.get("replyCount") or item.get("reply_count") or item.get("replies") or 0),
-                "views": int(item.get("viewCount") or item.get("view_count") or item.get("views") or 0),
-            }
-
-        return output
-
-    @classmethod
-    def _extract_tweet(
-        cls,
-        data,
-        tweet_id: str,
-    ) -> dict | None:
-        return cls._extract_tweets(
-            data,
-            {
-                str(tweet_id)
-            },
-        ).get(
-            str(tweet_id)
-        )
-
-    @staticmethod
-    def _collect_candidates(
-        data,
-    ) -> list[dict]:
-        """
-        Recursively collect likely tweet objects from common provider
-        envelopes without depending on only one response shape.
-        """
-        output: list[dict] = []
-
-        def walk(
-            value,
-            depth: int = 0,
-        ) -> None:
-            if depth > 5:
-                return
-
-            if isinstance(
-                value,
-                list,
-            ):
-                for item in value:
-                    walk(
-                        item,
-                        depth + 1,
+    async def fetch_tweet(self, tweet_id: str) -> dict | None:
+        if not self.configured:
+            return None
+        timeout = httpx.Timeout(30.0, connect=10.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(1, 4):
+                try:
+                    response = await client.get(
+                        self.ENDPOINT,
+                        headers={
+                            "Authorization": f"Bearer {self.api_key}",
+                            "Accept": "application/json",
+                        },
+                        params={"id": str(tweet_id)},
                     )
-                return
+                    if response.status_code == 429 or response.status_code >= 500:
+                        if attempt < 3:
+                            await asyncio.sleep(float(attempt))
+                            continue
+                    response.raise_for_status()
+                    return _normalize_tweet_response(response.json(), {str(tweet_id)}).get(str(tweet_id))
+                except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500 and exc.response.status_code != 429:
+                        logger.warning("[TWITTERAPIS] Tweet lookup rejected for %s: HTTP %s", tweet_id, exc.response.status_code)
+                        return None
+                    if attempt == 3:
+                        logger.warning("[TWITTERAPIS] Tweet lookup failed for %s: %s", tweet_id, exc)
+        return None
 
-            if not isinstance(
-                value,
-                dict,
-            ):
-                return
+    async def fetch_tweets(self, tweet_ids: list[str]) -> dict[str, dict]:
+        if not self.configured:
+            return {}
+        semaphore = asyncio.Semaphore(5)
 
-            has_tweet_id = any(
-                key in value
-                for key in (
-                    "id",
-                    "tweet_id",
-                    "tweetId",
-                    "id_str",
-                )
-            )
+        async def fetch_one(tweet_id: str):
+            async with semaphore:
+                return tweet_id, await self.fetch_tweet(tweet_id)
 
-            has_text = any(
-                key in value
-                for key in (
-                    "text",
-                    "full_text",
-                    "tweet_text",
-                    "fullText",
-                )
-            )
-
-            if (
-                has_tweet_id
-                and has_text
-            ):
-                output.append(
-                    value
-                )
-
-            for nested in value.values():
-                if isinstance(
-                    nested,
-                    (
-                        list,
-                        dict,
-                    ),
-                ):
-                    walk(
-                        nested,
-                        depth + 1,
-                    )
-
-        walk(
-            data
+        results = await asyncio.gather(
+            *(fetch_one(str(tweet_id)) for tweet_id in dict.fromkeys(tweet_ids)),
+            return_exceptions=True,
         )
-
+        output: dict[str, dict] = {}
+        for result in results:
+            if isinstance(result, Exception):
+                logger.warning("[TWITTERAPIS] Isolated lookup failed: %s", result)
+                continue
+            tweet_id, tweet = result
+            if tweet:
+                output[tweet_id] = tweet
         return output
+
+
+def _normalize_tweet_response(data, requested_ids: set[str]) -> dict[str, dict]:
+    """Normalize SocialData and TwitterAPIs response envelopes to Noyra's shape."""
+    candidates: list[dict] = []
+
+    def walk(value, depth: int = 0) -> None:
+        if depth > 6:
+            return
+        if isinstance(value, list):
+            for item in value:
+                walk(item, depth + 1)
+            return
+        if not isinstance(value, dict):
+            return
+        item_id = str(value.get("id_str") or value.get("id") or value.get("tweet_id") or value.get("tweetId") or "").strip()
+        text_value = value.get("full_text") or value.get("text") or value.get("tweet_text") or value.get("fullText")
+        if item_id and text_value:
+            candidates.append(value)
+        for nested in value.values():
+            if isinstance(nested, (dict, list)):
+                walk(nested, depth + 1)
+
+    walk(data)
+    output: dict[str, dict] = {}
+    for item in candidates:
+        tweet_id = str(item.get("id_str") or item.get("id") or item.get("tweet_id") or item.get("tweetId") or "").strip()
+        if tweet_id not in requested_ids:
+            continue
+        author = item.get("author") or item.get("user") or item.get("user_info") or {}
+        if not isinstance(author, dict):
+            author = {}
+        username = (
+            item.get("username")
+            or item.get("author_username")
+            or item.get("userName")
+            or author.get("screen_name")
+            or author.get("username")
+            or author.get("userName")
+        )
+        username = str(username or "").strip().lstrip("@")
+        tweet_text = str(item.get("full_text") or item.get("text") or item.get("tweet_text") or item.get("fullText") or "").strip()
+        if not tweet_text:
+            continue
+        output[tweet_id] = {
+            "tweet_id": tweet_id,
+            "text": tweet_text,
+            "username": username,
+            "author_id": str(author.get("id_str") or author.get("id") or item.get("author_id") or item.get("authorId") or ""),
+            "conversation_id": str(item.get("conversation_id") or item.get("conversationId") or tweet_id),
+            "in_reply_to_id": str(item.get("in_reply_to_status_id_str") or item.get("in_reply_to_status_id") or item.get("inReplyToId") or ""),
+            "tweet_url": canonical_tweet_url(username, tweet_id),
+            "likes": int(item.get("favorite_count") or item.get("likeCount") or item.get("likes") or 0),
+            "replies": int(item.get("reply_count") or item.get("replyCount") or item.get("replies") or 0),
+            "views": int(item.get("views_count") or item.get("view_count") or item.get("viewCount") or 0),
+        }
+    return output
+
+
+async def fetch_tweets(tweet_ids: list[str]) -> dict[str, dict]:
+    """
+    Fetch via SocialData batch first, then TwitterAPIs for IDs not returned.
+    The second provider is a per-tweet fallback because its documented lookup
+    endpoint accepts one ID per call.
+    """
+    clean_ids = list(dict.fromkeys(str(value).strip() for value in tweet_ids if str(value).strip()))
+    if not clean_ids:
+        return {}
+
+    socialdata = SocialDataProvider()
+    twitterapis = TwitterAPIsProvider()
+    output: dict[str, dict] = {}
+
+    if socialdata.configured:
+        if len(clean_ids) == 1:
+            tweet = await socialdata.fetch_tweet(clean_ids[0])
+            if tweet:
+                output[clean_ids[0]] = tweet
+        else:
+            output.update(await socialdata.fetch_tweets(clean_ids))
+
+    missing = [tweet_id for tweet_id in clean_ids if tweet_id not in output]
+    if missing and twitterapis.configured:
+        output.update(await twitterapis.fetch_tweets(missing))
+
+    if not socialdata.configured and not twitterapis.configured:
+        logger.warning("[X_DATA] No X data provider API keys are configured.")
+    return output

@@ -14,7 +14,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from .config import get_settings
 from .db import pool
-from .twitter import TwitterApiIo, parse_tweet_url
+from .twitter import fetch_tweets, parse_tweet_url
 from . import subscriptions
 
 logger = logging.getLogger(__name__)
@@ -430,9 +430,12 @@ async def campaign_capture_submission(message: Message):
     access = await subscriptions.get_access(telegram_id)
     category = "admin" if role in {"admin", "super_admin"} else "whitelisted" if access["whitelisted"] else "user"
     try:
-        tweet = await TwitterApiIo().fetch_tweet(parsed.tweet_id)
+        tweet = (await fetch_tweets([parsed.tweet_id])).get(parsed.tweet_id)
     except Exception:
         logger.info("[CAMPAIGN] Initial tweet lookup failed for %s; keep retryable", parsed.tweet_id, exc_info=True)
+        await message.answer("I couldn't retrieve that post right now. Please retry shortly; nothing was rejected.")
+        return
+    if not tweet:
         await message.answer("I couldn't retrieve that post right now. Please retry shortly; nothing was rejected.")
         return
     tweet_text = str(tweet.get("text") or "").strip()
@@ -932,7 +935,11 @@ async def verify_due_submissions(bot) -> dict[str, int]:
     for row in rows:
         submission_id = int(row["id"])
         try:
-            tweet = await TwitterApiIo().fetch_tweet(str(row["tweet_id"]))
+            tweet = (await fetch_tweets([str(row["tweet_id"])] )).get(str(row["tweet_id"]))
+            if not tweet:
+                counts["retry"] += 1
+                logger.warning("[CAMPAIGN] Tweet lookup returned no data for %s; verification deferred", row["tweet_id"])
+                continue
         except Exception:
             counts["retry"] += 1
             logger.warning("[CAMPAIGN] Tweet verification deferred for %s", row["tweet_id"], exc_info=True)

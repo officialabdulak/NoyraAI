@@ -1,5 +1,4 @@
 from app.oaaketh.engagement import (
-    _reply_username,
     build_member_verification_results,
     normalize_x_username,
     parse_profile_url,
@@ -91,10 +90,6 @@ def test_normalize_x_username_rejects_invalid_values():
 
     with pytest.raises(ValueError):
         normalize_x_username("https://x.com/Abdoul")
-
-
-def test_reply_username_reads_twitterapi_author_shape():
-    assert _reply_username({"author": {"userName": "Abdoul"}}) == "abdoul"
 
 
 def test_follow_profile_link_parser_accepts_x_and_twitter_profiles():
@@ -484,7 +479,9 @@ def test_provider_api_key_settings_use_encrypted_registered_keys():
     from app.config import Settings
 
     assert "DEEPSEEK_API_KEY" in Settings.model_fields
-    assert "TWITTERAPI_IO_API_KEY" in Settings.model_fields
+    assert "SOCIALDATA_API_KEY" in Settings.model_fields
+    assert "TWITTERAPIS_API_KEY" in Settings.model_fields
+    assert "TWITTERAPI_IO_API_KEY" not in Settings.model_fields
 
 
 def test_oaaketh_settings_include_vip_bot_and_vip_management_controls():
@@ -545,3 +542,9 @@ def test_submission_closed_caption_includes_scheduled_session_times():
         "<b>S3 Submissions Closed · 3 Links</b>\n\n"
         "Session started: 19:00 UTC • Session ended: 05:00 UTC"
     )
+
+
+def test_oaaketh_engagement_verification_is_paused_without_penalties():
+    from app.oaaketh import engagement
+
+    assert engagement.ENGAGEMENT_VERIFICATION_ENABLED is False

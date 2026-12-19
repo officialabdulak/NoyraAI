@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from .twitter import (
     canonical_tweet_url,
     parse_tweet_url,
-    TwitterApiIo,
+    fetch_tweets,
 )
 from . import repository
 
@@ -72,7 +72,7 @@ async def resolve_tweet_links(
     Resolve a batch of X links while preserving input order.
 
     - Cached stream tweets are used first.
-    - Missing tweets are fetched from TwitterAPI.io in batches.
+    - Missing tweets are fetched from SocialData, with TwitterAPIs as fallback.
     - Creator authorization is checked before fallback fetches.
     - Current client state remains authoritative.
     """
@@ -251,9 +251,7 @@ async def resolve_tweet_links(
         )
 
     if fetchable:
-        api = TwitterApiIo()
-
-        fetched_map = await api.fetch_tweets(
+        fetched_map = await fetch_tweets(
             [
                 item.tweet_id
                 for item in fetchable
@@ -391,7 +389,7 @@ async def resolve_tweet_links(
                 tweet_text=fetched_text,
                 client_id=client_id,
                 client_username=fetched_username,
-                source="twitterapi",
+                source="x_data",
                 quest_code=None,
             )
 
