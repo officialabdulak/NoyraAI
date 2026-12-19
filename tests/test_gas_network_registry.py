@@ -121,10 +121,9 @@ def test_hot_account_uses_network_environment_wallet(monkeypatch):
         gas_networks,
         "get_settings",
         lambda: SimpleNamespace(
-            GAS_MULTICHAIN_WALLETS_JSON={
-                "opbnb:mainnet": mainnet.key.hex(),
-                "opbnb:testnet": testnet.key.hex(),
-            },
+            GAS_MULTICHAIN_WALLETS_JSON=(
+                f'{{"opbnb:mainnet":"{mainnet.key.hex()}","opbnb:testnet":"{testnet.key.hex()}"}}'
+            ),
             GAS_WALLET_PRIVATE_KEY="",
         ),
     )
