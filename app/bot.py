@@ -5300,8 +5300,11 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
         ])
     non_evm_probe_rows = [
-        [InlineKeyboardButton(style="success", text=f"Check {label} Testnet RPC", callback_data=f"reply_admin:gas_non_evm_probe:{network}")]
-        for network, label in (("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"), ("near", "NEAR"))
+        [InlineKeyboardButton(style="success", text="Check TRON Mainnet (Read-only)", callback_data="reply_admin:gas_non_evm_probe:tron:mainnet")],
+        *[
+            [InlineKeyboardButton(style="success", text=f"Check {label} Testnet RPC", callback_data=f"reply_admin:gas_non_evm_probe:{network}")]
+            for network, label in (("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"), ("near", "NEAR"))
+        ],
     ]
     await _gas_edit_text(call.message,
         body, parse_mode=ParseMode.HTML,
@@ -5400,27 +5403,79 @@ async def admin_gas_non_evm_probe(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
-    network = call.data.rsplit(":", 1)[-1].lower()
-    if network not in {"tron", "sui", "aptos", "near"}:
+    parts = call.data.split(":")
+    network = parts[2].lower() if len(parts) > 2 else ""
+    environment = parts[3].lower() if len(parts) == 4 else "testnet"
+    if network not in {"tron", "sui", "aptos", "near"} or environment not in {"mainnet", "testnet"}:
         await call.answer("Invalid network.", show_alert=True)
+        return
+    if environment == "mainnet" and network != "tron":
+        await call.answer("Only TRON Mainnet diagnostics are available here.", show_alert=True)
+        return
+    if environment == "mainnet":
+        try:
+            wallet_map = json.loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
+        except (TypeError, ValueError):
+            wallet_map = {}
+        private_key = str(wallet_map.get("tron:mainnet") or "") if isinstance(wallet_map, dict) else ""
+        if not private_key:
+            await call.answer("Set the TRON Mainnet wallet key first.", show_alert=True)
+            return
+        await call.answer("Checking TRON Mainnet wallet…")
+        try:
+            from .gas_non_evm import inspect_tron_mainnet_wallet
+            result = await inspect_tron_mainnet_wallet(private_key)
+            address = html.escape(str(result["wallet_address"]))
+            balance = html.escape(str(result["balance_trx"]))
+            height = html.escape(str(result["latest_block_height"]))
+            free_bandwidth = html.escape(str(result["free_bandwidth_available"]))
+            staked_bandwidth = html.escape(str(result["staked_bandwidth_available"]))
+            fee = result.get("transaction_fee_sun_per_bandwidth")
+            fee_text = html.escape(str(fee)) if fee is not None else "Unavailable"
+            account_state = "Activated" if result["account_activated"] else "Not activated"
+            await _gas_edit_text(
+                call.message,
+                "<b>TRON Mainnet diagnostics passed.</b>\\n\\n"
+                f"<b>Wallet:</b> <code>{address}</code>\\n"
+                f"<b>Account:</b> {account_state}\\n"
+                f"<b>Balance:</b> <code>{balance} TRX</code>\\n"
+                f"<b>Latest block:</b> <code>{height}</code>\\n"
+                f"<b>Free bandwidth:</b> <code>{free_bandwidth}</code>\\n"
+                f"<b>Staked bandwidth:</b> <code>{staked_bandwidth}</code>\\n"
+                f"<b>Bandwidth fee:</b> <code>{fee_text} SUN/byte</code>\\n\\n"
+                "<b>Read-only test only.</b> No signing, broadcast, or user purchases.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+            )
+        except Exception as exc:
+            logger.warning("[GAS NETWORK] TRON mainnet wallet diagnostic failed (%s).", type(exc).__name__)
+            await _gas_edit_text(
+                call.message,
+                "<b>TRON Mainnet diagnostic failed.</b>\\n\\nCheck the saved Mainnet wallet key or try again later. No transaction was signed or broadcast.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+            )
         return
     await call.answer("Checking testnet RPC...")
     try:
         result = await probe_non_evm_network(network, "testnet")
         height = html.escape(str(result.get("height") or "available"))
         label = html.escape(str(result.get("network") or network.upper()))
-        await _gas_edit_text(call.message,
-            f"<b>{label} RPC reachable.</b>\n\nLatest network height: <code>{height}</code>\nRead-only check completed. No wallet key or funds were used.",
+        await _gas_edit_text(
+            call.message,
+            f"<b>{label} RPC reachable.</b>\\n\\nLatest network height: <code>{height}</code>\\nRead-only check completed. No wallet key or funds were used.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
     except Exception as exc:
         logger.warning("[GAS NETWORK] %s testnet RPC probe failed (%s).", network.upper(), type(exc).__name__)
-        await _gas_edit_text(call.message,
-            f"<b>{network.upper()} Testnet RPC unavailable.</b>\n\nTry again later or configure a dedicated RPC provider.",
+        await _gas_edit_text(
+            call.message,
+            f"<b>{network.upper()} Testnet RPC unavailable.</b>\\n\\nTry again later or configure a dedicated RPC provider.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
+
 
 @router.callback_query(F.data.startswith("reply_admin:gas_non_evm_key:"))
 async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
