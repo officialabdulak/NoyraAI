@@ -2,7 +2,7 @@ from app import db
 
 
 SUPPORTED_GAS_QUOTE_ASSETS = {
-    "ETH", "BNB", "POL", "AVAX", "CELO", "XDAI", "MNT", "S", "SOL", "TON"
+    "ETH", "BNB", "POL", "AVAX", "CELO", "XDAI", "MNT", "S", "SEI", "SOL", "TON"
 }
 
 
