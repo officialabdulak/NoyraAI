@@ -1,0 +1,33 @@
+import asyncio
+from app import gas_injective
+
+class Response:
+    def raise_for_status(self): pass
+    def json(self):
+        return {"result":{"node_info":{"network":"injective-888"},
+                          "sync_info":{"latest_block_height":"1234"}}}
+class Client:
+    def __init__(self, *, timeout): pass
+    async def __aenter__(self): return self
+    async def __aexit__(self,*args): return False
+    async def get(self,url):
+        assert url.endswith("/status")
+        return Response()
+
+def test_probe_is_testnet_read_only(monkeypatch):
+    result=asyncio.run(gas_injective.probe_testnet(client_factory=Client))
+    assert result["chain_id"]=="injective-888"
+    assert result["height"]==1234
+    assert result["signing_enabled"] is False
+    assert result["broadcast_enabled"] is False
+    assert result["user_purchases_enabled"] is False
+
+def test_probe_rejects_wrong_chain():
+    class Wrong(Response):
+        def json(self): return {"result":{"node_info":{"network":"injective-1"},
+            "sync_info":{"latest_block_height":"1234"}}}
+    class WrongClient(Client):
+        async def get(self,url): return Wrong()
+    try: asyncio.run(gas_injective.probe_testnet(client_factory=WrongClient))
+    except RuntimeError as exc: assert "unexpected chain" in str(exc)
+    else: raise AssertionError("wrong chain must fail closed")
