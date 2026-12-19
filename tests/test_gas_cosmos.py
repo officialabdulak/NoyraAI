@@ -15,7 +15,7 @@ class R:
         pass
 
     def json(self):
-        return {"result": {"node_info": {"network": "theta-testnet-001"}, "sync_info": {"latest_block_height": "10"}}}
+        return {"result": {"node_info": {"network": "provider"}, "sync_info": {"latest_block_height": "10"}}}
 
 
 class C:
@@ -34,7 +34,7 @@ class C:
 
 def test_cosmos_theta_probe_read_only():
     result = asyncio.run(gas_cosmos.probe_testnet(client_factory=C))
-    assert result["chain_id"] == "theta-testnet-001"
+    assert result["chain_id"] == "provider"
     assert result["broadcast_enabled"] is False
     assert result["user_purchases_enabled"] is False
 
