@@ -432,7 +432,7 @@ class NearNativeGasAdapter:
             await self._assert_receiver_exists(target, environment)
             if await self._identity(environment) != identity:
                 raise RuntimeError("NEAR RPC network identity changed during quote preparation.")
-            protocol_fee_yocto, gas_price = await self._fee_quote(target, environment)
+            protocol_fee_yocto, _ = await self._fee_quote(target, environment)
             # 20% protocol-fee headroom; actual settlement returns the unused reserve.
             fee_yocto = (protocol_fee_yocto * 120 + 99) // 100
             amount_yocto = int((amount * YOCTO_PER_NEAR).to_integral_value(rounding=ROUND_CEILING))
