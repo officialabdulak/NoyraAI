@@ -123,3 +123,49 @@ async def probe_testnet(*, client_factory=httpx.AsyncClient):
         raise
     except Exception as exc:
         raise RuntimeError(f"NEAR Testnet probe failed: {type(exc).__name__}") from exc
+
+
+async def _rpc(client, method: str, params):
+    response = await client.post(TESTNET_RPC, json={"jsonrpc": "2.0", "id": "noyra", "method": method, "params": params})
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("error") or "result" not in payload:
+        raise RuntimeError(f"NEAR RPC request failed: {method}")
+    return payload["result"]
+
+
+async def fetch_signing_context(account_id: str, public_key: str, *, client_factory=httpx.AsyncClient):
+    """Read the account access-key nonce and recent Testnet block hash; never signs or broadcasts."""
+    account = validate_near_destination(account_id)
+    if not str(public_key).startswith("ed25519:"):
+        raise ValueError("Only NEAR Ed25519 access keys are supported.")
+    async with client_factory(timeout=12.0) as client:
+        access = await _rpc(client, "query", {
+            "request_type": "view_access_key", "finality": "final",
+            "account_id": account, "public_key": str(public_key),
+        })
+        status = await _rpc(client, "status", [])
+    nonce = access.get("nonce")
+    sync = status.get("sync_info") or {}
+    block_hash = str(sync.get("latest_block_hash") or "")
+    height = sync.get("latest_block_height")
+    if isinstance(nonce, bool) or not isinstance(nonce, int) or nonce < 0:
+        raise RuntimeError("NEAR returned an invalid access-key nonce.")
+    if len(_base58_decode(block_hash)) != 32:
+        raise RuntimeError("NEAR returned an invalid recent block hash.")
+    if not str(height or "").isdigit() or int(height) <= 0:
+        raise RuntimeError("NEAR returned an invalid recent block height.")
+    return {"nonce": nonce + 1, "block_hash": block_hash, "block_height": int(height)}
+
+
+async def fetch_balance_yocto(account_id: str, *, client_factory=httpx.AsyncClient) -> int:
+    """Read the NEAR Testnet account liquid balance in yoctoNEAR."""
+    account = validate_near_destination(account_id)
+    async with client_factory(timeout=12.0) as client:
+        result = await _rpc(client, "query", {
+            "request_type": "view_account", "finality": "final", "account_id": account,
+        })
+    amount = result.get("amount")
+    if not isinstance(amount, str) or not amount.isdigit():
+        raise RuntimeError("NEAR returned an invalid account balance.")
+    return int(amount)
