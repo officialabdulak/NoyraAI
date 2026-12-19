@@ -26,7 +26,10 @@ async def health():
 @router.get("/gas/receipts/branding")
 async def gas_receipt_branding():
     logo_data_url = await get_bot_setting("gas_receipt_logo_data_url", "")
-    return {"ok": True, "logo_data_url": logo_data_url or None}
+    return JSONResponse(
+        {"ok": True, "logo_data_url": logo_data_url or None},
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+    )
 
 
 @router.get("/gas/receipts/{token}")
@@ -118,27 +121,3 @@ async def paystack_webhook(request: Request):
         logger.exception("Paystack webhook processing failed for reference %s", reference)
         return JSONResponse({"ok": False}, status_code=500)
     return {"ok": True, **result}
-
-
-@router.get("/payments/paystack/callback")
-async def paystack_callback(reference: str = ""):
-    try:
-        result = await paystack_service.process_reference(reference)
-        if result.get("processed"):
-            return HTMLResponse(
-                "<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head>"
-                "<body style='font-family:system-ui;padding:32px;text-align:center'>"
-                "<h2>Payment verified</h2><p>Your Noyra account has been updated. You can return to Telegram.</p>"
-                "</body></html>"
-            )
-    except PaystackError as exc:
-        logger.info("Paystack browser callback is awaiting webhook verification: %s", exc)
-    except Exception:
-        logger.exception("Paystack browser callback failed")
-    return HTMLResponse(
-        "<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head>"
-        "<body style='font-family:system-ui;padding:32px;text-align:center'>"
-        "<h2>Payment received for verification</h2><p>Keep Noyra open. Your account will update automatically after Paystack confirms the payment.</p>"
-        "</body></html>",
-        status_code=200,
-    )
