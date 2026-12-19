@@ -5875,7 +5875,7 @@ async def admin_resume_reply_generation(call: CallbackQuery):
         return
     await repository.resume_generation()
     if await repository.is_maintenance_mode():
-        await call.answer("Provider pause cleared. Maintenance mode is still ON, so replies remain paused.", show_alert=True)
+        await call.answer("Provider pause cleared. Maintenance Mode remains ON for regular users; Super Admin can still generate replies.", show_alert=True)
     else:
         broadcast_task = asyncio.create_task(
             send_generation_resumed_broadcast(call.bot),
