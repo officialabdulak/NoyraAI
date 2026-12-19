@@ -90,14 +90,75 @@ def _near_keypair(private_key: str) -> Keypair:
         raise GasWalletValidationError("That NEAR Ed25519 private key is invalid.") from exc
 
 
+
+def _bech32_polymod(values: list[int]) -> int:
+    generators = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    chk = 1
+    for value in values:
+        top = chk >> 25
+        chk = ((chk & 0x1FFFFFF) << 5) ^ value
+        for i, generator in enumerate(generators):
+            if (top >> i) & 1:
+                chk ^= generator
+    return chk
+
+
+def _convert_bits(data: bytes, from_bits: int, to_bits: int, *, pad: bool) -> list[int]:
+    accumulator = 0
+    bits = 0
+    result: list[int] = []
+    maximum = (1 << to_bits) - 1
+    for value in data:
+        if value < 0 or value >> from_bits:
+            raise GasWalletValidationError("Invalid public-key data for Bech32 address.")
+        accumulator = (accumulator << from_bits) | value
+        bits += from_bits
+        while bits >= to_bits:
+            bits -= to_bits
+            result.append((accumulator >> bits) & maximum)
+    if pad:
+        if bits:
+            result.append((accumulator << (to_bits - bits)) & maximum)
+    elif bits >= from_bits or ((accumulator << (to_bits - bits)) & maximum):
+        raise GasWalletValidationError("Invalid Bech32 address padding.")
+    return result
+
+
+def _bech32_encode(hrp: str, payload: bytes) -> str:
+    alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    expanded = [ord(char) >> 5 for char in hrp] + [0] + [ord(char) & 31 for char in hrp]
+    data = _convert_bits(payload, 8, 5, pad=True)
+    polymod = _bech32_polymod(expanded + data + [0] * 6) ^ 1
+    checksum = [(polymod >> (5 * (5 - index))) & 31 for index in range(6)]
+    return hrp + "1" + "".join(alphabet[value] for value in data + checksum)
+
+
+def _cosmos_address(private_key: str, prefix: str) -> str:
+    try:
+        account = Account.from_key(_hex_seed(private_key))
+        compressed = account._key_obj.public_key.to_compressed_bytes()
+        sha = hashlib.sha256(compressed).digest()
+        ripe = hashlib.new("ripemd160", sha).digest()
+        return _bech32_encode(prefix, ripe)
+    except GasWalletValidationError:
+        raise
+    except Exception as exc:
+        raise GasWalletValidationError("That Cosmos secp256k1 private key is invalid.") from exc
+
+
 def validate_non_evm_wallet(network: str, private_key: str) -> str:
     """Validate supported chain keys and derive their public address/key.
 
     SUI and Aptos accept a 32-byte Ed25519 seed (64 hex chars). NEAR accepts
     that seed, a 64-byte hex secret key, or Meteor/NEAR's ed25519:Base58 key.
-    TRON accepts a secp256k1 private key (64 hex chars).
+    TRON accepts a secp256k1 private key (64 hex chars). Injective and Cosmos Hub
+    accept a 32-byte secp256k1 seed and derive their chain-specific Bech32 address.
     """
     key = str(network or "").strip().lower()
+    if key == "inj":
+        return _cosmos_address(private_key, "inj")
+    if key == "atom":
+        return _cosmos_address(private_key, "cosmos")
     if key == "near":
         pair = _near_keypair(private_key)
         return "ed25519:" + _base58_encode(bytes(pair.pubkey()))
