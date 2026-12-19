@@ -5382,6 +5382,29 @@ async def admin_gas_multichain_wallet_key(call: CallbackQuery):
     await call.answer()
 
 
+@router.callback_query(F.data.startswith("reply_admin:gas_non_evm_key:"))
+async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
+        return
+    parts = call.data.split(":")
+    if len(parts) != 4 or parts[2] not in {"tron", "sui", "aptos", "near", "sei"} or parts[3] not in {"mainnet", "testnet"}:
+        await call.answer("Invalid non-EVM wallet selection.", show_alert=True)
+        return
+    network, environment = parts[2], parts[3]
+    _pending_admin_actions[int(call.from_user.id)] = f"gas_non_evm_wallet:{network}:{environment}"
+    await call.message.answer(
+        f"<b>Set {network.upper()} {environment.upper()} Gas Wallet</b>\\n\\n"
+        "Send a dedicated 32-byte private seed as 64 hexadecimal characters (not a recovery phrase). "
+        "Noyra derives the public address, encrypts the key in Neon, and deletes your input message. "
+        "Use separate keys for Mainnet and Testnet. Transfers remain disabled until chain testing passes. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
 @router.callback_query(F.data == "reply_admin:gas_wallet_key")
 async def admin_gas_wallet_key(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
