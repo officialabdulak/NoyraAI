@@ -234,7 +234,7 @@ class ChainProbe(Protocol):
     """Read-only chain access. Deliberately has no sign or broadcast method."""
 
     def derived_address(self, environment: str) -> str: ...
-    async def chain_identity(self, environment: str) -> int: ...
+    async def chain_identity(self, environment: str) -> int | str: ...
     async def native_balance(self, environment: str) -> Decimal: ...
     async def representative_fee(self, environment: str, transfer_native: Decimal) -> Decimal: ...
     async def verify_testnet_transaction(self, tx_hash: str, sender: str) -> dict[str, Any]: ...
@@ -250,7 +250,52 @@ def get_probe(network: str) -> ChainProbe | None:
         return SuiProbe()
     if network == "aptos":
         return AptosProbe()
+    if network == "near":
+        return NearProbe()
     return None
+
+
+class NearProbe:
+    """Read-only NEAR probe; it shares the production adapter's RPC and fee rules."""
+
+    def derived_address(self, environment: str) -> str:
+        from .gas_near import _near_wallet
+        return _near_wallet(environment)[0]
+
+    async def chain_identity(self, environment: str) -> str:
+        from .gas_near import near_native_gas_adapter
+        return await near_native_gas_adapter._identity(check_environment(environment))
+
+    async def native_balance(self, environment: str) -> Decimal:
+        from .gas_near import YOCTO_PER_NEAR, near_native_gas_adapter
+        account_id = self.derived_address(environment)
+        amount = await near_native_gas_adapter._balance(account_id, check_environment(environment))
+        return Decimal(amount) / Decimal(YOCTO_PER_NEAR)
+
+    async def representative_fee(self, environment: str, transfer_native: Decimal) -> Decimal:
+        from .gas_near import YOCTO_PER_NEAR, near_native_gas_adapter
+        near_native_gas_adapter._wallet(environment)
+        protocol_fee, _ = await near_native_gas_adapter._fee_quote(
+            "noyra-readiness.near", check_environment(environment)
+        )
+        buffered = (int(protocol_fee) * 120 + 99) // 100
+        return Decimal(buffered) / Decimal(YOCTO_PER_NEAR)
+
+    async def verify_testnet_transaction(self, tx_hash: str, sender: str) -> dict[str, Any]:
+        from .gas_near import _near_actual_fee, _near_result_failure, near_native_gas_adapter
+        result = await near_native_gas_adapter._final_status(tx_hash, sender, "testnet")
+        transaction = result.get("transaction") or {}
+        price_result = await near_native_gas_adapter._rpc("gas_price", [None], environment="testnet")
+        gas_price = int(price_result.get("gas_price") or 0)
+        burned, _ = _near_actual_fee(result, gas_price)
+        return {
+            "success": not _near_result_failure(result)
+                and str(result.get("final_execution_status") or "").upper() == "FINAL",
+            "hash": str(transaction.get("hash") or tx_hash),
+            "sender": str(transaction.get("signer_id") or ""),
+            "confirmations": 1 if str(result.get("final_execution_status") or "").upper() == "FINAL" else 0,
+            "fee_native": Decimal(burned) / Decimal(10**24),
+        }
 
 
 class ZkSyncProbe:
@@ -504,8 +549,14 @@ async def evaluate(network: str, environment: str, *, state: dict[str, Any] | No
     except Exception as exc:
         return fail("rpc", f"No healthy {spec.name} {env} RPC. {type(exc).__name__}")
     ok("rpc")
-    if spec.chain_ids[env] is None or int(identity) != int(spec.chain_ids[env]):
-        return fail("identity", f"RPC reports chain {identity}; expected {spec.chain_ids[env]} for {spec.name} {env}.")
+    expected_identity = spec.chain_ids[env]
+    identity_matches = (
+        str(identity) == str(expected_identity)
+        if isinstance(expected_identity, str)
+        else expected_identity is not None and int(identity) == int(expected_identity)
+    )
+    if not identity_matches:
+        return fail("identity", f"RPC reports chain {identity}; expected {expected_identity} for {spec.name} {env}.")
     ok("identity")
 
     try:
