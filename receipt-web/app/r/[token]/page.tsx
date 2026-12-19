@@ -49,6 +49,12 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
   const receipt: Receipt | undefined = payload?.receipt;
   if (!payload?.ok || !receipt) notFound();
 
+  const brandingResponse = await fetch(`${apiBase}/gas/receipts/branding`, { cache: "no-store" }).catch(() => null);
+  const brandingPayload = brandingResponse?.ok ? await brandingResponse.json().catch(() => null) : null;
+  const logoDataUrl = typeof brandingPayload?.logo_data_url === "string" ? brandingPayload.logo_data_url : "";
+  const key = receipt.network.toLowerCase();
+  const networkBrand = key.includes("ethereum") ? {name:"Ethereum",slug:"ethereum"} : key.includes("base") ? {name:"Base",slug:"base"} : key.includes("arbitrum") ? {name:"Arbitrum",slug:"arbitrum"} : key.includes("optimism") ? {name:"Optimism",slug:"optimism"} : key.includes("polygon") ? {name:"Polygon",slug:"polygon"} : key.includes("bnb") || key.includes("binance") ? {name:"BNB Chain",slug:"smartchain"} : key.includes("avalanche") ? {name:"Avalanche",slug:"avalanchec"} : key.includes("solana") ? {name:"Solana",slug:"solana"} : key.includes("ton") ? {name:"TON",slug:"ton"} : {name:receipt.network,slug:""};
+  const networkLogo = networkBrand.slug ? `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${networkBrand.slug}/info/logo.png` : "";
   const date = new Date(receipt.completed_at);
   const dateLabel = new Intl.DateTimeFormat("en-US", {
     dateStyle: "long", timeStyle: "short", timeZone: "UTC",
@@ -56,21 +62,17 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
 
   return (
     <main className="shell">
-      <div className="brand"><span className="brand-mark">N</span><span>NOYRA</span><span className="brand-tail">GAS RECEIPT</span></div>
+      <header className="receipt-brand">{logoDataUrl ? <img className="merchant-logo" src={logoDataUrl} alt="Noyra AI logo" /> : <span className="brand-fallback">N</span>}<div className="merchant-name">Noyra AI<span>OFFICIAL TRANSACTION RECEIPT</span></div></header>
       <article className="receipt">
         <div className="receipt-top">
-          <div className="success-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.2 4.2L19 6.5" /></svg></div>
-          <div className="eyebrow">PAYMENT CONFIRMED</div>
-          <h1>Gas delivered<span>.</span></h1>
-          <p className="muted">Your transaction has been completed successfully.</p>
-          <div className="amount">{amount(receipt.native_amount, receipt.asset)}</div>
-          <div className="network-pill">{receipt.network}{receipt.test_only ? " · TESTNET" : ""}</div>
+          <div className="receipt-status"><span className="status-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.2 4.2L19 6.5" /></svg></span><span>PAYMENT CONFIRMED</span></div><h1>Gas Purchase Receipt</h1><div className="amount">{amount(receipt.native_amount, receipt.asset)}</div><div className="receipt-date">{dateLabel}</div><div className="network-brand">{networkLogo ? <img src={networkLogo} alt="" /> : <span className="network-fallback">{networkBrand.name.slice(0,1)}</span>}<strong>{networkBrand.name}</strong>{receipt.test_only ? <small>TESTNET</small> : null}</div>
         </div>
 
         <div className="receipt-body">
-          <div className="section-heading"><span>TRANSACTION DETAILS</span><span className="verified"><i /> VERIFIED</span></div>
+          <div className="section-heading">TRANSACTION DETAILS</div>
+          <div className="detail-row"><span>Transaction status</span><strong>Completed</strong></div>
           <div className="detail-row"><span>Asset delivered</span><strong>{receipt.asset}</strong></div>
-          <div className="detail-row"><span>Network</span><strong>{receipt.network}</strong></div>
+          <div className="detail-row"><span>Network</span><strong>{networkBrand.name}</strong></div>
           <div className="detail-row stacked"><span>Recipient wallet</span><strong className="mono">{short(receipt.destination_address)}</strong></div>
           {receipt.tx_hash && <div className="detail-row stacked"><span>Transaction hash</span><strong className="mono">{short(receipt.tx_hash)}</strong></div>}
           <div className="detail-row"><span>Requested Gas</span><strong>{money(receipt.requested_usd)}</strong></div>
@@ -85,9 +87,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
           {receipt.tx_url ? <a className="primary-action" href={receipt.tx_url} target="_blank" rel="noreferrer">View on block explorer</a> : null}
           <PrintButton />
         </div>
-        <div className="receipt-foot">This receipt was issued by Noyra. Keep this link private.</div>
+        <div className="receipt-foot"><strong>Noyra AI</strong><span>Thank you for using Noyra.</span><small>This receipt is an electronic record of your completed transaction.</small></div>
       </article>
-      <footer>SECURE TRANSACTION RECORDS <span>·</span> NOYRA</footer>
+      <footer>NOYRA AI <span>·</span> SECURE TRANSACTION RECORD</footer>
     </main>
   );
 }
