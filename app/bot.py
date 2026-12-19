@@ -68,6 +68,8 @@ from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
 from .gas_receipts import get_or_create_receipt_token
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
+from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet
+from .gas_non_evm import probe_non_evm_network
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
@@ -5252,6 +5254,48 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
     purchase_label = "Disable Native Purchases" if settings.GAS_NATIVE_PURCHASES_ENABLED else "Enable Native Purchases"
     network_label = "Switch to Mainnet" if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else "Switch to Testnet"
     network_callback = "reply_admin:gas_mainnet_confirm" if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else "reply_admin:gas_network_mode:testnet"
+    try:
+        multichain_wallets = json.loads(str(settings.GAS_MULTICHAIN_WALLETS_JSON or "{}"))
+    except (TypeError, ValueError):
+        multichain_wallets = {}
+    if not isinstance(multichain_wallets, dict):
+        multichain_wallets = {}
+    try:
+        non_evm_wallets = json.loads(str(settings.GAS_NON_EVM_WALLETS_JSON or "{}"))
+    except (TypeError, ValueError):
+        non_evm_wallets = {}
+    if not isinstance(non_evm_wallets, dict):
+        non_evm_wallets = {}
+    multichain_rows = []
+    for network_key, network_display_name in (
+        ("opbnb", "opBNB"), ("cronos", "Cronos"), ("berachain", "Berachain"),
+        ("monad", "Monad"), ("hyperevm", "HyperEVM"), ("sei", "Sei EVM"),
+    ):
+        multichain_rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=f"{network_display_name} Mainnet {'✓' if multichain_wallets.get(network_key + ':mainnet') else '＋'}",
+                callback_data=f"reply_admin:gas_multichain_key:{network_key}:mainnet",
+            ),
+            InlineKeyboardButton(
+                style="success",
+                text=f"{network_display_name} Testnet {'✓' if multichain_wallets.get(network_key + ':testnet') else '＋'}",
+                callback_data=f"reply_admin:gas_multichain_key:{network_key}:testnet",
+            ),
+        ])
+    non_evm_rows = []
+    for network_key, network_display_name in (
+        ("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"),
+        ("near", "NEAR"),
+    ):
+        non_evm_rows.append([
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
+        ])
+    non_evm_probe_rows = [
+        [InlineKeyboardButton(style="success", text=f"Check {label} Testnet RPC", callback_data=f"reply_admin:gas_non_evm_probe:{network}")]
+        for network, label in (("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"), ("near", "NEAR"))
+    ]
     await _gas_edit_text(call.message,
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -5259,6 +5303,9 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             [InlineKeyboardButton(style="success", text="Set / Update Solana Hot Wallet Key", callback_data="reply_admin:gas_solana_wallet_key")],
             [InlineKeyboardButton(style="success", text="Set / Update TON Hot Wallet Phrase", callback_data="reply_admin:gas_ton_wallet_key")],
             [InlineKeyboardButton(style="success", text="Set / Update TON Center API Key", callback_data="reply_admin:gas_ton_api_key")],
+            *multichain_rows,
+            *non_evm_rows,
+            *non_evm_probe_rows,
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
@@ -5315,6 +5362,81 @@ async def admin_gas_network_mode(call: CallbackQuery):
     await _show_gas_wallet_admin(call)
     await call.answer("Gas network set to " + mode.upper())
 
+
+@router.callback_query(F.data.startswith("reply_admin:gas_multichain_key:"))
+async def admin_gas_multichain_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
+        return
+    parts = call.data.split(":")
+    if len(parts) != 4 or parts[2] not in {"opbnb", "cronos", "berachain", "monad", "hyperevm", "sei"} or parts[3] not in {"mainnet", "testnet"}:
+        await call.answer("Invalid network wallet selection.", show_alert=True)
+        return
+    key_id = f"{parts[2]}:{parts[3]}"
+    _pending_admin_actions[int(call.from_user.id)] = f"gas_multichain_wallet:{key_id}"
+    await call.message.answer(
+        f"<b>Set {html.escape(parts[2].upper())} {parts[3].upper()} Gas Wallet</b>\n\n"
+        "Send the EVM private key in this private chat. Noyra validates its public address, "
+        "encrypts it in Neon runtime config, and deletes your input message. "
+        "The Mainnet and Testnet keys are stored separately. Never send a key in a group. "
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:gas_non_evm_probe:"))
+async def admin_gas_non_evm_probe(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    network = call.data.rsplit(":", 1)[-1].lower()
+    if network not in {"tron", "sui", "aptos", "near"}:
+        await call.answer("Invalid network.", show_alert=True)
+        return
+    await call.answer("Checking testnet RPC...")
+    try:
+        result = await probe_non_evm_network(network, "testnet")
+        height = html.escape(str(result.get("height") or "available"))
+        label = html.escape(str(result.get("network") or network.upper()))
+        await _gas_edit_text(call.message,
+            f"<b>{label} RPC reachable.</b>\n\nLatest network height: <code>{height}</code>\nRead-only check completed. No wallet key or funds were used.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+    except Exception as exc:
+        logger.warning("[GAS NETWORK] %s testnet RPC probe failed (%s).", network.upper(), type(exc).__name__)
+        await _gas_edit_text(call.message,
+            f"<b>{network.upper()} Testnet RPC unavailable.</b>\n\nTry again later or configure a dedicated RPC provider.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+
+@router.callback_query(F.data.startswith("reply_admin:gas_non_evm_key:"))
+async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
+        return
+    parts = call.data.split(":")
+    if len(parts) != 4 or parts[2] not in {"tron", "sui", "aptos", "near"} or parts[3] not in {"mainnet", "testnet"}:
+        await call.answer("Invalid non-EVM wallet selection.", show_alert=True)
+        return
+    network, environment = parts[2], parts[3]
+    _pending_admin_actions[int(call.from_user.id)] = f"gas_non_evm_wallet:{network}:{environment}"
+    await call.message.answer(
+        f"<b>Set {network.upper()} {environment.upper()} Gas Wallet</b>\n\n"
+        "Send a dedicated 32-byte private seed as 64 hexadecimal characters (not a recovery phrase). "
+        "Noyra derives the public address, encrypts the key in Neon, and deletes your input message. "
+        "Use separate keys for Mainnet and Testnet. Transfers remain disabled until chain testing passes. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
 
 @router.callback_query(F.data == "reply_admin:gas_wallet_key")
 async def admin_gas_wallet_key(call: CallbackQuery):
@@ -9339,7 +9461,12 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "BLAST": {"name": "Blast", "asset": "ETH", "chain_id": 81457, "aliases": ("blast mainnet",), "enabled": True},
     "SONIC": {"name": "Sonic", "asset": "S", "chain_id": 146, "aliases": ("sonic chain",), "enabled": True},
     "FANTOM": {"name": "Fantom Opera", "asset": "FTM", "aliases": ("fantom", "opera"), "enabled": False},
-    "SEI": {"name": "Sei", "asset": "SEI", "aliases": ("sei network",), "enabled": False},
+    "SEI": {"name": "Sei", "asset": "SEI", "chain_id": 1329, "aliases": ("sei network",), "enabled": True},
+    "OPBNB": {"name": "opBNB", "asset": "BNB", "chain_id": 204, "aliases": ("opbnb network",), "enabled": True},
+    "CRONOS": {"name": "Cronos", "asset": "CRO", "chain_id": 25, "aliases": ("cronos chain",), "enabled": True},
+    "BERACHAIN": {"name": "Berachain", "asset": "BERA", "chain_id": 80094, "aliases": ("bera",), "enabled": True},
+    "MONAD": {"name": "Monad", "asset": "MON", "chain_id": 143, "aliases": ("monad chain",), "enabled": True},
+    "HYPEREVM": {"name": "HyperEVM", "asset": "HYPE", "chain_id": 999, "aliases": ("hyper evm",), "enabled": True},
     "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
     "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
@@ -9483,7 +9610,17 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         return
     chain_id = network_choice.get("chain_id")
     testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
-    if chain_id is None and testnet_mode and asset == "ETH":
+    testnet_networks = {
+        "SEI": (1328, "Sei Testnet"),
+        "OPBNB": (5611, "opBNB Testnet"),
+        "CRONOS": (338, "Cronos Testnet"),
+        "BERACHAIN": (80069, "Berachain Bepolia"),
+        "MONAD": (10143, "Monad Testnet"),
+        "HYPEREVM": (998, "HyperEVM Testnet"),
+    }
+    if testnet_mode and network_id in testnet_networks:
+        chain_id, network_label = testnet_networks[network_id]
+    elif chain_id is None and testnet_mode and asset == "ETH":
         network_label = "Ethereum Sepolia"
     elif chain_id is None and testnet_mode and asset == "BNB":
         network_label = "BNB Smart Chain Testnet"
@@ -14509,6 +14646,115 @@ async def _handle_pending_admin_action(
             pass
         await _gas_answer(message,
             "<b>TON Center API key saved encrypted.</b>\n\nTON native purchases will use TON Center API v2, not Alchemy.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
+    if action.startswith("gas_non_evm_wallet:"):
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await _gas_answer(message, "Send this wallet key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await _gas_answer(message, "Non-EVM Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        parts = action.split(":")
+        if len(parts) != 3 or parts[1] not in {"tron", "sui", "aptos", "near"} or parts[2] not in {"mainnet", "testnet"}:
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        network, environment = parts[1], parts[2]
+        key_id = f"{network}:{environment}"
+        try:
+            address = validate_non_evm_wallet(network, raw)
+            wallet_map = json.loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
+            if not isinstance(wallet_map, dict):
+                raise ValueError("invalid wallet map")
+            wallet_map[key_id] = raw.strip().lower().removeprefix("0x")
+        except (GasWalletValidationError, TypeError, ValueError):
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await _gas_answer(message, "That private key is invalid for this network. Send a 64-character hex seed/key or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_NON_EVM_WALLETS_JSON", json.dumps(wallet_map, separators=(",", ":")))
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted non-EVM wallet key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await _gas_answer(message, "Could not securely save this wallet key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await _gas_answer(
+            message,
+            f"<b>{network.upper()} {environment.upper()} wallet saved encrypted.</b>\n\n"
+            f"Public address: <code>{html.escape(address)}</code>\\n"
+            "The private key is never displayed or logged. Transfers remain disabled until adapter tests pass.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return True
+
+    if action.startswith("gas_multichain_wallet:"):
+        if role != "super_admin":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        if message.chat.type != ChatType.PRIVATE:
+            await _gas_answer(message, "Send this hot-wallet key only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await _gas_answer(message, "Multichain Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
+            return True
+        key_id = action.split(":", 1)[1]
+        if key_id not in {f"{network}:{environment}" for network in ("opbnb", "cronos", "berachain", "monad", "hyperevm", "sei") for environment in ("mainnet", "testnet")}:
+            _pending_admin_actions.pop(message.from_user.id, None)
+            return False
+        try:
+            address = payment_service.validate_gas_wallet_private_key(raw)
+            wallet_map = json.loads(str(get_settings().GAS_MULTICHAIN_WALLETS_JSON or "{}"))
+            if not isinstance(wallet_map, dict):
+                raise ValueError("invalid wallet map")
+            wallet_map[key_id] = raw
+        except (PaymentError, TypeError, ValueError):
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await _gas_answer(message, "That EVM key is invalid or wallet settings could not be read. Send it again or /cancel.")
+            return True
+        try:
+            await secure_config.set_encrypted_setting("GAS_MULTICHAIN_WALLETS_JSON", json.dumps(wallet_map, separators=(",", ":")))
+        except Exception:
+            logger.exception("[GAS WALLET] Could not save encrypted multichain wallet key; secret was not logged.")
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            await _gas_answer(message, "Could not securely save this wallet key. The previous key remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        network_name, environment = key_id.split(":", 1)
+        await _gas_answer(
+            message,
+            f"<b>{html.escape(network_name.upper())} {environment.upper()} wallet saved encrypted.</b>\n\n"
+            f"Public address: <code>{html.escape(address)}</code>\n"
+            "The private key is never displayed or logged.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )

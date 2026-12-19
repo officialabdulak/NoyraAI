@@ -33,7 +33,7 @@ from app.gas_pricing import calculate_gas_quote
 
 
 def test_only_evm_assets_are_enabled_in_the_current_native_adapter():
-    assert supported_evm_assets() == ("ETH", "BNB", "POL", "AVAX", "CELO", "XDAI", "MNT", "S")
+    assert supported_evm_assets() == ("ETH", "BNB", "POL", "AVAX", "CELO", "XDAI", "MNT", "S", "CRO", "BERA", "MON", "HYPE", "SEI")
 
 
 def test_native_destination_validation_is_chain_specific():
@@ -92,7 +92,7 @@ def test_evm_fee_estimate_uses_the_selected_network_and_hot_wallet(monkeypatch):
 
     monkeypatch.setattr(adapter, "_web3", fake_web3)
     monkeypatch.setattr(gas_module, "pool", lambda: None)
-    monkeypatch.setattr("app.gas_networks._hot_account", lambda: SimpleNamespace(address=hot_address))
+    monkeypatch.setattr("app.gas_networks._hot_account", lambda network=None: SimpleNamespace(address=hot_address))
 
     estimate = asyncio.run(adapter.estimate_transfer(
         "ETH",
