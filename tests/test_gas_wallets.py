@@ -66,3 +66,32 @@ def test_cosmos_family_wallets_derive_chain_specific_bech32_addresses(network, p
     assert address.startswith(prefix)
     assert 39 <= len(address) <= 45
 
+
+
+@pytest.mark.parametrize(("network", "prefix"), [("inj", "inj1"), ("atom", "cosmos1")])
+def test_cosmos_destination_validation_checks_prefix_and_bech32_checksum(network, prefix):
+    from app.gas_wallets import validate_non_evm_destination
+
+    address = validate_non_evm_wallet(network, SEED)
+    assert address.startswith(prefix)
+    assert validate_non_evm_destination(network, address) == address
+
+
+@pytest.mark.parametrize(("network", "address"), [
+    ("inj", "cosmos1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmcn030"),
+    ("atom", "inj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmcn030"),
+    ("inj", "inj1not-a-valid-checksum"),
+])
+def test_cosmos_destination_validation_rejects_wrong_prefix_or_checksum(network, address):
+    from app.gas_wallets import validate_non_evm_destination
+
+    with pytest.raises(GasWalletValidationError):
+        validate_non_evm_destination(network, address)
+
+
+def test_near_destination_validation_accepts_account_ids_and_rejects_invalid_names():
+    from app.gas_wallets import validate_non_evm_destination
+
+    assert validate_non_evm_destination("near", "alice.testnet") == "alice.testnet"
+    with pytest.raises(GasWalletValidationError):
+        validate_non_evm_destination("near", "not a near account")
