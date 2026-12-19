@@ -5256,7 +5256,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         f"<b>Native Purchases:</b> {'ENABLED' if settings.GAS_NATIVE_PURCHASES_ENABLED else 'DISABLED'}\n"
         f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n"
         f"<b>Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
-        f"<b>TRON Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n\n"
+        f"<b>TRON Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
+        f"<b>zkSync Era Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n\n"
         "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
         "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
     )
@@ -5279,6 +5280,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
     for network_key, network_display_name in (
         ("opbnb", "opBNB"), ("cronos", "Cronos"), ("berachain", "Berachain"),
         ("monad", "Monad"), ("hyperevm", "HyperEVM"), ("sei", "Sei EVM"),
+        ("zksync", "zkSync Era"),
     ):
         multichain_rows.append([
             InlineKeyboardButton(
@@ -5319,6 +5321,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             *non_evm_rows,
             *non_evm_probe_rows,
             [InlineKeyboardButton(style="success", text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
+            [InlineKeyboardButton(style="success", text=("Lock zkSync Mainnet Broadcasts" if settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED else "Enable zkSync Mainnet Broadcasts"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
@@ -5385,7 +5388,7 @@ async def admin_gas_multichain_wallet_key(call: CallbackQuery):
         await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
         return
     parts = call.data.split(":")
-    if len(parts) != 4 or parts[2] not in {"opbnb", "cronos", "berachain", "monad", "hyperevm", "sei"} or parts[3] not in {"mainnet", "testnet"}:
+    if len(parts) != 4 or parts[2] not in {"opbnb", "cronos", "berachain", "monad", "hyperevm", "sei", "zksync"} or parts[3] not in {"mainnet", "testnet"}:
         await call.answer("Invalid network wallet selection.", show_alert=True)
         return
     key_id = f"{parts[2]}:{parts[3]}"
@@ -5431,6 +5434,33 @@ async def admin_gas_tron_mainnet_toggle(call: CallbackQuery):
     await secure_config.set_encrypted_setting("GAS_TRON_MAINNET_BROADCAST_ENABLED", not current)
     await _show_gas_wallet_admin(call)
     await call.answer("TRON Mainnet broadcasts unlocked." if not current else "TRON Mainnet broadcasts locked.")
+
+
+@router.callback_query(F.data == "reply_admin:gas_zksync_mainnet_toggle")
+async def admin_gas_zksync_mainnet_toggle(call: CallbackQuery):
+    """Independent zkSync Era Mainnet lock; never changes any other network's lock."""
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    current = bool(get_settings().GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED)
+    if not current:
+        if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY):
+            await call.answer("Switch Gas to Mainnet mode first.", show_alert=True)
+            return
+        # Read-only, fail-closed readiness gate; no transaction is signed or sent.
+        try:
+            from .gas_networks import GasNetworkError, verify_zksync_mainnet_readiness
+            await verify_zksync_mainnet_readiness()
+        except GasNetworkError as exc:
+            await call.answer(f"zkSync Mainnet stays locked: {str(exc)[:150]}", show_alert=True)
+            return
+        except Exception:
+            logger.warning("[GAS NETWORK] zkSync Mainnet readiness check failed unexpectedly.", exc_info=True)
+            await call.answer("zkSync readiness check failed. Broadcasts remain locked.", show_alert=True)
+            return
+    await secure_config.set_encrypted_setting("GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED", not current)
+    await _show_gas_wallet_admin(call)
+    await call.answer("zkSync Mainnet broadcasts unlocked." if not current else "zkSync Mainnet broadcasts locked.")
 
 
 @router.callback_query(F.data.startswith("reply_admin:gas_non_evm_probe:"))
@@ -9569,12 +9599,11 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "GNO": {"name": "Gnosis", "asset": "XDAI", "chain_id": 100, "aliases": ("gnosis chain", "xdai"), "enabled": True},
     "MNT": {"name": "Mantle", "asset": "MNT", "chain_id": 5000, "aliases": ("mantle network",), "enabled": True},
     "LINEA": {"name": "Linea", "asset": "ETH", "chain_id": 59144, "aliases": ("linea mainnet",), "enabled": True},
-    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "aliases": ("zksync", "zk sync"), "enabled": False},
+    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "chain_id": 324, "aliases": ("zksync", "zk sync"), "enabled": False},
     "SCROLL": {"name": "Scroll", "asset": "ETH", "chain_id": 534352, "aliases": ("scroll mainnet",), "enabled": True},
     "MODE": {"name": "Mode", "asset": "ETH", "chain_id": 34443, "aliases": ("mode network",), "enabled": True},
     "BLAST": {"name": "Blast", "asset": "ETH", "chain_id": 81457, "aliases": ("blast mainnet",), "enabled": True},
     "SONIC": {"name": "Sonic", "asset": "S", "chain_id": 146, "aliases": ("sonic chain",), "enabled": True},
-    "FANTOM": {"name": "Fantom Opera", "asset": "FTM", "aliases": ("fantom", "opera"), "enabled": False},
     "SEI": {"name": "Sei", "asset": "SEI", "chain_id": 1329, "aliases": ("sei network",), "enabled": True},
     "OPBNB": {"name": "opBNB", "asset": "BNB", "chain_id": 204, "aliases": ("opbnb network",), "enabled": True},
     "CRONOS": {"name": "Cronos", "asset": "CRO", "chain_id": 25, "aliases": ("cronos chain",), "enabled": True},
@@ -9585,7 +9614,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
     "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": False},
-    "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": False},
+    "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": True},
     "ADA": {"name": "Cardano", "asset": "ADA", "aliases": ("cardano",), "enabled": False},
     "DOT": {"name": "Polkadot", "asset": "DOT", "aliases": ("polkadot",), "enabled": False},
     "ATOM": {"name": "Cosmos Hub", "asset": "ATOM", "aliases": ("cosmos", "cosmos hub"), "enabled": False},
@@ -9731,6 +9760,7 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         "BERACHAIN": (80069, "Berachain Bepolia"),
         "MONAD": (10143, "Monad Testnet"),
         "HYPEREVM": (998, "HyperEVM Testnet"),
+        "ZKSYNC": (312, "zkSync Era Testnet"),
     }
     if testnet_mode and network_id in testnet_networks:
         chain_id, network_label = testnet_networks[network_id]
@@ -14912,7 +14942,7 @@ async def _handle_pending_admin_action(
             await _gas_answer(message, "Multichain Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
             return True
         key_id = action.split(":", 1)[1]
-        if key_id not in {f"{network}:{environment}" for network in ("opbnb", "cronos", "berachain", "monad", "hyperevm", "sei") for environment in ("mainnet", "testnet")}:
+        if key_id not in {f"{network}:{environment}" for network in ("opbnb", "cronos", "berachain", "monad", "hyperevm", "sei", "zksync") for environment in ("mainnet", "testnet")}:
             _pending_admin_actions.pop(message.from_user.id, None)
             return False
         try:

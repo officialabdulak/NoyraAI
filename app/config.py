@@ -117,6 +117,15 @@ class Settings(BaseSettings):
     GAS_MAINNET_BROADCAST_ENABLED: bool = False
     # Independent TRON-only Mainnet release switch; does not unlock other chains.
     GAS_TRON_MAINNET_BROADCAST_ENABLED: bool = False
+    # Independent zkSync Era-only Mainnet release switch; locked by default and
+    # does not unlock any other chain.
+    GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED: bool = False
+    # Public inputs for the zkSync Mainnet toggle guard (no secrets). The guard
+    # fails closed while any of them is unset.
+    GAS_ZKSYNC_MAINNET_EXPECTED_ADDRESS: str = ""
+    GAS_ZKSYNC_MIN_RESERVE_ETH: str = "0"
+    GAS_ZKSYNC_REPRESENTATIVE_TRANSFER_ETH: str = "0.01"
+    GAS_ZKSYNC_TESTNET_VALIDATION_TX: str = ""
     TONCENTER_API_KEY: str = ""
     SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
     SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"

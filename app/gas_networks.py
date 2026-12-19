@@ -104,7 +104,7 @@ _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
     34443: {"network": "Mode", "asset": "ETH", "rpc_url": "https://mainnet.mode.network", "rpc_fallback_urls": ["https://public.1rpc.io/mode"], "explorer": "https://modescan.io", "poa": False},
     81457: {"network": "Blast", "asset": "ETH", "rpc_url": "https://rpc.blast.io", "rpc_fallback_urls": ["https://blast-rpc.publicnode.com", "https://blast.drpc.org"], "explorer": "https://blastscan.io", "poa": False},
     146: {"network": "Sonic", "asset": "S", "rpc_url": "https://rpc.soniclabs.com", "rpc_fallback_urls": ["https://public.1rpc.io/sonic"], "explorer": "https://sonicscan.org", "poa": False},
-    324: {"network": "zkSync Era", "asset": "ETH", "rpc_url": "https://mainnet.era.zksync.io", "rpc_fallback_urls": ["https://public.1rpc.io/zksync2-era"], "explorer": "https://explorer.zksync.io", "poa": False},
+    324: {"network": "zkSync Era", "asset": "ETH", "rpc_url": "https://mainnet.era.zksync.io", "rpc_fallback_urls": ["https://public.1rpc.io/zksync2-era"], "explorer": "https://explorer.zksync.io", "poa": False, "wallet_key_id": "zksync:mainnet", "fee_model": "zksync", "mainnet_lock_setting": "GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED"},
     204: {"network": "opBNB", "asset": "BNB", "rpc_url": "https://opbnb-mainnet-rpc.bnbchain.org", "rpc_fallback_urls": ["https://public.1rpc.io/opbnb", "https://opbnb-rpc.publicnode.com"], "explorer": "https://opbnbscan.com", "poa": False, "wallet_key_id": "opbnb:mainnet"},
     25: {"network": "Cronos", "asset": "CRO", "rpc_url": "https://evm.cronos.org", "rpc_fallback_urls": ["https://cronos-evm-rpc.publicnode.com", "https://cronos.drpc.org"], "explorer": "https://explorer.cronos.com", "poa": False, "wallet_key_id": "cronos:mainnet"},
     80094: {"network": "Berachain", "asset": "BERA", "rpc_url": "https://rpc.berachain.com", "rpc_fallback_urls": ["https://berachain.drpc.org"], "explorer": "https://berascan.com", "poa": False, "wallet_key_id": "berachain:mainnet"},
@@ -119,6 +119,9 @@ _EVM_TESTNET_NETWORKS: dict[int, dict[str, Any]] = {
     80069: {"network": "Berachain Bepolia", "asset": "BERA", "rpc_url": "https://bepolia.rpc.berachain.com", "rpc_fallback_urls": ["https://berachain-bepolia.drpc.org"], "explorer": "https://testnet.berascan.com", "poa": False, "wallet_key_id": "berachain:testnet"},
     10143: {"network": "Monad Testnet", "asset": "MON", "rpc_url": "https://testnet-rpc.monad.xyz", "rpc_fallback_urls": [], "explorer": "https://testnet.monadvision.com", "poa": False, "wallet_key_id": "monad:testnet"},
     998: {"network": "HyperEVM Testnet", "asset": "HYPE", "rpc_url": "https://rpc.hyperliquid-testnet.xyz/evm", "rpc_fallback_urls": ["https://rpcs.chain.link/hyperevm/testnet"], "explorer": "https://explore-testnet.hyperpc.app", "poa": False, "wallet_key_id": "hyperevm:testnet"},
+    # Official ZKsync Era testnet (docs.zksync.io/zksync-network/zksync-era/network-details):
+    # chain ID 312. The legacy Sepolia ID 300 is not served by these endpoints.
+    312: {"network": "zkSync Era Testnet", "asset": "ETH", "rpc_url": "https://sepolia.era.zksync.dev", "rpc_fallback_urls": ["https://rpc.zksync-era-testnet.zksync.dev"], "explorer": "https://block-explorer.zksync-era-testnet.zksync.dev", "poa": False, "wallet_key_id": "zksync:testnet", "fee_model": "zksync"},
     1328: {"network": "Sei Testnet", "asset": "SEI", "rpc_url": "https://evm-rpc-testnet.sei-apis.com", "rpc_fallback_urls": [], "explorer": "https://testnet.seiscan.io", "poa": False, "wallet_key_id": "sei:testnet"},
 }
 
@@ -175,7 +178,16 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
 
 
 
-def _ensure_mainnet_broadcast_unlocked(*, is_testnet: bool) -> None:
+def _ensure_mainnet_broadcast_unlocked(*, is_testnet: bool, network: dict[str, Any] | None = None) -> None:
+    lock_setting = str((network or {}).get("mainnet_lock_setting") or "")
+    if lock_setting:
+        # Networks with their own Super Admin lock are independent of the
+        # global flag; the per-network flag defaults to False (locked).
+        if not is_testnet and not bool(getattr(get_settings(), lock_setting, False)):
+            raise GasNetworkError(
+                f"{network['network']} Mainnet broadcasts are locked. No real transaction was sent."
+            )
+        return
     if not is_testnet and not bool(get_settings().GAS_MAINNET_BROADCAST_ENABLED):
         raise GasNetworkError(
             "Mainnet broadcasts are locked during Mainnet Testing Mode. "
@@ -185,6 +197,12 @@ def _ensure_mainnet_broadcast_unlocked(*, is_testnet: bool) -> None:
 
 def _ensure_multichain_mainnet_enabled(network: dict[str, Any]) -> None:
     wallet_key_id = str(network.get("wallet_key_id") or "")
+    lock_setting = str(network.get("mainnet_lock_setting") or "")
+    if lock_setting:
+        # Per-network lock is enforced at estimate time as well as broadcast time.
+        if wallet_key_id.endswith(":mainnet") and not bool(getattr(get_settings(), lock_setting, False)):
+            raise GasNetworkError(f"{network['network']} Mainnet transfers are locked pending testnet verification and explicit approval.")
+        return
     if wallet_key_id.endswith(":mainnet") and not bool(get_settings().GAS_MULTICHAIN_MAINNET_ENABLED):
         raise GasNetworkError("New multichain Mainnet transfers are locked pending testnet verification and explicit approval.")
 
@@ -232,17 +250,84 @@ def _fernet() -> Fernet:
         raise GasNetworkError("The wallet encryption key is invalid.") from exc
 
 
+# ZKsync Era fee semantics. docs.zksync.io/zksync-protocol/api/zks-rpc marks
+# zks_estimateFee as deprecated, so it is not used. The standard eth_estimateGas
+# and eth_gasPrice methods are supported on Era; eth_estimateGas already includes
+# the pubdata (L1 data availability) cost, and Ethereum-type (legacy) transactions
+# are charged at the block's gas_per_pubdata, so no gas_per_pubdata_limit field is
+# needed. Noyra signs a legacy (type 0, EIP-155) transaction with an explicit
+# gasPrice ceiling, which Era accepts for EOAs.
+ZKSYNC_MIN_GAS = 21_000
+ZKSYNC_MAX_SANE_GAS = 20_000_000
+ZKSYNC_QUOTE_BUFFER = Decimal("1.20")
+
+
+def _positive_int(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise GasNetworkError(f"zkSync fee estimate returned an invalid {field}.")
+    try:
+        result = int(value, 16) if isinstance(value, str) and value.lower().startswith("0x") else int(value)
+    except (TypeError, ValueError):
+        raise GasNetworkError(f"zkSync fee estimate returned an invalid {field}.") from None
+    if result <= 0:
+        raise GasNetworkError(f"zkSync fee estimate returned an invalid {field}.")
+    return result
+
+
+async def _zksync_fee_quote(w3: Web3, sender: str, target: str, amount_wei: int, chain_id: int) -> dict[str, int]:
+    """Return raw live gas and gas price for a transfer using supported Era RPC methods."""
+    call = {"from": sender, "to": target, "value": amount_wei, "chainId": int(chain_id)}
+    try:
+        raw_gas = await asyncio.to_thread(w3.eth.estimate_gas, call)
+        raw_price = await asyncio.to_thread(lambda: w3.eth.gas_price)
+    except GasNetworkError:
+        raise
+    except Exception as exc:
+        raise GasNetworkError(f"zkSync fee estimation failed. {type(exc).__name__}: {exc}"[:300]) from exc
+    gas = _positive_int(raw_gas, "gas estimate")
+    price = _positive_int(raw_price, "gas price")
+    if gas < ZKSYNC_MIN_GAS or gas > ZKSYNC_MAX_SANE_GAS:
+        raise GasNetworkError("zkSync fee estimation returned unusable values.")
+    return {"gas": gas, "gas_price": price}
+
+
+def _zksync_quote_limits(fee: dict[str, int]) -> tuple[int, int]:
+    gas_limit = int(Decimal(fee["gas"]) * ZKSYNC_QUOTE_BUFFER)
+    max_fee = max(1, int(Decimal(fee["gas_price"]) * ZKSYNC_QUOTE_BUFFER))
+    return max(ZKSYNC_MIN_GAS, gas_limit), max_fee
+
+
+def _validate_zksync_receipt(receipt: Any, expected_hash: str, estimate: "NativeTransferEstimate") -> None:
+    """Reject a receipt that is for another transaction or priced above the quote ceiling."""
+    try:
+        receipt_hash = Web3.to_hex(receipt.get("transactionHash")).lower()
+        effective_price = int(receipt.get("effectiveGasPrice", 0))
+        gas_used = int(receipt.get("gasUsed", 0))
+    except Exception:
+        raise GasNetworkError("The zkSync receipt is malformed; manual reconciliation is required.", manual_review=True) from None
+    if receipt_hash != str(expected_hash).lower():
+        raise GasNetworkError("The zkSync receipt is for a different transaction.", manual_review=True)
+    if effective_price <= 0 or effective_price > int(estimate.max_fee_per_gas) or gas_used > int(estimate.gas_limit):
+        raise GasNetworkError(
+            "The zkSync receipt fee exceeds the quote-bound ceiling; manual reconciliation is required.",
+            manual_review=True,
+        )
+
+
 class EvmNativeGasAdapter:
     """Native ETH/BNB transfer adapter with quote-bound fees and receipt checks."""
 
-    async def _web3(self, asset: str, chain_id: int | None = None) -> tuple[Web3, dict[str, Any]]:
+    async def _web3(
+        self, asset: str, chain_id: int | None = None, *, readiness_check: bool = False
+    ) -> tuple[Web3, dict[str, Any]]:
         symbol = str(asset or "").strip().upper()
         network = _network_config(symbol, chain_id)
         if not network:
             raise GasNetworkError("This EVM network is not enabled in Noyra's verified network registry.")
 
-        _ensure_multichain_mainnet_enabled(network)
-
+        if not readiness_check:
+            # Read-only readiness probes (Super Admin toggle) must work while locked.
+            _ensure_multichain_mainnet_enabled(network)
 
         configured_url = str(
             network.get("rpc_url")
@@ -304,19 +389,23 @@ class EvmNativeGasAdapter:
         w3, network = await self._web3(symbol, chain_id)
         account = _hot_account(network)
         amount_wei = int(amount * WEI_PER_NATIVE)
-        gas_price = int(await asyncio.to_thread(lambda: w3.eth.gas_price))
-        # Reserve a 20% price buffer at quote time and use this exact ceiling
-        # when signing, so the eventual network fee cannot exceed the quote.
-        max_fee_per_gas = max(1, int(Decimal(gas_price) * Decimal("1.20")))
-        draft = {
-            "from": account.address,
-            "to": target,
-            "value": amount_wei,
-            "chainId": int(network["chain_id"]),
-            "gasPrice": max_fee_per_gas,
-        }
-        estimate = int(await asyncio.to_thread(w3.eth.estimate_gas, draft))
-        gas_limit = max(21000, int(Decimal(estimate) * Decimal("1.20")))
+        if network.get("fee_model") == "zksync":
+            fee = await _zksync_fee_quote(w3, account.address, target, amount_wei, int(network["chain_id"]))
+            gas_limit, max_fee_per_gas = _zksync_quote_limits(fee)
+        else:
+            gas_price = int(await asyncio.to_thread(lambda: w3.eth.gas_price))
+            # Reserve a 20% price buffer at quote time and use this exact ceiling
+            # when signing, so the eventual network fee cannot exceed the quote.
+            max_fee_per_gas = max(1, int(Decimal(gas_price) * Decimal("1.20")))
+            draft = {
+                "from": account.address,
+                "to": target,
+                "value": amount_wei,
+                "chainId": int(network["chain_id"]),
+                "gasPrice": max_fee_per_gas,
+            }
+            estimate = int(await asyncio.to_thread(w3.eth.estimate_gas, draft))
+            gas_limit = max(21000, int(Decimal(estimate) * Decimal("1.20")))
         fee_wei = gas_limit * max_fee_per_gas
         fee_native = Decimal(fee_wei) / WEI_PER_NATIVE
         fee_usd = (fee_native * market_price).quantize(
@@ -355,7 +444,7 @@ class EvmNativeGasAdapter:
         if selected_network is not None:
             chain_id = int(selected_network["chain_id"])
             is_testnet = chain_id in {97, 11155111} or chain_id in _EVM_TESTNET_NETWORKS
-            _ensure_mainnet_broadcast_unlocked(is_testnet=is_testnet)
+            _ensure_mainnet_broadcast_unlocked(is_testnet=is_testnet, network=selected_network)
         w3, network = await self._web3(symbol, estimate.chain_id)
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas quote is for a different network.")
@@ -363,6 +452,15 @@ class EvmNativeGasAdapter:
         if account.address.lower() != str(estimate.wallet_address).lower():
             raise GasNetworkError("The EVM hot wallet changed after this quote was created.")
         amount_wei = int(Decimal(str(native_amount)) * WEI_PER_NATIVE)
+        if network.get("fee_model") == "zksync":
+            # Re-price before signing: the live pubdata-inclusive fee must still
+            # fit inside the quote-bound ceiling, and the quote's fee must equal
+            # gas_limit * max_fee_per_gas, or nothing is signed or persisted.
+            live = await _zksync_fee_quote(w3, account.address, target, amount_wei, int(network["chain_id"]))
+            if live["gas"] > int(estimate.gas_limit) or live["gas_price"] > int(estimate.max_fee_per_gas):
+                raise GasNetworkError("The zkSync network fee rose above the saved quote. Request a new quote.")
+            if int(estimate.gas_limit) * int(estimate.max_fee_per_gas) > int(estimate.network_fee_native * WEI_PER_NATIVE):
+                raise GasNetworkError("The saved zkSync quote does not match its fee ceiling. Request a new quote.")
         nonce = int(await asyncio.to_thread(w3.eth.get_transaction_count, account.address, "pending"))
         tx = {
             "from": account.address,
@@ -408,6 +506,8 @@ class EvmNativeGasAdapter:
             raise GasNetworkError(
                 "The transaction was broadcast but its receipt is still pending. The reservation remains held."
             ) from exc
+        if network.get("fee_model") == "zksync":
+            _validate_zksync_receipt(receipt, tx_hash, estimate)
         gas_used = int(receipt.get("gasUsed", 0))
         effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
         actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
@@ -476,6 +576,8 @@ class EvmNativeGasAdapter:
                             "The saved transaction is not currently visible on the network. Its reservation remains held for manual reconciliation."
                         ) from exc
                 return None
+        if network.get("fee_model") == "zksync":
+            _validate_zksync_receipt(receipt, expected_hash, estimate)
         gas_used = int(receipt.get("gasUsed", 0))
         effective_price = int(receipt.get("effectiveGasPrice", estimate.max_fee_per_gas))
         actual_fee_native = Decimal(gas_used * effective_price) / WEI_PER_NATIVE
@@ -868,3 +970,104 @@ def supported_native_assets() -> tuple[str, ...]:
 
 native_gas_adapter = NativeGasAdapter()
 
+
+
+ZKSYNC_MAINNET_CHAIN_ID = 324
+ZKSYNC_TESTNET_CHAIN_ID = 312
+_ZKSYNC_BURN_ESTIMATE_TARGET = "0x000000000000000000000000000000000000dEaD"
+
+
+def _decimal_setting(name: str, *, allow_zero: bool = False) -> Decimal:
+    raw = str(getattr(get_settings(), name, "") or "").strip()
+    try:
+        value = Decimal(raw)
+    except Exception:
+        raise GasNetworkError(f"{name} is not configured.") from None
+    if not value.is_finite() or value < 0 or (value == 0 and not allow_zero):
+        raise GasNetworkError(f"{name} is not configured.")
+    return value
+
+
+async def verify_zksync_mainnet_readiness(adapter: "EvmNativeGasAdapter | None" = None) -> dict[str, Any]:
+    """Read-only fail-closed gate for the Super Admin zkSync Mainnet toggle.
+
+    Signs and broadcasts nothing. Raises GasNetworkError with an operator-safe
+    reason (never key material) unless every check passes.
+    """
+    adapter = adapter or evm_native_gas_adapter
+    settings = get_settings()
+    network = _network_config("ETH", ZKSYNC_MAINNET_CHAIN_ID)
+    if not network or network.get("fee_model") != "zksync":
+        raise GasNetworkError("The zkSync Era Mainnet registry entry is missing.")
+    if bool(settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY):
+        raise GasNetworkError("Switch Gas to Mainnet mode first.")
+
+    # 1. Encryption config usable, wallet decryptable and equal to the expected address.
+    try:
+        probe = _fernet().encrypt(b"zksync-readiness")
+        if _fernet().decrypt(probe) != b"zksync-readiness":
+            raise ValueError
+    except GasNetworkError:
+        raise
+    except Exception:
+        raise GasNetworkError("The wallet encryption configuration is not usable.") from None
+    account = _hot_account(network)
+    expected = str(getattr(settings, "GAS_ZKSYNC_MAINNET_EXPECTED_ADDRESS", "") or "").strip()
+    if not Web3.is_address(expected):
+        raise GasNetworkError("GAS_ZKSYNC_MAINNET_EXPECTED_ADDRESS is not configured.")
+    if Web3.to_checksum_address(expected) != account.address:
+        raise GasNetworkError("The configured zkSync Mainnet wallet does not match the expected address.")
+
+    reserve_wei = int(_decimal_setting("GAS_ZKSYNC_MIN_RESERVE_ETH") * WEI_PER_NATIVE)
+    transfer_wei = int(_decimal_setting("GAS_ZKSYNC_REPRESENTATIVE_TRANSFER_ETH") * WEI_PER_NATIVE)
+
+    # 2. Durable successful testnet validation (a confirmed status-1 chain 312 transaction).
+    validation_tx = str(getattr(settings, "GAS_ZKSYNC_TESTNET_VALIDATION_TX", "") or "").strip()
+    if not (len(validation_tx) == 66 and validation_tx.startswith("0x")):
+        raise GasNetworkError("No successful zkSync testnet validation transaction is recorded.")
+    try:
+        int(validation_tx, 16)
+    except ValueError:
+        raise GasNetworkError("No successful zkSync testnet validation transaction is recorded.") from None
+    test_w3, test_network = await adapter._web3("ETH", ZKSYNC_TESTNET_CHAIN_ID, readiness_check=True)
+    # The recorded transaction must be Noyra's own: sent from the zksync:testnet
+    # Gas wallet, and the receipt must be for exactly the recorded hash. A
+    # successful transaction by an unrelated account proves nothing.
+    test_account = _hot_account(test_network)
+    try:
+        test_receipt = await asyncio.to_thread(test_w3.eth.get_transaction_receipt, validation_tx)
+        receipt_hash = Web3.to_hex(test_receipt.get("transactionHash")).lower()
+        receipt_from = Web3.to_checksum_address(test_receipt.get("from"))
+        test_ok = (
+            int(test_receipt.get("status", 0)) == 1
+            and receipt_hash == validation_tx.lower()
+            and receipt_from == test_account.address
+        )
+    except Exception:
+        test_ok = False
+    if not test_ok:
+        raise GasNetworkError("The recorded zkSync testnet validation transaction is not a confirmed success.")
+
+    # 3. Live Mainnet RPC with chain ID exactly 324 (enforced by _web3).
+    w3, _ = await adapter._web3("ETH", ZKSYNC_MAINNET_CHAIN_ID, readiness_check=True)
+
+    # 4. Fresh representative fee and treasury balance for reserve + transfer + fee.
+    fee = await _zksync_fee_quote(w3, account.address, _ZKSYNC_BURN_ESTIMATE_TARGET, transfer_wei, ZKSYNC_MAINNET_CHAIN_ID)
+    gas_limit, max_fee = _zksync_quote_limits(fee)
+    fee_wei = gas_limit * max_fee
+    try:
+        balance = int(await asyncio.to_thread(w3.eth.get_balance, account.address))
+    except Exception as exc:
+        raise GasNetworkError(f"Could not read the zkSync treasury balance. {type(exc).__name__}") from exc
+    required = reserve_wei + transfer_wei + fee_wei
+    if balance < required:
+        raise GasNetworkError(
+            "The zkSync treasury balance is below the minimum reserve plus a representative transfer and network fee."
+        )
+    return {
+        "address": account.address,
+        "chain_id": ZKSYNC_MAINNET_CHAIN_ID,
+        "balance_wei": balance,
+        "required_wei": required,
+        "fee_wei": fee_wei,
+    }
