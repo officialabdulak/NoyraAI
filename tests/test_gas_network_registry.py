@@ -19,6 +19,7 @@ EXTRA_EVM_NETWORKS = [
     (34443, "ETH", "Mode"),
     (81457, "ETH", "Blast"),
     (146, "S", "Sonic"),
+    (324, "ETH", "zkSync Era"),
 ]
 
 
@@ -39,6 +40,9 @@ def test_extra_evm_network_config_includes_authoritative_chain_id(
     assert config["network"] == network_name
     assert config["asset"] == asset
     assert config["rpc_url"].startswith("https://")
+    assert all(url.startswith("https://") for url in config.get("rpc_fallback_urls", []))
+    if chain_id in {8453, 42161, 10, 137, 43114, 42220, 100, 5000, 59144, 534352, 34443, 81457, 146, 324}:
+        assert config.get("rpc_fallback_urls")
     if chain_id == 137:
         assert config["poa"] is True
 
