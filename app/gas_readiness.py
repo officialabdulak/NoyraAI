@@ -66,7 +66,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "dot": NetworkSpec("dot", "DOT", "Polkadot", "DOT", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="SCALE extrinsic encoding, metadata and runtime version, existential deposit, fee query; no wallet storage or RPC probe either")),
     "atom": NetworkSpec("atom", "ATOM", "Cosmos Hub", "ATOM", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="live account-number/sequence retrieval, simulation-based fee quotes, durable signed-transaction persistence, Testnet broadcast, finality checks and restart reconciliation.")),
+        need="native Gas dispatcher integration, an operator-approved Provider Testnet gas-price setting, funded Provider Testnet end-to-end transfer evidence, exact fee accounting and restart-recovery verification.")),
 }
 # Aptos chain IDs (1 mainnet, 2 testnet) come from the Aptos node `chain_id` field (verified read-only).
 
