@@ -90,6 +90,13 @@ def _near_keypair(private_key: str) -> Keypair:
         raise GasWalletValidationError("That NEAR Ed25519 private key is invalid.") from exc
 
 
+
+def validate_near_destination(destination: str) -> str:
+    account = str(destination or "").strip().lower()
+    if not re.fullmatch(r"(?=.{2,64}$)[a-z0-9]+(?:[-_.][a-z0-9]+)*", account):
+        raise GasWalletValidationError("Enter a valid NEAR account ID.")
+    return account
+
 def validate_non_evm_wallet(network: str, private_key: str) -> str:
     """Validate supported chain keys and derive their public address/key.
 
