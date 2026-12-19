@@ -189,7 +189,7 @@ def test_readiness_scope_includes_near_and_zksync_plus_six_unfinished_networks()
     os.environ.setdefault("BOT_TOKEN", "test")
     from app import bot
     for spec in gr.NETWORKS.values():
-        expected_enabled = spec.key in {"near", "zksync"}
+        expected_enabled = spec.key in {"near", "zksync", "aptos"}
         assert bot._NATIVE_GAS_NETWORK_CATALOG[spec.catalogue_id]["enabled"] is expected_enabled
 
 
