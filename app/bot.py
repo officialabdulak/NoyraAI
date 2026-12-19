@@ -5259,6 +5259,12 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         multichain_wallets = {}
     if not isinstance(multichain_wallets, dict):
         multichain_wallets = {}
+    try:
+        non_evm_wallets = json.loads(str(settings.GAS_NON_EVM_WALLETS_JSON or "{}"))
+    except (TypeError, ValueError):
+        non_evm_wallets = {}
+    if not isinstance(non_evm_wallets, dict):
+        non_evm_wallets = {}
     multichain_rows = []
     for network_key, network_label in (
         ("opbnb", "opBNB"), ("cronos", "Cronos"), ("berachain", "Berachain"),
@@ -5276,6 +5282,15 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
                 callback_data=f"reply_admin:gas_multichain_key:{network_key}:testnet",
             ),
         ])
+    non_evm_rows = []
+    for network_key, network_label in (
+        ("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"),
+        ("near", "NEAR"), ("sei", "Sei"),
+    ):
+        non_evm_rows.append([
+            InlineKeyboardButton(style="success", text=f"{network_label} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
+            InlineKeyboardButton(style="success", text=f"{network_label} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
+        ])
     await _gas_edit_text(call.message,
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -5284,6 +5299,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             [InlineKeyboardButton(style="success", text="Set / Update TON Hot Wallet Phrase", callback_data="reply_admin:gas_ton_wallet_key")],
             [InlineKeyboardButton(style="success", text="Set / Update TON Center API Key", callback_data="reply_admin:gas_ton_api_key")],
             *multichain_rows,
+            *non_evm_rows,
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
