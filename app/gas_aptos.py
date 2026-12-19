@@ -1,5 +1,6 @@
-"""Native APT transfer adapter (Aptos Testnet; Mainnet is read-only, never signs or submits).
+"""Native APT transfer adapter for Aptos Testnet and Mainnet.
 
+Each environment is independently locked by encrypted Super Admin controls.
 Chain access is the public Aptos fullnode REST API (``/v1``).  Transactions are
 BCS-encoded and signed locally with the maintained ``aptos-sdk`` types
 (``RawTransaction``, ``EntryFunction``, ``SignedTransaction``) and the encrypted
@@ -65,9 +66,9 @@ APTOS_API_URLS = {
 APTOS_EXPLORER = "https://explorer.aptoslabs.com"
 APTOS_NAMES = {"mainnet": "Aptos Mainnet", "testnet": "Aptos Testnet"}
 
-# Hard invariant for this release: this adapter never signs or submits on Mainnet.
-# Flipping it requires a separate, reviewed change after a real Testnet E2E run.
-MAINNET_BROADCAST_PERMITTED = False
+# Mainnet signing is implemented; the encrypted per-environment readiness lock is authoritative.
+# Mainnet remains OFF by default and cannot broadcast until a Super Admin enables it.
+MAINNET_BROADCAST_PERMITTED = True
 
 TRANSFER_MODULE = "0x1::aptos_account"
 TRANSFER_FUNCTION = "transfer"

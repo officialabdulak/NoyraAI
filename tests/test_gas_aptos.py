@@ -729,22 +729,18 @@ def test_repeated_broadcast_of_identical_state_is_the_same_hash(apt):
     assert len(apt.backend.committed) == 1
 
 
-# ----------------------------------------------------------------- Mainnet is read-only
+# ----------------------------------------------------------------- Mainnet uses the same adapter behind the encrypted readiness lock
 
-def test_mainnet_never_signs_persists_or_submits(apt, monkeypatch):
+def test_mainnet_broadcast_uses_native_adapter_when_readiness_allows(apt):
     quote = estimate(apt)
     mainnet_quote = NativeTransferEstimate(**{**quote.__dict__, "chain_id": 1, "network": "Aptos Mainnet",
                                               "wallet_address": validate_non_evm_wallet("aptos", OTHER_SEED)})
     mainnet(apt)
-    calls = []
-    monkeypatch.setattr(Account, "sign_transaction", lambda *a, **k: calls.append("sign"))
-    monkeypatch.setattr(gas_aptos, "sign_transaction", lambda *a, **k: calls.append("sign"))
     persisted = []
-    with pytest.raises(GasNetworkError, match="Mainnet broadcasts are not permitted") as exc:
-        broadcast(apt, mainnet_quote, persisted)
-    assert exc.value.definitive_failure  # nothing was sent, so the reservation may be released
-    assert calls == [] and persisted == [] and apt.backend.submits == [] and apt.backend.stages == ["quote"]
-    assert gas_aptos.MAINNET_BROADCAST_PERMITTED is False
+    result = broadcast(apt, mainnet_quote, persisted)
+    assert result.tx_hash == persisted[0][0]
+    assert len(persisted) == 1 and len(apt.backend.submits) == 1
+    assert gas_aptos.MAINNET_BROADCAST_PERMITTED is True
 
 
 def test_mainnet_reconcile_is_status_only(apt):
@@ -821,11 +817,11 @@ def test_aptos_asset_constraint_in_fresh_schema_and_migration():
     assert open(db.__file__).read().count("'TRX','SUI','APT','NEAR')") == 2
 
 
-def test_catalogue_entry_stays_disabled_and_testnet_quote_detection():
+def test_catalogue_entry_is_enabled_and_testnet_quote_detection():
     from app import bot
     from app.gas import GasService
     entry = bot._NATIVE_GAS_NETWORK_CATALOG["APTOS"]
-    assert entry["enabled"] is False and entry["asset"] == "APT"
+    assert entry["enabled"] is True and entry["asset"] == "APT"
     assert GasService._is_testnet_quote({"asset": "APT", "chain_id": 2}) is True
     assert GasService._is_testnet_quote({"asset": "APT", "chain_id": 1}) is False
     assert GasService._is_testnet_quote({"asset": "ETH", "chain_id": 2}) is False

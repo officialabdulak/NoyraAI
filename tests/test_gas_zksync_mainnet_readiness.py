@@ -184,8 +184,7 @@ def test_manual_zksync_mainnet_toggle_is_super_admin_only_and_skips_readiness(mo
     assert calls[1][2] == "manual_disable" and calls[1][4]["locked"] is True
 
 
-@pytest.mark.parametrize("network,environment", [("aptos", "mainnet"), ("zksync", "testnet")])
-def test_manual_toggle_is_limited_to_zksync_mainnet(monkeypatch, network, environment):
+def test_manual_toggle_does_not_allow_zksync_testnet(monkeypatch):
     monkeypatch.setattr(gas_readiness, "_require_super_admin", lambda actor: int(actor))
     with pytest.raises(gas_readiness.ReadinessError):
-        asyncio.run(gas_readiness.set_manual_enabled(network, environment, 123, True))
+        asyncio.run(gas_readiness.set_manual_enabled("zksync", "testnet", 123, True))
