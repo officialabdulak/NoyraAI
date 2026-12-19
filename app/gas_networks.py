@@ -172,6 +172,17 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
         return dict(testnet) if testnet else None
     return dict(base)
 
+
+
+
+def _ensure_mainnet_broadcast_unlocked(*, is_testnet: bool) -> None:
+    if not is_testnet and not bool(get_settings().GAS_MAINNET_BROADCAST_ENABLED):
+        raise GasNetworkError(
+            "Mainnet broadcasts are locked during Mainnet Testing Mode. "
+            "No real transaction was sent."
+        )
+
+
 def _ensure_multichain_mainnet_enabled(network: dict[str, Any]) -> None:
     wallet_key_id = str(network.get("wallet_key_id") or "")
     if wallet_key_id.endswith(":mainnet") and not bool(get_settings().GAS_MULTICHAIN_MAINNET_ENABLED):
@@ -340,6 +351,11 @@ class EvmNativeGasAdapter:
         target = validate_native_destination(symbol, destination)
         if symbol != estimate.asset or target != estimate.destination_address:
             raise GasNetworkError("The saved Gas quote does not match the requested transfer.")
+        selected_network = _network_config(symbol, estimate.chain_id)
+        if selected_network is not None:
+            chain_id = int(selected_network["chain_id"])
+            is_testnet = chain_id in {97, 11155111} or chain_id in _EVM_TESTNET_NETWORKS
+            _ensure_mainnet_broadcast_unlocked(is_testnet=is_testnet)
         w3, network = await self._web3(symbol, estimate.chain_id)
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas quote is for a different network.")
@@ -718,6 +734,7 @@ class SolanaNativeGasAdapter:
     ) -> NativeTransferResult:
         if str(asset).upper() != "SOL" or estimate.asset != "SOL":
             raise GasNetworkError("The saved quote is not a SOL purchase.")
+        _ensure_mainnet_broadcast_unlocked(is_testnet=self._network()["cluster"] == "devnet")
         target = self.validate_destination(destination)
         keypair = self._keypair()
         if str(keypair.pubkey()) != str(estimate.wallet_address):

@@ -607,6 +607,11 @@ def test_solana_broadcast_encrypts_signed_transaction_with_shared_fernet(monkeyp
     from app import gas_networks
 
     adapter = SolanaNativeGasAdapter()
+    monkeypatch.setattr(adapter, "_network", lambda: {
+        "network": "Solana Devnet", "chain_id": 101,
+        "rpc_url": "https://api.devnet.solana.com",
+        "explorer": "https://explorer.solana.com", "cluster": "devnet",
+    })
     persisted = []
 
     class FakeFernet:
