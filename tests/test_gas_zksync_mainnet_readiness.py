@@ -110,7 +110,7 @@ def test_zksync_receipt_accepts_hash_and_fee_within_quote():
 @pytest.mark.parametrize(
     "receipt",
     [
-        {"transactionHash": b"\\x01" * 32, "effectiveGasPrice": 100, "gasUsed": 21_000},
+        {"transactionHash": b"\x01" * 32, "effectiveGasPrice": 100, "gasUsed": 21_000},
         {"transactionHash": bytes.fromhex("ab" * 32), "effectiveGasPrice": 121, "gasUsed": 21_000},
         {"transactionHash": bytes.fromhex("ab" * 32), "effectiveGasPrice": 100, "gasUsed": 30_001},
         {},
