@@ -145,42 +145,26 @@ def test_zksync_wrong_chain_id_rpc_is_rejected(monkeypatch, settings):
         asyncio.run(gas_networks.EvmNativeGasAdapter()._web3("ETH", 312))
 
 
-def test_zksync_mainnet_estimate_locked_by_own_flag_not_global(monkeypatch, settings):
+def test_zksync_mainnet_is_locked_by_encrypted_readiness_state(monkeypatch, settings):
+    from app import gas_readiness
+
     settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY = False
-    # global flags unlocked, zkSync flag locked -> still locked
-    adapter = gas_networks.EvmNativeGasAdapter()
-    with pytest.raises(GasNetworkError, match="zkSync Era Mainnet transfers are locked"):
-        asyncio.run(adapter._web3("ETH", 324))
+
+    async def empty_state():
+        return {"networks": {}}
+
+    monkeypatch.setattr(gas_readiness, "load_state", empty_state)
+    with pytest.raises(GasNetworkError, match="zkSync Era mainnet native Gas is locked"):
+        asyncio.run(gas_networks._readiness_stage("ETH", 324, "quote"))
 
 
-def test_zksync_lock_defaults_false_and_is_independent():
-    from app.config import Settings
-    assert Settings.model_fields["GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED"].default is False
-    net = gas_networks._EXTRA_EVM_NETWORKS[324]
-    assert net["mainnet_lock_setting"] == "GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED"
-    # Other networks are not affected by the zkSync lock.
-    assert not any(
-        n.get("mainnet_lock_setting") for cid, n in gas_networks._EXTRA_EVM_NETWORKS.items() if cid != 324
-    )
-
-
-def test_zksync_mainnet_broadcast_lock(settings):
-    net = gas_networks._EXTRA_EVM_NETWORKS[324]
-    with pytest.raises(GasNetworkError, match="locked"):
-        gas_networks._ensure_mainnet_broadcast_unlocked(is_testnet=False, network=net)
-    settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED = True
-    gas_networks._ensure_mainnet_broadcast_unlocked(is_testnet=False, network=net)
-    # Global flag unlocked does not unlock zkSync when its own flag is off.
-    settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED = False
-    settings.GAS_MAINNET_BROADCAST_ENABLED = True
-    with pytest.raises(GasNetworkError):
-        gas_networks._ensure_mainnet_broadcast_unlocked(is_testnet=False, network=net)
-    # Testnet is never blocked; the zkSync flag also does not unlock other chains.
-    gas_networks._ensure_mainnet_broadcast_unlocked(is_testnet=True, network=net)
-    settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED = True
-    settings.GAS_MAINNET_BROADCAST_ENABLED = False
-    with pytest.raises(GasNetworkError, match="Mainnet broadcasts are locked"):
-        gas_networks._ensure_mainnet_broadcast_unlocked(is_testnet=False, network=gas_networks._EXTRA_EVM_NETWORKS[8453])
+def test_zksync_registry_marks_both_environments_as_readiness_managed():
+    mainnet = gas_networks._EXTRA_EVM_NETWORKS[324]
+    testnet = gas_networks._EVM_TESTNET_NETWORKS[312]
+    assert mainnet["readiness_managed"] is True
+    assert testnet["readiness_managed"] is True
+    assert not gas_networks._ensure_mainnet_broadcast_unlocked(is_testnet=False, network=mainnet)
+    assert not gas_networks._ensure_multichain_mainnet_enabled(mainnet)
 
 
 def _estimate(account, **kw):
@@ -370,16 +354,20 @@ def test_zksync_reconcile_pending_rebroadcasts_same_signed_tx_and_confirms(monke
         asyncio.run(adapter.reconcile_saved_transfer(*args))
 
 
-def test_zksync_mainnet_broadcast_blocked_before_any_rpc(monkeypatch, settings):
+def test_zksync_mainnet_broadcast_blocked_before_wallet_or_rpc(monkeypatch, settings):
     settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY = False
     account = Account.create()
     adapter = gas_networks.EvmNativeGasAdapter()
     est = _estimate(account, chain_id=324, network="zkSync Era")
-    with pytest.raises(GasNetworkError, match="Mainnet broadcasts are locked"):
+
+    async def locked(asset, chain_id, stage):
+        raise GasNetworkError("zkSync Era mainnet native Gas is locked. No transaction was created.")
+
+    monkeypatch.setattr(gas_networks, "_readiness_stage", locked)
+    with pytest.raises(GasNetworkError, match="mainnet native Gas is locked"):
         asyncio.run(adapter.broadcast_transfer("ETH", DEST, Decimal("0.001"), est, persist_before_broadcast=lambda *a: None))
 
 
-# ---- Super Admin Mainnet toggle readiness guard ----------------------------
 
 KEY_ACCOUNT = Account.create()
 TESTNET_TX = "0x" + "ab" * 32
