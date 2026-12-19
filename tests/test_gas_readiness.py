@@ -837,3 +837,40 @@ def test_manual_aptos_mainnet_is_locked_until_super_admin_enables_it(env):
 def test_manual_toggle_scope_keeps_zksync_testnet_unavailable(env):
     with pytest.raises(gr.ReadinessError):
         run(gr.set_manual_enabled("zksync", "testnet", ADMIN, True))
+
+
+
+def test_manual_near_toggles_skip_readiness_config_and_are_independent(env):
+    env.settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY = True
+    run(gr.set_manual_enabled("near", "testnet", ADMIN, True))
+    state = run(gr.load_state())
+    assert gr.is_unlocked(state, "near", "testnet")
+    assert not gr.is_unlocked(state, "near", "mainnet")
+    run(gr.enforce_reserve("NEAR", -1, balance=Decimal("2"), amount=Decimal("0.5"), fee=Decimal("0.1")))
+    run(gr.set_manual_enabled("near", "mainnet", ADMIN, True))
+    state = run(gr.load_state())
+    assert gr.is_unlocked(state, "near", "mainnet")
+    run(gr.set_manual_enabled("near", "testnet", ADMIN, False))
+    state = run(gr.load_state())
+    assert not gr.is_unlocked(state, "near", "testnet")
+    assert gr.is_unlocked(state, "near", "mainnet")
+
+
+def test_manual_near_lock_cannot_be_bypassed_by_testnet_admin_exception(env):
+    env.settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY = True
+    run(gr.set_manual_enabled("near", "testnet", ADMIN, False))
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard("NEAR", -1, "quote", telegram_id=ADMIN, testnet_mode=True))
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard_chain_stage("NEAR", -1, "quote"))
+
+
+def test_manual_near_mainnet_is_locked_until_super_admin_enables_it(env):
+    env.settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY = False
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard("NEAR", 0, "quote", telegram_id=ADMIN, testnet_mode=False))
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard_chain_stage("NEAR", 0, "broadcast"))
+    run(gr.set_manual_enabled("near", "mainnet", ADMIN, True))
+    run(gr.guard("NEAR", 0, "quote", telegram_id=USER, testnet_mode=False))
+    run(gr.guard_chain_stage("NEAR", 0, "broadcast"))

@@ -769,15 +769,15 @@ async def relock(network: str, environment: str, actor: Any, *, confirm: str, re
 
 
 async def set_manual_enabled(network: str, environment: str, actor: Any, enabled: bool) -> None:
-    """Direct Super Admin ON/OFF for zkSync Mainnet and Aptos Mainnet/Testnet.
+    """Direct Super Admin ON/OFF for zkSync Mainnet, Aptos and NEAR.
 
     Skips readiness forms and Testnet evidence. Wallet, chain identity, balance,
     fee, signing, receipt and persisted-transaction checks remain in each adapter.
     """
     actor_id = _require_super_admin(actor)
     spec, env = spec_for(network), check_environment(environment)
-    if not (spec.key == "zksync" and env == "mainnet") and not (spec.key == "aptos"):
-        raise ReadinessError("Manual enable is available only for zkSync Mainnet and Aptos.")
+    if not (spec.key == "zksync" and env == "mainnet") and spec.key not in {"aptos", "near"}:
+        raise ReadinessError("Manual enable is available only for zkSync Mainnet, Aptos and NEAR.")
     enabled = bool(enabled)
 
     def apply(entry: dict[str, Any]) -> dict[str, Any]:
