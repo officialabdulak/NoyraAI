@@ -60,7 +60,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "inj": NetworkSpec("inj", "INJ", "Injective", "INJ", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Cosmos-SDK protobuf signing with eth_secp256k1, account number and sequence, simulation fees; no wallet storage or RPC probe either")),
     "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="NEAR account-ID mapping, Borsh transaction construction, access-key nonce and recent block-hash handling, protocol fee estimation, signing, broadcast and recovery.")),
+        need="NEAR access-key RPC integration, protocol fee estimation, persist-before-broadcast transaction handling, execution/finality verification and restart recovery.")),
     "ada": NetworkSpec("ada", "ADA", "Cardano", "ADA", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="UTXO selection, CBOR transaction build, min-ADA and fee calculation, Ed25519 signing, UTXO-aware recovery; no wallet storage or RPC probe either")),
     "dot": NetworkSpec("dot", "DOT", "Polkadot", "DOT", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
