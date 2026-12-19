@@ -817,11 +817,11 @@ def test_aptos_asset_constraint_in_fresh_schema_and_migration():
     assert open(db.__file__).read().count("'TRX','SUI','APT','NEAR')") == 2
 
 
-def test_catalogue_entry_stays_disabled_and_testnet_quote_detection():
+def test_catalogue_entry_is_enabled_and_testnet_quote_detection():
     from app import bot
     from app.gas import GasService
     entry = bot._NATIVE_GAS_NETWORK_CATALOG["APTOS"]
-    assert entry["enabled"] is False and entry["asset"] == "APT"
+    assert entry["enabled"] is True and entry["asset"] == "APT"
     assert GasService._is_testnet_quote({"asset": "APT", "chain_id": 2}) is True
     assert GasService._is_testnet_quote({"asset": "APT", "chain_id": 1}) is False
     assert GasService._is_testnet_quote({"asset": "ETH", "chain_id": 2}) is False
