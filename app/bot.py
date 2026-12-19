@@ -5266,30 +5266,30 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
     if not isinstance(non_evm_wallets, dict):
         non_evm_wallets = {}
     multichain_rows = []
-    for network_key, network_label in (
+    for network_key, network_display_name in (
         ("opbnb", "opBNB"), ("cronos", "Cronos"), ("berachain", "Berachain"),
         ("monad", "Monad"), ("hyperevm", "HyperEVM"), ("sei", "Sei EVM"),
     ):
         multichain_rows.append([
             InlineKeyboardButton(
                 style="success",
-                text=f"{network_label} Mainnet {'✓' if multichain_wallets.get(network_key + ':mainnet') else '＋'}",
+                text=f"{network_display_name} Mainnet {'✓' if multichain_wallets.get(network_key + ':mainnet') else '＋'}",
                 callback_data=f"reply_admin:gas_multichain_key:{network_key}:mainnet",
             ),
             InlineKeyboardButton(
                 style="success",
-                text=f"{network_label} Testnet {'✓' if multichain_wallets.get(network_key + ':testnet') else '＋'}",
+                text=f"{network_display_name} Testnet {'✓' if multichain_wallets.get(network_key + ':testnet') else '＋'}",
                 callback_data=f"reply_admin:gas_multichain_key:{network_key}:testnet",
             ),
         ])
     non_evm_rows = []
-    for network_key, network_label in (
+    for network_key, network_display_name in (
         ("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"),
         ("near", "NEAR"),
     ):
         non_evm_rows.append([
-            InlineKeyboardButton(style="success", text=f"{network_label} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
-            InlineKeyboardButton(style="success", text=f"{network_label} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
         ])
     await _gas_edit_text(call.message,
         body, parse_mode=ParseMode.HTML,
@@ -14674,7 +14674,7 @@ async def _handle_pending_admin_action(
             await _gas_answer(message, "Multichain Gas wallet setup cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"))
             return True
         key_id = action.split(":", 1)[1]
-        if key_id not in {f"{network}:{environment}" for network in ("opbnb", "cronos", "berachain", "monad", "hyperevm") for environment in ("mainnet", "testnet")}:
+        if key_id not in {f"{network}:{environment}" for network in ("opbnb", "cronos", "berachain", "monad", "hyperevm", "sei") for environment in ("mainnet", "testnet")}:
             _pending_admin_actions.pop(message.from_user.id, None)
             return False
         try:
