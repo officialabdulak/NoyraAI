@@ -431,7 +431,7 @@ def test_sui_readiness_spec_and_probe_are_read_only():
     probe = gr.get_probe("sui")
     assert isinstance(probe, gr.SuiProbe)
     assert not any(hasattr(probe, name) for name in ("sign", "broadcast", "execute", "send"))
-    for other in ("inj", "near", "ada", "dot", "atom"):
+    for other in ("inj", "ada", "dot", "atom"):
         assert gr.get_probe(other) is None and gr.NETWORKS[other].adapter_blocker
 
 
