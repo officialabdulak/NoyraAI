@@ -9462,6 +9462,11 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "SONIC": {"name": "Sonic", "asset": "S", "chain_id": 146, "aliases": ("sonic chain",), "enabled": True},
     "FANTOM": {"name": "Fantom Opera", "asset": "FTM", "aliases": ("fantom", "opera"), "enabled": False},
     "SEI": {"name": "Sei", "asset": "SEI", "chain_id": 1329, "aliases": ("sei network",), "enabled": True},
+    "OPBNB": {"name": "opBNB", "asset": "BNB", "chain_id": 204, "aliases": ("opbnb network",), "enabled": True},
+    "CRONOS": {"name": "Cronos", "asset": "CRO", "chain_id": 25, "aliases": ("cronos chain",), "enabled": True},
+    "BERACHAIN": {"name": "Berachain", "asset": "BERA", "chain_id": 80094, "aliases": ("bera",), "enabled": True},
+    "MONAD": {"name": "Monad", "asset": "MON", "chain_id": 143, "aliases": ("monad chain",), "enabled": True},
+    "HYPEREVM": {"name": "HyperEVM", "asset": "HYPE", "chain_id": 999, "aliases": ("hyper evm",), "enabled": True},
     "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
     "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
@@ -9605,10 +9610,16 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         return
     chain_id = network_choice.get("chain_id")
     testnet_mode = bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
-    if network_id == "SEI" and testnet_mode:
-        chain_id = 1328
-    if network_id == "SEI" and testnet_mode:
-        network_label = "Sei Testnet"
+    testnet_networks = {
+        "SEI": (1328, "Sei Testnet"),
+        "OPBNB": (5611, "opBNB Testnet"),
+        "CRONOS": (338, "Cronos Testnet"),
+        "BERACHAIN": (80069, "Berachain Bepolia"),
+        "MONAD": (10143, "Monad Testnet"),
+        "HYPEREVM": (998, "HyperEVM Testnet"),
+    }
+    if testnet_mode and network_id in testnet_networks:
+        chain_id, network_label = testnet_networks[network_id]
     elif chain_id is None and testnet_mode and asset == "ETH":
         network_label = "Ethereum Sepolia"
     elif chain_id is None and testnet_mode and asset == "BNB":
