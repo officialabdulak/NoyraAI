@@ -1,8 +1,6 @@
 import asyncio
 from types import SimpleNamespace
 
-import pytest
-
 from app import gas_evm_diagnostics as diagnostics
 from app import gas_networks
 
@@ -61,7 +59,7 @@ def test_evm_diagnostic_reports_rpc_failure_without_leaking_endpoint(monkeypatch
         lambda asset, chain_id: {"network": "Test EVM", "chain_id": chain_id},
     )
 
-    result = await diagnostics._check_one("ETH", 1, "mainnet")
+    result = asyncio.run(diagnostics._check_one("ETH", 1, "mainnet"))
 
     assert result["rpc_ok"] is False
     assert result["wallet_configured"] is False
@@ -82,7 +80,7 @@ def test_evm_diagnostic_reports_missing_wallet_but_keeps_rpc_result(monkeypatch)
 
     monkeypatch.setattr(gas_networks, "_hot_account", missing_wallet)
 
-    result = await diagnostics._check_one("ETH", 1, "mainnet")
+    result = asyncio.run(diagnostics._check_one("ETH", 1, "mainnet"))
 
     assert result["rpc_ok"] is True
     assert result["wallet_configured"] is False
