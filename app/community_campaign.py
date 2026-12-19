@@ -430,9 +430,12 @@ async def campaign_capture_submission(message: Message):
     access = await subscriptions.get_access(telegram_id)
     category = "admin" if role in {"admin", "super_admin"} else "whitelisted" if access["whitelisted"] else "user"
     try:
-        tweet = await TwitterApiIo().fetch_tweet(parsed.tweet_id)
+        tweet = (await fetch_tweets([parsed.tweet_id])).get(parsed.tweet_id)
     except Exception:
         logger.info("[CAMPAIGN] Initial tweet lookup failed for %s; keep retryable", parsed.tweet_id, exc_info=True)
+        await message.answer("I couldn't retrieve that post right now. Please retry shortly; nothing was rejected.")
+        return
+    if not tweet:
         await message.answer("I couldn't retrieve that post right now. Please retry shortly; nothing was rejected.")
         return
     tweet_text = str(tweet.get("text") or "").strip()
