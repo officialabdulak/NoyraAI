@@ -48,7 +48,13 @@ export default function PrintButton({ receipt }: { receipt: ReceiptShare }) {
     } finally { setSharing(false); }
   }
   return <div className="receipt-actions">
-    <button className="receipt-action" onClick={shareImage} disabled={sharing} type="button">{sharing?"Preparing image…":"Share as Image"}</button>
-    <button className="receipt-action secondary" onClick={()=>window.print()} type="button">Share as PDF</button>
+    <button className="receipt-action" onClick={shareImage} disabled={sharing} type="button">
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="14" height="14" rx="2"/><circle cx="7" cy="7" r="1.2"/><path d="m4 14 4-4 3 3 2-2 3 3"/></svg>
+      {sharing?"Preparing…":"Share image"}
+    </button>
+    <button className="receipt-action secondary" onClick={()=>window.print()} type="button">
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M5 2.5h7l3 3V17a.5.5 0 0 1-.5.5h-9A.5.5 0 0 1 5 17z"/><path d="M12 2.5V6h3M7.5 10h5M7.5 13h5"/></svg>
+      Share PDF
+    </button>
   </div>;
 }
