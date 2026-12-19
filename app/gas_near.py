@@ -245,12 +245,14 @@ def _near_wallet(environment: str | None = None) -> tuple[str, str, Keypair]:
     return account_id, public_key, pair
 
 
-async def _near_protocol_fee(client, url: str, receiver_id: str) -> tuple[int, int]:
+async def _near_protocol_fee(client, url: str, receiver_id: str, expected_chain_id: str | None = None) -> tuple[int, int]:
     """Return protocol-derived transfer fee (yoctoNEAR) and current gas price."""
     protocol, price_result = await asyncio.gather(
         _rpc_at(client, url, "EXPERIMENTAL_protocol_config", {"finality": "final"}),
         _rpc_at(client, url, "gas_price", [None]),
     )
+    if expected_chain_id and str(protocol.get("chain_id") or "") != str(expected_chain_id):
+        raise RuntimeError("NEAR protocol configuration belongs to a different chain.")
     runtime = protocol.get("runtime_config") or {}
     costs = runtime.get("transaction_costs") or {}
     receipt = costs.get("action_receipt_creation_config") or {}
@@ -410,7 +412,10 @@ class NearNativeGasAdapter:
     async def _fee_quote(self, receiver_id: str, environment: str):
         url = _near_rpc_url(environment)
         async with httpx.AsyncClient(timeout=20.0) as client:
-            return await _near_protocol_fee(client, url, receiver_id)
+            return await _near_protocol_fee(
+                client, url, receiver_id,
+                "testnet" if environment == "testnet" else "mainnet",
+            )
 
     async def estimate_transfer(self, asset, destination, native_amount, market_price_usd, *, chain_id=None):
         from decimal import Decimal, ROUND_CEILING
@@ -429,6 +434,7 @@ class NearNativeGasAdapter:
         try:
             identity = await self._identity(environment)
             account_id, public_key, _ = self._wallet(environment)
+            await self._signing_context(account_id, public_key, environment)
             await self._assert_receiver_exists(target, environment)
             if await self._identity(environment) != identity:
                 raise RuntimeError("NEAR RPC network identity changed during quote preparation.")
