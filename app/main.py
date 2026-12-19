@@ -604,10 +604,9 @@ async def lifespan(app: FastAPI):
         name="noyra-feedback-prompts",
     )
 
-    x_identity_task = asyncio.create_task(
-        x_identity.x_identity_worker(bot),
-        name="noyra-x-identity-verification",
-    )
+    # X subscriber identity verification is temporarily paused to reduce paid X API usage.
+    # Keep X account linking and subscriber allowance/billing workers running.
+    # Resume by restoring the x_identity_worker task below.
 
     provider_balance_task = asyncio.create_task(
         provider_balance_monitor_worker(bot),
