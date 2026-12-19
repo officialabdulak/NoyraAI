@@ -24,6 +24,7 @@ ASSETS: dict[str, dict[str, Any]] = {
     "BNB": {"coingecko_id": "binancecoin", "decimals": 18, "network": "BNB Smart Chain"},
     "SOL": {"coingecko_id": "solana", "decimals": 9, "network": "Solana"},
     "TON": {"coingecko_id": "the-open-network", "decimals": 9, "network": "TON"},
+    "TRX": {"coingecko_id": "tron", "decimals": 6, "network": "TRON"},
     "XDAI": {"coingecko_id": "xdai", "decimals": 18, "network": "Gnosis"},
     "POL": {"coingecko_id": "polygon-ecosystem-token", "decimals": 18, "network": "Polygon PoS"},
     "AVAX": {"coingecko_id": "avalanche-2", "decimals": 18, "network": "Avalanche C-Chain"},
@@ -144,7 +145,7 @@ class GasPriceService:
         symbol = str(asset or "").strip().upper()
         config = ASSETS.get(symbol)
         if not config:
-            raise GasPricingError("Choose ETH, BNB, SOL or TON.")
+            raise GasPricingError("Choose a supported native Gas asset.")
 
         loop = asyncio.get_running_loop()
         cached = self._cache.get(symbol)

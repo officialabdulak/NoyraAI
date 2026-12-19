@@ -67,7 +67,7 @@ class GasService:
 
     @staticmethod
     def _is_testnet_quote(quote: Any) -> bool:
-        expected_chain_ids = {"ETH": 11155111, "BNB": 97, "SOL": 101, "TON": -3}
+        expected_chain_ids = {"ETH": 11155111, "BNB": 97, "SOL": 101, "TON": -3, "TRX": 2494104990}
         asset = str(quote.get("asset") or "").upper()
         try:
             return asset in expected_chain_ids and int(quote.get("chain_id")) == expected_chain_ids[asset]
