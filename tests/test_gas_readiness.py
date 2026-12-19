@@ -736,3 +736,56 @@ def test_zksync_probe_reads_only_and_checks_each_environment(monkeypatch):
     verified = run(probe.verify_testnet_transaction(TX, account.address))
     assert verified["success"] and verified["confirmations"] == 100 and verified["fee_native"] == Decimal(1000) / Decimal(10**18)
     assert sent == []
+
+
+def test_near_finality_evidence_uses_protocol_finality_and_exact_transfer():
+    purchase = {
+        "asset": "NEAR",
+        "status": "completed",
+        "test_only": True,
+        "signed_persisted": True,
+        "destination_address": "receiver.near",
+        "native_amount": "1.25",
+        "actual_network_fee_native": "0.0002",
+    }
+    chain = {
+        "hash": "near-tx-hash",
+        "success": True,
+        "finality_verified": True,
+        "sender": "noyra.near",
+        "receiver": "receiver.near",
+        "amount_native": Decimal("1.25"),
+        "confirmations": 0,
+        "fee_native": Decimal("0.0002"),
+    }
+    assert gr._evidence_problems(purchase, chain, "noyra.near", "near-tx-hash") == ""
+
+
+def test_near_readiness_rejects_non_final_validation_transaction():
+    purchase = {
+        "asset": "NEAR",
+        "status": "completed",
+        "test_only": True,
+        "signed_persisted": True,
+        "destination_address": "receiver.near",
+        "native_amount": "1",
+        "actual_network_fee_native": "0.0002",
+    }
+    chain = {
+        "hash": "near-tx-hash",
+        "success": True,
+        "finality_verified": False,
+        "sender": "noyra.near",
+        "receiver": "receiver.near",
+        "amount_native": Decimal("1"),
+        "fee_native": Decimal("0.0002"),
+    }
+    assert "FINAL execution" in gr._evidence_problems(purchase, chain, "noyra.near", "near-tx-hash")
+
+
+def test_near_network_identity_and_probe_are_configured():
+    assert gr.NETWORKS["near"].chain_ids == {"mainnet": "mainnet", "testnet": "testnet"}
+    assert gr.NETWORKS["near"].adapter_blocker is None
+    assert isinstance(gr.get_probe("near"), gr.NearProbe)
+    assert gr.classify("NEAR", 0, testnet_mode=True) == ("near", "testnet")
+    assert gr.classify("NEAR", 0, testnet_mode=False) == ("near", "mainnet")
