@@ -51,6 +51,16 @@ async def ensure_schema() -> None:
     await pool().execute(
         "ALTER TABLE provider_balance_alert_state ADD COLUMN IF NOT EXISTS last_alert_at TIMESTAMPTZ"
     )
+
+    await pool().execute(
+        """
+        CREATE TABLE IF NOT EXISTS reply_provider_balance_alert_state (
+            provider_key TEXT PRIMARY KEY,
+            balance_text TEXT,
+            last_alert_at TIMESTAMPTZ
+        )
+        """
+    )
     # Existing low-balance states have already received their first alert.
     # Use their last recorded observation as the reminder clock's starting point.
     await pool().execute(
@@ -248,3 +258,124 @@ async def provider_balance_monitor_worker(bot) -> None:
         except Exception:
             logger.exception("[PROVIDER_BALANCE] Monitoring cycle failed")
         await asyncio.sleep(CHECK_INTERVAL_SECONDS)
+
+
+REPLY_PROVIDER_BALANCE_ALERT_INTERVAL_HOURS = 12
+
+
+async def _send_reply_provider_balance_alert(
+    bot,
+    *,
+    provider_key: str,
+    provider_label: str,
+    balance_text: str,
+    detail: str,
+) -> None:
+    """Notify Super Admins on low reply-data-provider balances, with a 12-hour cooldown."""
+    row = await pool().fetchrow(
+        """
+        INSERT INTO reply_provider_balance_alert_state(
+            provider_key, balance_text, last_alert_at
+        )
+        VALUES($1, $2, NOW())
+        ON CONFLICT(provider_key) DO UPDATE SET
+            balance_text=EXCLUDED.balance_text,
+            last_alert_at=NOW()
+        WHERE reply_provider_balance_alert_state.last_alert_at IS NULL
+           OR reply_provider_balance_alert_state.last_alert_at
+              <= NOW() - ($3 * INTERVAL '1 hour')
+        RETURNING provider_key
+        """,
+        provider_key, balance_text, REPLY_PROVIDER_BALANCE_ALERT_INTERVAL_HOURS,
+    )
+    if not row:
+        return
+
+    message = (
+        "⚠️ <b>Reply Provider Balance Alert</b>\n\n"
+        f"<b>Provider:</b> <code>{html.escape(provider_label)}</code>\n"
+        f"<b>Balance:</b> <code>{html.escape(balance_text)}</code>\n"
+        f"<b>Status:</b> {html.escape(detail)}\n\n"
+        "Please top up this provider or switch to the alternative API. "
+        "Reply generation will continue normally."
+    )
+    for admin_id in sorted(int(value) for value in get_settings().super_admin_ids):
+        try:
+            await bot.send_message(admin_id, message, parse_mode="HTML")
+        except Exception:
+            logger.exception(
+                "[REPLY_PROVIDER_BALANCE] Alert delivery failed for Super Admin %s",
+                admin_id,
+            )
+
+
+async def _reset_reply_provider_balance_alert(provider_key: str) -> None:
+    await pool().execute(
+        """
+        UPDATE reply_provider_balance_alert_state
+        SET last_alert_at=NULL
+        WHERE provider_key=$1
+        """,
+        provider_key,
+    )
+
+
+async def check_reply_generation_provider_balances() -> None:
+    """Check SocialData before generation; check TwitterAPIs only when SocialData is empty."""
+    from .twitter import SocialDataProvider, TwitterAPIsProvider
+    from aiogram import Bot
+
+    settings = get_settings()
+    admin_ids = sorted(int(value) for value in settings.super_admin_ids)
+    if not admin_ids:
+        return
+
+    socialdata = SocialDataProvider()
+    if not socialdata.configured:
+        return
+
+    try:
+        social_balance = await socialdata.balance()
+        social_value = Decimal(str(social_balance.get("balance")))
+        if not social_value.is_finite():
+            raise InvalidOperation
+    except Exception as exc:
+        logger.warning("[REPLY_PROVIDER_BALANCE] SocialData check failed: %s", exc)
+        return
+
+    bot = Bot(token=settings.BOT_TOKEN)
+    try:
+        if social_value < Decimal("0.02"):
+            await _send_reply_provider_balance_alert(
+                bot,
+                provider_key="socialdata",
+                provider_label="SocialData",
+                balance_text=f"${social_value:,.4f} USD",
+                detail="Below the $0.02 warning threshold.",
+            )
+        else:
+            await _reset_reply_provider_balance_alert("socialdata")
+
+        if social_value <= 0:
+            twitterapis = TwitterAPIsProvider()
+            if twitterapis.configured:
+                try:
+                    fallback_balance = await twitterapis.balance()
+                    credits = Decimal(str(fallback_balance.get("balance")))
+                    if not credits.is_finite():
+                        raise InvalidOperation
+                except Exception as exc:
+                    logger.warning("[REPLY_PROVIDER_BALANCE] TwitterAPIs.com check failed: %s", exc)
+                else:
+                    if credits <= 0:
+                        await _send_reply_provider_balance_alert(
+                            bot,
+                            provider_key="twitterapis",
+                            provider_label="TwitterAPIs.com",
+                            balance_text=f"{credits:,.0f} credits remaining",
+                            detail="No API credits remaining.",
+                        )
+                    else:
+                        await _reset_reply_provider_balance_alert("twitterapis")
+    finally:
+        await bot.session.close()
