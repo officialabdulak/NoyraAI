@@ -189,7 +189,7 @@ def test_readiness_scope_includes_near_and_zksync_plus_six_unfinished_networks()
     os.environ.setdefault("BOT_TOKEN", "test")
     from app import bot
     for spec in gr.NETWORKS.values():
-        expected_enabled = spec.key == "near"
+        expected_enabled = spec.key in {"near", "zksync"}
         assert bot._NATIVE_GAS_NETWORK_CATALOG[spec.catalogue_id]["enabled"] is expected_enabled
 
 
@@ -717,6 +717,9 @@ def test_zksync_probe_reads_only_and_checks_each_environment(monkeypatch):
             return {"status": 1, "transactionHash": bytes.fromhex(TX[2:]), "from": account.address,
                     "blockNumber": 900, "gasUsed": 100, "effectiveGasPrice": 10}
 
+        def get_transaction(self, _):
+            return {"chainId": 312, "to": WALLET, "value": 10**17}
+
         def send_raw_transaction(self, raw):
             sent.append(raw)
 
@@ -734,7 +737,7 @@ def test_zksync_probe_reads_only_and_checks_each_environment(monkeypatch):
     assert run(probe.native_balance("testnet")) == Decimal(2)
     assert run(probe.representative_fee("testnet", Decimal("0.01"))) > 0
     verified = run(probe.verify_testnet_transaction(TX, account.address))
-    assert verified["success"] and verified["confirmations"] == 100 and verified["fee_native"] == Decimal(1000) / Decimal(10**18)
+    assert verified["success"] and verified["confirmations"] == 101 and verified["fee_native"] == Decimal(1000) / Decimal(10**18)
     assert sent == []
 
 
