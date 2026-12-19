@@ -797,3 +797,32 @@ def test_near_network_identity_and_probe_are_configured():
 def test_near_testnet_quote_uses_distinct_persisted_environment_id():
     assert GasService._is_testnet_quote({"asset": "NEAR", "chain_id": -1})
     assert not GasService._is_testnet_quote({"asset": "NEAR", "chain_id": 0})
+
+
+
+def test_manual_aptos_toggles_skip_readiness_config_and_are_independent(env):
+    run(gr.set_manual_enabled("aptos", "testnet", ADMIN, True))
+    state = run(gr.load_state())
+    assert gr.is_unlocked(state, "aptos", "testnet")
+    assert not gr.is_unlocked(state, "aptos", "mainnet")
+    run(gr.enforce_reserve("APT", None, balance=Decimal("1"), amount=Decimal("0.5"), fee=Decimal("0.1")))
+    run(gr.set_manual_enabled("aptos", "mainnet", ADMIN, True))
+    state = run(gr.load_state())
+    assert gr.is_unlocked(state, "aptos", "mainnet")
+    run(gr.set_manual_enabled("aptos", "testnet", ADMIN, False))
+    state = run(gr.load_state())
+    assert not gr.is_unlocked(state, "aptos", "testnet")
+    assert gr.is_unlocked(state, "aptos", "mainnet")
+
+
+def test_manual_aptos_lock_cannot_be_bypassed_by_testnet_admin_exception(env):
+    run(gr.set_manual_enabled("aptos", "testnet", ADMIN, False))
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard("APT", None, "quote", telegram_id=ADMIN))
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard_chain_stage("APT", None, "quote"))
+
+
+def test_manual_toggle_scope_keeps_zksync_testnet_unavailable(env):
+    with pytest.raises(gr.ReadinessError):
+        run(gr.set_manual_enabled("zksync", "testnet", ADMIN, True))
