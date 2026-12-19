@@ -1610,7 +1610,7 @@ ON gas_test_ledger(telegram_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     id UUID PRIMARY KEY,
     telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
-    asset TEXT NOT NULL CHECK (asset IN ('ETH','BNB','POL','AVAX','CELO','XDAI','MNT','S','SOL','TON','TRX')),
+    asset TEXT NOT NULL CHECK (asset IN ('ETH','BNB','POL','AVAX','CELO','XDAI','MNT','S','SOL','TON','TRX','SUI')),
     network TEXT NOT NULL,
     chain_id BIGINT,
     destination_address TEXT NOT NULL,
@@ -1647,8 +1647,20 @@ CREATE TABLE IF NOT EXISTS gas_purchase_quotes (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 -- Keep quote assets aligned with every supported native EVM asset plus SOL and TON.
+CREATE TABLE IF NOT EXISTS gas_network_readiness_audit (
+    id BIGSERIAL PRIMARY KEY,
+    network_key TEXT NOT NULL,
+    environment TEXT NOT NULL CHECK (environment IN ('mainnet','testnet')),
+    action TEXT NOT NULL,
+    actor_id BIGINT,
+    outcome TEXT NOT NULL,
+    detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_gas_network_readiness_audit_network
+ON gas_network_readiness_audit(network_key, environment, created_at DESC);
 ALTER TABLE gas_purchase_quotes DROP CONSTRAINT IF EXISTS gas_purchase_quotes_asset_check;
-ALTER TABLE gas_purchase_quotes ADD CONSTRAINT gas_purchase_quotes_asset_check CHECK (asset IN ('ETH','BNB','POL','AVAX','CELO','XDAI','MNT','S','SOL','TON','TRX'));
+ALTER TABLE gas_purchase_quotes ADD CONSTRAINT gas_purchase_quotes_asset_check CHECK (asset IN ('ETH','BNB','POL','AVAX','CELO','XDAI','MNT','S','SOL','TON','TRX','SUI'));
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS wallet_address TEXT;
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_native NUMERIC(36,18);
 ALTER TABLE gas_purchase_quotes ADD COLUMN IF NOT EXISTS actual_network_fee_usd NUMERIC(20,8);

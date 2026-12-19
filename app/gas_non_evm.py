@@ -12,8 +12,8 @@ NON_EVM_NETWORKS: dict[str, dict[str, dict[str, Any]]] = {
         "testnet": {"network": "TRON Shasta Testnet", "rpc_url": "https://api.shasta.trongrid.io", "explorer": "https://shasta.tronscan.org"},
     },
     "sui": {
-        "mainnet": {"network": "Sui Mainnet", "rpc_url": "https://fullnode.mainnet.sui.io:443", "explorer": "https://suiscan.xyz/mainnet"},
-        "testnet": {"network": "Sui Testnet", "rpc_url": "https://fullnode.testnet.sui.io:443", "explorer": "https://suiscan.xyz/testnet"},
+        "mainnet": {"network": "Sui Mainnet", "rpc_url": "https://graphql.mainnet.sui.io/graphql", "explorer": "https://suiscan.xyz/mainnet"},
+        "testnet": {"network": "Sui Testnet", "rpc_url": "https://graphql.testnet.sui.io/graphql", "explorer": "https://suiscan.xyz/testnet"},
     },
     "aptos": {
         "mainnet": {"network": "Aptos Mainnet", "rpc_url": "https://api.mainnet.aptoslabs.com/v1", "explorer": "https://explorer.aptoslabs.com"},
@@ -54,17 +54,15 @@ async def probe_non_evm_network(network: str, environment: str) -> dict[str, Any
             if len(block_id) != 64:
                 raise RuntimeError("TRON RPC returned an invalid latest block ID.")
         elif key == "sui":
-            response = await client.post(url, json={
-                "jsonrpc": "2.0", "id": 1,
-                "method": "sui_getLatestCheckpointSequenceNumber", "params": [],
-            })
+            # Sui's public JSON-RPC was retired; the GraphQL endpoint is the supported read path.
+            response = await client.post(url, json={"query": "{ chainIdentifier checkpoint { sequenceNumber } }"})
             response.raise_for_status()
             payload = response.json()
-            if payload.get("error"):
-                raise RuntimeError("Sui RPC returned an error.")
-            height = payload.get("result")
-            if height is None:
-                raise RuntimeError("Sui RPC returned no latest checkpoint.")
+            if payload.get("errors") or not isinstance(payload.get("data"), dict):
+                raise RuntimeError("Sui endpoint returned an error.")
+            height = ((payload["data"].get("checkpoint") or {}).get("sequenceNumber"))
+            if height is None or not payload["data"].get("chainIdentifier"):
+                raise RuntimeError("Sui endpoint returned no latest checkpoint.")
         elif key == "aptos":
             response = await client.get(url)
             response.raise_for_status()

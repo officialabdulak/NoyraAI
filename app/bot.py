@@ -72,6 +72,7 @@ from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
 from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet
 from .gas_non_evm import probe_non_evm_network
+from . import gas_readiness
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
@@ -5322,6 +5323,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             *non_evm_probe_rows,
             [InlineKeyboardButton(style="success", text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
             [InlineKeyboardButton(style="success", text=("Lock zkSync Mainnet Broadcasts" if settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED else "Enable zkSync Mainnet Broadcasts"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
+            [InlineKeyboardButton(style="success", text="Coming Soon Network Readiness", callback_data="gasr:list")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
@@ -5461,6 +5463,166 @@ async def admin_gas_zksync_mainnet_toggle(call: CallbackQuery):
     await secure_config.set_encrypted_setting("GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED", not current)
     await _show_gas_wallet_admin(call)
     await call.answer("zkSync Mainnet broadcasts unlocked." if not current else "zkSync Mainnet broadcasts locked.")
+
+
+# ---- Coming Soon native Gas network readiness (Super Admin only) -------------
+# Eight networks x two environments, locked by default. Callback data: gasr:<action>:<network>:<env>.
+
+def _gasr_parse(data: str) -> tuple[str, str, str] | None:
+    parts = str(data or "").split(":")
+    if len(parts) != 4 or parts[1] not in {"d", "uc", "u", "rc", "r", "cfg", "val"}:
+        return None
+    try:
+        spec = gas_readiness.spec_for(parts[2])
+        env = gas_readiness.check_environment(parts[3])
+    except gas_readiness.ReadinessError:
+        return None
+    return parts[1], spec.key, env
+
+
+async def _gasr_require_super_admin(call: CallbackQuery) -> bool:
+    if await role_for(call.from_user.id) != "super_admin" or not gas_readiness.is_super_admin(call.from_user.id):
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return False
+    return True
+
+
+@router.callback_query(F.data == "gasr:list")
+async def admin_gasr_list(call: CallbackQuery):
+    if not await _gasr_require_super_admin(call):
+        return
+    state = gas_readiness.cached_state()
+    rows = []
+    for key, spec in gas_readiness.NETWORKS.items():
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=f"{spec.name} {env.title()}: {'UNLOCKED' if gas_readiness.is_unlocked(state, key, env) else 'LOCKED'}"[:64],
+                callback_data=f"gasr:d:{key}:{env}",
+            )
+            for env in gas_readiness.ENVIRONMENTS
+        ])
+    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:gas_wallets")])
+    await _gas_edit_text(
+        call.message,
+        "<b>Coming Soon Network Readiness</b>\n\n"
+        "Every network and environment is locked by default and unlocks independently. "
+        "Unlocking never enables the public catalogue entry and never sends a transaction.",
+        parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gasr:d:"))
+async def admin_gasr_detail(call: CallbackQuery):
+    if not await _gasr_require_super_admin(call):
+        return
+    parsed = _gasr_parse(call.data)
+    if not parsed:
+        await call.answer("Invalid network selection.", show_alert=True)
+        return
+    _, key, env = parsed
+    await call.answer("Running read-only checks…")
+    try:
+        state = await gas_readiness.load_state()
+        report = await gas_readiness.evaluate(key, env, state=state)
+    except Exception:
+        logger.warning("[GAS READINESS] Detail check failed.", exc_info=True)
+        await call.answer("Readiness check failed; the network stays locked.", show_alert=True)
+        return
+    spec = gas_readiness.NETWORKS[key]
+    esc = html.escape
+    body = (
+        f"<b>{esc(spec.name)} · {env.upper()}</b>\n\n"
+        f"<b>Lock:</b> {'LOCKED' if report.locked else 'UNLOCKED'}\n"
+        f"<b>Ready:</b> {'yes' if report.ready else 'no'}\n"
+        f"<b>Wallet:</b> <code>{esc(report.address or 'not available')}</code>\n"
+        f"<b>Native balance:</b> {esc(str(report.balance)) if report.balance is not None else 'unknown'} {esc(spec.asset)}\n"
+        f"<b>Required reserve:</b> {esc(str(report.required_reserve)) if report.required_reserve is not None else 'not set'} {esc(spec.asset)}\n"
+        f"<b>Validation:</b> {esc(report.validation_status)}\n"
+        f"<b>Blocker:</b> {esc(report.blocker or 'none')}"
+    )
+    keyboard = [
+        [InlineKeyboardButton(style="success", text="Unlock", callback_data=f"gasr:uc:{key}:{env}"),
+         InlineKeyboardButton(style="success", text="Relock", callback_data=f"gasr:rc:{key}:{env}")],
+        [InlineKeyboardButton(style="success", text="Set reserve / address", callback_data=f"gasr:cfg:{key}:{env}")],
+    ]
+    if env == "testnet":
+        keyboard.append([InlineKeyboardButton(style="success", text="Record testnet validation tx", callback_data=f"gasr:val:{key}:{env}")])
+    keyboard.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gasr:list")])
+    await _gas_edit_text(call.message, body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard))
+
+
+@router.callback_query(F.data.startswith("gasr:uc:"))
+@router.callback_query(F.data.startswith("gasr:rc:"))
+async def admin_gasr_confirm(call: CallbackQuery):
+    if not await _gasr_require_super_admin(call):
+        return
+    parsed = _gasr_parse(call.data)
+    if not parsed:
+        await call.answer("Invalid network selection.", show_alert=True)
+        return
+    action, key, env = parsed
+    spec = gas_readiness.NETWORKS[key]
+    unlocking = action == "uc"
+    await _gas_edit_text(
+        call.message,
+        f"<b>{'Unlock' if unlocking else 'Relock'} {html.escape(spec.name)} {env.upper()}?</b>\n\n"
+        + ("Fresh read-only checks run first and any failure keeps it locked. No transaction is sent. "
+           "Funding alone never unlocks." if unlocking else
+           "New quotes and purchases stop at once. Orders already in flight keep reconciling by their saved hash."),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text=f"Confirm {'Unlock' if unlocking else 'Relock'}", callback_data=f"gasr:{'u' if unlocking else 'r'}:{key}:{env}")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gasr:d:{key}:{env}")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("gasr:u:"))
+@router.callback_query(F.data.startswith("gasr:r:"))
+async def admin_gasr_apply(call: CallbackQuery):
+    if not await _gasr_require_super_admin(call):
+        return
+    parsed = _gasr_parse(call.data)
+    if not parsed:
+        await call.answer("Invalid network selection.", show_alert=True)
+        return
+    action, key, env = parsed
+    try:
+        if action == "u":
+            await gas_readiness.unlock(key, env, call.from_user.id, confirm=gas_readiness.unlock_phrase(key, env))
+            await call.answer(f"{gas_readiness.NETWORKS[key].name} {env} unlocked.", show_alert=True)
+        else:
+            await gas_readiness.relock(key, env, call.from_user.id, confirm=gas_readiness.relock_phrase(key, env))
+            await call.answer(f"{gas_readiness.NETWORKS[key].name} {env} relocked.", show_alert=True)
+    except gas_readiness.ReadinessError as exc:
+        await call.answer(str(exc)[:190], show_alert=True)
+    except Exception:
+        logger.warning("[GAS READINESS] Unexpected failure; the network stays as it was.", exc_info=True)
+        await call.answer("The change failed. Lock state is unchanged.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("gasr:cfg:"))
+@router.callback_query(F.data.startswith("gasr:val:"))
+async def admin_gasr_input(call: CallbackQuery):
+    if not await _gasr_require_super_admin(call):
+        return
+    parsed = _gasr_parse(call.data)
+    if not parsed:
+        await call.answer("Invalid network selection.", show_alert=True)
+        return
+    action, key, env = parsed
+    _pending_admin_actions[int(call.from_user.id)] = f"gasr_{action}:{key}:{env}"
+    prompt = (
+        "Send: <code>MIN_RESERVE REPRESENTATIVE_TRANSFER EXPECTED_ADDRESS</code> (native units). "
+        "Saving resets this pair to LOCKED. Send /cancel to stop."
+        if action == "cfg" else
+        "Send the transaction hash of a completed Noyra testnet purchase. It is re-verified on-chain. Send /cancel to stop."
+    )
+    await call.message.answer(prompt, parse_mode=ParseMode.HTML)
+    await call.answer()
 
 
 @router.callback_query(F.data.startswith("reply_admin:gas_non_evm_probe:"))
@@ -14982,6 +15144,29 @@ async def _handle_pending_admin_action(
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
+        return True
+
+    if action.startswith("gasr_cfg:") or action.startswith("gasr_val:"):
+        _pending_admin_actions.pop(message.from_user.id, None)
+        if role != "super_admin" or not gas_readiness.is_super_admin(message.from_user.id):
+            return False
+        if raw.lower() == "/cancel":
+            await _gas_answer(message, "Cancelled.", reply_markup=_back_to_admin_keyboard("gasr:list"))
+            return True
+        kind, key, env = action.split(":")
+        try:
+            if kind == "gasr_cfg":
+                reserve, transfer, address = raw.split()
+                await gas_readiness.set_config(key, env, message.from_user.id, min_reserve=reserve,
+                                               representative_transfer=transfer, expected_address=address)
+                done = "Saved. The pair is LOCKED until you unlock it."
+            else:
+                await gas_readiness.record_testnet_validation(key, message.from_user.id, raw)
+                done = "Testnet validation recorded."
+        except (gas_readiness.ReadinessError, ValueError) as exc:
+            await _gas_answer(message, f"Not saved: {html.escape(str(exc))[:300]}", reply_markup=_back_to_admin_keyboard("gasr:list"))
+            return True
+        await _gas_answer(message, done, reply_markup=_back_to_admin_keyboard("gasr:list"))
         return True
 
     if action == "gas_solana_wallet_key":

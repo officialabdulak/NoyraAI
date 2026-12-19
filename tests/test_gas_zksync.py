@@ -55,6 +55,13 @@ def settings(monkeypatch):
         GAS_MULTICHAIN_MAINNET_ENABLED=True,
     )
     monkeypatch.setattr(gas_networks, "get_settings", lambda: s)
+    # The Super Admin readiness gate (Neon-backed) has its own tests in
+    # test_gas_readiness.py; these tests cover the zkSync adapter's chain semantics.
+    async def allow(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(gas_networks, "_readiness_stage", allow)
+    monkeypatch.setattr(gas_networks, "_readiness_reserve", allow)
     return s
 
 

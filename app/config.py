@@ -126,6 +126,9 @@ class Settings(BaseSettings):
     GAS_ZKSYNC_MIN_RESERVE_ETH: str = "0"
     GAS_ZKSYNC_REPRESENTATIVE_TRANSFER_ETH: str = "0.01"
     GAS_ZKSYNC_TESTNET_VALIDATION_TX: str = ""
+    # Encrypted (AES-GCM, Neon) per-network/per-environment readiness locks for the
+    # Coming Soon Gas networks. Empty means every network is LOCKED. Not a Railway variable.
+    GAS_NETWORK_READINESS_JSON: str = "{}"
     TONCENTER_API_KEY: str = ""
     SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
     SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"

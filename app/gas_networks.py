@@ -178,6 +178,28 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
 
 
 
+async def _readiness_stage(asset: str, chain_id: int | None, stage: str) -> None:
+    """Readiness gate for the Coming Soon networks; a no-op for every live network."""
+    from . import gas_readiness
+
+    try:
+        await gas_readiness.guard_chain_stage(asset, chain_id, stage)
+    except gas_readiness.ReadinessError as exc:
+        raise GasNetworkError(str(exc)) from None
+
+
+async def _readiness_reserve(asset: str, chain_id: int | None, balance_wei: int, amount_wei: int, fee_wei: int) -> None:
+    from . import gas_readiness
+
+    try:
+        await gas_readiness.enforce_reserve(
+            asset, chain_id, balance=Decimal(balance_wei) / WEI_PER_NATIVE,
+            amount=Decimal(amount_wei) / WEI_PER_NATIVE, fee=Decimal(fee_wei) / WEI_PER_NATIVE,
+        )
+    except gas_readiness.ReadinessError as exc:
+        raise GasNetworkError(str(exc)) from None
+
+
 def _ensure_mainnet_broadcast_unlocked(*, is_testnet: bool, network: dict[str, Any] | None = None) -> None:
     lock_setting = str((network or {}).get("mainnet_lock_setting") or "")
     if lock_setting:
@@ -386,6 +408,7 @@ class EvmNativeGasAdapter:
         market_price = Decimal(str(market_price_usd))
         if not amount.is_finite() or amount <= 0 or not market_price.is_finite() or market_price <= 0:
             raise GasNetworkError("The native transfer amount or market price is invalid.")
+        await _readiness_stage(symbol, chain_id, "quote")
         w3, network = await self._web3(symbol, chain_id)
         account = _hot_account(network)
         amount_wei = int(amount * WEI_PER_NATIVE)
@@ -414,6 +437,7 @@ class EvmNativeGasAdapter:
         wallet_balance = int(await asyncio.to_thread(w3.eth.get_balance, account.address))
         if wallet_balance < amount_wei + fee_wei:
             raise GasNetworkError("The EVM Gas hot wallet does not have enough funds for this transfer and network fee.")
+        await _readiness_reserve(symbol, network["chain_id"], wallet_balance, amount_wei, fee_wei)
         return NativeTransferEstimate(
             asset=symbol,
             network=str(network["network"]),
@@ -445,6 +469,7 @@ class EvmNativeGasAdapter:
             chain_id = int(selected_network["chain_id"])
             is_testnet = chain_id in {97, 11155111} or chain_id in _EVM_TESTNET_NETWORKS
             _ensure_mainnet_broadcast_unlocked(is_testnet=is_testnet, network=selected_network)
+        await _readiness_stage(symbol, estimate.chain_id, "broadcast")
         w3, network = await self._web3(symbol, estimate.chain_id)
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas quote is for a different network.")
@@ -475,6 +500,10 @@ class EvmNativeGasAdapter:
         balance = int(await asyncio.to_thread(w3.eth.get_balance, account.address))
         if balance < required:
             raise GasNetworkError("The EVM Gas hot-wallet balance changed and no longer covers this quote.")
+        # Re-check the operating reserve immediately before signing; a shortfall relocks the pair.
+        await _readiness_reserve(
+            symbol, network["chain_id"], balance, amount_wei, int(estimate.gas_limit) * int(estimate.max_fee_per_gas),
+        )
         signed = account.sign_transaction(tx)
         raw = bytes(signed.raw_transaction)
         tx_hash = Web3.to_hex(Web3.keccak(raw))
@@ -562,6 +591,9 @@ class EvmNativeGasAdapter:
                 await asyncio.to_thread(w3.eth.get_transaction, expected_hash)
                 return None
             except Exception:
+                # Rebroadcasting the identical signed bytes cannot duplicate the transfer, but
+                # it is still a broadcast and so needs the pair to be unlocked.
+                await _readiness_stage(symbol, estimate.chain_id, "rebroadcast")
                 raw = self.decrypt_saved_transaction(encrypted_signed_tx)
                 try:
                     submitted = await asyncio.to_thread(w3.eth.send_raw_transaction, raw)
@@ -923,6 +955,16 @@ class NativeGasAdapter:
         # TRON uses its own Base58Check/HTTP transaction lifecycle and signer.
         from .gas_tron import tron_native_gas_adapter
         self.tron = tron_native_gas_adapter
+        # Sui: BCS/GraphQL lifecycle; Testnet only, Mainnet broadcast is refused in the adapter.
+        self._sui = None
+
+    @property
+    def sui(self):
+        # Lazy: gas_sui imports this module, so it cannot be imported while this module loads.
+        if self._sui is None:
+            from .gas_sui import sui_native_gas_adapter
+            self._sui = sui_native_gas_adapter
+        return self._sui
 
     def validate_native_destination(self, asset: str, destination: str) -> str:
         if str(asset).upper() == "SOL":
@@ -931,6 +973,8 @@ class NativeGasAdapter:
             return self.ton.validate_destination(destination)
         if str(asset).upper() == "TRX":
             return self.tron.validate_destination(destination)
+        if str(asset).upper() == "SUI":
+            return self.sui.validate_destination(destination)
         return validate_native_destination(asset, destination)
 
     async def estimate_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferEstimate:
@@ -943,6 +987,9 @@ class NativeGasAdapter:
         if str(asset).upper() == "TRX":
             trx_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
             return await self.tron.estimate_transfer(asset, *args, **trx_kwargs)
+        if str(asset).upper() == "SUI":
+            sui_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
+            return await self.sui.estimate_transfer(asset, *args, **sui_kwargs)
         return await self.evm.estimate_transfer(asset, *args, **kwargs)
 
     async def broadcast_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult:
@@ -952,6 +999,8 @@ class NativeGasAdapter:
             return await self.ton.broadcast_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "TRX":
             return await self.tron.broadcast_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "SUI":
+            return await self.sui.broadcast_transfer(asset, *args, **kwargs)
         return await self.evm.broadcast_transfer(asset, *args, **kwargs)
 
     async def reconcile_saved_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult | None:
@@ -961,11 +1010,13 @@ class NativeGasAdapter:
             return await self.ton.reconcile_saved_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "TRX":
             return await self.tron.reconcile_saved_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "SUI":
+            return await self.sui.reconcile_saved_transfer(asset, *args, **kwargs)
         return await self.evm.reconcile_saved_transfer(asset, *args, **kwargs)
 
 
 def supported_native_assets() -> tuple[str, ...]:
-    return (*supported_evm_assets(), "SOL", "TON", "TRX")
+    return (*supported_evm_assets(), "SOL", "TON", "TRX", "SUI")
 
 
 native_gas_adapter = NativeGasAdapter()
