@@ -288,12 +288,17 @@ class NearProbe:
         price_result = await near_native_gas_adapter._rpc("gas_price", [None], environment="testnet")
         gas_price = int(price_result.get("gas_price") or 0)
         burned, _ = _near_actual_fee(result, gas_price)
+        actions = transaction.get("actions") or []
+        transfer = actions[0].get("Transfer") if len(actions) == 1 and isinstance(actions[0], dict) else None
         return {
             "success": not _near_result_failure(result)
                 and str(result.get("final_execution_status") or "").upper() == "FINAL",
+            "finality_verified": str(result.get("final_execution_status") or "").upper() == "FINAL",
             "hash": str(transaction.get("hash") or tx_hash),
             "sender": str(transaction.get("signer_id") or ""),
-            "confirmations": 1 if str(result.get("final_execution_status") or "").upper() == "FINAL" else 0,
+            "receiver": str(transaction.get("receiver_id") or ""),
+            "amount_native": Decimal(int((transfer or {}).get("deposit") or 0)) / Decimal(10**24),
+            "confirmations": 0,
             "fee_native": Decimal(burned) / Decimal(10**24),
         }
 
@@ -610,7 +615,14 @@ def _evidence_problems(purchase: dict[str, Any] | None, chain: dict[str, Any], w
         return "The validation transaction did not succeed on-chain."
     if str(chain.get("sender", "")).lower() != wallet.lower():
         return "The validation transaction was not sent by the configured testnet Gas wallet."
-    if int(chain.get("confirmations", 0)) < TESTNET_CONFIRMATIONS:
+    if str(purchase.get("asset") or "").upper() == "NEAR":
+        if not chain.get("finality_verified"):
+            return "The NEAR validation transaction has not reached protocol FINAL execution."
+        if str(chain.get("receiver") or "").lower() != str(purchase.get("destination_address") or "").lower():
+            return "The NEAR validation transaction receiver does not match the completed purchase."
+        if Decimal(str(chain.get("amount_native") or 0)) != Decimal(str(purchase.get("native_amount") or 0)):
+            return "The NEAR validation transaction amount does not match the completed purchase."
+    elif int(chain.get("confirmations", 0)) < TESTNET_CONFIRMATIONS:
         return f"The validation transaction has fewer than {TESTNET_CONFIRMATIONS} confirmations."
     recorded = purchase.get("actual_network_fee_native")
     if recorded is None or Decimal(str(recorded)) != Decimal(str(chain.get("fee_native"))):
