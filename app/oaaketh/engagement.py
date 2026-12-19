@@ -754,7 +754,7 @@ async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | Non
     expected = {str(row["x_username"]).lower() for row in participants if row["x_username"]}
     if not expected:
         raise RuntimeError("No participants have a registered X username.")
-    client = TwitterRepliesClient()
+    raise RuntimeError("Oaak.eth engagement verification is temporarily paused. No members will be penalized.")
     checks: dict[str, set[str]] = {}
 
     async def check_submitted_link(submission):
