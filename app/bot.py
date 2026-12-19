@@ -14244,7 +14244,7 @@ async def _handle_pending_admin_action(
                 raise ValueError("Invalid image size.")
             if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
                 mime = "image/png"
-            elif image_bytes.startswith(b"\xff\\xd8\xff"):
+            elif image_bytes.startswith(b"\xff\xd8\xff"):
                 mime = "image/jpeg"
             elif image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
                 mime = "image/webp"
