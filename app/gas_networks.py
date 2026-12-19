@@ -818,12 +818,17 @@ class NativeGasAdapter:
         # Import lazily to keep the TON adapter's shared result/error types acyclic.
         from .gas_ton import ton_native_gas_adapter
         self.ton = ton_native_gas_adapter
+        # TRON uses its own Base58Check/HTTP transaction lifecycle and signer.
+        from .gas_tron import tron_native_gas_adapter
+        self.tron = tron_native_gas_adapter
 
     def validate_native_destination(self, asset: str, destination: str) -> str:
         if str(asset).upper() == "SOL":
             return self.solana.validate_destination(destination)
         if str(asset).upper() == "TON":
             return self.ton.validate_destination(destination)
+        if str(asset).upper() == "TRX":
+            return self.tron.validate_destination(destination)
         return validate_native_destination(asset, destination)
 
     async def estimate_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferEstimate:
@@ -833,6 +838,9 @@ class NativeGasAdapter:
             # chain_id is EVM-only; the TON adapter does not accept it.
             ton_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
             return await self.ton.estimate_transfer(asset, *args, **ton_kwargs)
+        if str(asset).upper() == "TRX":
+            trx_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
+            return await self.tron.estimate_transfer(asset, *args, **trx_kwargs)
         return await self.evm.estimate_transfer(asset, *args, **kwargs)
 
     async def broadcast_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult:
@@ -840,6 +848,8 @@ class NativeGasAdapter:
             return await self.solana.broadcast_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "TON":
             return await self.ton.broadcast_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "TRX":
+            return await self.tron.broadcast_transfer(asset, *args, **kwargs)
         return await self.evm.broadcast_transfer(asset, *args, **kwargs)
 
     async def reconcile_saved_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult | None:
@@ -847,11 +857,13 @@ class NativeGasAdapter:
             return await self.solana.reconcile_saved_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "TON":
             return await self.ton.reconcile_saved_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "TRX":
+            return await self.tron.reconcile_saved_transfer(asset, *args, **kwargs)
         return await self.evm.reconcile_saved_transfer(asset, *args, **kwargs)
 
 
 def supported_native_assets() -> tuple[str, ...]:
-    return (*supported_evm_assets(), "SOL", "TON")
+    return (*supported_evm_assets(), "SOL", "TON", "TRX")
 
 
 native_gas_adapter = NativeGasAdapter()
