@@ -115,6 +115,8 @@ class Settings(BaseSettings):
     GAS_MULTICHAIN_MAINNET_ENABLED: bool = False
     # Hard safety lock: Mainnet transaction broadcasts stay disabled until explicitly approved.
     GAS_MAINNET_BROADCAST_ENABLED: bool = False
+    # Independent TRON-only Mainnet release switch; does not unlock other chains.
+    GAS_TRON_MAINNET_BROADCAST_ENABLED: bool = False
     TONCENTER_API_KEY: str = ""
     SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
     SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"
