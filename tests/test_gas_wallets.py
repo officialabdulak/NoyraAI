@@ -28,7 +28,7 @@ def test_tron_wallet_derives_base58check_address():
 
 
 
-@pytest.mark.parametrize("network", ["tron", "sui", "aptos", "near"])
+@pytest.mark.parametrize("network", ["tron", "sui", "aptos", "near", "inj", "atom"])
 def test_non_evm_wallet_rejects_invalid_private_key(network):
     with pytest.raises(GasWalletValidationError):
         validate_non_evm_wallet(network, "not-a-private-key")
@@ -58,3 +58,11 @@ def test_near_rejects_mismatched_64_byte_secret_key():
     mismatched[-1] ^= 1
     with pytest.raises(GasWalletValidationError):
         validate_non_evm_wallet("near", bytes(mismatched).hex())
+
+
+@pytest.mark.parametrize(("network", "prefix"), [("inj", "inj1"), ("atom", "cosmos1")])
+def test_cosmos_family_wallets_derive_chain_specific_bech32_addresses(network, prefix):
+    address = validate_non_evm_wallet(network, SEED)
+    assert address.startswith(prefix)
+    assert 39 <= len(address) <= 45
+
