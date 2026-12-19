@@ -5256,6 +5256,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         multichain_wallets = json.loads(str(settings.GAS_MULTICHAIN_WALLETS_JSON or "{}"))
     except (TypeError, ValueError):
         multichain_wallets = {}
+    if not isinstance(multichain_wallets, dict):
+        multichain_wallets = {}
     multichain_rows = []
     for network_key, network_label in (
         ("opbnb", "opBNB"), ("cronos", "Cronos"), ("berachain", "Berachain"),
