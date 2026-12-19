@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from decimal import Decimal
 
 import httpx
 
@@ -152,7 +153,7 @@ async def inspect_tron_mainnet_wallet(private_key: str) -> dict[str, Any]:
         "wallet_address": address,
         "account_activated": bool(account),
         "balance_sun": balance_sun,
-        "balance_trx": str(balance_sun / 1_000_000),
+        "balance_trx": str(Decimal(balance_sun) / Decimal(1_000_000)),
         "free_bandwidth_available": max(0, free_limit - free_used),
         "staked_bandwidth_available": max(0, net_limit - net_used),
         "transaction_fee_sun_per_bandwidth": chain_parameters.get("getTransactionFee"),
