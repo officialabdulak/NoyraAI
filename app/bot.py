@@ -8507,38 +8507,41 @@ def _gas_transaction_url(quote: dict[str, Any], tx_hash: str) -> str:
         return f"{explorer}/{tx_hash}"
     return f"{explorer}/tx/{tx_hash}"
 
-def _gas_purchase_complete_message(quote: dict[str, Any], balance: Decimal) -> str:
-    tx_hash = str(quote.get("tx_hash") or "").strip()
-    tx_link = (
-        f'<a href="{html.escape(_gas_transaction_url(quote, tx_hash), quote=True)}">View Transaction</a>'
-        if tx_hash else ""
-    )
+def _gas_purchase_complete_message(
+    quote: dict[str, Any], balance: Decimal, receipt_url: str
+) -> str:
     actual_fee = quote.get("actual_network_fee_native")
     lines = [
-        "<b>Gas Delivered Successfully</b>",
+        "<b>Gas Purchase Complete</b>",
         "",
-        f"<b>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</b>",
+        "Your Gas has been delivered successfully.",
         "",
-        "━━━━━━━━━━━━━━━━━━",
-        "<b>TRANSACTION RECEIPT</b>",
-        f"<b>Network:</b> <code>{html.escape(str(quote['network']))}</code>",
+        "<b>Delivered</b>",
+        f"<code>{html.escape(format_native_amount(quote['native_amount']))} {html.escape(str(quote['asset']))}</code>",
+        "",
+        "<b>Network</b>",
+        f"<code>{html.escape(str(quote['network']))}</code>",
     ]
     if actual_fee is not None:
-        lines.append(
-            f"<b>Actual network fee:</b> <code>{html.escape(format_native_amount(actual_fee))} "
-            f"{html.escape(str(quote['asset']))}</code>"
-        )
+        lines.extend([
+            "<b>Actual Network Fee</b>",
+            f"<code>{html.escape(format_native_amount(actual_fee))} {html.escape(str(quote['asset']))}</code>",
+        ])
     lines.extend([
-        f"<b>Total debited:</b> <code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>",
-        f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
         "",
+        "<b>Total Debited</b>",
+        f"<code>${Decimal(str(quote.get('actual_total_debit_usd') or quote['total_debit_usd'])):,.2f} USD</code>",
+        "<b>Available Gas Balance</b>",
+        f"<code>${balance:,.2f} USD</code>",
+        "",
+        f'<a href="{html.escape(receipt_url, quote=True)}">Your Gas Receipt</a>',
     ])
-    if tx_link:
-        lines.extend(["━━━━━━━━━━━━━━━━━━", tx_link])
     return "\n".join(lines)
 
 
-async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
+async def _notify_gas_purchase_buyer(
+    bot: Bot, quote: dict[str, Any], message: Message | None = None
+) -> bool:
     quote_id = str(quote["id"])
     if not await gas_service.claim_purchase_alert(quote_id, "buyer"):
         return False
@@ -8547,18 +8550,39 @@ async def _notify_gas_purchase_buyer(bot: Bot, quote: dict[str, Any]) -> bool:
         balance = await gas_service.get_balance(telegram_id)
         receipt_token = await get_or_create_receipt_token(quote_id, balance)
         receipt_url = f"https://noyra-gas-receipt-web-production.up.railway.app/r/{receipt_token}"
-        message = (
-            "Your Gas purchase was completed successfully.\n\n"
-            f'<a href="{html.escape(receipt_url, quote=True)}">Your Gas Receipt</a>'
-        )
-        await bot.send_message(
-            telegram_id, message, parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
-            ]]),
-            disable_web_page_preview=True,
-        )
+        receipt_text = _gas_purchase_complete_message(quote, balance, receipt_url)
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+        ]])
+
+        target_chat_id = message.chat.id if message is not None else quote.get("telegram_chat_id")
+        target_message_id = message.message_id if message is not None else quote.get("telegram_message_id")
+        if target_chat_id is not None and target_message_id is not None:
+            try:
+                await bot.edit_message_text(
+                    receipt_text,
+                    chat_id=int(target_chat_id),
+                    message_id=int(target_message_id),
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=keyboard,
+                    disable_web_page_preview=True,
+                )
+            except Exception:
+                logger.warning(
+                    "[GAS] Could not edit the original purchase message for quote %s; sending receipt fallback",
+                    quote_id,
+                    exc_info=True,
+                )
+                await bot.send_message(
+                    telegram_id, receipt_text, parse_mode=ParseMode.HTML,
+                    reply_markup=keyboard, disable_web_page_preview=True,
+                )
+        else:
+            await bot.send_message(
+                telegram_id, receipt_text, parse_mode=ParseMode.HTML,
+                reply_markup=keyboard, disable_web_page_preview=True,
+            )
         await gas_service.finish_purchase_alert(quote_id, "buyer", True)
         return True
     except Exception:
@@ -9905,26 +9929,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             persist_before_broadcast=persist_before_broadcast,
         )
         completed = await gas_service.complete_purchase(call.from_user.id, quote_id, result.tx_hash, result.network_fee_native)
-        balance = await gas_service.get_balance(call.from_user.id)
-        tx_url = _gas_transaction_url(completed, result.tx_hash)
-        success_text = (
-            "<b>Gas Purchase Complete</b>\n\n"
-            f"<b>Delivered:</b> <code>{html.escape(format_native_amount(completed['native_amount']))} {html.escape(asset)}</code>\n"
-            f"<b>Network:</b> <code>{html.escape(str(completed['network']))}</code>\n"
-            f"<b>Actual network fee:</b> <code>{format_native_amount(result.network_fee_native)} {html.escape(asset)}</code>\n"
-            f"<b>Total debited:</b> <code>${Decimal(str(completed.get('actual_total_debit_usd') or completed['total_debit_usd'])):,.2f} USD</code>\n"
-            f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>\n\n"
-            f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>'
-        )
-        await _gas_edit_text(call.message,
-            success_text, parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
-            ]]),
-            disable_web_page_preview=True,
-        )
-        await _notify_gas_purchase_buyer(call.bot, completed)
+        await _notify_gas_purchase_buyer(call.bot, completed, message=call.message)
         await _notify_gas_purchase_admins(call.bot, completed)
     except GasNetworkError as exc:
         current = await gas_service.get_purchase_quote(call.from_user.id, quote_id)

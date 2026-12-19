@@ -82,7 +82,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
         </div>
 
         <div className="receipt-actions">
-          {receipt.tx_url ? <a className="primary-action" href={receipt.tx_url} target="_blank" rel="noreferrer">View on block explorer <span>↗</span></a> : null}
+          {receipt.tx_url ? <a className="primary-action" href={receipt.tx_url} target="_blank" rel="noreferrer">View on block explorer</a> : null}
           <PrintButton />
         </div>
         <div className="receipt-foot">This receipt was issued by Noyra. Keep this link private.</div>
