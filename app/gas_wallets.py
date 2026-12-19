@@ -27,14 +27,14 @@ def _base58(data: bytes) -> str:
     while number:
         number, remainder = divmod(number, 58)
         encoded = alphabet[remainder] + encoded
-    leading = len(data) - len(data.lstrip(b"\\x00"))
+    leading = len(data) - len(data.lstrip(b"\x00"))
     return "1" * leading + (encoded or ("" if leading else "1"))
 
 
 def _tron_address(private_key: str) -> str:
     account = Account.from_key(private_key)
     public_key = account._key_obj.public_key.to_bytes()
-    payload = b"\\x41" + Web3.keccak(public_key)[-20:]
+    payload = b"\x41" + Web3.keccak(public_key)[-20:]
     checksum = hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
     return _base58(payload + checksum)
 
@@ -98,14 +98,13 @@ def validate_non_evm_wallet(network: str, private_key: str) -> str:
         except Exception as exc:
             raise GasWalletValidationError("That Ed25519 private seed is invalid.") from exc
         if key == "sui":
-            return "0x" + hashlib.blake2b(b"\\x00" + public_key, digest_size=32).hexdigest()
+            return "0x" + hashlib.blake2b(b"\x00" + public_key, digest_size=32).hexdigest()
         if key == "aptos":
-            return "0x" + hashlib.sha3_256(public_key + b"\\x00").hexdigest()
+            return "0x" + hashlib.sha3_256(public_key + b"\x00").hexdigest()
         return public_key.hex()
     if key == "tron":
         try:
             account = Account.from_key(seed)
-            compressed = account._key_obj.public_key.to_compressed_bytes()
         except Exception as exc:
             raise GasWalletValidationError("That secp256k1 private key is invalid.") from exc
         if key == "tron":
