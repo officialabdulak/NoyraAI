@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import PrintButton from "./PrintButton";
+import ReceiptPrinter from "./ReceiptPrinter";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -48,9 +49,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
 
   return (
     <main className="receipt-screen">
-      <div className="printer-slot" aria-hidden="true" />
-      <div className="ticket-feed">
-        <div className="ticket-feed-inner">
+      <ReceiptPrinter>
           <article className="ticket" id="gas-receipt">
         <header className="ticket-brands">
           <div className="brand-left">
@@ -93,8 +92,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
           <small>Keep this receipt for your records.</small>
         </div>
           </article>
-        </div>
-      </div>
+      </ReceiptPrinter>
       <PrintButton receipt={{
         logo: logoDataUrl, network: networkBrand.name, asset: receipt.asset,
         delivered: amount(receipt.native_amount, receipt.asset), date: dateLabel,
