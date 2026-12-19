@@ -69,7 +69,7 @@ class GasService:
     @staticmethod
     def _is_testnet_quote(quote: Any) -> bool:
         # zkSync Era Testnet (312) settles in ETH but is not Ethereum Sepolia.
-        expected_chain_ids = {"ETH": {11155111, 312}, "BNB": {97}, "SOL": {101}, "TON": {-3}, "TRX": {2494104990}, "SUI": {0x4C78ADAC}, "APT": {2}}
+        expected_chain_ids = {"ETH": {11155111, 312}, "BNB": {97}, "SOL": {101}, "TON": {-3}, "TRX": {2494104990}, "SUI": {0x4C78ADAC}, "APT": {2}, "NEAR": {0}}
         asset = str(quote.get("asset") or "").upper()
         try:
             return asset in expected_chain_ids and int(quote.get("chain_id")) in expected_chain_ids[asset]
