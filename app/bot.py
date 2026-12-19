@@ -15060,11 +15060,20 @@ async def _handle_pending_admin_action(
         network, environment = parts[1], parts[2]
         key_id = f"{network}:{environment}"
         try:
-            address = validate_non_evm_wallet(network, raw)
             wallet_map = json.loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
             if not isinstance(wallet_map, dict):
                 raise ValueError("invalid wallet map")
-            wallet_map[key_id] = raw.strip() if network == "near" and raw.strip().lower().startswith("ed25519:") else raw.strip().lower().removeprefix("0x")
+            if network == "near":
+                near_parts = raw.strip().split(maxsplit=1)
+                if len(near_parts) != 2:
+                    raise ValueError("NEAR requires account ID and private key.")
+                account_id = validate_near_destination(near_parts[0])
+                private_key = near_parts[1].strip()
+                address = validate_non_evm_wallet(network, private_key)
+                wallet_map[key_id] = {"account_id": account_id, "private_key": private_key}
+            else:
+                address = validate_non_evm_wallet(network, raw)
+                wallet_map[key_id] = raw.strip().lower().removeprefix("0x")
         except (GasWalletValidationError, TypeError, ValueError):
             try:
                 await message.delete()
@@ -15090,8 +15099,8 @@ async def _handle_pending_admin_action(
         await _gas_answer(
             message,
             f"<b>{network.upper()} {environment.upper()} wallet saved encrypted.</b>\n\n"
-            f"Public address: <code>{html.escape(address)}</code>\\n"
-            "The private key is never displayed or logged. Transfers remain disabled until adapter tests pass.",
+            f"{'Signer account ID' if network == 'near' else 'Public address'}: <code>{html.escape(account_id if network == 'near' else address)}</code>\\n"
+            "The private key is never displayed or logged. Mainnet broadcasts remain locked until explicitly approved.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
