@@ -189,7 +189,7 @@ def test_readiness_scope_includes_near_and_zksync_plus_six_unfinished_networks()
     os.environ.setdefault("BOT_TOKEN", "test")
     from app import bot
     for spec in gr.NETWORKS.values():
-        expected_enabled = spec.key == "near"
+        expected_enabled = spec.key in {"near", "zksync"}
         assert bot._NATIVE_GAS_NETWORK_CATALOG[spec.catalogue_id]["enabled"] is expected_enabled
 
 
@@ -716,6 +716,9 @@ def test_zksync_probe_reads_only_and_checks_each_environment(monkeypatch):
         def get_transaction_receipt(self, _):
             return {"status": 1, "transactionHash": bytes.fromhex(TX[2:]), "from": account.address,
                     "blockNumber": 900, "gasUsed": 100, "effectiveGasPrice": 10}
+
+        def get_transaction(self, _):
+            return {"chainId": 312, "to": WALLET, "value": 10**17}
 
         def send_raw_transaction(self, raw):
             sent.append(raw)
