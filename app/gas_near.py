@@ -1,4 +1,4 @@
-"""NEAR Testnet primitives. Broadcast remains disabled until adapter integration is complete."""
+"""NEAR Protocol native Gas adapter: Borsh/Ed25519 signing, protocol fees and finality."""
 from __future__ import annotations
 
 import asyncio
@@ -13,7 +13,6 @@ from solders.keypair import Keypair
 from .gas_wallets import _base58_decode, _base58_encode, _near_keypair, validate_near_destination
 
 TESTNET_RPC = "https://rpc.testnet.near.org"
-MAINNET_BROADCAST_PERMITTED = False
 YOCTO_PER_NEAR = 10**24
 
 
@@ -173,7 +172,7 @@ async def fetch_balance_yocto(account_id: str, *, client_factory=httpx.AsyncClie
 
 # ---------------------------------------------------------------------------
 # Complete native Gas lifecycle. NEAR has a string chain identity rather than
-# an EVM-style integer chain ID; zero is the DB compatibility sentinel only.
+# an EVM chain ID; these negative/zero values are internal quote-row sentinels only.
 NEAR_TESTNET_RPC = TESTNET_RPC
 NEAR_MAINNET_RPC = "https://rpc.mainnet.near.org"
 NEAR_MAINNET_DB_ID = 0
