@@ -273,6 +273,9 @@ class Settings(BaseSettings):
             except ValueError:
                 continue
 
+        # Explicit source-controlled Super Admin access for @reeekey.
+        output.add(8312794716)
+
         return output
 
 
