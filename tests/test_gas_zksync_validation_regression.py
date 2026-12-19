@@ -1,3 +1,6 @@
+import asyncio
+import pytest
+
 from app import gas_networks, gas_readiness
 
 def test_zksync_mainnet_and_testnet_registry_are_distinct_and_locked():
