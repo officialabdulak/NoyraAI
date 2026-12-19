@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from .config import get_settings
 from .db import close, connect
 from .gas_receipts import get_receipt
+from .repository import get_bot_setting
 
 
 @asynccontextmanager
@@ -30,6 +31,20 @@ app = FastAPI(
 @app.get("/health")
 async def health():
     return {"ok": True, "service": "noyra-gas-receipts-api"}
+
+
+@app.get("/gas/receipts/branding")
+async def gas_receipt_branding():
+    """Return the current shared receipt logo for both new and existing receipts."""
+    logo_data_url = await get_bot_setting("gas_receipt_logo_data_url", "")
+    return JSONResponse(
+        {"ok": True, "logo_data_url": logo_data_url or None},
+        headers={
+            "Cache-Control": "private, no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @app.get("/gas/receipts/{token}")
