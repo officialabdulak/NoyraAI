@@ -356,7 +356,7 @@ class CosmosHubNativeGasAdapter:
         if balance < amount_int + fee_amount:
             raise GasNetworkError("The Cosmos Hub Testnet Gas wallet lacks enough ATOM for the transfer and fee reserve.")
         fee_native = Decimal(fee_amount) / Decimal(1_000_000)
-        network = "Cosmos Hub Theta Testnet"
+        network = "Cosmos Hub Provider Testnet"
         return NativeTransferEstimate(
             asset="ATOM", network=network, chain_id=TESTNET_CHAIN_ID, explorer_url=TESTNET_EXPLORER,
             wallet_address=sender, destination_address=target, gas_limit=gas_limit,
