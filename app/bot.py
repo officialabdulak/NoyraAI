@@ -5258,7 +5258,6 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n"
         f"<b>Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
         f"<b>TRON Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
-        f"<b>zkSync Era Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n\n"
         "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
         "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
     )
@@ -5328,7 +5327,6 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             *non_evm_rows,
             *non_evm_probe_rows,
             [InlineKeyboardButton(style="success", text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
-            [InlineKeyboardButton(style="success", text=("Lock zkSync Mainnet Broadcasts" if settings.GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED else "Enable zkSync Mainnet Broadcasts"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
             [InlineKeyboardButton(style="success", text="Coming Soon Network Readiness", callback_data="gasr:list")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
@@ -5442,33 +5440,6 @@ async def admin_gas_tron_mainnet_toggle(call: CallbackQuery):
     await secure_config.set_encrypted_setting("GAS_TRON_MAINNET_BROADCAST_ENABLED", not current)
     await _show_gas_wallet_admin(call)
     await call.answer("TRON Mainnet broadcasts unlocked." if not current else "TRON Mainnet broadcasts locked.")
-
-
-@router.callback_query(F.data == "reply_admin:gas_zksync_mainnet_toggle")
-async def admin_gas_zksync_mainnet_toggle(call: CallbackQuery):
-    """Independent zkSync Era Mainnet lock; never changes any other network's lock."""
-    if await role_for(call.from_user.id) != "super_admin":
-        await call.answer("Super Admin access is required.", show_alert=True)
-        return
-    current = bool(get_settings().GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED)
-    if not current:
-        if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY):
-            await call.answer("Switch Gas to Mainnet mode first.", show_alert=True)
-            return
-        # Read-only, fail-closed readiness gate; no transaction is signed or sent.
-        try:
-            from .gas_networks import GasNetworkError, verify_zksync_mainnet_readiness
-            await verify_zksync_mainnet_readiness()
-        except GasNetworkError as exc:
-            await call.answer(f"zkSync Mainnet stays locked: {str(exc)[:150]}", show_alert=True)
-            return
-        except Exception:
-            logger.warning("[GAS NETWORK] zkSync Mainnet readiness check failed unexpectedly.", exc_info=True)
-            await call.answer("zkSync readiness check failed. Broadcasts remain locked.", show_alert=True)
-            return
-    await secure_config.set_encrypted_setting("GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED", not current)
-    await _show_gas_wallet_admin(call)
-    await call.answer("zkSync Mainnet broadcasts unlocked." if not current else "zkSync Mainnet broadcasts locked.")
 
 
 # ---- Coming Soon native Gas network readiness (Super Admin only) -------------
@@ -9768,7 +9739,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "GNO": {"name": "Gnosis", "asset": "XDAI", "chain_id": 100, "aliases": ("gnosis chain", "xdai"), "enabled": True},
     "MNT": {"name": "Mantle", "asset": "MNT", "chain_id": 5000, "aliases": ("mantle network",), "enabled": True},
     "LINEA": {"name": "Linea", "asset": "ETH", "chain_id": 59144, "aliases": ("linea mainnet",), "enabled": True},
-    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "chain_id": 324, "aliases": ("zksync", "zk sync"), "enabled": False},
+    "ZKSYNC": {"name": "zkSync Era", "asset": "ETH", "chain_id": 324, "aliases": ("zksync", "zk sync"), "enabled": True},
     "SCROLL": {"name": "Scroll", "asset": "ETH", "chain_id": 534352, "aliases": ("scroll mainnet",), "enabled": True},
     "MODE": {"name": "Mode", "asset": "ETH", "chain_id": 34443, "aliases": ("mode network",), "enabled": True},
     "BLAST": {"name": "Blast", "asset": "ETH", "chain_id": 81457, "aliases": ("blast mainnet",), "enabled": True},
