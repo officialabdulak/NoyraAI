@@ -90,6 +90,22 @@ def _near_keypair(private_key: str) -> Keypair:
         raise GasWalletValidationError("That NEAR Ed25519 private key is invalid.") from exc
 
 
+
+def _ss58_decode(value: str) -> bytes:
+    raw = _base58_decode(value)
+    if len(raw) != 35 or raw[0] != 42:
+        raise GasWalletValidationError("Enter a valid Paseo SS58 account address.")
+    checksum = hashlib.blake2b(b"SS58PRE" + raw[:-2], digest_size=64).digest()[:2]
+    if checksum != raw[-2:]:
+        raise GasWalletValidationError("The SS58 address checksum is invalid.")
+    return raw[1:33]
+
+
+def validate_polkadot_destination(destination: str) -> str:
+    address = str(destination or "").strip()
+    _ss58_decode(address)
+    return address
+
 def validate_non_evm_wallet(network: str, private_key: str) -> str:
     """Validate supported chain keys and derive their public address/key.
 
