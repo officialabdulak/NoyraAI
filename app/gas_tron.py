@@ -337,6 +337,43 @@ class TronNativeGasAdapter:
             raise GasNetworkError("TRX was submitted or may have been submitted and is awaiting solidification. The reservation remains held.")
         return confirmed
 
+    def _validate_saved_signed(
+        self, signed: dict[str, Any], tx_hash: str, estimate: NativeTransferEstimate,
+        destination: str, amount_sun: int,
+    ) -> None:
+        try:
+            txid = str(signed.get("txID") or "")
+            raw_hex = str(signed.get("raw_data_hex") or "")
+            if txid.lower() != str(tx_hash).lower():
+                raise ValueError("transaction ID mismatch")
+            if hashlib.sha256(bytes.fromhex(raw_hex)).hexdigest().lower() != txid.lower():
+                raise ValueError("raw transaction hash mismatch")
+            signatures = signed.get("signature") or []
+            if len(signatures) != 1 or len(str(signatures[0])) != 130:
+                raise ValueError("invalid signature")
+            signature = str(signatures[0])
+            recovery = int(signature[128:130], 16)
+            if recovery not in (0, 1):
+                raise ValueError("invalid recovery id")
+            recovered = Account._recover_hash(
+                bytes.fromhex(txid),
+                signature="0x" + signature[:128] + f"{recovery + 27:02x}",
+            )
+            if recovered.lower() != str(estimate.wallet_address).lower():
+                raise ValueError("signer mismatch")
+            contracts = ((signed.get("raw_data") or {}).get("contract") or [])
+            if len(contracts) != 1 or contracts[0].get("type") != "TransferContract":
+                raise ValueError("unexpected contract")
+            value = ((contracts[0].get("parameter") or {}).get("value") or {})
+            if (
+                _hex_address(value.get("owner_address", "")) != _address_payload(estimate.wallet_address).hex()
+                or _hex_address(value.get("to_address", "")) != _address_payload(destination).hex()
+                or int(value.get("amount") or 0) != int(amount_sun)
+            ):
+                raise ValueError("transfer payload mismatch")
+        except Exception as exc:
+            raise GasNetworkError("The saved TRON transaction does not match its signed Gas quote.", manual_review=True) from exc
+
     async def reconcile_saved_transfer(
         self, asset: str, destination: str, native_amount: Decimal | int | str,
         tx_hash: str, encrypted_signed_tx: str, estimate: NativeTransferEstimate,
@@ -348,11 +385,9 @@ class TronNativeGasAdapter:
         except (InvalidToken, ValueError, TypeError) as exc:
             raise GasNetworkError("The saved signed TRON transaction could not be authenticated.", manual_review=True) from exc
         txid = str(signed.get("txID") or "")
-        raw_hex = str(signed.get("raw_data_hex") or "")
-        if txid.lower() != str(tx_hash).lower() or hashlib.sha256(bytes.fromhex(raw_hex)).hexdigest().lower() != txid.lower():
-            raise GasNetworkError("The saved TRON transaction identity is invalid.", manual_review=True)
         target = self.validate_destination(destination)
         amount_sun = int(Decimal(str(native_amount)) * SUN)
+        self._validate_saved_signed(signed, tx_hash, estimate, target, amount_sun)
         result = await self._solidified(txid, estimate, target, amount_sun)
         if result is not None:
             return result
