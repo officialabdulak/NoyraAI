@@ -104,7 +104,7 @@ _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
     34443: {"network": "Mode", "asset": "ETH", "rpc_url": "https://mainnet.mode.network", "rpc_fallback_urls": ["https://public.1rpc.io/mode"], "explorer": "https://modescan.io", "poa": False},
     81457: {"network": "Blast", "asset": "ETH", "rpc_url": "https://rpc.blast.io", "rpc_fallback_urls": ["https://blast-rpc.publicnode.com", "https://blast.drpc.org"], "explorer": "https://blastscan.io", "poa": False},
     146: {"network": "Sonic", "asset": "S", "rpc_url": "https://rpc.soniclabs.com", "rpc_fallback_urls": ["https://public.1rpc.io/sonic"], "explorer": "https://sonicscan.org", "poa": False},
-    324: {"network": "zkSync Era", "asset": "ETH", "rpc_url": "https://mainnet.era.zksync.io", "rpc_fallback_urls": ["https://public.1rpc.io/zksync2-era"], "explorer": "https://explorer.zksync.io", "poa": False, "wallet_key_id": "zksync:mainnet", "fee_model": "zksync", "mainnet_lock_setting": "GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED"},
+    324: {"network": "zkSync Era", "asset": "ETH", "rpc_url": "https://mainnet.era.zksync.io", "rpc_fallback_urls": ["https://public.1rpc.io/zksync2-era"], "explorer": "https://explorer.zksync.io", "poa": False, "wallet_key_id": "zksync:mainnet", "fee_model": "zksync", "readiness_managed": True},
     204: {"network": "opBNB", "asset": "BNB", "rpc_url": "https://opbnb-mainnet-rpc.bnbchain.org", "rpc_fallback_urls": ["https://public.1rpc.io/opbnb", "https://opbnb-rpc.publicnode.com"], "explorer": "https://opbnbscan.com", "poa": False, "wallet_key_id": "opbnb:mainnet"},
     25: {"network": "Cronos", "asset": "CRO", "rpc_url": "https://evm.cronos.org", "rpc_fallback_urls": ["https://cronos-evm-rpc.publicnode.com", "https://cronos.drpc.org"], "explorer": "https://explorer.cronos.com", "poa": False, "wallet_key_id": "cronos:mainnet"},
     80094: {"network": "Berachain", "asset": "BERA", "rpc_url": "https://rpc.berachain.com", "rpc_fallback_urls": ["https://berachain.drpc.org"], "explorer": "https://berascan.com", "poa": False, "wallet_key_id": "berachain:mainnet"},
@@ -121,7 +121,7 @@ _EVM_TESTNET_NETWORKS: dict[int, dict[str, Any]] = {
     998: {"network": "HyperEVM Testnet", "asset": "HYPE", "rpc_url": "https://rpc.hyperliquid-testnet.xyz/evm", "rpc_fallback_urls": ["https://rpcs.chain.link/hyperevm/testnet"], "explorer": "https://explore-testnet.hyperpc.app", "poa": False, "wallet_key_id": "hyperevm:testnet"},
     # Official ZKsync Era testnet (docs.zksync.io/zksync-network/zksync-era/network-details):
     # chain ID 312. The legacy Sepolia ID 300 is not served by these endpoints.
-    312: {"network": "zkSync Era Testnet", "asset": "ETH", "rpc_url": "https://sepolia.era.zksync.dev", "rpc_fallback_urls": ["https://rpc.zksync-era-testnet.zksync.dev"], "explorer": "https://block-explorer.zksync-era-testnet.zksync.dev", "poa": False, "wallet_key_id": "zksync:testnet", "fee_model": "zksync"},
+    312: {"network": "zkSync Era Testnet", "asset": "ETH", "rpc_url": "https://sepolia.era.zksync.dev", "rpc_fallback_urls": ["https://rpc.zksync-era-testnet.zksync.dev"], "explorer": "https://block-explorer.zksync-era-testnet.zksync.dev", "poa": False, "wallet_key_id": "zksync:testnet", "fee_model": "zksync", "readiness_managed": True},
     1328: {"network": "Sei Testnet", "asset": "SEI", "rpc_url": "https://evm-rpc-testnet.sei-apis.com", "rpc_fallback_urls": [], "explorer": "https://testnet.seiscan.io", "poa": False, "wallet_key_id": "sei:testnet"},
 }
 
@@ -201,6 +201,11 @@ async def _readiness_reserve(asset: str, chain_id: int | None, balance_wei: int,
 
 
 def _ensure_mainnet_broadcast_unlocked(*, is_testnet: bool, network: dict[str, Any] | None = None) -> None:
+    if bool((network or {}).get("readiness_managed")):
+        # zkSync is governed by the encrypted per-network readiness state.
+        # The adapter-level guard immediately following this check controls
+        # quote/sign/broadcast stages; do not require a second legacy toggle.
+        return
     lock_setting = str((network or {}).get("mainnet_lock_setting") or "")
     if lock_setting:
         # Networks with their own Super Admin lock are independent of the
@@ -218,6 +223,10 @@ def _ensure_mainnet_broadcast_unlocked(*, is_testnet: bool, network: dict[str, A
 
 
 def _ensure_multichain_mainnet_enabled(network: dict[str, Any]) -> None:
+    if bool(network.get("readiness_managed")):
+        # Readiness stage guards own zkSync quote and transaction access.
+        # This also lets already-broadcast transactions reconcile after relock.
+        return
     wallet_key_id = str(network.get("wallet_key_id") or "")
     lock_setting = str(network.get("mainnet_lock_setting") or "")
     if lock_setting:
