@@ -110,6 +110,7 @@ _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
     80094: {"network": "Berachain", "asset": "BERA", "rpc_url": "https://rpc.berachain.com", "rpc_fallback_urls": ["https://berachain.drpc.org"], "explorer": "https://berascan.com", "poa": False, "wallet_key_id": "berachain:mainnet"},
     143: {"network": "Monad", "asset": "MON", "rpc_url": "https://rpc.monad.xyz", "rpc_fallback_urls": ["https://rpc1.monad.xyz"], "explorer": "https://monadscan.com", "poa": False, "wallet_key_id": "monad:mainnet"},
     999: {"network": "HyperEVM", "asset": "HYPE", "rpc_url": "https://rpc.hyperliquid.xyz/evm", "rpc_fallback_urls": [], "explorer": "https://hyperevmscan.io", "poa": False, "wallet_key_id": "hyperevm:mainnet"},
+    1329: {"network": "Sei", "asset": "SEI", "rpc_url": "https://evm-rpc.sei-apis.com", "rpc_fallback_urls": [], "explorer": "https://seiscan.io", "poa": False, "wallet_key_id": "sei:mainnet"},
 }
 
 _EVM_TESTNET_NETWORKS: dict[int, dict[str, Any]] = {
@@ -118,6 +119,7 @@ _EVM_TESTNET_NETWORKS: dict[int, dict[str, Any]] = {
     80069: {"network": "Berachain Bepolia", "asset": "BERA", "rpc_url": "https://bepolia.rpc.berachain.com", "rpc_fallback_urls": ["https://berachain-bepolia.drpc.org"], "explorer": "https://testnet.berascan.com", "poa": False, "wallet_key_id": "berachain:testnet"},
     10143: {"network": "Monad Testnet", "asset": "MON", "rpc_url": "https://testnet-rpc.monad.xyz", "rpc_fallback_urls": [], "explorer": "https://testnet.monadvision.com", "poa": False, "wallet_key_id": "monad:testnet"},
     998: {"network": "HyperEVM Testnet", "asset": "HYPE", "rpc_url": "https://rpc.hyperliquid-testnet.xyz/evm", "rpc_fallback_urls": ["https://rpcs.chain.link/hyperevm/testnet"], "explorer": "https://explore-testnet.hyperpc.app", "poa": False, "wallet_key_id": "hyperevm:testnet"},
+    1328: {"network": "Sei Testnet", "asset": "SEI", "rpc_url": "https://evm-rpc-testnet.sei-apis.com", "rpc_fallback_urls": [], "explorer": "https://testnet.seiscan.io", "poa": False, "wallet_key_id": "sei:testnet"},
 }
 
 
