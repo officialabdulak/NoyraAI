@@ -70,7 +70,7 @@ from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
 from .gas_receipts import get_or_create_receipt_token
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
-from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet
+from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet, validate_near_destination
 from .gas_non_evm import probe_non_evm_network
 from . import gas_readiness
 from .volboo import VolbooError, volboo_service
@@ -5295,14 +5295,20 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
                 callback_data=f"reply_admin:gas_multichain_key:{network_key}:testnet",
             ),
         ])
+    def non_evm_wallet_is_ready(network_key: str, environment: str) -> bool:
+        entry = non_evm_wallets.get(f"{network_key}:{environment}")
+        if network_key == "near":
+            return isinstance(entry, dict) and bool(entry.get("account_id")) and bool(entry.get("private_key"))
+        return bool(entry)
+
     non_evm_rows = []
     for network_key, network_display_name in (
         ("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"),
         ("near", "NEAR"),
     ):
         non_evm_rows.append([
-            InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
-            InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
         ])
     non_evm_probe_rows = [
         [InlineKeyboardButton(style="success", text="Check TRON Mainnet (Read-only)", callback_data="reply_admin:gas_non_evm_probe:tron:mainnet")],
@@ -5720,10 +5726,11 @@ async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
     _pending_admin_actions[int(call.from_user.id)] = f"gas_non_evm_wallet:{network}:{environment}"
     await call.message.answer(
         f"<b>Set {network.upper()} {environment.upper()} Gas Wallet</b>\n\n"
-        ("For NEAR, send the exported Ed25519 private key (usually starts with <code>ed25519:</code>), "
-         "or a 64-character hex seed. For TRON, SUI and Aptos, send a 64-character hex private seed. "
+        ("For NEAR, send your signer account ID followed by one space and the exported Ed25519 private key "
+         "(example: <code>account.near ed25519:...</code>), or a 64-character hex seed. "
+         "NEAR requires both the account ID and its access key. For TRON, SUI and Aptos, send a 64-character hex private seed. "
          "Do not send a recovery phrase. Noyra validates the key, encrypts it in Neon, and deletes your input. "
-         "Use separate Mainnet and Testnet keys. Transfers remain disabled until adapter testing passes. Send /cancel to stop."),
+         "Use separate Mainnet and Testnet keys. Mainnet purchases remain locked until explicitly approved. Send /cancel to stop."),
         parse_mode=ParseMode.HTML,
     )
     await call.answer()
@@ -9775,7 +9782,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "SUI": {"name": "Sui", "asset": "SUI", "aliases": ("sui network",), "enabled": False},
     "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
-    "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": False},
+    "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": True},
     "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": True},
     "ADA": {"name": "Cardano", "asset": "ADA", "aliases": ("cardano",), "enabled": False},
     "DOT": {"name": "Polkadot", "asset": "DOT", "aliases": ("polkadot",), "enabled": False},
@@ -9934,6 +9941,10 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         network_label = "Solana Devnet"
     elif chain_id is None and testnet_mode and asset == "TON":
         network_label = "TON Testnet"
+    elif chain_id is None and testnet_mode and asset == "NEAR":
+        network_label = "NEAR Testnet"
+    elif chain_id is None and asset == "NEAR":
+        network_label = "NEAR Mainnet"
     else:
         network_label = str(network_choice["name"])
     pending["asset"] = asset
@@ -15055,11 +15066,20 @@ async def _handle_pending_admin_action(
         network, environment = parts[1], parts[2]
         key_id = f"{network}:{environment}"
         try:
-            address = validate_non_evm_wallet(network, raw)
             wallet_map = json.loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
             if not isinstance(wallet_map, dict):
                 raise ValueError("invalid wallet map")
-            wallet_map[key_id] = raw.strip() if network == "near" and raw.strip().lower().startswith("ed25519:") else raw.strip().lower().removeprefix("0x")
+            if network == "near":
+                near_parts = raw.strip().split(maxsplit=1)
+                if len(near_parts) != 2:
+                    raise ValueError("NEAR requires account ID and private key.")
+                account_id = validate_near_destination(near_parts[0])
+                private_key = near_parts[1].strip()
+                address = validate_non_evm_wallet(network, private_key)
+                wallet_map[key_id] = {"account_id": account_id, "private_key": private_key}
+            else:
+                address = validate_non_evm_wallet(network, raw)
+                wallet_map[key_id] = raw.strip().lower().removeprefix("0x")
         except (GasWalletValidationError, TypeError, ValueError):
             try:
                 await message.delete()
@@ -15085,8 +15105,8 @@ async def _handle_pending_admin_action(
         await _gas_answer(
             message,
             f"<b>{network.upper()} {environment.upper()} wallet saved encrypted.</b>\n\n"
-            f"Public address: <code>{html.escape(address)}</code>\\n"
-            "The private key is never displayed or logged. Transfers remain disabled until adapter tests pass.",
+            f"{'Signer account ID' if network == 'near' else 'Public address'}: <code>{html.escape(account_id if network == 'near' else address)}</code>\\n"
+            "The private key is never displayed or logged. Mainnet broadcasts remain locked until explicitly approved.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )

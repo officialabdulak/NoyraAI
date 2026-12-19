@@ -959,6 +959,8 @@ class NativeGasAdapter:
         self._sui = None
         # Aptos: BCS/REST lifecycle; Testnet only, Mainnet is read-only (never signs or submits).
         self._aptos = None
+        # NEAR uses Borsh/Ed25519 and its own protocol-fee + finality lifecycle.
+        self._near = None
 
     @property
     def sui(self):
@@ -976,6 +978,14 @@ class NativeGasAdapter:
             self._aptos = aptos_native_gas_adapter
         return self._aptos
 
+    @property
+    def near(self):
+        # Lazy import avoids the gas_networks <-> gas_near type dependency cycle.
+        if self._near is None:
+            from .gas_near import near_native_gas_adapter
+            self._near = near_native_gas_adapter
+        return self._near
+
     def validate_native_destination(self, asset: str, destination: str) -> str:
         if str(asset).upper() == "SOL":
             return self.solana.validate_destination(destination)
@@ -987,6 +997,8 @@ class NativeGasAdapter:
             return self.sui.validate_destination(destination)
         if str(asset).upper() == "APT":
             return self.aptos.validate_destination(destination)
+        if str(asset).upper() == "NEAR":
+            return self.near.validate_destination(destination)
         return validate_native_destination(asset, destination)
 
     async def estimate_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferEstimate:
@@ -1005,6 +1017,8 @@ class NativeGasAdapter:
         if str(asset).upper() == "APT":
             apt_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
             return await self.aptos.estimate_transfer(asset, *args, **apt_kwargs)
+        if str(asset).upper() == "NEAR":
+            return await self.near.estimate_transfer(asset, *args, **kwargs)
         return await self.evm.estimate_transfer(asset, *args, **kwargs)
 
     async def broadcast_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult:
@@ -1018,6 +1032,8 @@ class NativeGasAdapter:
             return await self.sui.broadcast_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "APT":
             return await self.aptos.broadcast_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "NEAR":
+            return await self.near.broadcast_transfer(asset, *args, **kwargs)
         return await self.evm.broadcast_transfer(asset, *args, **kwargs)
 
     async def reconcile_saved_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult | None:
@@ -1031,11 +1047,13 @@ class NativeGasAdapter:
             return await self.sui.reconcile_saved_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "APT":
             return await self.aptos.reconcile_saved_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "NEAR":
+            return await self.near.reconcile_saved_transfer(asset, *args, **kwargs)
         return await self.evm.reconcile_saved_transfer(asset, *args, **kwargs)
 
 
 def supported_native_assets() -> tuple[str, ...]:
-    return (*supported_evm_assets(), "SOL", "TON", "TRX", "SUI", "APT")
+    return (*supported_evm_assets(), "SOL", "TON", "TRX", "SUI", "APT", "NEAR")
 
 
 native_gas_adapter = NativeGasAdapter()

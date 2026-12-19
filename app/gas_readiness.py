@@ -43,7 +43,7 @@ class NetworkSpec:
     catalogue_id: str
     name: str
     asset: str
-    chain_ids: dict[str, int | None]
+    chain_ids: dict[str, int | str | None]
     # Exact blocker per environment when no safe, complete adapter exists.
     adapter_blocker: str | None
 
@@ -59,8 +59,8 @@ NETWORKS: dict[str, NetworkSpec] = {
     "aptos": NetworkSpec("aptos", "APTOS", "Aptos", "APT", {"mainnet": 1, "testnet": 2}, None),
     "inj": NetworkSpec("inj", "INJ", "Injective", "INJ", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Cosmos-SDK protobuf signing with eth_secp256k1, account number and sequence, simulation fees; no wallet storage or RPC probe either")),
-    "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="Borsh transaction signing, access-key nonce and block-hash handling, fee estimation, tx-status recovery (no SDK)")),
+    # NEAR's authoritative chain identity is the protocol chain_id string.
+    "near": NetworkSpec("near", "NEAR", "NEAR Protocol", "NEAR", {"mainnet": "mainnet", "testnet": "testnet"}, None),
     "ada": NetworkSpec("ada", "ADA", "Cardano", "ADA", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="UTXO selection, CBOR transaction build, min-ADA and fee calculation, Ed25519 signing, UTXO-aware recovery; no wallet storage or RPC probe either")),
     "dot": NetworkSpec("dot", "DOT", "Polkadot", "DOT", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
@@ -234,7 +234,7 @@ class ChainProbe(Protocol):
     """Read-only chain access. Deliberately has no sign or broadcast method."""
 
     def derived_address(self, environment: str) -> str: ...
-    async def chain_identity(self, environment: str) -> int: ...
+    async def chain_identity(self, environment: str) -> int | str: ...
     async def native_balance(self, environment: str) -> Decimal: ...
     async def representative_fee(self, environment: str, transfer_native: Decimal) -> Decimal: ...
     async def verify_testnet_transaction(self, tx_hash: str, sender: str) -> dict[str, Any]: ...
@@ -250,7 +250,61 @@ def get_probe(network: str) -> ChainProbe | None:
         return SuiProbe()
     if network == "aptos":
         return AptosProbe()
+    if network == "near":
+        return NearProbe()
     return None
+
+
+class NearProbe:
+    """Read-only NEAR probe; it shares the production adapter's RPC and fee rules."""
+
+    def derived_address(self, environment: str) -> str:
+        from .gas_near import _near_wallet
+        return _near_wallet(environment)[0]
+
+    async def chain_identity(self, environment: str) -> str:
+        from .gas_near import near_native_gas_adapter
+        return await near_native_gas_adapter._identity(check_environment(environment))
+
+    async def native_balance(self, environment: str) -> Decimal:
+        from .gas_near import YOCTO_PER_NEAR, near_native_gas_adapter
+        account_id = self.derived_address(environment)
+        amount = await near_native_gas_adapter._balance(account_id, check_environment(environment))
+        return Decimal(amount) / Decimal(YOCTO_PER_NEAR)
+
+    async def representative_fee(self, environment: str, transfer_native: Decimal) -> Decimal:
+        from .gas_near import YOCTO_PER_NEAR, near_native_gas_adapter
+        account_id, public_key, _ = near_native_gas_adapter._wallet(environment)
+        await near_native_gas_adapter._signing_context(account_id, public_key, check_environment(environment))
+        protocol_fee, _ = await near_native_gas_adapter._fee_quote(
+            "noyra-readiness.near", check_environment(environment)
+        )
+        buffered = (int(protocol_fee) * 120 + 99) // 100
+        return Decimal(buffered) / Decimal(YOCTO_PER_NEAR)
+
+    async def verify_testnet_transaction(self, tx_hash: str, sender: str) -> dict[str, Any]:
+        from .gas_near import _near_actual_fee, _near_result_failure, near_native_gas_adapter
+        # Mainnet readiness must re-verify the recorded Testnet purchase using
+        # the Testnet signer, never the Mainnet account supplied by evaluate().
+        testnet_signer = self.derived_address("testnet")
+        result = await near_native_gas_adapter._final_status(tx_hash, testnet_signer, "testnet")
+        transaction = result.get("transaction") or {}
+        price_result = await near_native_gas_adapter._rpc("gas_price", [None], environment="testnet")
+        gas_price = int(price_result.get("gas_price") or 0)
+        burned, _ = _near_actual_fee(result, gas_price)
+        actions = transaction.get("actions") or []
+        transfer = actions[0].get("Transfer") if len(actions) == 1 and isinstance(actions[0], dict) else None
+        return {
+            "success": not _near_result_failure(result)
+                and str(result.get("final_execution_status") or "").upper() == "FINAL",
+            "finality_verified": str(result.get("final_execution_status") or "").upper() == "FINAL",
+            "hash": str(transaction.get("hash") or tx_hash),
+            "sender": str(transaction.get("signer_id") or ""),
+            "receiver": str(transaction.get("receiver_id") or ""),
+            "amount_native": Decimal(int((transfer or {}).get("deposit") or 0)) / Decimal(10**24),
+            "confirmations": 0,
+            "fee_native": Decimal(burned) / Decimal(10**24),
+        }
 
 
 class ZkSyncProbe:
@@ -449,7 +503,8 @@ def _config(entry: dict[str, Any]) -> tuple[Decimal | None, Decimal | None, str]
 
 async def _load_completed_testnet_purchase(tx_hash: str) -> dict[str, Any] | None:
     row = await _pool().fetchrow(
-        """SELECT id,status,test_only,tx_hash,actual_network_fee_native,wallet_address,chain_id,
+        """SELECT id,status,test_only,asset,destination_address,native_amount,tx_hash,
+                  actual_network_fee_native,wallet_address,chain_id,
                   (encrypted_signed_tx IS NOT NULL) AS signed_persisted
            FROM gas_purchase_quotes WHERE tx_hash=$1 OR (tx_hash LIKE '0x%' AND lower(tx_hash)=lower($1))""",
         tx_hash,
@@ -504,8 +559,14 @@ async def evaluate(network: str, environment: str, *, state: dict[str, Any] | No
     except Exception as exc:
         return fail("rpc", f"No healthy {spec.name} {env} RPC. {type(exc).__name__}")
     ok("rpc")
-    if spec.chain_ids[env] is None or int(identity) != int(spec.chain_ids[env]):
-        return fail("identity", f"RPC reports chain {identity}; expected {spec.chain_ids[env]} for {spec.name} {env}.")
+    expected_identity = spec.chain_ids[env]
+    identity_matches = (
+        str(identity) == str(expected_identity)
+        if isinstance(expected_identity, str)
+        else expected_identity is not None and int(identity) == int(expected_identity)
+    )
+    if not identity_matches:
+        return fail("identity", f"RPC reports chain {identity}; expected {expected_identity} for {spec.name} {env}.")
     ok("identity")
 
     try:
@@ -559,7 +620,14 @@ def _evidence_problems(purchase: dict[str, Any] | None, chain: dict[str, Any], w
         return "The validation transaction did not succeed on-chain."
     if str(chain.get("sender", "")).lower() != wallet.lower():
         return "The validation transaction was not sent by the configured testnet Gas wallet."
-    if int(chain.get("confirmations", 0)) < TESTNET_CONFIRMATIONS:
+    if str(purchase.get("asset") or "").upper() == "NEAR":
+        if not chain.get("finality_verified"):
+            return "The NEAR validation transaction has not reached protocol FINAL execution."
+        if str(chain.get("receiver") or "").lower() != str(purchase.get("destination_address") or "").lower():
+            return "The NEAR validation transaction receiver does not match the completed purchase."
+        if Decimal(str(chain.get("amount_native") or 0)) != Decimal(str(purchase.get("native_amount") or 0)):
+            return "The NEAR validation transaction amount does not match the completed purchase."
+    elif int(chain.get("confirmations", 0)) < TESTNET_CONFIRMATIONS:
         return f"The validation transaction has fewer than {TESTNET_CONFIRMATIONS} confirmations."
     recorded = purchase.get("actual_network_fee_native")
     if recorded is None or Decimal(str(recorded)) != Decimal(str(chain.get("fee_native"))):
