@@ -14130,7 +14130,7 @@ async def x_provider_account_controls(call: CallbackQuery):
                 lines.append(f"<b>Credits used:</b> <code>{used_text}</code>")
             if data.get("total_requests") is not None:
                 lines.append(f"<b>Total requests:</b> <code>{int(data['total_requests']):,}</code>")
-            lines.extend(["", "<i>Balance check completed. The check itself is free.</i>"])
+            lines.extend(["", "<i>Balance retrieved directly from the provider account.</i>"])
             body = "\n".join(lines)
         except Exception as exc:
             logger.warning("[X_PROVIDER_BALANCE] %s check failed: %s", label, exc)
