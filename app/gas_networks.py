@@ -105,6 +105,19 @@ _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
     81457: {"network": "Blast", "asset": "ETH", "rpc_url": "https://rpc.blast.io", "rpc_fallback_urls": ["https://blast-rpc.publicnode.com", "https://blast.drpc.org"], "explorer": "https://blastscan.io", "poa": False},
     146: {"network": "Sonic", "asset": "S", "rpc_url": "https://rpc.soniclabs.com", "rpc_fallback_urls": ["https://public.1rpc.io/sonic"], "explorer": "https://sonicscan.org", "poa": False},
     324: {"network": "zkSync Era", "asset": "ETH", "rpc_url": "https://mainnet.era.zksync.io", "rpc_fallback_urls": ["https://public.1rpc.io/zksync2-era"], "explorer": "https://explorer.zksync.io", "poa": False},
+    204: {"network": "opBNB", "asset": "BNB", "rpc_url": "https://opbnb-mainnet-rpc.bnbchain.org", "rpc_fallback_urls": ["https://public.1rpc.io/opbnb", "https://opbnb-rpc.publicnode.com"], "explorer": "https://opbnbscan.com", "poa": False, "wallet_key_id": "opbnb:mainnet"},
+    25: {"network": "Cronos", "asset": "CRO", "rpc_url": "https://evm.cronos.org", "rpc_fallback_urls": ["https://cronos-evm-rpc.publicnode.com", "https://cronos.drpc.org"], "explorer": "https://explorer.cronos.com", "poa": False, "wallet_key_id": "cronos:mainnet"},
+    80094: {"network": "Berachain", "asset": "BERA", "rpc_url": "https://rpc.berachain.com", "rpc_fallback_urls": ["https://berachain.drpc.org"], "explorer": "https://berascan.com", "poa": False, "wallet_key_id": "berachain:mainnet"},
+    143: {"network": "Monad", "asset": "MON", "rpc_url": "https://rpc.monad.xyz", "rpc_fallback_urls": ["https://rpc1.monad.xyz"], "explorer": "https://monadscan.com", "poa": False, "wallet_key_id": "monad:mainnet"},
+    999: {"network": "HyperEVM", "asset": "HYPE", "rpc_url": "https://rpc.hyperliquid.xyz/evm", "rpc_fallback_urls": [], "explorer": "https://hyperevmscan.io", "poa": False, "wallet_key_id": "hyperevm:mainnet"},
+}
+
+_EVM_TESTNET_NETWORKS: dict[int, dict[str, Any]] = {
+    5611: {"network": "opBNB Testnet", "asset": "BNB", "rpc_url": "https://opbnb-testnet-rpc.bnbchain.org", "rpc_fallback_urls": ["https://opbnb-testnet.publicnode.com"], "explorer": "https://testnet.opbnbscan.com", "poa": False, "wallet_key_id": "opbnb:testnet"},
+    338: {"network": "Cronos Testnet", "asset": "CRO", "rpc_url": "https://evm-t3.cronos.com", "rpc_fallback_urls": [], "explorer": "https://explorer.cronos.org/testnet", "poa": False, "wallet_key_id": "cronos:testnet"},
+    80069: {"network": "Berachain Bepolia", "asset": "BERA", "rpc_url": "https://bepolia.rpc.berachain.com", "rpc_fallback_urls": ["https://berachain-bepolia.drpc.org"], "explorer": "https://testnet.berascan.com", "poa": False, "wallet_key_id": "berachain:testnet"},
+    10143: {"network": "Monad Testnet", "asset": "MON", "rpc_url": "https://testnet-rpc.monad.xyz", "rpc_fallback_urls": [], "explorer": "https://testnet.monadvision.com", "poa": False, "wallet_key_id": "monad:testnet"},
+    998: {"network": "HyperEVM Testnet", "asset": "HYPE", "rpc_url": "https://rpc.hyperliquid-testnet.xyz/evm", "rpc_fallback_urls": ["https://rpcs.chain.link/hyperevm/testnet"], "explorer": "https://explore-testnet.hyperpc.app", "poa": False, "wallet_key_id": "hyperevm:testnet"},
 }
 
 
@@ -117,6 +130,11 @@ def _network_config(asset: str, chain_id: int | None = None) -> dict[str, Any] |
     settings = get_settings()
     if chain_id is not None:
         selected_chain_id = int(chain_id)
+        testnet_extra = _EVM_TESTNET_NETWORKS.get(selected_chain_id)
+        if testnet_extra:
+            if str(testnet_extra["asset"]).upper() != symbol:
+                return None
+            return {**testnet_extra, "chain_id": selected_chain_id}
         extra = _EXTRA_EVM_NETWORKS.get(selected_chain_id)
         if extra:
             if str(extra["asset"]).upper() != symbol:
@@ -161,11 +179,24 @@ def validate_native_destination(asset: str, destination: str) -> str:
     return Web3.to_checksum_address(str(destination).strip())
 
 
-def _hot_account() -> LocalAccount:
+def _hot_account(network: dict[str, Any] | None = None) -> LocalAccount:
     settings = get_settings()
-    private_key = str(settings.GAS_WALLET_PRIVATE_KEY or "").strip()
+    key_id = str((network or {}).get("wallet_key_id") or "")
+    private_key = ""
+    if key_id:
+        try:
+            wallet_map = json.loads(str(settings.GAS_MULTICHAIN_WALLETS_JSON or "{}"))
+        except (TypeError, ValueError):
+            raise GasNetworkError("The encrypted multichain wallet settings are invalid.") from None
+        if not isinstance(wallet_map, dict):
+            raise GasNetworkError("The encrypted multichain wallet settings are invalid.")
+        private_key = str(wallet_map.get(key_id) or "").strip()
+    else:
+        # Preserve existing Ethereum/BNB wallet compatibility during migration.
+        private_key = str(settings.GAS_WALLET_PRIVATE_KEY or "").strip()
     if not private_key or private_key == "0":
-        raise GasNetworkError("The EVM Gas hot wallet is not configured.")
+        label = key_id.replace(":", " ") if key_id else "EVM"
+        raise GasNetworkError(f"The {label} Gas hot wallet is not configured.")
     try:
         return Account.from_key(private_key)
     except Exception as exc:
@@ -249,7 +280,7 @@ class EvmNativeGasAdapter:
         if not amount.is_finite() or amount <= 0 or not market_price.is_finite() or market_price <= 0:
             raise GasNetworkError("The native transfer amount or market price is invalid.")
         w3, network = await self._web3(symbol, chain_id)
-        account = _hot_account()
+        account = _hot_account(network)
         amount_wei = int(amount * WEI_PER_NATIVE)
         gas_price = int(await asyncio.to_thread(lambda: w3.eth.gas_price))
         # Reserve a 20% price buffer at quote time and use this exact ceiling
@@ -301,7 +332,7 @@ class EvmNativeGasAdapter:
         w3, network = await self._web3(symbol, estimate.chain_id)
         if int(network["chain_id"]) != int(estimate.chain_id):
             raise GasNetworkError("The saved Gas quote is for a different network.")
-        account = _hot_account()
+        account = _hot_account(network)
         if account.address.lower() != str(estimate.wallet_address).lower():
             raise GasNetworkError("The EVM hot wallet changed after this quote was created.")
         amount_wei = int(Decimal(str(native_amount)) * WEI_PER_NATIVE)
