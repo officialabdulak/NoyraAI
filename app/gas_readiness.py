@@ -769,15 +769,15 @@ async def relock(network: str, environment: str, actor: Any, *, confirm: str, re
 
 
 async def set_manual_enabled(network: str, environment: str, actor: Any, enabled: bool) -> None:
-    """Direct Super Admin ON/OFF control for zkSync Era Mainnet only.
+    """Direct Super Admin ON/OFF for zkSync Mainnet and Aptos Mainnet/Testnet.
 
-    This skips readiness setup and testnet evidence. Normal wallet, RPC, quote,
-    fee, signing and receipt checks remain in the purchase adapter.
+    Skips readiness forms and Testnet evidence. Wallet, chain identity, balance,
+    fee, signing, receipt and persisted-transaction checks remain in each adapter.
     """
     actor_id = _require_super_admin(actor)
     spec, env = spec_for(network), check_environment(environment)
-    if spec.key != "zksync" or env != "mainnet":
-        raise ReadinessError("Manual enable is available only for zkSync Era Mainnet.")
+    if not (spec.key == "zksync" and env == "mainnet") and not (spec.key == "aptos"):
+        raise ReadinessError("Manual enable is available only for zkSync Mainnet and Aptos.")
     enabled = bool(enabled)
 
     def apply(entry: dict[str, Any]) -> dict[str, Any]:
@@ -831,14 +831,16 @@ async def guard(asset: str, chain_id: int | None, stage: str, *, telegram_id: in
         state = await _read_state_row(conn, lock="share")
     else:
         state = await load_state()
+    entry = _entry(state, _slot(key, env))
     if is_unlocked(state, key, env):
         return
     if stage == "settlement" and has_broadcast:
         return  # an order whose transaction is already on-chain must still settle after a relock
-    if (env == "testnet" and stage in {"quote", "confirm", "sign", "broadcast", "settlement"}
+    if (not entry.get("manual_toggle") and env == "testnet"
+            and stage in {"quote", "confirm", "sign", "broadcast", "settlement"}
             and bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)
             and telegram_id is not None and is_super_admin(telegram_id)):
-        return  # Super Admin validation purchases are how testnet evidence is produced
+        return  # legacy Super Admin Testnet validation path for networks not using direct toggles
     raise ReadinessError(_blocked_message(spec, env))
 
 
@@ -853,9 +855,11 @@ async def guard_chain_stage(asset: str, chain_id: int | None, stage: str) -> Non
     if spec.adapter_blocker:
         raise ReadinessError(f"{spec.name} native Gas is not available: {spec.adapter_blocker}")
     state = await load_state()
+    entry = _entry(state, _slot(key, env))
     if is_unlocked(state, key, env):
         return
-    if env == "testnet" and bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY):
+    if (not entry.get("manual_toggle") and env == "testnet"
+            and bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY)):
         return
     raise ReadinessError(_blocked_message(spec, env))
 
@@ -872,7 +876,10 @@ async def enforce_reserve(asset: str, chain_id: int | None, *, balance: Decimal,
         return
     key, env = target
     state = await load_state()
-    reserve, transfer, _ = _config(_entry(state, _slot(key, env)))
+    entry = _entry(state, _slot(key, env))
+    reserve, transfer, _ = _config(entry)
+    if entry.get("manual_toggle"):
+        reserve = Decimal(0)
     needed = (reserve or Decimal(0)) + Decimal(amount) + Decimal(fee)
     if reserve is None or Decimal(balance) < needed:
         if is_unlocked(state, key, env):
