@@ -7,7 +7,6 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import httpx
 from aiogram.types import ChatPermissions
 
 from ..config import get_settings
@@ -639,69 +638,13 @@ async def add_submission(
             return True, int(count or 0)
 
 
-def _reply_username(reply: dict[str, Any]) -> str:
-    author = reply.get("author") or reply.get("user") or {}
-    value = (
-        reply.get("username") or reply.get("userName") or reply.get("author_username")
-        or (author.get("userName") if isinstance(author, dict) else None)
-        or (author.get("username") if isinstance(author, dict) else None)
-        or (author.get("screen_name") if isinstance(author, dict) else None)
-        or ""
-    )
-    return str(value).strip().lstrip("@").lower()
-
-
-class TwitterRepliesClient:
-    def __init__(self) -> None:
-        settings = get_settings()
-        self.api_key = str(settings.TWITTERAPI_IO_API_KEY or "").strip()
-        self.base_url = str(settings.TWITTERAPI_IO_BASE_URL or "https://api.twitterapi.io").rstrip("/")
-
-    async def find_engagers(
-        self, tweet_id: str, usernames: set[str], since: datetime, until: datetime
-    ) -> set[str]:
-        if not self.api_key:
-            raise RuntimeError("TwitterAPI.io API key is not configured in Noyra's encrypted settings.")
-        found: set[str] = set()
-        cursor = ""
-        since_ts = int(since.timestamp())
-        until_ts = int(until.timestamp())
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10)) as client:
-            # The documented endpoint supports time bounds and cursor pagination.
-            # Stop as soon as every expected account is found to avoid unnecessary pages.
-            for _ in range(500):
-                response = await client.get(
-                    f"{self.base_url}/twitter/tweet/replies",
-                    headers={"X-API-Key": self.api_key},
-                    params={
-                        "tweetId": str(tweet_id),
-                        "sinceTime": since_ts,
-                        "untilTime": until_ts,
-                        "cursor": cursor,
-                    },
-                )
-                response.raise_for_status()
-                data = response.json()
-                if str(data.get("status", "success")).lower() != "success":
-                    raise RuntimeError(str(data.get("msg") or "TwitterAPI.io reply lookup failed."))
-                replies = data.get("tweets") or []
-                for reply in replies:
-                    if isinstance(reply, dict):
-                        username = _reply_username(reply)
-                        if username in usernames:
-                            found.add(username)
-                if usernames.issubset(found):
-                    break
-                if not data.get("has_next_page"):
-                    break
-                next_cursor = str(data.get("next_cursor") or "")
-                if not next_cursor or next_cursor == cursor:
-                    break
-                cursor = next_cursor
-        return found
+# Oaak.eth engagement verification is intentionally paused during X-provider migration.
+ENGAGEMENT_VERIFICATION_ENABLED = False
 
 
 async def finish_session(chat_id: int, admin_id: int, bot, session_id: int | None = None) -> dict[str, Any]:
+    if not ENGAGEMENT_VERIFICATION_ENABLED:
+        raise RuntimeError("Oaak.eth engagement verification is temporarily paused. No members will be penalized.")
     async with pool().acquire() as conn:
         async with conn.transaction():
             session = await conn.fetchrow(
@@ -1398,6 +1341,8 @@ async def close_submission_window(session_id: int) -> bool:
     return str(result).endswith("1")
 
 async def scheduled_sessions_due(now: datetime) -> list[dict[str, Any]]:
+    if not ENGAGEMENT_VERIFICATION_ENABLED:
+        return []
     rows = await pool().fetch(
         """SELECT id,chat_id,scheduled_end_at,status,schedule_key
            FROM oaaketh_sessions
@@ -1440,6 +1385,8 @@ async def release_daily_topic_open(session_id: int) -> None:
 
 
 async def claim_scheduled_verification(session_id: int, now: datetime) -> bool:
+    if not ENGAGEMENT_VERIFICATION_ENABLED:
+        return False
     claimed = await pool().fetchval(
         """UPDATE oaaketh_sessions SET verification_claimed_at=$2
            WHERE id=$1 AND verification_completed_at IS NULL
@@ -1482,6 +1429,8 @@ async def sync_configured_group(chat_id: int, title: str) -> None:
 
 
 async def apply_pending_offenses(bot, limit: int = 100) -> int:
+    if not ENGAGEMENT_VERIFICATION_ENABLED:
+        return 0
     rows = await pool().fetch(
         """SELECT id,chat_id,telegram_id,offense_number,created_at
            FROM oaaketh_offenses WHERE applied_at IS NULL
