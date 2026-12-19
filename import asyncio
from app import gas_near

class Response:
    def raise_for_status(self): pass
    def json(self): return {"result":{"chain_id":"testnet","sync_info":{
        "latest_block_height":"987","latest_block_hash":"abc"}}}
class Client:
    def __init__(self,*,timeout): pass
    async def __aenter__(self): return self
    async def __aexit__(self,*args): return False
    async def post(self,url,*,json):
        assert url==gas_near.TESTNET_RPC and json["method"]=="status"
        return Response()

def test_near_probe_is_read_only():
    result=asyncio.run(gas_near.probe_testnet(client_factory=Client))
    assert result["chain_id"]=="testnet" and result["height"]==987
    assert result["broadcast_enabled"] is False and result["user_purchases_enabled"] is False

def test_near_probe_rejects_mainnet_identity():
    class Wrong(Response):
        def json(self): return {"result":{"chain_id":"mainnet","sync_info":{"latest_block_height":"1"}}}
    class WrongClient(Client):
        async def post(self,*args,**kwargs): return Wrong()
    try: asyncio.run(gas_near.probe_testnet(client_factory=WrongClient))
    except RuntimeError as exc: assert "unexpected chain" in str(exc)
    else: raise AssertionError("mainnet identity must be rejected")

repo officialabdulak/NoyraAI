@@ -1,0 +1,28 @@
+import asyncio
+from app import gas_near
+
+class Response:
+    def raise_for_status(self): pass
+    def json(self): return {"result":{"chain_id":"testnet","sync_info":{
+        "latest_block_height":"987","latest_block_hash":"abc"}}}
+class Client:
+    def __init__(self,*,timeout): pass
+    async def __aenter__(self): return self
+    async def __aexit__(self,*args): return False
+    async def post(self,url,*,json):
+        assert url==gas_near.TESTNET_RPC and json["method"]=="status"
+        return Response()
+
+def test_near_probe_is_read_only():
+    result=asyncio.run(gas_near.probe_testnet(client_factory=Client))
+    assert result["chain_id"]=="testnet" and result["height"]==987
+    assert result["broadcast_enabled"] is False and result["user_purchases_enabled"] is False
+
+def test_near_probe_rejects_mainnet_identity():
+    class Wrong(Response):
+        def json(self): return {"result":{"chain_id":"mainnet","sync_info":{"latest_block_height":"1"}}}
+    class WrongClient(Client):
+        async def post(self,*args,**kwargs): return Wrong()
+    try: asyncio.run(gas_near.probe_testnet(client_factory=WrongClient))
+    except RuntimeError as exc: assert "unexpected chain" in str(exc)
+    else: raise AssertionError("mainnet identity must be rejected")
