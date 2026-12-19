@@ -64,6 +64,18 @@ def _positive_int(value: Any, field: str) -> int:
     return parsed
 
 
+def _nonnegative_int(value: Any, field: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a non-negative integer.")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be a non-negative integer.") from exc
+    if parsed < 0 or str(parsed) != str(value).strip():
+        raise ValueError(f"{field} must be a non-negative integer.")
+    return parsed
+
+
 def _coin(denom: str, amount: int) -> bytes:
     if not denom or not denom.isascii() or any(ch.isspace() for ch in denom):
         raise ValueError("A valid Cosmos denomination is required.")
@@ -101,8 +113,8 @@ def build_signed_testnet_transfer(
     amount = _positive_int(amount, "amount")
     fee_amount = _positive_int(fee_amount, "fee_amount")
     gas_limit = _positive_int(gas_limit, "gas_limit")
-    sequence = _positive_int(sequence + 1, "sequence") - 1
-    account_number = _positive_int(account_number + 1, "account_number") - 1
+    sequence = _nonnegative_int(sequence, "sequence")
+    account_number = _nonnegative_int(account_number, "account_number")
     destination = validate_non_evm_destination("atom", destination)
     key = _cosmos_signing_key(private_key)
     public_key = key.public_key().public_bytes(Encoding.X962, PublicFormat.CompressedPoint)
