@@ -74,7 +74,7 @@ def test_cosmos_direct_sign_builds_verifiable_offline_tx():
 
 
 def test_cosmos_signing_rejects_non_testnet_chain():
-    with pytest.raises(ValueError, match="Theta Testnet"):
+    with pytest.raises(ValueError, match="Provider Testnet"):
         gas_cosmos.build_signed_testnet_transfer(
             private_key="11" * 32,
             destination=_cosmos_address("22" * 32, "cosmos"),
