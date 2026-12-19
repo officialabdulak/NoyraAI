@@ -154,6 +154,21 @@ class SocialDataProvider:
     def configured(self) -> bool:
         return bool(self.api_key)
 
+    async def balance(self) -> dict:
+        if not self.configured:
+            raise RuntimeError("SocialData API key is not configured.")
+        timeout = httpx.Timeout(20.0, connect=8.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(
+                f"{self.BASE_URL}/user/balance",
+                headers=self._headers(self.api_key),
+            )
+            response.raise_for_status()
+            data = response.json()
+        if "balance_usd" not in data:
+            raise RuntimeError("SocialData returned an unexpected balance response.")
+        return {"balance": data["balance_usd"], "currency": "USD"}
+
     @staticmethod
     def _headers(api_key: str) -> dict[str, str]:
         return {
@@ -235,6 +250,29 @@ class TwitterAPIsProvider:
     @property
     def configured(self) -> bool:
         return bool(self.api_key)
+
+    async def balance(self) -> dict:
+        if not self.configured:
+            raise RuntimeError("TwitterAPIs.com API key is not configured.")
+        timeout = httpx.Timeout(20.0, connect=8.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(
+                "https://api.twitterapis.com/account/me",
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Accept": "application/json",
+                },
+            )
+            response.raise_for_status()
+            data = response.json()
+        if "credits_remaining" not in data:
+            raise RuntimeError("TwitterAPIs.com returned an unexpected balance response.")
+        return {
+            "balance": data["credits_remaining"],
+            "currency": "USD",
+            "credits_used": data.get("credits_used"),
+            "total_requests": data.get("total_requests"),
+        }
 
     async def fetch_tweet(self, tweet_id: str) -> dict | None:
         if not self.configured:
