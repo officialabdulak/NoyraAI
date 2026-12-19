@@ -5258,6 +5258,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n"
         f"<b>Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
         f"<b>TRON Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
+        f"<b>zkSync Era Mainnet:</b> {'ENABLED' if gas_readiness.is_unlocked(gas_readiness.cached_state(), 'zksync', 'mainnet') else 'DISABLED'}\n"
         "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
         "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
     )
@@ -5327,6 +5328,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             *non_evm_rows,
             *non_evm_probe_rows,
             [InlineKeyboardButton(style="success", text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
+            [InlineKeyboardButton(style="success", text=("Disable zkSync Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "zksync", "mainnet") else "Enable zkSync Mainnet"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
             [InlineKeyboardButton(style="success", text="Coming Soon Network Readiness", callback_data="gasr:list")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
@@ -5340,6 +5342,25 @@ async def admin_gas_wallets(call: CallbackQuery):
     await _show_gas_wallet_admin(call)
     await call.answer()
 
+
+
+@router.callback_query(F.data == "reply_admin:gas_zksync_mainnet_toggle")
+async def admin_gas_zksync_mainnet_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin" or not gas_readiness.is_super_admin(call.from_user.id):
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    try:
+        state = await gas_readiness.load_state()
+        currently_enabled = gas_readiness.is_unlocked(state, "zksync", "mainnet")
+        await gas_readiness.set_manual_enabled("zksync", "mainnet", call.from_user.id, not currently_enabled)
+        await _show_gas_wallet_admin(call)
+        await call.answer(
+            "zkSync Era Mainnet enabled." if not currently_enabled else "zkSync Era Mainnet disabled.",
+            show_alert=True,
+        )
+    except Exception:
+        logger.exception("[GAS ZKSYNC] Manual Mainnet toggle failed.")
+        await call.answer("Could not change zkSync Mainnet state.", show_alert=True)
 
 
 @router.callback_query(F.data == "reply_admin:gas_purchases_toggle")
