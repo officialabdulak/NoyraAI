@@ -176,16 +176,21 @@ async def fetch_balance_yocto(account_id: str, *, client_factory=httpx.AsyncClie
 # an EVM-style integer chain ID; zero is the DB compatibility sentinel only.
 NEAR_TESTNET_RPC = TESTNET_RPC
 NEAR_MAINNET_RPC = "https://rpc.mainnet.near.org"
-NEAR_CHAIN_DB_SENTINEL = 0
+NEAR_MAINNET_DB_ID = 0
+NEAR_TESTNET_DB_ID = -1
 NEAR_EXPLORER = "https://nearblocks.io/txns/"
 
 
-async def _near_readiness_reserve(balance_yocto: int, amount_yocto: int, fee_yocto: int) -> None:
+def _near_db_id(environment: str) -> int:
+    return NEAR_TESTNET_DB_ID if str(environment).lower() == "testnet" else NEAR_MAINNET_DB_ID
+
+
+async def _near_readiness_reserve(balance_yocto: int, amount_yocto: int, fee_yocto: int, environment: str) -> None:
     from decimal import Decimal
     from . import gas_readiness
     try:
         await gas_readiness.enforce_reserve(
-            "NEAR", NEAR_CHAIN_DB_SENTINEL,
+            "NEAR", _near_db_id(environment),
             balance=Decimal(balance_yocto) / Decimal(YOCTO_PER_NEAR),
             amount=Decimal(amount_yocto) / Decimal(YOCTO_PER_NEAR),
             fee=Decimal(fee_yocto) / Decimal(YOCTO_PER_NEAR),
@@ -430,7 +435,7 @@ class NearNativeGasAdapter:
         if not amount.is_finite() or amount <= 0 or not price.is_finite() or price <= 0:
             raise GasNetworkError("The NEAR transfer amount or market price is invalid.")
         environment = self._environment()
-        await _readiness_stage("NEAR", NEAR_CHAIN_DB_SENTINEL, "quote")
+        await _readiness_stage("NEAR", _near_db_id(environment), "quote")
         try:
             identity = await self._identity(environment)
             account_id, public_key, _ = self._wallet(environment)
@@ -448,14 +453,14 @@ class NearNativeGasAdapter:
         fee_native = Decimal(fee_yocto) / Decimal(YOCTO_PER_NEAR)
         if balance < amount_yocto + fee_yocto:
             raise GasNetworkError("The NEAR Gas hot wallet does not have enough liquid funds for this transfer and protocol fee.")
-        await _near_readiness_reserve(balance, amount_yocto, fee_yocto)
+        await _near_readiness_reserve(balance, amount_yocto, fee_yocto, environment)
         fee_usd = (fee_native * price).quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
         # NEAR fees are protocol-priced, not EVM gasLimit * gasPrice. Keep
         # the generic EVM-only quote fields at zero; fee data lives in native_network_fee.
         return NativeTransferEstimate(
             asset="NEAR",
             network=f"NEAR {'Testnet' if environment == 'testnet' else 'Mainnet'}",
-            chain_id=NEAR_CHAIN_DB_SENTINEL,
+            chain_id=_near_db_id(environment),
             explorer_url=NEAR_EXPLORER,
             wallet_address=account_id,
             destination_address=target,
@@ -546,10 +551,10 @@ class NearNativeGasAdapter:
         from .gas_networks import GasNetworkError
         from .gas_networks import _readiness_stage
         target = self.validate_destination(destination)
-        if str(asset).upper() != "NEAR" or target != estimate.destination_address or int(estimate.chain_id) != NEAR_CHAIN_DB_SENTINEL:
+        if str(asset).upper() != "NEAR" or target != estimate.destination_address or int(estimate.chain_id) != _near_db_id(self._environment()):
             raise GasNetworkError("The saved NEAR Gas quote does not match the requested transfer.")
         environment = self._environment()
-        await _readiness_stage("NEAR", NEAR_CHAIN_DB_SENTINEL, "broadcast")
+        await _readiness_stage("NEAR", _near_db_id(environment), "broadcast")
         try:
             await self._identity(environment)
             signer_id, public_key, pair = self._wallet(environment)
@@ -565,7 +570,7 @@ class NearNativeGasAdapter:
             balance = await self._balance(signer_id, environment)
             if balance < amount_yocto + live_fee:
                 raise GasNetworkError("The NEAR Gas hot-wallet balance no longer covers this transfer and fee.")
-            await _near_readiness_reserve(balance, amount_yocto, live_fee)
+            await _near_readiness_reserve(balance, amount_yocto, live_fee, environment)
             signed = sign_transfer_transaction(
                 private_key=pair.to_bytes().hex(), signer_id=signer_id, receiver_id=target,
                 nonce=nonce, block_hash=block_hash, amount_yocto=amount_yocto,
@@ -605,14 +610,14 @@ class NearNativeGasAdapter:
         from .gas_networks import GasNetworkError
         from .gas_networks import _readiness_stage
         target = self.validate_destination(destination)
-        if str(asset).upper() != "NEAR" or target != estimate.destination_address or int(estimate.chain_id) != NEAR_CHAIN_DB_SENTINEL:
+        if str(asset).upper() != "NEAR" or target != estimate.destination_address:
             raise GasNetworkError("The saved NEAR transaction does not match its quote.")
         payload = self._decrypt_payload(encrypted_signed_tx)
         environment = str(payload.get("environment") or "")
         if environment not in {"mainnet", "testnet"}:
             raise GasNetworkError("The saved NEAR transaction has an invalid network environment.", manual_review=True)
         expected_network = "NEAR Testnet" if environment == "testnet" else "NEAR Mainnet"
-        if str(estimate.network) != expected_network:
+        if str(estimate.network) != expected_network or int(estimate.chain_id) != _near_db_id(environment):
             raise GasNetworkError("The saved NEAR transaction belongs to a different network than its quote.", manual_review=True)
         signer_id = str(payload.get("signer_id") or "")
         amount_yocto = int(payload.get("amount_yocto") or 0)
@@ -637,7 +642,7 @@ class NearNativeGasAdapter:
                     raise GasNetworkError("The NEAR access-key nonce advanced but the saved transaction is not verifiable; manual reconciliation is required.", manual_review=True)
                 if environment != self._environment():
                     raise GasNetworkError("The saved NEAR transaction is from a different active Gas mode. Its status was checked, but automatic rebroadcast is paused for safety.", manual_review=True)
-                await _readiness_stage("NEAR", NEAR_CHAIN_DB_SENTINEL, "rebroadcast")
+                await _readiness_stage("NEAR", _near_db_id(environment), "rebroadcast")
                 result = await self._rpc("send_tx", {
                     "signed_tx_base64": str(payload["signed_base64"]), "wait_until": "FINAL",
                 }, environment=environment)
