@@ -1,0 +1,28 @@
+import asyncio
+from app import gas_cardano
+
+class Response:
+    def __init__(self,payload): self.payload=payload
+    def raise_for_status(self): pass
+    def json(self): return self.payload
+class Client:
+    def __init__(self,*,timeout): pass
+    async def __aenter__(self): return self
+    async def __aexit__(self,*args): return False
+    async def get(self,url):
+        if url.endswith("/genesis"): return Response([{"network_magic":1}])
+        return Response([{"block_no":456}])
+
+def test_cardano_preprod_probe_is_read_only():
+    result=asyncio.run(gas_cardano.probe_testnet(client_factory=Client))
+    assert result["network_magic"]==1 and result["block"]==456
+    assert result["broadcast_enabled"] is False and result["user_purchases_enabled"] is False
+
+def test_cardano_probe_rejects_wrong_network_magic():
+    class Wrong(Client):
+        async def get(self,url):
+            if url.endswith("/genesis"): return Response([{"network_magic":764824073}])
+            return Response([{"block_no":456}])
+    try: asyncio.run(gas_cardano.probe_testnet(client_factory=Wrong))
+    except RuntimeError as exc: assert "unexpected network" in str(exc)
+    else: raise AssertionError("mainnet magic must be rejected")
