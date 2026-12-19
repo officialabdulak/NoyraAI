@@ -8,6 +8,7 @@ from typing import Any
 
 from .config import get_settings
 from .db import pool
+from . import gas_readiness
 
 
 NGN_PER_USD = Decimal("1600")
@@ -74,6 +75,19 @@ class GasService:
             return asset in expected_chain_ids and int(quote.get("chain_id")) in expected_chain_ids[asset]
         except (TypeError, ValueError):
             return False
+
+    @staticmethod
+    async def _readiness_guard(
+        quote: Any, stage: str, telegram_id: int | None, conn: Any = None, *, has_broadcast: bool = False,
+    ) -> None:
+        """Fail-closed readiness gate for the Coming Soon networks; no-op for live networks."""
+        try:
+            await gas_readiness.guard(
+                str(quote.get("asset") or ""), quote.get("chain_id"), stage,
+                telegram_id=telegram_id, conn=conn, has_broadcast=has_broadcast,
+            )
+        except gas_readiness.ReadinessError as exc:
+            raise GasError(str(exc)) from exc
 
     async def get_balance(self, telegram_id: int) -> Decimal:
         test_mode = self._test_mode_enabled(telegram_id)
@@ -143,6 +157,9 @@ class GasService:
         destination = str(destination_address or "").strip()
         if not destination:
             raise GasError("Enter a destination wallet address.")
+        await self._readiness_guard(
+            {"asset": str(quote.asset), "chain_id": chain_id}, "quote", telegram_id,
+        )
         quote_id = uuid.uuid4()
         normalized_session_id = uuid.UUID(str(session_id)) if session_id else uuid.uuid4()
         session_deadline = session_expires_at or (quote.quoted_at + timedelta(minutes=15))
@@ -252,6 +269,7 @@ class GasService:
                 )
                 if not quote or str(quote["status"]) != "quoted":
                     raise GasError("This Gas quote is no longer available.")
+                await self._readiness_guard(quote, "confirm", telegram_id, conn)
                 now = datetime.now(timezone.utc)
                 deadline = quote.get("session_expires_at") or quote["expires_at"]
                 if deadline <= now or quote["expires_at"] <= now:
@@ -300,6 +318,7 @@ class GasService:
                     return dict(quote)
                 if str(quote["status"]) != "payment_pending":
                     raise GasError("The paid Gas quote is no longer available for delivery.")
+                await self._readiness_guard(quote, "confirm", telegram_id, conn)
                 updated = await conn.fetchrow(
                     """UPDATE gas_purchase_quotes SET status='paid_reserved',test_only=FALSE,
                        reconcile_claimed_at=NULL,updated_at=NOW()
@@ -329,6 +348,7 @@ class GasService:
                     return dict(quote)
                 if status != "quoted":
                     raise GasError("This Gas quote is no longer available.")
+                await self._readiness_guard(quote, "confirm", telegram_id, conn)
                 now = datetime.now(timezone.utc)
                 session_deadline = quote.get("session_expires_at") or quote["expires_at"]
                 if quote["expires_at"] <= now or session_deadline <= now:
@@ -572,14 +592,19 @@ class GasService:
         signed = str(encrypted_signed_tx or "").strip()
         if not tx or not signed:
             raise GasError("A transaction hash and encrypted signed transaction are required.")
-        row = await pool().fetchrow(
-            """UPDATE gas_purchase_quotes
-               SET status='broadcast',tx_hash=$3,encrypted_signed_tx=$4,updated_at=NOW()
-               WHERE id=$1 AND telegram_id=$2 AND status IN ('reserved','paid_reserved','broadcast')
-                 AND (tx_hash IS NULL OR tx_hash=$3)
-               RETURNING *""",
-            uuid.UUID(str(quote_id)), int(telegram_id), tx, signed,
-        )
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """UPDATE gas_purchase_quotes
+                       SET status='broadcast',tx_hash=$3,encrypted_signed_tx=$4,updated_at=NOW()
+                       WHERE id=$1 AND telegram_id=$2 AND status IN ('reserved','paid_reserved','broadcast')
+                         AND (tx_hash IS NULL OR tx_hash=$3)
+                       RETURNING *""",
+                    uuid.UUID(str(quote_id)), int(telegram_id), tx, signed,
+                )
+                if row:
+                    # Raising here rolls the update back: nothing is persisted or broadcast.
+                    await self._readiness_guard(row, "broadcast", telegram_id, conn)
         if not row:
             raise GasError("The Gas purchase cannot enter broadcast state.")
         return dict(row)
@@ -606,6 +631,10 @@ class GasService:
                     raise GasError("This Gas purchase could not be found.")
                 if str(quote["status"]) == "completed" and str(quote.get("tx_hash") or "") == str(tx_hash):
                     return dict(quote)
+                await self._readiness_guard(
+                    quote, "settlement", telegram_id, conn,
+                    has_broadcast=str(quote["status"]) == "broadcast" and bool(quote.get("tx_hash")),
+                )
                 if str(quote["status"]) != "broadcast" or str(quote.get("tx_hash") or "") != str(tx_hash):
                     raise GasError("The Gas purchase is not in a verifiable broadcast state.")
                 market_price = Decimal(str(quote["market_price_usd"]))
