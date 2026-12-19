@@ -119,3 +119,65 @@ def test_tron_mainnet_wallet_inspection_is_read_only(monkeypatch):
     assert "getchainparameters" in calls
     assert "getnowblock" in calls
     assert not any("send" in method.lower() or "broadcast" in method.lower() for method in calls)
+
+
+
+def test_mainnet_broadcasts_are_hard_locked_for_evm_solana_and_ton(monkeypatch):
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from app import gas_networks, gas_ton
+
+    locked_settings = SimpleNamespace(
+        GAS_NATIVE_PURCHASES_TESTNET_ONLY=False,
+        GAS_MAINNET_BROADCAST_ENABLED=False,
+        GAS_MULTICHAIN_MAINNET_ENABLED=True,
+        SOLANA_MAINNET_RPC_URL="https://api.mainnet-beta.solana.com",
+        SOLANA_DEVNET_RPC_URL="https://api.devnet.solana.com",
+    )
+    monkeypatch.setattr(gas_networks, "get_settings", lambda: locked_settings)
+    monkeypatch.setattr(gas_ton, "get_settings", lambda: locked_settings)
+
+    async def persist(_tx_hash, _encrypted):
+        raise AssertionError("A locked mainnet transfer must not persist or broadcast.")
+
+    evm_estimate = gas_networks.NativeTransferEstimate(
+        asset="ETH", network="Ethereum", chain_id=1,
+        explorer_url="https://etherscan.io",
+        wallet_address="0x0000000000000000000000000000000000000001",
+        destination_address="0x0000000000000000000000000000000000000002",
+        gas_limit=21000, max_fee_per_gas=1,
+        network_fee_native=Decimal("0.000021"),
+        network_fee_usd=Decimal("0.01"),
+    )
+    sol_estimate = gas_networks.NativeTransferEstimate(
+        asset="SOL", network="Solana", chain_id=1,
+        explorer_url="https://explorer.solana.com",
+        wallet_address="solana-wallet", destination_address="solana-destination",
+        gas_limit=1, max_fee_per_gas=5000,
+        network_fee_native=Decimal("0.000005"),
+        network_fee_usd=Decimal("0.001"),
+    )
+    ton_estimate = gas_networks.NativeTransferEstimate(
+        asset="TON", network="TON Mainnet", chain_id=-239,
+        explorer_url="https://tonviewer.com/transaction",
+        wallet_address="ton-wallet", destination_address="ton-destination",
+        gas_limit=1, max_fee_per_gas=10000000,
+        network_fee_native=Decimal("0.01"),
+        network_fee_usd=Decimal("0.01"),
+    )
+
+    with pytest.raises(gas_networks.GasNetworkError, match="Mainnet broadcasts are locked"):
+        asyncio.run(gas_networks.evm_native_gas_adapter.broadcast_transfer(
+            "ETH", evm_estimate.destination_address, Decimal("1"), evm_estimate,
+            persist_before_broadcast=persist,
+        ))
+    with pytest.raises(gas_networks.GasNetworkError, match="Mainnet broadcasts are locked"):
+        asyncio.run(gas_networks.SolanaNativeGasAdapter().broadcast_transfer(
+            "SOL", sol_estimate.destination_address, Decimal("1"), sol_estimate,
+            persist_before_broadcast=persist,
+        ))
+    with pytest.raises(gas_networks.GasNetworkError, match="Mainnet broadcasts are locked"):
+        asyncio.run(gas_networks.native_gas_adapter.ton.broadcast_transfer(
+            "TON", ton_estimate.destination_address, Decimal("1"), ton_estimate,
+            persist_before_broadcast=persist,
+        ))
