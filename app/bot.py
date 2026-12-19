@@ -5391,7 +5391,7 @@ async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
         await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
         return
     parts = call.data.split(":")
-    if len(parts) != 4 or parts[2] not in {"tron", "sui", "aptos", "near", "sei"} or parts[3] not in {"mainnet", "testnet"}:
+    if len(parts) != 4 or parts[2] not in {"tron", "sui", "aptos", "near"} or parts[3] not in {"mainnet", "testnet"}:
         await call.answer("Invalid non-EVM wallet selection.", show_alert=True)
         return
     network, environment = parts[2], parts[3]
