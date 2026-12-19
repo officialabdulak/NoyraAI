@@ -955,6 +955,16 @@ class NativeGasAdapter:
         # TRON uses its own Base58Check/HTTP transaction lifecycle and signer.
         from .gas_tron import tron_native_gas_adapter
         self.tron = tron_native_gas_adapter
+        # Sui: BCS/GraphQL lifecycle; Testnet only, Mainnet broadcast is refused in the adapter.
+        self._sui = None
+
+    @property
+    def sui(self):
+        # Lazy: gas_sui imports this module, so it cannot be imported while this module loads.
+        if self._sui is None:
+            from .gas_sui import sui_native_gas_adapter
+            self._sui = sui_native_gas_adapter
+        return self._sui
 
     def validate_native_destination(self, asset: str, destination: str) -> str:
         if str(asset).upper() == "SOL":
@@ -963,6 +973,8 @@ class NativeGasAdapter:
             return self.ton.validate_destination(destination)
         if str(asset).upper() == "TRX":
             return self.tron.validate_destination(destination)
+        if str(asset).upper() == "SUI":
+            return self.sui.validate_destination(destination)
         return validate_native_destination(asset, destination)
 
     async def estimate_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferEstimate:
@@ -975,6 +987,9 @@ class NativeGasAdapter:
         if str(asset).upper() == "TRX":
             trx_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
             return await self.tron.estimate_transfer(asset, *args, **trx_kwargs)
+        if str(asset).upper() == "SUI":
+            sui_kwargs = {key: value for key, value in kwargs.items() if key != "chain_id"}
+            return await self.sui.estimate_transfer(asset, *args, **sui_kwargs)
         return await self.evm.estimate_transfer(asset, *args, **kwargs)
 
     async def broadcast_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult:
@@ -984,6 +999,8 @@ class NativeGasAdapter:
             return await self.ton.broadcast_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "TRX":
             return await self.tron.broadcast_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "SUI":
+            return await self.sui.broadcast_transfer(asset, *args, **kwargs)
         return await self.evm.broadcast_transfer(asset, *args, **kwargs)
 
     async def reconcile_saved_transfer(self, asset: str, *args: Any, **kwargs: Any) -> NativeTransferResult | None:
@@ -993,11 +1010,13 @@ class NativeGasAdapter:
             return await self.ton.reconcile_saved_transfer(asset, *args, **kwargs)
         if str(asset).upper() == "TRX":
             return await self.tron.reconcile_saved_transfer(asset, *args, **kwargs)
+        if str(asset).upper() == "SUI":
+            return await self.sui.reconcile_saved_transfer(asset, *args, **kwargs)
         return await self.evm.reconcile_saved_transfer(asset, *args, **kwargs)
 
 
 def supported_native_assets() -> tuple[str, ...]:
-    return (*supported_evm_assets(), "SOL", "TON", "TRX")
+    return (*supported_evm_assets(), "SOL", "TON", "TRX", "SUI")
 
 
 native_gas_adapter = NativeGasAdapter()

@@ -54,8 +54,8 @@ _NO_ADAPTER = (
 
 NETWORKS: dict[str, NetworkSpec] = {
     "zksync": NetworkSpec("zksync", "ZKSYNC", "zkSync Era", "ETH", {"mainnet": 324, "testnet": 312}, None),
-    "sui": NetworkSpec("sui", "SUI", "Sui", "SUI", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="BCS transaction building and signing, gas-coin selection, dry-run fee estimation, digest reconciliation (no SDK)")),
+    # Sui chain IDs are the first four bytes of the genesis checkpoint digest (mainnet 35834a8a, testnet 4c78adac).
+    "sui": NetworkSpec("sui", "SUI", "Sui", "SUI", {"mainnet": 0x35834A8A, "testnet": 0x4C78ADAC}, None),
     "aptos": NetworkSpec("aptos", "APTOS", "Aptos", "APT", {"mainnet": 1, "testnet": 2}, _NO_ADAPTER.format(
         need="BCS raw-transaction signing, sequence numbers, gas simulation, hash reconciliation (no SDK)")),
     "inj": NetworkSpec("inj", "INJ", "Injective", "INJ", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
@@ -247,6 +247,8 @@ def get_probe(network: str) -> ChainProbe | None:
         return None
     if network == "zksync":
         return ZkSyncProbe()
+    if network == "sui":
+        return SuiProbe()
     return None
 
 
@@ -316,6 +318,52 @@ class ZkSyncProbe:
         }
 
 
+class SuiProbe:
+    """Read-only Sui access (GraphQL reads and simulation). No sign or broadcast method."""
+
+    def _adapter(self):
+        from .gas_sui import sui_native_gas_adapter
+
+        return sui_native_gas_adapter
+
+    def derived_address(self, environment: str) -> str:
+        return self._adapter().derived_address(check_environment(environment))
+
+    async def chain_identity(self, environment: str) -> int:
+        return await self._adapter().chain_identity(check_environment(environment))
+
+    async def native_balance(self, environment: str) -> Decimal:
+        from .gas_sui import MIST
+
+        env = check_environment(environment)
+        adapter = self._adapter()
+        return Decimal(await adapter.native_balance_mist(adapter.derived_address(env), env)) / MIST
+
+    async def representative_fee(self, environment: str, transfer_native: Decimal) -> Decimal:
+        env = check_environment(environment)
+        adapter = self._adapter()
+        return await adapter.representative_fee_native(adapter.derived_address(env), transfer_native, env)
+
+    async def verify_testnet_transaction(self, tx_hash: str, sender: str) -> dict[str, Any]:
+        from .gas_sui import MIST, net_fee_mist
+
+        adapter = self._adapter()
+        tx = await adapter.fetch_transaction(tx_hash, "testnet")
+        if not tx or not isinstance(tx.get("effects"), dict):
+            raise ReadinessError("The Sui testnet transaction was not found.")
+        effects = tx["effects"]
+        checkpoint = (effects.get("checkpoint") or {}).get("sequenceNumber")
+        latest = (await adapter._graphql("{ checkpoint { sequenceNumber } }", environment="testnet")).get("checkpoint") or {}
+        depth = max(0, int(latest.get("sequenceNumber", 0)) - int(checkpoint)) if checkpoint is not None else 0
+        return {
+            "success": str(effects.get("status")) == "SUCCESS" and checkpoint is not None,
+            "hash": str(tx.get("digest") or ""),
+            "sender": str((tx.get("sender") or {}).get("address") or ""),
+            "confirmations": depth,
+            "fee_native": Decimal(net_fee_mist(((effects.get("gasEffects") or {}).get("gasSummary")) or {})) / MIST,
+        }
+
+
 # ---------------------------------------------------------------- readiness report
 
 @dataclass
@@ -355,7 +403,7 @@ async def _load_completed_testnet_purchase(tx_hash: str) -> dict[str, Any] | Non
     row = await _pool().fetchrow(
         """SELECT id,status,test_only,tx_hash,actual_network_fee_native,wallet_address,chain_id,
                   (encrypted_signed_tx IS NOT NULL) AS signed_persisted
-           FROM gas_purchase_quotes WHERE lower(tx_hash)=lower($1)""",
+           FROM gas_purchase_quotes WHERE tx_hash=$1 OR (tx_hash LIKE '0x%' AND lower(tx_hash)=lower($1))""",
         tx_hash,
     )
     return dict(row) if row else None
@@ -451,7 +499,9 @@ def _evidence_problems(purchase: dict[str, Any] | None, chain: dict[str, Any], w
     """Sign, broadcast, receipt/finality, fee accounting and reconciliation must all be proven."""
     if not purchase:
         return "No completed Noyra testnet purchase matches the validation transaction (reconciliation not proven)."
-    if expected_tx_hash and str(chain.get("hash") or "").lower() != expected_tx_hash.lower():
+    got = str(chain.get("hash") or "")
+    if expected_tx_hash and (got.lower() != expected_tx_hash.lower()
+                             or (not expected_tx_hash.startswith("0x") and got != expected_tx_hash)):
         return "The on-chain receipt hash does not match the recorded validation transaction."
     if not purchase.get("test_only") or str(purchase.get("status")) != "completed":
         return "The validation purchase is not a completed testnet purchase."
@@ -520,8 +570,10 @@ async def record_testnet_validation(network: str, actor: Any, tx_hash: str, *, p
     """Record a completed Noyra testnet purchase as E2E evidence after re-verifying it. Testnet only."""
     _require_super_admin(actor)
     spec = spec_for(network)
-    tx = str(tx_hash or "").strip().lower()
-    if not re.fullmatch(r"0x[0-9a-f]{64}", tx) and not re.fullmatch(r"[A-Za-z0-9]{32,128}", tx):
+    tx = str(tx_hash or "").strip()
+    if re.fullmatch(r"0x[0-9a-fA-F]{64}", tx):
+        tx = tx.lower()  # EVM hashes are case-insensitive; base58 digests (Sui) are not
+    elif not re.fullmatch(r"[A-Za-z0-9]{32,128}", tx):
         raise ReadinessError("Provide a valid transaction hash.")
     state = await load_state()
     report = await _evaluate_with_evidence(spec.key, tx, state, probe)
