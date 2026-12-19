@@ -180,7 +180,7 @@ def build_signed_testnet_transfer(
 
 
 class CosmosHubNativeGasAdapter:
-    """Cosmos Hub Theta Testnet adapter with local signing and hash reconciliation.
+    """Cosmos Hub Provider Testnet adapter with local signing and hash reconciliation.
 
     The caller must provide a live gas price from an approved chain configuration.
     Mainnet signing/broadcast remains hard-disabled. Testnet broadcast is allowed only
@@ -368,12 +368,17 @@ class CosmosHubNativeGasAdapter:
 
     async def _fetch_tx(self, tx_hash: str) -> dict[str, Any] | None:
         try:
-            result = await self._request("GET", f"/cosmos/tx/v1beta1/txs/{tx_hash}")
-            return result
-        except GasNetworkError as exc:
-            if "404" in str(exc):
+            async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0)) as client:
+                response = await client.get(f"{TESTNET_REST}/cosmos/tx/v1beta1/txs/{tx_hash}")
+            if response.status_code == 404:
                 return None
-            raise
+            response.raise_for_status()
+            result = response.json()
+        except Exception as exc:
+            raise GasNetworkError("Could not query the saved Cosmos transaction.") from exc
+        if not isinstance(result, dict):
+            raise GasNetworkError("Cosmos returned an invalid transaction response.", manual_review=True)
+        return result
 
     async def _wait_for_finality(self, tx_hash: str, estimate: NativeTransferEstimate,
                                  amount: int, denom: str, timeout_seconds: int = 90) -> NativeTransferResult | None:
@@ -389,7 +394,32 @@ class CosmosHubNativeGasAdapter:
                     if code != 0:
                         raise GasNetworkError("The Cosmos Hub transfer failed on-chain.", definitive_failure=True)
                     gas_used = int(tx_response.get("gas_used") or 0)
-                    fee_native = estimate.network_fee_native
+                    tx = result.get("tx") or {}
+                    auth_info = tx.get("auth_info") or tx.get("authInfo") or {}
+                    fee = auth_info.get("fee") or {}
+                    fee_coins = fee.get("amount") or []
+                    actual_fee = None
+                    for coin in fee_coins:
+                        if str(coin.get("denom")) == denom:
+                            actual_fee = _nonnegative_int(coin.get("amount"), "actual transaction fee")
+                            break
+                    body = tx.get("body") or tx.get("body_bytes") or {}
+                    messages = body.get("messages") or []
+                    if len(messages) != 1:
+                        raise GasNetworkError("The committed Cosmos transaction has an unexpected message count.", manual_review=True)
+                    message = messages[0]
+                    if (str(message.get("from_address") or "") != estimate.wallet_address
+                            or str(message.get("to_address") or "") != estimate.destination_address):
+                        raise GasNetworkError("The committed Cosmos transaction does not match the quoted sender and recipient.", manual_review=True)
+                    coins = message.get("amount") or []
+                    if len(coins) != 1 or str(coins[0].get("denom")) != denom or _nonnegative_int(coins[0].get("amount"), "committed transfer amount") != amount:
+                        raise GasNetworkError("The committed Cosmos transfer amount does not match the quote.", manual_review=True)
+                    if actual_fee is None:
+                        raise GasNetworkError("Cosmos did not return the committed transaction fee.", manual_review=True)
+                    fee_native = Decimal(actual_fee) / Decimal(1_000_000)
+                    if fee_native > estimate.network_fee_native:
+                        raise GasNetworkError("The actual Cosmos fee exceeded the reserved quote.", manual_review=True,
+                                              actual_network_fee_native=fee_native)
                     return NativeTransferResult(
                         tx_hash=tx_hash, explorer_url=f"{TESTNET_EXPLORER}/{tx_hash}",
                         gas_used=gas_used, effective_gas_price=int(estimate.max_fee_per_gas),
