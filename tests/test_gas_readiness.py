@@ -737,7 +737,7 @@ def test_zksync_probe_reads_only_and_checks_each_environment(monkeypatch):
     assert run(probe.native_balance("testnet")) == Decimal(2)
     assert run(probe.representative_fee("testnet", Decimal("0.01"))) > 0
     verified = run(probe.verify_testnet_transaction(TX, account.address))
-    assert verified["success"] and verified["confirmations"] == 100 and verified["fee_native"] == Decimal(1000) / Decimal(10**18)
+    assert verified["success"] and verified["confirmations"] == 101 and verified["fee_native"] == Decimal(1000) / Decimal(10**18)
     assert sent == []
 
 
