@@ -274,7 +274,8 @@ class NearProbe:
 
     async def representative_fee(self, environment: str, transfer_native: Decimal) -> Decimal:
         from .gas_near import YOCTO_PER_NEAR, near_native_gas_adapter
-        near_native_gas_adapter._wallet(environment)
+        account_id, public_key, _ = near_native_gas_adapter._wallet(environment)
+        await near_native_gas_adapter._signing_context(account_id, public_key, check_environment(environment))
         protocol_fee, _ = await near_native_gas_adapter._fee_quote(
             "noyra-readiness.near", check_environment(environment)
         )
