@@ -64,7 +64,7 @@ NETWORKS: dict[str, NetworkSpec] = {
     "ada": NetworkSpec("ada", "ADA", "Cardano", "ADA", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="UTXO selection, CBOR transaction build, min-ADA and fee calculation, Ed25519 signing, UTXO-aware recovery; no wallet storage or RPC probe either")),
     "dot": NetworkSpec("dot", "DOT", "Polkadot", "DOT", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
-        need="SCALE extrinsic encoding, metadata and runtime version, existential deposit, fee query; no wallet storage or RPC probe either")),
+        need="Sr25519 wallet derivation, SCALE extrinsic construction using live metadata, nonce and mortality handling, payment fee query, signing, submit and recovery.")),
     "atom": NetworkSpec("atom", "ATOM", "Cosmos Hub", "ATOM", {"mainnet": None, "testnet": None}, _NO_ADAPTER.format(
         need="Protobuf SignDoc signing, account number and sequence, gas simulation, tx-hash recovery; no wallet storage or RPC probe either")),
 }
