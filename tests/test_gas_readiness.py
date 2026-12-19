@@ -18,7 +18,7 @@ import app.gas as gas_module
 ADMIN, USER = 111, 222
 WALLET = "0x1111111111111111111111111111111111111111"
 TX = "0x" + "ab" * 32
-NON_ZK = ["inj", "near", "ada", "dot", "atom"]
+NON_ZK = ["inj", "ada", "dot", "atom"]
 LIVE = ["ETH", "BNB", "SOL", "TON", "OP", "BASE", "ARB", "POL", "AVAX", "CELO", "GNO", "MNT", "LINEA", "SCROLL",
         "MODE", "BLAST", "SONIC", "SEI", "OPBNB", "CRONOS", "BERACHAIN", "MONAD", "HYPEREVM", "TRX"]
 
@@ -184,12 +184,13 @@ def test_default_state_locks_every_network_and_environment(env):
             assert not run(gr.evaluate(key, environment, state=state)).ready
 
 
-def test_scope_is_exactly_the_eight_coming_soon_networks():
+def test_readiness_scope_includes_near_and_zksync_plus_six_unfinished_networks():
     assert {spec.catalogue_id for spec in gr.NETWORKS.values()} == {"ZKSYNC", "SUI", "APTOS", "INJ", "NEAR", "ADA", "DOT", "ATOM"}
     os.environ.setdefault("BOT_TOKEN", "test")
     from app import bot
     for spec in gr.NETWORKS.values():
-        assert bot._NATIVE_GAS_NETWORK_CATALOG[spec.catalogue_id]["enabled"] is False
+        expected_enabled = spec.key == "near"
+        assert bot._NATIVE_GAS_NETWORK_CATALOG[spec.catalogue_id]["enabled"] is expected_enabled
 
 
 def test_no_new_railway_setting_is_a_secret_and_state_defaults_empty():
