@@ -58,3 +58,10 @@ def test_near_rejects_mismatched_64_byte_secret_key():
     mismatched[-1] ^= 1
     with pytest.raises(GasWalletValidationError):
         validate_non_evm_wallet("near", bytes(mismatched).hex())
+
+
+def test_polkadot_destination_validation_checks_ss58_checksum():
+    from app.gas_wallets import validate_polkadot_destination
+
+    with pytest.raises(GasWalletValidationError):
+        validate_polkadot_destination("5GrwvaEF5zXb26Fz9rcQpDWSf5o8xY4x9n5W3J7V")
