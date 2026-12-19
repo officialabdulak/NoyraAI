@@ -117,6 +117,11 @@ async def load_encrypted_settings(
             rows = await conn.fetch(
                 "SELECT setting_key, encrypted_value FROM noyra_runtime_config"
             )
+        # Permanently remove the retired TwitterAPI.io credential during migration.
+        await conn.execute(
+            "DELETE FROM noyra_runtime_config WHERE setting_key = $1",
+            "TWITTERAPI_IO_API_KEY",
+        )
 
     merged = settings.model_dump()
     for row in rows:
