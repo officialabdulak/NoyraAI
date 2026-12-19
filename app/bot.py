@@ -5255,7 +5255,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n"
         f"<b>Native Purchases:</b> {'ENABLED' if settings.GAS_NATIVE_PURCHASES_ENABLED else 'DISABLED'}\n"
         f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n"
-        f"<b>Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n\n"
+        f"<b>Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n"
+        f"<b>TRON Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n\n"
         "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
         "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
     )
@@ -5317,6 +5318,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             *multichain_rows,
             *non_evm_rows,
             *non_evm_probe_rows,
+            [InlineKeyboardButton(style="success", text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
             [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
@@ -5397,6 +5399,38 @@ async def admin_gas_multichain_wallet_key(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
     )
     await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_tron_mainnet_toggle")
+async def admin_gas_tron_mainnet_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    current = bool(get_settings().GAS_TRON_MAINNET_BROADCAST_ENABLED)
+    if not current:
+        if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY):
+            await call.answer("Switch Gas to Mainnet mode first.", show_alert=True)
+            return
+        try:
+            wallets = json.loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
+        except (TypeError, ValueError):
+            wallets = {}
+        private_key = str(wallets.get("tron:mainnet") or "") if isinstance(wallets, dict) else ""
+        if not private_key:
+            await call.answer("Configure the encrypted TRON Mainnet wallet first.", show_alert=True)
+            return
+        try:
+            from .gas_non_evm import inspect_tron_mainnet_wallet
+            wallet = await inspect_tron_mainnet_wallet(private_key)
+        except Exception:
+            await call.answer("TRON wallet verification failed. Broadcasts remain locked.", show_alert=True)
+            return
+        if not wallet.get("account_activated") or int(wallet.get("balance_sun") or 0) <= 0:
+            await call.answer("Activate and fund the TRON treasury wallet before enabling broadcasts.", show_alert=True)
+            return
+    await secure_config.set_encrypted_setting("GAS_TRON_MAINNET_BROADCAST_ENABLED", not current)
+    await _show_gas_wallet_admin(call)
+    await call.answer("TRON Mainnet broadcasts unlocked." if not current else "TRON Mainnet broadcasts locked.")
 
 
 @router.callback_query(F.data.startswith("reply_admin:gas_non_evm_probe:"))
