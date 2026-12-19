@@ -5347,13 +5347,13 @@ async def admin_gas_multichain_wallet_key(call: CallbackQuery):
         await call.answer("Open Noyra in a private chat before entering a wallet key.", show_alert=True)
         return
     parts = call.data.split(":")
-    if len(parts) != 5 or parts[3] not in {"opbnb", "cronos", "berachain", "monad", "hyperevm"} or parts[4] not in {"mainnet", "testnet"}:
+    if len(parts) != 4 or parts[2] not in {"opbnb", "cronos", "berachain", "monad", "hyperevm"} or parts[3] not in {"mainnet", "testnet"}:
         await call.answer("Invalid network wallet selection.", show_alert=True)
         return
-    key_id = f"{parts[3]}:{parts[4]}"
+    key_id = f"{parts[2]}:{parts[3]}"
     _pending_admin_actions[int(call.from_user.id)] = f"gas_multichain_wallet:{key_id}"
     await call.message.answer(
-        f"<b>Set {html.escape(parts[3].upper())} {parts[4].upper()} Gas Wallet</b>\n\n"
+        f"<b>Set {html.escape(parts[2].upper())} {parts[3].upper()} Gas Wallet</b>\n\n"
         "Send the EVM private key in this private chat. Noyra validates its public address, "
         "encrypts it in Neon runtime config, and deletes your input message. "
         "The Mainnet and Testnet keys are stored separately. Never send a key in a group. "
