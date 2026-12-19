@@ -5295,14 +5295,20 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
                 callback_data=f"reply_admin:gas_multichain_key:{network_key}:testnet",
             ),
         ])
+    def non_evm_wallet_is_ready(network_key: str, environment: str) -> bool:
+        entry = non_evm_wallets.get(f"{network_key}:{environment}")
+        if network_key == "near":
+            return isinstance(entry, dict) and bool(entry.get("account_id")) and bool(entry.get("private_key"))
+        return bool(entry)
+
     non_evm_rows = []
     for network_key, network_display_name in (
         ("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"),
         ("near", "NEAR"),
     ):
         non_evm_rows.append([
-            InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallets.get(network_key + ':mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
-            InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallets.get(network_key + ':testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
+            InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
         ])
     non_evm_probe_rows = [
         [InlineKeyboardButton(style="success", text="Check TRON Mainnet (Read-only)", callback_data="reply_admin:gas_non_evm_probe:tron:mainnet")],
