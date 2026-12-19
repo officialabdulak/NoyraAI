@@ -20,7 +20,7 @@ WALLET = "0x1111111111111111111111111111111111111111"
 TX = "0x" + "ab" * 32
 NON_ZK = ["inj", "ada", "dot", "atom"]
 LIVE = ["ETH", "BNB", "SOL", "TON", "OP", "BASE", "ARB", "POL", "AVAX", "CELO", "GNO", "MNT", "LINEA", "SCROLL",
-        "MODE", "BLAST", "SONIC", "SEI", "OPBNB", "CRONOS", "BERACHAIN", "MONAD", "HYPEREVM", "TRX"]
+        "MODE", "SONIC", "SEI", "OPBNB", "CRONOS", "BERACHAIN", "MONAD", "HYPEREVM", "TRX"]
 
 
 class FakeTxn:

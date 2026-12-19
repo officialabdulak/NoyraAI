@@ -95,3 +95,4 @@ def test_registered_evm_diagnostics_cover_mainnet_and_testnet_catalogue():
     assert len(entries) == len(chain_ids)
     assert {environment for _, _, environment in entries} == {"mainnet", "testnet"}
     assert {1, 56, 8453, 42161, 324, 97, 11155111, 5611, 312, 1328} <= chain_ids
+    assert 81457 not in chain_ids
