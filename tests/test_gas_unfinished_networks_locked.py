@@ -4,7 +4,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://a:b@localhost/c")
 
 from app import bot
 
-UNFINISHED = ["ZKSYNC", "SUI", "APTOS", "NEAR", "INJ", "ADA", "DOT", "ATOM"]
+UNFINISHED = ["ZKSYNC", "SUI", "APTOS", "INJ", "ADA", "DOT", "ATOM"]
 
 
 def test_unfinished_native_networks_stay_coming_soon():
