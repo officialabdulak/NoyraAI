@@ -33,6 +33,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton
 
 
 from .config import get_settings
+from .maintenance import maintenance_blocks_generation
 from .telegram_formatting import normalize_telegram_newlines
 from .db import pool
 from .credit_pricing import is_credit_purchase_whitelisted
@@ -1865,7 +1866,7 @@ async def _send_previous_review_replies(call: CallbackQuery, items: dict[str, di
 
 
 async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], *, role: str) -> None:
-    if await repository.is_maintenance_mode():
+    if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
         await call.answer("Noyra AI is under maintenance. Your saved links remain available.", show_alert=True)
         await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
         return
@@ -1896,11 +1897,11 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                 [item["url"] for _, item in selected],
                 role=role,
             )
-            if await repository.is_maintenance_mode():
+            if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                 await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
                 return
             for (tweet_id, item), resolved in zip(selected, resolved_rows):
-                if await repository.is_maintenance_mode():
+                if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                     await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
                     return
                 if not isinstance(resolved, ResolvedTweet):
@@ -5874,7 +5875,7 @@ async def admin_resume_reply_generation(call: CallbackQuery):
         return
     await repository.resume_generation()
     if await repository.is_maintenance_mode():
-        await call.answer("Provider pause cleared. Maintenance mode is still ON, so replies remain paused.", show_alert=True)
+        await call.answer("Provider pause cleared. Maintenance Mode remains ON for regular users; Super Admin can still generate replies.", show_alert=True)
     else:
         broadcast_task = asyncio.create_task(
             send_generation_resumed_broadcast(call.bot),
@@ -10728,7 +10729,7 @@ async def link_review_action(call: CallbackQuery):
         pending["items"].pop(tweet_id, None)
         await call.answer("Skipped.")
     elif action == "regenerate":
-        if await repository.is_maintenance_mode():
+        if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
             await call.answer("Noyra AI is under maintenance. Your saved link remains available.", show_alert=True)
             await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
             return
@@ -10757,7 +10758,7 @@ async def link_review_action(call: CallbackQuery):
                             [item["url"]],
                             role=role,
                         )
-                    if await repository.is_maintenance_mode():
+                    if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                         await call.message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
                         return
                     resolved = resolved_results[0] if resolved_results else None
@@ -16392,7 +16393,9 @@ async def link_batch_action(call: CallbackQuery):
     key = (int(call.message.chat.id), int(call.from_user.id))
     action = call.data.split(":", 1)[1]
 
-    if action in {"confirm", "review"} and await repository.is_maintenance_mode():
+    if action in {"confirm", "review"} and maintenance_blocks_generation(
+        await role_for(call.from_user.id), await repository.is_maintenance_mode()
+    ):
         await call.answer("Noyra AI is under maintenance. Your submitted links are safe.", show_alert=True)
         await call.message.edit_text(
             MAINTENANCE_USER_NOTICE,
@@ -16636,7 +16639,7 @@ async def _handle_single_non_link(
 ) -> None:
     """Generate a single quest-code reply with beta or credit billing."""
     async with _generation_lock(telegram_id):
-        if await repository.is_maintenance_mode():
+        if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
             await status.edit_text(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
             return
         payment_mode = role in {"user", "admin"}
@@ -17203,7 +17206,7 @@ async def _generate_batch_with_retries(
 
             )
 
-            if await repository.is_maintenance_mode():
+            if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                 break
 
         except Exception as exc:
@@ -17454,7 +17457,7 @@ async def _handle_link_batch(
 
     submitted_total = len(links)
     invalid_link_count = sum(1 for link in links if not parse_tweet_url(link))
-    if await repository.is_maintenance_mode():
+    if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
         await message.bot.send_message(
             chat_id=message.chat.id,
             text=MAINTENANCE_USER_NOTICE,
@@ -17708,7 +17711,7 @@ async def _handle_link_batch(
 
             )
 
-            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or await repository.is_maintenance_mode():
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                 state["paused"] = True
                 return "paused"
 
@@ -17935,7 +17938,7 @@ async def _handle_link_batch(
                     )
                     generated_by_index.update(newly_generated)
 
-            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or await repository.is_maintenance_mode():
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                 state["paused"] = True
                 return "paused"
 
@@ -18092,7 +18095,7 @@ async def _handle_link_batch(
             before_total = int((batch_balances_before or {}).get("total", credit_balance or 0)) if payment_mode else 0
             failed_total = failed_count + not_processed_count + invalid_link_count
 
-            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or await repository.is_maintenance_mode():
+            if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                 state["paused"] = True
                 return "paused"
 
@@ -18512,7 +18515,7 @@ async def generate_from_text(
                 text="Raid Reader could not generate replies because the owner account is unavailable.",
             )
             return
-        if await repository.is_maintenance_mode():
+        if maintenance_blocks_generation(owner_role, await repository.is_maintenance_mode()):
             await message.bot.send_message(
                 chat_id=owner_id,
                 text=MAINTENANCE_USER_NOTICE,
@@ -19196,7 +19199,7 @@ async def generate_from_text(
 
     if links:
 
-        if await repository.is_maintenance_mode():
+        if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
             await message.answer(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
             return
 
