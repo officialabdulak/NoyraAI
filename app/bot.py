@@ -5403,14 +5403,14 @@ async def admin_gas_non_evm_probe(call: CallbackQuery):
         height = html.escape(str(result.get("height") or "available"))
         label = html.escape(str(result.get("network") or network.upper()))
         await _gas_edit_text(call.message,
-            f"<b>{label} RPC reachable.</b>\\n\\nLatest network height: <code>{height}</code>\\nRead-only check completed. No wallet key or funds were used.",
+            f"<b>{label} RPC reachable.</b>\n\nLatest network height: <code>{height}</code>\nRead-only check completed. No wallet key or funds were used.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
     except Exception as exc:
         logger.warning("[GAS NETWORK] %s testnet RPC probe failed (%s).", network.upper(), type(exc).__name__)
         await _gas_edit_text(call.message,
-            f"<b>{network.upper()} Testnet RPC unavailable.</b>\\n\\nTry again later or configure a dedicated RPC provider.",
+            f"<b>{network.upper()} Testnet RPC unavailable.</b>\n\nTry again later or configure a dedicated RPC provider.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
@@ -5430,7 +5430,7 @@ async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
     network, environment = parts[2], parts[3]
     _pending_admin_actions[int(call.from_user.id)] = f"gas_non_evm_wallet:{network}:{environment}"
     await call.message.answer(
-        f"<b>Set {network.upper()} {environment.upper()} Gas Wallet</b>\\n\\n"
+        f"<b>Set {network.upper()} {environment.upper()} Gas Wallet</b>\n\n"
         "Send a dedicated 32-byte private seed as 64 hexadecimal characters (not a recovery phrase). "
         "Noyra derives the public address, encrypts the key in Neon, and deletes your input message. "
         "Use separate keys for Mainnet and Testnet. Transfers remain disabled until chain testing passes. Send /cancel to stop.",
@@ -14687,7 +14687,7 @@ async def _handle_pending_admin_action(
             pass
         await _gas_answer(
             message,
-            f"<b>{network.upper()} {environment.upper()} wallet saved encrypted.</b>\\n\\n"
+            f"<b>{network.upper()} {environment.upper()} wallet saved encrypted.</b>\n\n"
             f"Public address: <code>{html.escape(address)}</code>\\n"
             "The private key is never displayed or logged. Transfers remain disabled until adapter tests pass.",
             parse_mode=ParseMode.HTML,
