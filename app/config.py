@@ -112,6 +112,7 @@ class Settings(BaseSettings):
     GAS_TON_WALLET_MNEMONIC: str = ""
     # Per-network, per-environment EVM wallet credentials; encrypted in Neon runtime config.
     GAS_MULTICHAIN_WALLETS_JSON: str = "{}"
+    GAS_NON_EVM_WALLETS_JSON: str = "{}"
     TONCENTER_API_KEY: str = ""
     SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
     SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"
