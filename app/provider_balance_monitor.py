@@ -292,10 +292,10 @@ async def _send_reply_provider_balance_alert(
         return
 
     message = (
-        "⚠️ <b>Reply Provider Balance Alert</b>\\n\\n"
-        f"<b>Provider:</b> <code>{html.escape(provider_label)}</code>\\n"
-        f"<b>Balance:</b> <code>{html.escape(balance_text)}</code>\\n"
-        f"<b>Status:</b> {html.escape(detail)}\\n\\n"
+        "⚠️ <b>Reply Provider Balance Alert</b>\n\n"
+        f"<b>Provider:</b> <code>{html.escape(provider_label)}</code>\n"
+        f"<b>Balance:</b> <code>{html.escape(balance_text)}</code>\n"
+        f"<b>Status:</b> {html.escape(detail)}\n\n"
         "Please top up this provider or switch to the alternative API. "
         "Reply generation will continue normally."
     )
@@ -307,6 +307,17 @@ async def _send_reply_provider_balance_alert(
                 "[REPLY_PROVIDER_BALANCE] Alert delivery failed for Super Admin %s",
                 admin_id,
             )
+
+
+async def _reset_reply_provider_balance_alert(provider_key: str) -> None:
+    await pool().execute(
+        """
+        UPDATE reply_provider_balance_alert_state
+        SET last_alert_at=NULL
+        WHERE provider_key=$1
+        """,
+        provider_key,
+    )
 
 
 async def check_reply_generation_provider_balances() -> None:
@@ -342,6 +353,8 @@ async def check_reply_generation_provider_balances() -> None:
                 balance_text=f"${social_value:,.4f} USD",
                 detail="Below the $0.02 warning threshold.",
             )
+        else:
+            await _reset_reply_provider_balance_alert("socialdata")
 
         if social_value <= 0:
             twitterapis = TwitterAPIsProvider()
@@ -362,5 +375,7 @@ async def check_reply_generation_provider_balances() -> None:
                             balance_text=f"{credits:,.0f} credits remaining",
                             detail="No API credits remaining.",
                         )
+                    else:
+                        await _reset_reply_provider_balance_alert("twitterapis")
     finally:
         await bot.session.close()
