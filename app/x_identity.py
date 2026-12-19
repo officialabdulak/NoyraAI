@@ -145,13 +145,18 @@ async def fetch_x_profile(username: str) -> dict:
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         if social_key:
-            response = await client.get(
-                f"https://api.socialdata.tools/twitter/user/{clean}",
-                headers={"Authorization": f"Bearer {social_key}", "Accept": "application/json"},
-            )
-            if response.status_code not in {404, 410}:
+            try:
+                response = await client.get(
+                    f"https://api.socialdata.tools/twitter/user/{clean}",
+                    headers={"Authorization": f"Bearer {social_key}", "Accept": "application/json"},
+                )
                 response.raise_for_status()
                 profile = response.json()
+                if not isinstance(profile, dict) or not (profile.get("id_str") or profile.get("id")):
+                    profile = None
+            except httpx.HTTPError:
+                logger.warning("[X_IDENTITY] SocialData profile lookup failed; trying TwitterAPIs fallback.")
+                profile = None
         if not profile and twitter_key:
             response = await client.get(
                 "https://api.twitterapis.com/twitter/user/info",
@@ -274,13 +279,18 @@ async def fetch_current_x_username(x_user_id: str) -> str:
     profile = None
     async with httpx.AsyncClient(timeout=timeout) as client:
         if social_key:
-            response = await client.get(
-                f"https://api.socialdata.tools/twitter/user/{x_user_id}",
-                headers={"Authorization": f"Bearer {social_key}", "Accept": "application/json"},
-            )
-            if response.status_code not in {404, 410}:
+            try:
+                response = await client.get(
+                    f"https://api.socialdata.tools/twitter/user/{x_user_id}",
+                    headers={"Authorization": f"Bearer {social_key}", "Accept": "application/json"},
+                )
                 response.raise_for_status()
                 profile = response.json()
+                if not isinstance(profile, dict) or not (profile.get("id_str") or profile.get("id")):
+                    profile = None
+            except httpx.HTTPError:
+                logger.warning("[X_IDENTITY] SocialData ID lookup failed; trying TwitterAPIs fallback.")
+                profile = None
         if not profile and twitter_key:
             response = await client.get(
                 "https://api.twitterapis.com/twitter/user/info_by_id",
