@@ -174,6 +174,7 @@ async def fetch_balance_yocto(account_id: str, *, client_factory=httpx.AsyncClie
 # ---------------------------------------------------------------------------
 # Complete native Gas lifecycle. NEAR has a string chain identity rather than
 # an EVM-style integer chain ID; zero is the DB compatibility sentinel only.
+NEAR_TESTNET_RPC = TESTNET_RPC
 NEAR_MAINNET_RPC = "https://rpc.mainnet.near.org"
 NEAR_CHAIN_DB_SENTINEL = 0
 NEAR_EXPLORER = "https://nearblocks.io/txns/"
@@ -270,7 +271,7 @@ async def _near_protocol_fee(client, url: str, receiver_id: str) -> tuple[int, i
 
 def _near_actual_fee(result: dict, fallback_gas_price: int) -> tuple[int, int]:
     """Sum final transaction and receipt token burns; never infer success from inclusion."""
-    outcomes = [result.get("transaction_outcome") or *()]
+    outcomes = [result.get("transaction_outcome") or {}]
     outcomes.extend(result.get("receipts_outcome") or [])
     total_tokens = 0
     all_tokens_present = bool(outcomes)
