@@ -48,7 +48,10 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
 
   return (
     <main className="receipt-screen">
-      <article className="ticket ticket-unfold" id="gas-receipt">
+      <div className="printer-slot" aria-hidden="true" />
+      <div className="ticket-feed">
+        <div className="ticket-feed-inner">
+          <article className="ticket" id="gas-receipt">
         <header className="ticket-brands">
           <div className="brand-left">
             {logoDataUrl ? <img key={logoDataUrl} className="noyra-logo" src={logoDataUrl} alt="Noyra AI logo" /> : <span className="noyra-fallback">N</span>}
@@ -89,7 +92,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
           <p>THANK YOU FOR USING NOYRA AI</p>
           <small>Keep this receipt for your records.</small>
         </div>
-      </article>
+          </article>
+        </div>
+      </div>
       <PrintButton receipt={{
         logo: logoDataUrl, network: networkBrand.name, asset: receipt.asset,
         delivered: amount(receipt.native_amount, receipt.asset), date: dateLabel,
