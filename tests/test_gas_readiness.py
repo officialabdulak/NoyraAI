@@ -116,10 +116,10 @@ class Probe:
     """Read-only fake probe. It has no sign or broadcast method by design."""
 
     def __init__(self, *, chain=None, balance="10", fee="0.001", address=WALLET, chain_error=None, wallet_error=None,
-                 sender=WALLET, success=True, confirmations=50, tx_fee="0.0004"):
+                 sender=WALLET, success=True, confirmations=50, tx_fee="0.0004", tx_hash=TX):
         self.chain, self.balance, self.fee, self.address = chain, Decimal(balance), Decimal(fee), address
         self.chain_error, self.wallet_error = chain_error, wallet_error
-        self.verify = dict(success=success, hash=TX, sender=sender, confirmations=confirmations, fee_native=Decimal(tx_fee))
+        self.verify = dict(success=success, hash=tx_hash, sender=sender, confirmations=confirmations, fee_native=Decimal(tx_fee))
         self.calls = []
 
     def derived_address(self, environment):
@@ -305,12 +305,22 @@ def test_testnet_requires_real_e2e_validation_before_unlock(env):
     ({"sender": "0x3333333333333333333333333333333333333333"}, {}, "not sent by the configured"),
     ({"confirmations": 1}, {}, "confirmations"),
     ({"tx_fee": "0.0009"}, {}, "fee accounting"),
+    ({"tx_hash": "0x" + "cd" * 32}, {}, "receipt hash does not match"),
 ])
 def test_each_e2e_evidence_stage_is_required(env, probe_kw, row_kw, text):
     configure(env)
     env.db.purchases[TX] = purchase(**row_kw)
     with pytest.raises(gr.ReadinessError, match=text):
         run(gr.record_testnet_validation("zksync", ADMIN, TX, probe=Probe(**probe_kw)))
+
+
+def test_validation_uses_encrypted_database_state_not_stale_settings(env):
+    configure(env)
+    env.db.purchases[TX] = purchase()
+    env.settings.GAS_NETWORK_READINESS_JSON = "{}"
+    run(gr.record_testnet_validation("zksync", ADMIN, TX, probe=Probe()))
+    state = run(gr.load_state())
+    assert state["networks"]["zksync:testnet"]["validation"]["tx_hash"] == TX
 
 
 def test_validation_without_a_noyra_purchase_is_rejected(env):
