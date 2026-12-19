@@ -91,19 +91,20 @@ _NETWORKS: dict[str, dict[str, Any]] = {
 # Additional EVM mainnets are selected by their persisted chain ID, never by
 # token symbol alone. Public RPCs are defaults; each endpoint is chain-ID checked.
 _EXTRA_EVM_NETWORKS: dict[int, dict[str, Any]] = {
-    8453: {"network": "Base", "asset": "ETH", "rpc_url": "https://base-rpc.publicnode.com", "explorer": "https://basescan.org", "poa": False},
-    42161: {"network": "Arbitrum One", "asset": "ETH", "rpc_url": "https://arb1.arbitrum.io/rpc", "rpc_fallback_urls": ["https://arbitrum.drpc.org", "https://1rpc.io/arb", "https://arbitrum-one-rpc.publicnode.com"], "explorer": "https://arbiscan.io", "poa": False},
-    10: {"network": "Optimism", "asset": "ETH", "rpc_url": "https://optimism-rpc.publicnode.com", "explorer": "https://optimistic.etherscan.io", "poa": False},
-    137: {"network": "Polygon PoS", "asset": "POL", "rpc_url": "https://polygon-bor-rpc.publicnode.com", "explorer": "https://polygonscan.com", "poa": True},
-    43114: {"network": "Avalanche C-Chain", "asset": "AVAX", "rpc_url": "https://avalanche-c-chain-rpc.publicnode.com", "explorer": "https://snowtrace.io", "poa": False},
-    42220: {"network": "Celo", "asset": "CELO", "rpc_url": "https://forno.celo.org", "explorer": "https://celoscan.io", "poa": False},
-    100: {"network": "Gnosis", "asset": "XDAI", "rpc_url": "https://rpc.gnosischain.com", "explorer": "https://gnosisscan.io", "poa": True},
-    5000: {"network": "Mantle", "asset": "MNT", "rpc_url": "https://rpc.mantle.xyz", "explorer": "https://mantlescan.xyz", "poa": False},
-    59144: {"network": "Linea", "asset": "ETH", "rpc_url": "https://rpc.linea.build", "explorer": "https://lineascan.build", "poa": False},
-    534352: {"network": "Scroll", "asset": "ETH", "rpc_url": "https://rpc.scroll.io", "explorer": "https://scrollscan.com", "poa": False},
-    34443: {"network": "Mode", "asset": "ETH", "rpc_url": "https://mainnet.mode.network", "explorer": "https://modescan.io", "poa": False},
-    81457: {"network": "Blast", "asset": "ETH", "rpc_url": "https://rpc.blast.io", "explorer": "https://blastscan.io", "poa": False},
-    146: {"network": "Sonic", "asset": "S", "rpc_url": "https://rpc.soniclabs.com", "explorer": "https://sonicscan.org", "poa": False},
+    8453: {"network": "Base", "asset": "ETH", "rpc_url": "https://base-rpc.publicnode.com", "rpc_fallback_urls": ["https://public.1rpc.io/base"], "explorer": "https://basescan.org", "poa": False},
+    42161: {"network": "Arbitrum One", "asset": "ETH", "rpc_url": "https://arb1.arbitrum.io/rpc", "rpc_fallback_urls": ["https://public.1rpc.io/arb", "https://arbitrum.drpc.org", "https://arbitrum-one-rpc.publicnode.com"], "explorer": "https://arbiscan.io", "poa": False},
+    10: {"network": "Optimism", "asset": "ETH", "rpc_url": "https://optimism-rpc.publicnode.com", "rpc_fallback_urls": ["https://public.1rpc.io/op"], "explorer": "https://optimistic.etherscan.io", "poa": False},
+    137: {"network": "Polygon PoS", "asset": "POL", "rpc_url": "https://polygon-bor-rpc.publicnode.com", "rpc_fallback_urls": ["https://public.1rpc.io/matic", "https://polygon.drpc.org"], "explorer": "https://polygonscan.com", "poa": True},
+    43114: {"network": "Avalanche C-Chain", "asset": "AVAX", "rpc_url": "https://avalanche-c-chain-rpc.publicnode.com", "rpc_fallback_urls": ["https://public.1rpc.io/avax/c", "https://api.avax.network/ext/bc/C/rpc"], "explorer": "https://snowtrace.io", "poa": False},
+    42220: {"network": "Celo", "asset": "CELO", "rpc_url": "https://forno.celo.org", "rpc_fallback_urls": ["https://public.1rpc.io/celo", "https://celo.drpc.org"], "explorer": "https://celoscan.io", "poa": False},
+    100: {"network": "Gnosis", "asset": "XDAI", "rpc_url": "https://rpc.gnosischain.com", "rpc_fallback_urls": ["https://public.1rpc.io/gnosis", "https://gnosis-rpc.publicnode.com"], "explorer": "https://gnosisscan.io", "poa": True},
+    5000: {"network": "Mantle", "asset": "MNT", "rpc_url": "https://rpc.mantle.xyz", "rpc_fallback_urls": ["https://public.1rpc.io/mantle"], "explorer": "https://mantlescan.xyz", "poa": False},
+    59144: {"network": "Linea", "asset": "ETH", "rpc_url": "https://rpc.linea.build", "rpc_fallback_urls": ["https://public.1rpc.io/linea"], "explorer": "https://lineascan.build", "poa": False},
+    534352: {"network": "Scroll", "asset": "ETH", "rpc_url": "https://rpc.scroll.io", "rpc_fallback_urls": ["https://public.1rpc.io/scroll"], "explorer": "https://scrollscan.com", "poa": False},
+    34443: {"network": "Mode", "asset": "ETH", "rpc_url": "https://mainnet.mode.network", "rpc_fallback_urls": ["https://public.1rpc.io/mode"], "explorer": "https://modescan.io", "poa": False},
+    81457: {"network": "Blast", "asset": "ETH", "rpc_url": "https://rpc.blast.io", "rpc_fallback_urls": ["https://blast-rpc.publicnode.com", "https://blast.drpc.org"], "explorer": "https://blastscan.io", "poa": False},
+    146: {"network": "Sonic", "asset": "S", "rpc_url": "https://rpc.soniclabs.com", "rpc_fallback_urls": ["https://public.1rpc.io/sonic"], "explorer": "https://sonicscan.org", "poa": False},
+    324: {"network": "zkSync Era", "asset": "ETH", "rpc_url": "https://mainnet.era.zksync.io", "rpc_fallback_urls": ["https://public.1rpc.io/zksync2-era"], "explorer": "https://explorer.zksync.io", "poa": False},
 }
 
 
