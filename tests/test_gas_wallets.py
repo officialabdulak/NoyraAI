@@ -58,3 +58,10 @@ def test_near_rejects_mismatched_64_byte_secret_key():
     mismatched[-1] ^= 1
     with pytest.raises(GasWalletValidationError):
         validate_non_evm_wallet("near", bytes(mismatched).hex())
+
+
+def test_cardano_destination_validation_rejects_mainnet_and_malformed_addresses():
+    from app.gas_wallets import validate_cardano_destination
+
+    with pytest.raises(GasWalletValidationError):
+        validate_cardano_destination("addr1not-a-preprod-address")
