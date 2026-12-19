@@ -13,7 +13,11 @@ def test_ed25519_wallets_derive_deterministic_public_addresses(network):
     first = validate_non_evm_wallet(network, SEED)
     second = validate_non_evm_wallet(network, SEED)
     assert first == second
-    assert len(first.removeprefix("0x")) == 64
+    if network == "near":
+        assert first.startswith("ed25519:")
+        assert len(first.split(":", 1)[1]) == 44
+    else:
+        assert len(first.removeprefix("0x")) == 64
 
 
 def test_tron_wallet_derives_base58check_address():
