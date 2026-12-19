@@ -70,6 +70,7 @@ from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd
 from .gas_receipts import get_or_create_receipt_token
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
+from .gas_evm_diagnostics import run_evm_readonly_diagnostics
 from .gas_wallets import GasWalletValidationError, validate_non_evm_wallet, validate_near_destination
 from .gas_non_evm import probe_non_evm_network
 from . import gas_readiness
@@ -5337,6 +5338,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             [InlineKeyboardButton(style="success", text=("Disable Aptos Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "testnet") else "Enable Aptos Testnet"), callback_data="reply_admin:gas_aptos_testnet_toggle")],
             [InlineKeyboardButton(style="success", text=("Disable NEAR Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "near", "mainnet") else "Enable NEAR Mainnet"), callback_data="reply_admin:gas_near_mainnet_toggle")],
             [InlineKeyboardButton(style="success", text=("Disable NEAR Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "near", "testnet") else "Enable NEAR Testnet"), callback_data="reply_admin:gas_near_testnet_toggle")],
+            [InlineKeyboardButton(style="success", text="Check All EVM Networks (Read-only)", callback_data="reply_admin:gas_evm_diagnostics")],
             [InlineKeyboardButton(style="success", text="Coming Soon Network Readiness", callback_data="gasr:list")],
             [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
             [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
@@ -5350,6 +5352,72 @@ async def admin_gas_wallets(call: CallbackQuery):
     await _show_gas_wallet_admin(call)
     await call.answer()
 
+
+
+@router.callback_query(F.data == "reply_admin:gas_evm_diagnostics")
+async def admin_gas_evm_diagnostics(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin" or not gas_readiness.is_super_admin(call.from_user.id):
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    await call.answer("Checking EVM RPCs and wallet balances…")
+    try:
+        reports = await run_evm_readonly_diagnostics()
+    except Exception:
+        logger.warning("[GAS EVM DIAGNOSTICS] Read-only check failed.", exc_info=True)
+        await _gas_edit_text(
+            call.message,
+            "<b>EVM diagnostics could not complete.</b>\\n\\nNo settings or wallet data were changed.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+        )
+        return
+
+    lines = [
+        "<b>EVM Gas Network Diagnostics</b>",
+        "",
+        "Read-only RPC, chain ID, public wallet address and native balance checks.",
+        "No signing, broadcast, quote creation or settings changes.",
+        "",
+    ]
+    for item in reports:
+        status = "✓ RPC" if item.get("rpc_ok") else "✗ RPC"
+        chain = item.get("observed_chain_id", item["chain_id"])
+        lines.append(
+            f"<b>{html.escape(item['network'])} · {item['environment'].upper()}</b> — "
+            f"{status} · chain {chain}"
+        )
+        if item.get("wallet_address"):
+            lines.append(f"Wallet: <code>{html.escape(item['wallet_address'])}</code>")
+        else:
+            lines.append("Wallet: not configured / unavailable")
+        if item.get("balance") is not None:
+            lines.append(f"Balance: <code>{html.escape(item['balance'])} {html.escape(item['asset'])}</code>")
+        if item.get("error"):
+            lines.append(f"Note: {html.escape(str(item['error'])[:120])}")
+        lines.append("")
+
+    # Telegram messages are limited to 4096 characters. Keep every result,
+    # splitting only between network records.
+    chunks = []
+    current = []
+    for line in lines:
+        candidate = "\\n".join(current + [line])
+        if len(candidate) > 3400 and current:
+            chunks.append("\\n".join(current))
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        chunks.append("\\n".join(current))
+
+    await _gas_edit_text(
+        call.message,
+        chunks[0],
+        parse_mode=ParseMode.HTML,
+        reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
+    )
+    for chunk in chunks[1:]:
+        await call.message.answer(chunk, parse_mode=ParseMode.HTML)
 
 
 @router.callback_query(F.data == "reply_admin:gas_zksync_mainnet_toggle")
