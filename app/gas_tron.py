@@ -192,9 +192,13 @@ class TronNativeGasAdapter:
         if not recipient.get("address"):
             # Unactivated recipients cannot use free bandwidth. Reserve the
             # chain's account-creation fee and its fallback resource charge.
-            reserve_sun = int(params.get("getCreateNewAccountFeeInSystemContract") or 1_000_000)
+            if "getCreateNewAccountFeeInSystemContract" not in params:
+                raise GasNetworkError("TRON RPC did not return the account-creation fee.")
+            reserve_sun = int(params["getCreateNewAccountFeeInSystemContract"])
             if net_available < bandwidth:
-                reserve_sun += int(params.get("getCreateAccountFee") or 100_000)
+                if "getCreateAccountFee" not in params:
+                    raise GasNetworkError("TRON RPC did not return the account bandwidth fallback fee.")
+                reserve_sun += int(params["getCreateAccountFee"])
         elif net_available >= bandwidth or free_available >= bandwidth:
             reserve_sun = 0
         else:
@@ -284,7 +288,7 @@ class TronNativeGasAdapter:
             raise GasNetworkError("The saved quote is not a TRX purchase.")
         network = self._network()
         if not network["testnet"] and not bool(get_settings().GAS_TRON_MAINNET_BROADCAST_ENABLED):
-            raise GasNetworkError("TRON Mainnet broadcasts are locked. No real transaction was sent.")
+            raise GasNetworkError("TRON Mainnet broadcasts are locked. No real transaction was sent.", definitive_failure=True)
         target = self.validate_destination(destination)
         key = self._private_key()
         sender = validate_non_evm_wallet("tron", key)
@@ -300,9 +304,13 @@ class TronNativeGasAdapter:
         free_available = max(0, int(resources.get("freeNetLimit") or 0) - int(resources.get("freeNetUsed") or 0))
         recipient, _, _ = await self._account(target)
         if not recipient.get("address"):
-            fee = int(params.get("getCreateNewAccountFeeInSystemContract") or 1_000_000)
+            if "getCreateNewAccountFeeInSystemContract" not in params:
+                raise GasNetworkError("TRON RPC did not return the account-creation fee.")
+            fee = int(params["getCreateNewAccountFeeInSystemContract"])
             if net_available < bandwidth:
-                fee += int(params.get("getCreateAccountFee") or 100_000)
+                if "getCreateAccountFee" not in params:
+                    raise GasNetworkError("TRON RPC did not return the account bandwidth fallback fee.")
+                fee += int(params["getCreateAccountFee"])
         elif net_available >= bandwidth or free_available >= bandwidth:
             fee = 0
         else:
