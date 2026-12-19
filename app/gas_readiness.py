@@ -499,7 +499,8 @@ def _config(entry: dict[str, Any]) -> tuple[Decimal | None, Decimal | None, str]
 
 async def _load_completed_testnet_purchase(tx_hash: str) -> dict[str, Any] | None:
     row = await _pool().fetchrow(
-        """SELECT id,status,test_only,tx_hash,actual_network_fee_native,wallet_address,chain_id,
+        """SELECT id,status,test_only,asset,destination_address,native_amount,tx_hash,
+                  actual_network_fee_native,wallet_address,chain_id,
                   (encrypted_signed_tx IS NOT NULL) AS signed_persisted
            FROM gas_purchase_quotes WHERE tx_hash=$1 OR (tx_hash LIKE '0x%' AND lower(tx_hash)=lower($1))""",
         tx_hash,
