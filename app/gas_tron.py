@@ -44,7 +44,10 @@ def _address_payload(address: str) -> bytes:
 
 
 def _hex_address(value: str) -> str:
-    raw = str(value or "").lower().removeprefix("0x")
+    text = str(value or "").strip()
+    if text.startswith("T"):
+        return _address_payload(text).hex()
+    raw = text.lower().removeprefix("0x")
     if len(raw) == 40:
         raw = "41" + raw
     if len(raw) != 42 or not raw.startswith("41"):
