@@ -132,7 +132,8 @@ class NativeGasEngine:
         destination = adapter.validate_destination(request.destination)
         self._positive_amount(request.native_amount)
         estimate = await adapter.estimate_transfer(
-            asset, *request.estimate_args, **dict(request.estimate_kwargs or {})
+            asset, destination, self._positive_amount(request.native_amount),
+            *request.estimate_args, **dict(request.estimate_kwargs or {})
         )
         if str(estimate.asset).upper() != asset:
             raise GasNetworkError("The network adapter returned a quote for another asset.", manual_review=True)
@@ -156,7 +157,7 @@ class NativeGasEngine:
         amount = self._positive_amount(request.native_amount)
 
         prepared = await adapter.prepare_transfer(
-            asset,
+            asset, destination, amount,
             *request.prepare_args,
             **dict(request.prepare_kwargs or {}),
         )
