@@ -304,6 +304,10 @@ class TonNativeGasAdapter:
     ) -> NativeTransferResult:
         if str(asset or "").upper() != "TON" or estimate.asset != "TON":
             raise GasNetworkError("The saved quote is not a TON purchase.")
+        if not self._network()["testnet"] and not bool(get_settings().GAS_MAINNET_BROADCAST_ENABLED):
+            raise GasNetworkError(
+                "Mainnet broadcasts are locked during Mainnet Testing Mode. No real transaction was sent."
+            )
         target = self.validate_destination(destination)
         wallet = self._wallet()
         wallet_address = wallet.address.to_str(is_bounceable=False)
