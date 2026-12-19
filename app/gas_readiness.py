@@ -366,7 +366,7 @@ async def evaluate(network: str, environment: str, *, state: dict[str, Any] | No
     """Read-only, fail-closed evaluation. Never raises for a failed check and never sends anything."""
     spec = spec_for(network)
     env = check_environment(environment)
-    state = state if state is not None else cached_state()
+    state = state if state is not None else await load_state()
     entry = _entry(state, _slot(spec.key, env))
     report = ReadinessReport(spec.key, env, locked=entry.get("locked") is not False, ready=False)
     report.validation_status = "not applicable" if spec.adapter_blocker else "missing"
@@ -434,7 +434,7 @@ async def evaluate(network: str, environment: str, *, state: dict[str, Any] | No
         purchase = await _load_completed_testnet_purchase(tx_hash)
         verified = await probe.verify_testnet_transaction(tx_hash, expected if env == "testnet" else "")
         testnet_address = address if env == "testnet" else probe.derived_address("testnet")
-        problems = _evidence_problems(purchase, verified, testnet_address)
+        problems = _evidence_problems(purchase, verified, testnet_address, tx_hash)
     except Exception as exc:
         report.validation_status = "unverifiable"
         return fail("validation", f"The validation transaction could not be re-verified. {type(exc).__name__}")
@@ -447,10 +447,12 @@ async def evaluate(network: str, environment: str, *, state: dict[str, Any] | No
     return report
 
 
-def _evidence_problems(purchase: dict[str, Any] | None, chain: dict[str, Any], wallet: str) -> str:
+def _evidence_problems(purchase: dict[str, Any] | None, chain: dict[str, Any], wallet: str, expected_tx_hash: str = "") -> str:
     """Sign, broadcast, receipt/finality, fee accounting and reconciliation must all be proven."""
     if not purchase:
         return "No completed Noyra testnet purchase matches the validation transaction (reconciliation not proven)."
+    if expected_tx_hash and str(chain.get("hash") or "").lower() != expected_tx_hash.lower():
+        return "The on-chain receipt hash does not match the recorded validation transaction."
     if not purchase.get("test_only") or str(purchase.get("status")) != "completed":
         return "The validation purchase is not a completed testnet purchase."
     if not purchase.get("signed_persisted"):
@@ -521,7 +523,7 @@ async def record_testnet_validation(network: str, actor: Any, tx_hash: str, *, p
     tx = str(tx_hash or "").strip().lower()
     if not re.fullmatch(r"0x[0-9a-f]{64}", tx) and not re.fullmatch(r"[A-Za-z0-9]{32,128}", tx):
         raise ReadinessError("Provide a valid transaction hash.")
-    state = cached_state()
+    state = await load_state()
     report = await _evaluate_with_evidence(spec.key, tx, state, probe)
     if report:
         raise ReadinessError(report)
@@ -544,7 +546,7 @@ async def _evaluate_with_evidence(network: str, tx: str, state: dict[str, Any], 
     try:
         purchase = await _load_completed_testnet_purchase(tx)
         chain = await probe.verify_testnet_transaction(tx, expected)
-        return _evidence_problems(purchase, chain, probe.derived_address("testnet"))
+        return _evidence_problems(purchase, chain, probe.derived_address("testnet"), tx)
     except Exception as exc:
         return f"The transaction could not be verified. {type(exc).__name__}"
 
