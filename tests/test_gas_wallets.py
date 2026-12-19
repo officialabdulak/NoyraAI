@@ -58,3 +58,11 @@ def test_near_rejects_mismatched_64_byte_secret_key():
     mismatched[-1] ^= 1
     with pytest.raises(GasWalletValidationError):
         validate_non_evm_wallet("near", bytes(mismatched).hex())
+
+
+def test_near_destination_validation_accepts_account_ids_and_rejects_invalid_names():
+    from app.gas_wallets import validate_near_destination
+
+    assert validate_near_destination("alice.testnet") == "alice.testnet"
+    with pytest.raises(GasWalletValidationError):
+        validate_near_destination("not a near account")
