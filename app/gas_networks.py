@@ -51,7 +51,7 @@ class GasNetworkError(RuntimeError):
 class NativeTransferEstimate:
     asset: str
     network: str
-    chain_id: int
+    chain_id: int | str
     explorer_url: str
     wallet_address: str
     destination_address: str
