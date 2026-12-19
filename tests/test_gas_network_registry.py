@@ -25,6 +25,7 @@ EXTRA_EVM_NETWORKS = [
     (80094, "BERA", "Berachain"),
     (143, "MON", "Monad"),
     (999, "HYPE", "HyperEVM"),
+    (1329, "SEI", "Sei"),
 ]
 
 
@@ -70,6 +71,7 @@ TESTNET_EVM_NETWORKS = [
     (80069, "BERA", "Berachain Bepolia", "berachain:testnet"),
     (10143, "MON", "Monad Testnet", "monad:testnet"),
     (998, "HYPE", "HyperEVM Testnet", "hyperevm:testnet"),
+    (1328, "SEI", "Sei Testnet", "sei:testnet"),
 ]
 
 
@@ -96,6 +98,7 @@ def test_new_evm_testnet_configs_are_explicit_and_use_separate_wallet_ids(
     (80094, "BERA", "Berachain", "berachain:mainnet"),
     (143, "MON", "Monad", "monad:mainnet"),
     (999, "HYPE", "HyperEVM", "hyperevm:mainnet"),
+    (1329, "SEI", "Sei", "sei:mainnet"),
 ])
 def test_new_evm_mainnet_configs_use_independent_wallet_ids(
     monkeypatch, chain_id, asset, network_name, wallet_key_id
