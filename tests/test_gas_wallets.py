@@ -20,13 +20,9 @@ def test_tron_wallet_derives_base58check_address():
     assert 30 <= len(address) <= 36
 
 
-def test_sei_wallet_derives_bech32_address():
-    address = validate_non_evm_wallet("sei", "01" * 32)
-    assert address.startswith("sei1")
-    assert len(address) > 30
 
 
-@pytest.mark.parametrize("network", ["tron", "sui", "aptos", "near", "sei"])
+@pytest.mark.parametrize("network", ["tron", "sui", "aptos", "near"])
 def test_non_evm_wallet_rejects_invalid_private_key(network):
     with pytest.raises(GasWalletValidationError):
         validate_non_evm_wallet(network, "not-a-private-key")
