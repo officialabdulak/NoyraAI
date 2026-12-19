@@ -86,7 +86,7 @@ def _bech32(prefix: str, payload: bytes) -> str:
 def validate_non_evm_wallet(network: str, private_key: str) -> str:
     """Validate a raw 32-byte seed/private key and derive its public address.
 
-    Ed25519 networks accept a 32-byte seed (64 hex chars). TRON and SEI
+    Ed25519 networks accept a 32-byte seed (64 hex chars). TRON accepts a secp256k1 private key (64 hex chars).
     accept a secp256k1 private key (64 hex chars). No mnemonic is accepted.
     """
     key = str(network or "").strip().lower()
