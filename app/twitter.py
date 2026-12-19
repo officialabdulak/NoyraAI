@@ -162,6 +162,31 @@ class SocialDataProvider:
             "Content-Type": "application/json",
         }
 
+    async def fetch_tweet(self, tweet_id: str) -> dict | None:
+        if not self.configured:
+            return None
+        timeout = httpx.Timeout(30.0, connect=10.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for attempt in range(1, X_DATA_MAX_ATTEMPTS + 1):
+                try:
+                    response = await client.get(
+                        f"{self.BASE_URL}/twitter/tweets/{tweet_id}",
+                        headers=self._headers(self.api_key),
+                    )
+                    if response.status_code == 429 or response.status_code >= 500:
+                        if attempt < X_DATA_MAX_ATTEMPTS:
+                            await asyncio.sleep(X_DATA_RETRY_BASE_SECONDS * attempt)
+                            continue
+                    response.raise_for_status()
+                    return _normalize_tweet_response(response.json(), {str(tweet_id)}).get(str(tweet_id))
+                except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500 and exc.response.status_code != 429:
+                        logger.warning("[SOCIALDATA] Tweet lookup rejected for %s: HTTP %s", tweet_id, exc.response.status_code)
+                        return None
+                    if attempt == X_DATA_MAX_ATTEMPTS:
+                        logger.warning("[SOCIALDATA] Tweet lookup failed for %s: %s", tweet_id, exc)
+        return None
+
     async def fetch_tweets(self, tweet_ids: list[str]) -> dict[str, dict]:
         if not self.configured:
             return {}
@@ -336,7 +361,12 @@ async def fetch_tweets(tweet_ids: list[str]) -> dict[str, dict]:
     output: dict[str, dict] = {}
 
     if socialdata.configured:
-        output.update(await socialdata.fetch_tweets(clean_ids))
+        if len(clean_ids) == 1:
+            tweet = await socialdata.fetch_tweet(clean_ids[0])
+            if tweet:
+                output[clean_ids[0]] = tweet
+        else:
+            output.update(await socialdata.fetch_tweets(clean_ids))
 
     missing = [tweet_id for tweet_id in clean_ids if tweet_id not in output]
     if missing and twitterapis.configured:
