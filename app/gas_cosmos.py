@@ -1,4 +1,4 @@
-"""Cosmos Hub Theta Testnet probe and offline transaction primitives.
+"""Cosmos Hub Provider Testnet probe and offline transaction primitives.
 
 This module deliberately does not broadcast transactions or enable purchases.
 """
@@ -28,10 +28,10 @@ from app.gas_wallets import (
 from app.config import get_settings
 from app.gas_networks import GasNetworkError, NativeTransferEstimate, NativeTransferResult
 
-TESTNET_RPC = "https://rpc.sentry-01.theta-testnet.polypore.xyz"
-TESTNET_REST = "https://rest.sentry-01.theta-testnet.polypore.xyz"
-TESTNET_EXPLORER = "https://www.mintscan.io/cosmoshub-testnet/txs"
-TESTNET_CHAIN_ID = "theta-testnet-001"
+TESTNET_RPC = "https://rpc.provider-sentry-01.hub-testnet.polypore.xyz"
+TESTNET_REST = "https://rest.provider-sentry-01.hub-testnet.polypore.xyz"
+TESTNET_EXPLORER = "https://www.mintscan.io/ics-testnet-provider/txs"
+TESTNET_CHAIN_ID = "provider"
 MAINNET_BROADCAST_PERMITTED = False
 TESTNET_BROADCAST_ENABLED = False
 USER_PURCHASES_ENABLED = False
@@ -112,13 +112,13 @@ def build_signed_testnet_transfer(
     chain_id: str,
     memo: str = "",
 ) -> dict[str, Any]:
-    """Build and sign a Cosmos SDK SIGN_MODE_DIRECT MsgSend for Theta Testnet.
+    """Build and sign a Cosmos SDK SIGN_MODE_DIRECT MsgSend for Provider Testnet.
 
     Account number, sequence, gas and fee must come from fresh chain/simulation
     data supplied by the caller. This function never submits or broadcasts.
     """
     if chain_id != TESTNET_CHAIN_ID:
-        raise ValueError("Cosmos signing is restricted to the configured Theta Testnet.")
+        raise ValueError("Cosmos signing is restricted to the configured Provider Testnet.")
     amount = _positive_int(amount, "amount")
     fee_amount = _positive_int(fee_amount, "fee_amount")
     gas_limit = _positive_int(gas_limit, "gas_limit")
@@ -199,7 +199,7 @@ class CosmosHubNativeGasAdapter:
         except (TypeError, ValueError, AttributeError) as exc:
             raise GasNetworkError("The encrypted Cosmos wallet settings are invalid.") from exc
         if not key or key == "0":
-            raise GasNetworkError("The Cosmos Hub Testnet Gas wallet is not configured.")
+            raise GasNetworkError("The Cosmos Hub Provider Testnet Gas wallet is not configured.")
         try:
             validate_non_evm_destination("atom", _cosmos_address(key, "cosmos"))
             _cosmos_signing_key(key)
@@ -253,7 +253,7 @@ class CosmosHubNativeGasAdapter:
                 response.raise_for_status()
                 result = response.json()
         except Exception as exc:
-            raise GasNetworkError("Could not reach the Cosmos Hub Theta Testnet REST endpoint.") from exc
+            raise GasNetworkError("Could not reach the Cosmos Hub Provider Testnet REST endpoint.") from exc
         if not isinstance(result, dict):
             raise GasNetworkError("Cosmos Hub returned an invalid response.", manual_review=True)
         return result
@@ -271,7 +271,7 @@ class CosmosHubNativeGasAdapter:
         except Exception as exc:
             raise GasNetworkError("Could not verify Cosmos Hub Testnet identity.") from exc
         if chain != TESTNET_CHAIN_ID or height <= 0:
-            raise GasNetworkError("The Cosmos RPC is not the expected Theta Testnet.", manual_review=True)
+            raise GasNetworkError("The Cosmos RPC is not the expected Provider Testnet.", manual_review=True)
         return {"chain_id": chain, "height": height}
 
     async def account_context(self, address: str) -> dict[str, int]:
@@ -359,7 +359,7 @@ class CosmosHubNativeGasAdapter:
         fee_native = Decimal(fee_amount) / Decimal(1_000_000)
         network = "Cosmos Hub Theta Testnet"
         return NativeTransferEstimate(
-            asset="ATOM", network=network, chain_id=0, explorer_url=TESTNET_EXPLORER,
+            asset="ATOM", network=network, chain_id=TESTNET_CHAIN_ID, explorer_url=TESTNET_EXPLORER,
             wallet_address=sender, destination_address=target, gas_limit=gas_limit,
             max_fee_per_gas=int((unit_price * Decimal(1_000_000)).to_integral_value(rounding=ROUND_CEILING)),
             network_fee_native=fee_native,
@@ -492,4 +492,4 @@ async def probe_testnet(*, client_factory=httpx.AsyncClient):
     except RuntimeError:
         raise
     except Exception as exc:
-        raise RuntimeError(f"Cosmos Hub Testnet probe failed: {type(exc).__name__}") from exc
+        raise RuntimeError(f"Cosmos Hub Provider Testnet probe failed: {type(exc).__name__}") from exc
