@@ -72,3 +72,44 @@ def test_near_transfer_rejects_bad_block_hash():
             public_key=bytes(pair.pubkey()), nonce=1, block_hash="bad",
             amount_yocto=1,
         )
+
+
+class RpcResponse:
+    def __init__(self, payload): self.payload = payload
+    def raise_for_status(self): pass
+    def json(self): return self.payload
+
+
+class ContextClient:
+    def __init__(self, *, timeout): self.calls = []
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): pass
+    async def post(self, url, *, json):
+        self.calls.append(json)
+        if json["method"] == "query" and json["params"]["request_type"] == "view_access_key":
+            return RpcResponse({"result": {"nonce": 14}})
+        if json["method"] == "status":
+            return RpcResponse({"result": {"sync_info": {
+                "latest_block_hash": _base58_encode(bytes(range(32))),
+                "latest_block_height": "100",
+            }}})
+        if json["method"] == "query":
+            return RpcResponse({"result": {"amount": "123456789"}})
+        raise AssertionError(json)
+
+
+def test_near_signing_context_reads_access_nonce_and_final_block():
+    result = asyncio.run(gas_near.fetch_signing_context(
+        "sender.testnet", "ed25519:" + _base58_encode(b"p" * 32), client_factory=ContextClient
+    ))
+    assert result == {
+        "nonce": 15,
+        "block_hash": _base58_encode(bytes(range(32))),
+        "block_height": 100,
+    }
+
+
+def test_near_balance_is_returned_as_exact_yocto_integer():
+    assert asyncio.run(gas_near.fetch_balance_yocto(
+        "sender.testnet", client_factory=ContextClient
+    )) == 123456789
