@@ -20,6 +20,11 @@ EXTRA_EVM_NETWORKS = [
     (81457, "ETH", "Blast"),
     (146, "S", "Sonic"),
     (324, "ETH", "zkSync Era"),
+    (204, "BNB", "opBNB"),
+    (25, "CRO", "Cronos"),
+    (80094, "BERA", "Berachain"),
+    (143, "MON", "Monad"),
+    (999, "HYPE", "HyperEVM"),
 ]
 
 
@@ -57,3 +62,51 @@ def test_extra_evm_network_rejects_wrong_asset(monkeypatch, chain_id, asset, net
 
     wrong_asset = "BNB" if asset != "BNB" else "ETH"
     assert gas_networks._network_config(wrong_asset, chain_id) is None
+
+
+TESTNET_EVM_NETWORKS = [
+    (5611, "BNB", "opBNB Testnet", "opbnb:testnet"),
+    (338, "CRO", "Cronos Testnet", "cronos:testnet"),
+    (80069, "BERA", "Berachain Bepolia", "berachain:testnet"),
+    (10143, "MON", "Monad Testnet", "monad:testnet"),
+    (998, "HYPE", "HyperEVM Testnet", "hyperevm:testnet"),
+]
+
+
+@pytest.mark.parametrize(("chain_id", "asset", "network_name", "wallet_key_id"), TESTNET_EVM_NETWORKS)
+def test_new_evm_testnet_configs_are_explicit_and_use_separate_wallet_ids(
+    monkeypatch, chain_id, asset, network_name, wallet_key_id
+):
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(GAS_NATIVE_PURCHASES_TESTNET_ONLY=True),
+    )
+    config = gas_networks._network_config(asset, chain_id)
+    assert config is not None
+    assert config["chain_id"] == chain_id
+    assert config["network"] == network_name
+    assert config["wallet_key_id"] == wallet_key_id
+    assert config["rpc_url"].startswith("https://")
+
+
+@pytest.mark.parametrize(("chain_id", "asset", "network_name", "wallet_key_id"), [
+    (204, "BNB", "opBNB", "opbnb:mainnet"),
+    (25, "CRO", "Cronos", "cronos:mainnet"),
+    (80094, "BERA", "Berachain", "berachain:mainnet"),
+    (143, "MON", "Monad", "monad:mainnet"),
+    (999, "HYPE", "HyperEVM", "hyperevm:mainnet"),
+])
+def test_new_evm_mainnet_configs_use_independent_wallet_ids(
+    monkeypatch, chain_id, asset, network_name, wallet_key_id
+):
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(GAS_NATIVE_PURCHASES_TESTNET_ONLY=False),
+    )
+    config = gas_networks._network_config(asset, chain_id)
+    assert config is not None
+    assert config["chain_id"] == chain_id
+    assert config["network"] == network_name
+    assert config["wallet_key_id"] == wallet_key_id
