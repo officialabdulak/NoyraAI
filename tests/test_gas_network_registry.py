@@ -110,3 +110,26 @@ def test_new_evm_mainnet_configs_use_independent_wallet_ids(
     assert config["chain_id"] == chain_id
     assert config["network"] == network_name
     assert config["wallet_key_id"] == wallet_key_id
+
+
+def test_hot_account_uses_network_environment_wallet(monkeypatch):
+    from eth_account import Account
+
+    mainnet = Account.create()
+    testnet = Account.create()
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(
+            GAS_MULTICHAIN_WALLETS_JSON={
+                "opbnb:mainnet": mainnet.key.hex(),
+                "opbnb:testnet": testnet.key.hex(),
+            },
+            GAS_WALLET_PRIVATE_KEY="",
+        ),
+    )
+    mainnet_account = gas_networks._hot_account({"wallet_key_id": "opbnb:mainnet"})
+    testnet_account = gas_networks._hot_account({"wallet_key_id": "opbnb:testnet"})
+    assert mainnet_account.address == mainnet.address
+    assert testnet_account.address == testnet.address
+    assert mainnet_account.address != testnet_account.address
