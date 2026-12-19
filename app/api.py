@@ -9,6 +9,7 @@ from .db import pool
 from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .gas_receipts import get_receipt
+from .repository import get_bot_setting
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -20,6 +21,12 @@ async def health():
         "ok": True,
         "service": "noyra-ai",
     }
+
+
+@router.get("/gas/receipts/branding")
+async def gas_receipt_branding():
+    logo_data_url = await get_bot_setting("gas_receipt_logo_data_url", "")
+    return {"ok": True, "logo_data_url": logo_data_url or None}
 
 
 @router.get("/gas/receipts/{token}")
