@@ -9015,10 +9015,28 @@ async def gas_open(call: CallbackQuery):
     await call.answer()
 
 
+async def _gas_purchase_disabled_alert(call: CallbackQuery) -> bool:
+    settings = get_settings()
+    role = await role_for(call.from_user.id)
+    if bool(settings.GAS_NATIVE_PURCHASES_ENABLED):
+        return False
+    if role == "super_admin" and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
+        return False
+    message = (
+        "Super Admin bypass is available only in testnet mode."
+        if role == "super_admin"
+        else "Noyra Gas Fee Purchase is Coming soon..."
+    )
+    await call.answer(message, show_alert=True)
+    return True
+
+
 @router.callback_query(F.data == "gas:deposit")
 async def gas_deposit_start(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas deposits are available to user accounts.", show_alert=True)
+        return
+    if await _gas_purchase_disabled_alert(call):
         return
     telegram_id = int(call.from_user.id)
     _pending_gas_deposits.discard(telegram_id)
@@ -9047,6 +9065,8 @@ async def gas_deposit_start(call: CallbackQuery):
 async def gas_deposit_amount_choice(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas deposits are available to user accounts.", show_alert=True)
+        return
+    if await _gas_purchase_disabled_alert(call):
         return
     telegram_id = int(call.from_user.id)
     choice = str(call.data.rsplit(":", 1)[-1])
@@ -9103,6 +9123,8 @@ async def gas_cancel_input(call: CallbackQuery):
 async def gas_choose_naira(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    if await _gas_purchase_disabled_alert(call):
         return
     try:
         usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
@@ -9184,6 +9206,8 @@ async def gas_choose_crypto(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
         return
+    if await _gas_purchase_disabled_alert(call):
+        return
     try:
         usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
         if usd_amount > Decimal("100000000"):
@@ -9222,6 +9246,8 @@ async def gas_choose_crypto(call: CallbackQuery):
 async def gas_create_crypto_checkout(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This checkout belongs to a user account.", show_alert=True)
+        return
+    if await _gas_purchase_disabled_alert(call):
         return
     try:
         _, _, usd_text, method_text = call.data.split(":")
@@ -9382,17 +9408,7 @@ async def gas_buy_start(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas purchases are available to user accounts.", show_alert=True)
         return
-    settings = get_settings()
-    is_super_admin = await role_for(call.from_user.id) == "super_admin"
-    if (
-        not bool(settings.GAS_NATIVE_PURCHASES_ENABLED)
-        and is_super_admin
-        and not settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY
-    ):
-        await call.answer("Super Admin bypass is available only in testnet mode.", show_alert=True)
-        return
-    if not bool(settings.GAS_NATIVE_PURCHASES_ENABLED) and not is_super_admin:
-        await call.answer("Noyra Gas Fee Purchase is Coming soon...", show_alert=True)
+    if await _gas_purchase_disabled_alert(call):
         return
     telegram_id = int(call.from_user.id)
     _pending_gas_purchase_inputs[telegram_id] = {
