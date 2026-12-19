@@ -169,3 +169,437 @@ async def fetch_balance_yocto(account_id: str, *, client_factory=httpx.AsyncClie
     if not isinstance(amount, str) or not amount.isdigit():
         raise RuntimeError("NEAR returned an invalid account balance.")
     return int(amount)
+
+
+# ---------------------------------------------------------------------------
+# Complete native Gas lifecycle. NEAR has a string chain identity rather than
+# an EVM-style integer chain ID; zero is the DB compatibility sentinel only.
+NEAR_MAINNET_RPC = "https://rpc.mainnet.near.org"
+NEAR_CHAIN_DB_SENTINEL = 0
+NEAR_EXPLORER = "https://nearblocks.io/txns/"
+
+
+def _near_environment() -> str:
+    from .config import get_settings
+    return "testnet" if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY) else "mainnet"
+
+
+def _near_rpc_url(environment: str | None = None) -> str:
+    env = str(environment or _near_environment()).strip().lower()
+    if env not in {"mainnet", "testnet"}:
+        raise ValueError("Unsupported NEAR environment.")
+    return NEAR_TESTNET_RPC if env == "testnet" else NEAR_MAINNET_RPC
+
+
+async def _rpc_at(client, url: str, method: str, params):
+    response = await client.post(
+        url,
+        json={"jsonrpc": "2.0", "id": "noyra", "method": method, "params": params},
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("error") or "result" not in payload:
+        error = payload.get("error") or {}
+        message = str(error.get("message") or error.get("cause") or method)
+        raise RuntimeError(f"NEAR RPC {method} failed: {message[:180]}")
+    return payload["result"]
+
+
+def _near_wallet(environment: str | None = None) -> tuple[str, str, Keypair]:
+    """Load the environment-specific NEAR signer from encrypted DB settings."""
+    from .config import get_settings
+    env = str(environment or _near_environment()).strip().lower()
+    try:
+        wallet_map = __import__("json").loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
+    except Exception as exc:
+        raise RuntimeError("Encrypted NEAR wallet settings are invalid.") from exc
+    if not isinstance(wallet_map, dict):
+        raise RuntimeError("Encrypted NEAR wallet settings are invalid.")
+    entry = wallet_map.get(f"near:{env}")
+    # A legacy key-only record cannot safely sign: NEAR requires its account ID.
+    if isinstance(entry, dict):
+        account_id = validate_near_destination(str(entry.get("account_id") or ""))
+        private_key = str(entry.get("private_key") or "").strip()
+    else:
+        raise RuntimeError(
+            f"NEAR {env} wallet needs its signer account ID. Re-save it in Gas Wallets."
+        )
+    pair = _near_keypair(private_key)
+    public_key = "ed25519:" + _base58_encode(bytes(pair.pubkey()))
+    return account_id, public_key, pair
+
+
+async def _near_protocol_fee(client, url: str, receiver_id: str) -> tuple[int, int]:
+    """Return protocol-derived transfer fee (yoctoNEAR) and current gas price."""
+    protocol, price_result = await asyncio.gather(
+        _rpc_at(client, url, "EXPERIMENTAL_protocol_config", {"finality": "final"}),
+        _rpc_at(client, url, "gas_price", [None]),
+    )
+    runtime = protocol.get("runtime_config") or {}
+    costs = runtime.get("transaction_costs") or {}
+    receipt = costs.get("action_receipt_creation_config") or {}
+    actions = costs.get("action_creation_config") or {}
+    transfer = actions.get("transfer_cost") or {}
+    required = (
+        receipt.get("send_not_sir"), receipt.get("execution"),
+        transfer.get("send_not_sir"), transfer.get("execution"),
+        price_result.get("gas_price"),
+    )
+    if any(value is None for value in required):
+        raise RuntimeError("NEAR protocol configuration omitted transfer fee parameters.")
+    receipt_send = int(receipt["send_not_sir"])
+    receipt_exec = int(receipt["execution"])
+    transfer_send = int(transfer["send_not_sir"])
+    transfer_exec = int(transfer["execution"])
+    gas_price = int(price_result["gas_price"])
+    min_purchase_price = int(protocol.get("min_gas_purchase_price") or 0)
+    if min(gas_price, receipt_send, receipt_exec, transfer_send, transfer_exec) <= 0:
+        raise RuntimeError("NEAR protocol fee parameters are invalid.")
+    # NEAR charges send costs at the current block gas price and prepays
+    # execution costs at max(gas_price, min_gas_purchase_price).
+    send_gas = receipt_send + transfer_send
+    prepaid_gas = receipt_exec + transfer_exec
+    receipt_gas_price = max(gas_price, min_purchase_price)
+    fee_yocto = send_gas * gas_price + prepaid_gas * receipt_gas_price
+    # Transfers to a new implicit account also incur the protocol account
+    # creation charge. Include it conservatively whenever the receiver is 64 hex chars.
+    if len(receiver_id) == 64 and all(ch in "0123456789abcdef" for ch in receiver_id.lower()):
+        fee_yocto += int(protocol.get("account_creation_charge") or 0)
+    return fee_yocto, gas_price
+
+
+def _near_actual_fee(result: dict, fallback_gas_price: int) -> tuple[int, int]:
+    """Sum final transaction and receipt token burns; never infer success from inclusion."""
+    outcomes = [result.get("transaction_outcome") or *()]
+    outcomes.extend(result.get("receipts_outcome") or [])
+    total_tokens = 0
+    all_tokens_present = bool(outcomes)
+    total_gas = 0
+    for item in outcomes:
+        outcome = item.get("outcome") or {}
+        total_gas += int(outcome.get("gas_burnt") or 0)
+        raw_tokens = outcome.get("tokens_burnt")
+        if raw_tokens is None:
+            all_tokens_present = False
+        else:
+            total_tokens += int(raw_tokens)
+    if all_tokens_present:
+        return total_tokens, total_gas
+    return total_gas * int(fallback_gas_price), total_gas
+
+
+def _near_result_failure(result: dict) -> bool:
+    status = result.get("status") or {}
+    if isinstance(status, dict) and "Failure" in status:
+        return True
+    for item in result.get("receipts_outcome") or []:
+        outcome_status = ((item.get("outcome") or {}).get("status") or {})
+        if isinstance(outcome_status, dict) and "Failure" in outcome_status:
+            return True
+    return str(result.get("final_execution_status") or "").upper() == "FAILURE"
+
+
+class NearNativeGasAdapter:
+    """NEAR Protocol transfer adapter with encrypted, restart-safe signing."""
+
+    def _environment(self) -> str:
+        return _near_environment()
+
+    def validate_destination(self, destination: str) -> str:
+        try:
+            return validate_near_destination(destination)
+        except Exception as exc:
+            from .gas_networks import GasNetworkError
+            raise GasNetworkError("Enter a valid NEAR account ID.") from exc
+
+    async def _rpc(self, method: str, params, *, environment: str | None = None):
+        url = _near_rpc_url(environment)
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            return await _rpc_at(client, url, method, params)
+
+    def _wallet(self, environment: str | None = None):
+        try:
+            return _near_wallet(environment)
+        except Exception as exc:
+            from .gas_networks import GasNetworkError
+            raise GasNetworkError(str(exc)) from exc
+
+    async def _identity(self, environment: str) -> str:
+        result = await self._rpc("status", [], environment=environment)
+        identity = str(result.get("chain_id") or "")
+        expected = "mainnet" if environment == "mainnet" else "testnet"
+        sync = result.get("sync_info") or {}
+        height = sync.get("latest_block_height")
+        if identity != expected or not str(height or "").isdigit() or int(height) <= 0:
+            raise RuntimeError(f"NEAR RPC identity mismatch: expected {expected}.")
+        return identity
+
+    async def _balance(self, account_id: str, environment: str) -> int:
+        result = await self._rpc(
+            "query",
+            {"request_type": "view_account", "finality": "final", "account_id": account_id},
+            environment=environment,
+        )
+        amount = result.get("amount")
+        if not isinstance(amount, str) or not amount.isdigit():
+            raise RuntimeError("NEAR returned an invalid liquid account balance.")
+        return int(amount)
+
+    async def _signing_context(self, account_id: str, public_key: str, environment: str):
+        access, status = await asyncio.gather(
+            self._rpc("query", {
+                "request_type": "view_access_key", "finality": "final",
+                "account_id": account_id, "public_key": public_key,
+            }, environment=environment),
+            self._rpc("status", [], environment=environment),
+        )
+        nonce = access.get("nonce")
+        sync = status.get("sync_info") or {}
+        block_hash = str(sync.get("latest_block_hash") or "")
+        height = sync.get("latest_block_height")
+        if isinstance(nonce, bool) or not isinstance(nonce, int) or nonce < 0:
+            raise RuntimeError("NEAR returned an invalid access-key nonce.")
+        if len(_base58_decode(block_hash)) != 32:
+            raise RuntimeError("NEAR returned an invalid recent block hash.")
+        if not str(height or "").isdigit() or int(height) <= 0:
+            raise RuntimeError("NEAR returned an invalid recent block height.")
+        return nonce + 1, block_hash
+
+    async def _fee_quote(self, receiver_id: str, environment: str):
+        url = _near_rpc_url(environment)
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            return await _near_protocol_fee(client, url, receiver_id)
+
+    async def estimate_transfer(self, asset, destination, native_amount, market_price_usd, *, chain_id=None):
+        from decimal import Decimal, ROUND_CEILING
+        from .gas_networks import GasNetworkError, NativeTransferEstimate
+        from .gas_networks import _readiness_stage, _readiness_reserve
+        symbol = str(asset or "").upper()
+        if symbol != "NEAR":
+            raise GasNetworkError("The NEAR adapter only supports native NEAR transfers.")
+        target = self.validate_destination(destination)
+        amount = Decimal(str(native_amount))
+        price = Decimal(str(market_price_usd))
+        if not amount.is_finite() or amount <= 0 or not price.is_finite() or price <= 0:
+            raise GasNetworkError("The NEAR transfer amount or market price is invalid.")
+        environment = self._environment()
+        await _readiness_stage("NEAR", NEAR_CHAIN_DB_SENTINEL, "quote")
+        try:
+            identity = await self._identity(environment)
+            account_id, public_key, _ = self._wallet(environment)
+            if await self._identity(environment) != identity:
+                raise RuntimeError("NEAR RPC network identity changed during quote preparation.")
+            fee_yocto, gas_price = await self._fee_quote(target, environment)
+            # 20% protocol-fee headroom; actual settlement returns the unused reserve.
+            fee_yocto = (fee_yocto * 120 + 99) // 100
+            amount_yocto = int((amount * YOCTO_PER_NEAR).to_integral_value(rounding=ROUND_CEILING))
+            balance = await self._balance(account_id, environment)
+        except Exception as exc:
+            raise GasNetworkError(f"Could not prepare the NEAR {environment} quote. {type(exc).__name__}: {str(exc)[:160]}") from exc
+        fee_native = Decimal(fee_yocto) / Decimal(YOCTO_PER_NEAR)
+        if balance < amount_yocto + fee_yocto:
+            raise GasNetworkError("The NEAR Gas hot wallet does not have enough liquid funds for this transfer and protocol fee.")
+        await _readiness_reserve(
+            "NEAR", NEAR_CHAIN_DB_SENTINEL, balance, amount_yocto, fee_yocto,
+        )
+        fee_usd = (fee_native * price).quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
+        # gas_limit/max_fee_per_gas carry protocol gas units and yocto/gas for
+        # generic quote persistence; chain_id=0 is a documented non-EVM sentinel.
+        protocol_fee, _ = await self._fee_quote(target, environment)
+        gas_units = max(1, int(protocol_fee))
+        return NativeTransferEstimate(
+            asset="NEAR",
+            network=f"NEAR {'Testnet' if environment == 'testnet' else 'Mainnet'}",
+            chain_id=NEAR_CHAIN_DB_SENTINEL,
+            explorer_url=NEAR_EXPLORER,
+            wallet_address=account_id,
+            destination_address=target,
+            gas_limit=gas_units,
+            max_fee_per_gas=int(gas_price),
+            network_fee_native=fee_native,
+            network_fee_usd=fee_usd,
+        )
+
+    @staticmethod
+    def _encrypt_payload(payload: dict) -> str:
+        import json
+        from .gas_networks import _fernet
+        try:
+            return _fernet().encrypt(json.dumps(payload, separators=(",", ":")).encode()).decode("utf-8")
+        except Exception as exc:
+            from .gas_networks import GasNetworkError
+            raise GasNetworkError("Could not securely prepare the signed NEAR transaction.") from exc
+
+    @staticmethod
+    def _decrypt_payload(encrypted: str) -> dict:
+        import json
+        from .gas_networks import _fernet
+        from cryptography.fernet import InvalidToken
+        from .gas_networks import GasNetworkError
+        try:
+            value = json.loads(_fernet().decrypt(str(encrypted).encode()).decode("utf-8"))
+            if not isinstance(value, dict):
+                raise ValueError("invalid signed payload")
+            return value
+        except (InvalidToken, ValueError, TypeError, UnicodeDecodeError) as exc:
+            raise GasNetworkError("The saved signed NEAR transaction could not be authenticated.") from exc
+
+    async def _final_status(self, tx_hash: str, signer_id: str, environment: str):
+        try:
+            return await self._rpc("tx_status", {
+                "tx_hash": tx_hash, "sender_account_id": signer_id, "wait_until": "FINAL",
+            }, environment=environment)
+        except Exception as first:
+            # Older nearcore versions expose the same method under its experimental name.
+            try:
+                return await self._rpc("EXPERIMENTAL_tx_status", {
+                    "tx_hash": tx_hash, "sender_account_id": signer_id, "wait_until": "FINAL",
+                }, environment=environment)
+            except Exception as second:
+                raise second from first
+
+    def _verified_result(self, result: dict, tx_hash: str, signer_id: str, target: str, amount_yocto: int, fee_cap: int, gas_price: int):
+        from decimal import Decimal
+        from .gas_networks import GasNetworkError, NativeTransferResult
+        tx = result.get("transaction") or {}
+        got_hash = str(tx.get("hash") or result.get("transaction_outcome", {}).get("id") or "")
+        if got_hash != tx_hash or str(tx.get("signer_id") or "") != signer_id:
+            raise GasNetworkError("The final NEAR transaction identity does not match the saved purchase.", manual_review=True)
+        if str(tx.get("receiver_id") or "") != target:
+            raise GasNetworkError("The final NEAR receiver does not match the saved purchase.", manual_review=True)
+        actions = tx.get("actions") or []
+        if len(actions) != 1 or "Transfer" not in actions[0]:
+            raise GasNetworkError("The final NEAR transaction is not the expected single Transfer action.", manual_review=True)
+        deposit = int((actions[0].get("Transfer") or {}).get("deposit") or 0)
+        if deposit != int(amount_yocto):
+            raise GasNetworkError("The final NEAR transfer amount does not match the saved purchase.", manual_review=True)
+        if str(result.get("final_execution_status") or "").upper() != "FINAL":
+            raise GasNetworkError("The NEAR transaction has not reached final execution. Its reservation remains held.")
+        burned, gas_used = _near_actual_fee(result, gas_price)
+        fee_native = Decimal(burned) / Decimal(YOCTO_PER_NEAR)
+        if _near_result_failure(result):
+            raise GasNetworkError(
+                "The NEAR transaction failed on-chain.",
+                definitive_failure=True,
+                actual_network_fee_native=fee_native,
+            )
+        if burned > int(fee_cap):
+            raise GasNetworkError("The final NEAR protocol fee exceeded the reserved quote; manual reconciliation is required.", manual_review=True)
+        return NativeTransferResult(
+            tx_hash=tx_hash,
+            explorer_url=NEAR_EXPLORER + tx_hash,
+            gas_used=gas_used,
+            effective_gas_price=int(gas_price),
+            network_fee_native=fee_native,
+        )
+
+    async def broadcast_transfer(self, asset, destination, native_amount, estimate, *, persist_before_broadcast):
+        from decimal import Decimal
+        from .gas_networks import GasNetworkError
+        from .gas_networks import _readiness_stage
+        target = self.validate_destination(destination)
+        if str(asset).upper() != "NEAR" or target != estimate.destination_address or int(estimate.chain_id) != NEAR_CHAIN_DB_SENTINEL:
+            raise GasNetworkError("The saved NEAR Gas quote does not match the requested transfer.")
+        environment = self._environment()
+        await _readiness_stage("NEAR", NEAR_CHAIN_DB_SENTINEL, "broadcast")
+        try:
+            await self._identity(environment)
+            signer_id, public_key, pair = self._wallet(environment)
+            if signer_id != str(estimate.wallet_address):
+                raise GasNetworkError("The NEAR Gas signer changed after this quote was created.")
+            amount_yocto = int((Decimal(str(native_amount)) * YOCTO_PER_NEAR).to_integral_value(rounding=ROUND_CEILING))
+            nonce, block_hash = await self._signing_context(signer_id, public_key, environment)
+            protocol_fee, gas_price = await self._fee_quote(target, environment)
+            live_fee = (protocol_fee * 120 + 99) // 100
+            if live_fee > int(Decimal(str(estimate.network_fee_native)) * YOCTO_PER_NEAR):
+                raise GasNetworkError("The live NEAR protocol fee rose above the saved quote. Request a new quote.")
+            balance = await self._balance(signer_id, environment)
+            if balance < amount_yocto + live_fee:
+                raise GasNetworkError("The NEAR Gas hot-wallet balance no longer covers this transfer and fee.")
+            from .gas_networks import _readiness_reserve
+            await _readiness_reserve("NEAR", NEAR_CHAIN_DB_SENTINEL, balance, amount_yocto, live_fee)
+            signed = sign_transfer_transaction(
+                private_key=pair.to_bytes().hex(), signer_id=signer_id, receiver_id=target,
+                nonce=nonce, block_hash=block_hash, amount_yocto=amount_yocto,
+            )
+            payload = {
+                "version": 1, "environment": environment, "signer_id": signer_id,
+                "public_key": public_key, "receiver_id": target, "amount_yocto": str(amount_yocto),
+                "nonce": nonce, "block_hash": block_hash, "signed_base64": signed.signed_base64,
+                "transaction_hash": signed.transaction_hash, "gas_price": str(gas_price),
+                "fee_cap_yocto": str(int(Decimal(str(estimate.network_fee_native)) * YOCTO_PER_NEAR)),
+            }
+            encrypted = self._encrypt_payload(payload)
+            # Durable transaction identity + encrypted exact signed bytes are committed
+            # before the first RPC submission; a retry can only resend these same bytes.
+            await persist_before_broadcast(signed.transaction_hash, encrypted)
+        except GasNetworkError:
+            raise
+        except Exception as exc:
+            raise GasNetworkError(f"Could not sign the NEAR transfer safely. {type(exc).__name__}: {str(exc)[:140]}") from exc
+        try:
+            result = await self._rpc("send_tx", {
+                "signed_tx_base64": signed.signed_base64, "wait_until": "FINAL",
+            }, environment=environment)
+        except Exception as exc:
+            # RPC timeouts are ambiguous; never refund until final status proves failure.
+            try:
+                result = await self._final_status(signed.transaction_hash, signer_id, environment)
+            except Exception:
+                raise GasNetworkError("The NEAR broadcast result is uncertain. The reservation remains held while Noyra checks the saved transaction hash.") from exc
+        return self._verified_result(
+            result, signed.transaction_hash, signer_id, target, amount_yocto,
+            int(payload["fee_cap_yocto"]), gas_price,
+        )
+
+    async def reconcile_saved_transfer(self, asset, destination, native_amount, tx_hash, encrypted_signed_tx, estimate):
+        from decimal import Decimal
+        from .gas_networks import GasNetworkError
+        from .gas_networks import _readiness_stage
+        target = self.validate_destination(destination)
+        if str(asset).upper() != "NEAR" or target != estimate.destination_address or int(estimate.chain_id) != NEAR_CHAIN_DB_SENTINEL:
+            raise GasNetworkError("The saved NEAR transaction does not match its quote.")
+        payload = self._decrypt_payload(encrypted_signed_tx)
+        environment = str(payload.get("environment") or "")
+        if environment not in {"mainnet", "testnet"} or environment != self._environment():
+            raise GasNetworkError("The saved NEAR transaction belongs to a different network environment.", manual_review=True)
+        signer_id = str(payload.get("signer_id") or "")
+        amount_yocto = int(payload.get("amount_yocto") or 0)
+        if signer_id != str(estimate.wallet_address) or target != str(payload.get("receiver_id") or ""):
+            raise GasNetworkError("The saved NEAR transaction identity does not match its quote.", manual_review=True)
+        if amount_yocto != int((Decimal(str(native_amount)) * YOCTO_PER_NEAR).to_integral_value(rounding=ROUND_CEILING)):
+            raise GasNetworkError("The saved NEAR amount does not match its quote.", manual_review=True)
+        if str(payload.get("transaction_hash") or "") != str(tx_hash):
+            raise GasNetworkError("The saved NEAR transaction hash does not match its encrypted payload.", manual_review=True)
+        signed_bytes = base64.b64decode(str(payload.get("signed_base64") or ""), validate=True)
+        if len(signed_bytes) < 65 or _base58_encode(hashlib.sha256(signed_bytes[:-65]).digest()) != str(tx_hash):
+            raise GasNetworkError("The saved NEAR signed transaction failed its hash check.", manual_review=True)
+        try:
+            result = await self._final_status(str(tx_hash), signer_id, environment)
+        except Exception as status_exc:
+            # If not found, rebroadcast only the exact signed bytes and only if
+            # the access-key nonce has not advanced past the saved transaction.
+            try:
+                public_key = str(payload["public_key"])
+                context = await self._signing_context(signer_id, public_key, environment)
+                if int(context[0]) > int(payload["nonce"]):
+                    raise GasNetworkError("The NEAR access-key nonce advanced but the saved transaction is not verifiable; manual reconciliation is required.", manual_review=True)
+                await _readiness_stage("NEAR", NEAR_CHAIN_DB_SENTINEL, "rebroadcast")
+                result = await self._rpc("send_tx", {
+                    "signed_tx_base64": str(payload["signed_base64"]), "wait_until": "FINAL",
+                }, environment=environment)
+            except GasNetworkError:
+                raise
+            except Exception as exc:
+                raise GasNetworkError("The saved NEAR transaction is not yet verifiable. Its reservation remains held.") from exc
+        return self._verified_result(
+            result, str(tx_hash), signer_id, target, amount_yocto,
+            int(payload["fee_cap_yocto"]), int(payload["gas_price"]),
+        )
+
+    def decrypt_saved_transaction(self, encrypted_signed_tx: str) -> bytes:
+        payload = self._decrypt_payload(encrypted_signed_tx)
+        return base64.b64decode(str(payload.get("signed_base64") or ""), validate=True)
+
+
+near_native_gas_adapter = NearNativeGasAdapter()
