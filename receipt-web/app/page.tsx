@@ -8,7 +8,7 @@ export default function Home() {
         <div className="eyebrow">GAS RECEIPTS</div>
         <h1>Your transactions,<br /><span>beautifully recorded.</span></h1>
         <p>Open the private receipt link sent to you by the Noyra Telegram bot to view a completed Gas purchase.</p>
-        <Link className="back-link" href="https://t.me/NoyraAIBot">Open Noyra on Telegram ↗</Link>
+        <Link className="back-link" href="https://t.me/NoyraAIBot">Open Noyra on Telegram</Link>
       </section>
       <footer>SECURE TRANSACTION RECORDS <span>·</span> NOYRA</footer>
     </main>
