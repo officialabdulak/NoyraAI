@@ -3,6 +3,7 @@ import PrintButton from "./PrintButton";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const fetchCache = "force-no-store";
 
 type Receipt = {
   asset: string; network: string; destination_address: string; native_amount: string;
@@ -50,7 +51,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
       <article className="ticket ticket-unfold" id="gas-receipt">
         <header className="ticket-brands">
           <div className="brand-left">
-            {logoDataUrl ? <img key={logoDataUrl.slice(0, 48)} className="noyra-logo" src={logoDataUrl} alt="Noyra AI logo" /> : <span className="noyra-fallback">N</span>}
+            {logoDataUrl ? <img key={logoDataUrl} className="noyra-logo" src={logoDataUrl} alt="Noyra AI logo" /> : <span className="noyra-fallback">N</span>}
             <div className="brand-copy"><strong>Noyra AI</strong><span>PAYMENTS &amp; DIGITAL SERVICES</span></div>
           </div>
           <div className="brand-right">
