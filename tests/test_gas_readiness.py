@@ -823,6 +823,17 @@ def test_manual_aptos_lock_cannot_be_bypassed_by_testnet_admin_exception(env):
         run(gr.guard_chain_stage("APT", None, "quote"))
 
 
+def test_manual_aptos_mainnet_is_locked_until_super_admin_enables_it(env):
+    env.settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY = False
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard("APT", None, "quote", telegram_id=ADMIN))
+    with pytest.raises(gr.ReadinessError, match="locked"):
+        run(gr.guard_chain_stage("APT", None, "broadcast"))
+    run(gr.set_manual_enabled("aptos", "mainnet", ADMIN, True))
+    run(gr.guard("APT", None, "quote", telegram_id=USER))
+    run(gr.guard_chain_stage("APT", None, "broadcast"))
+
+
 def test_manual_toggle_scope_keeps_zksync_testnet_unavailable(env):
     with pytest.raises(gr.ReadinessError):
         run(gr.set_manual_enabled("zksync", "testnet", ADMIN, True))
