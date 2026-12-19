@@ -5359,6 +5359,9 @@ async def admin_gas_evm_diagnostics(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin" or not gas_readiness.is_super_admin(call.from_user.id):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Run wallet diagnostics only in your private Noyra chat.", show_alert=True)
+        return
     await call.answer("Checking EVM RPCs and wallet balances…")
     try:
         reports = await run_evm_readonly_diagnostics()
