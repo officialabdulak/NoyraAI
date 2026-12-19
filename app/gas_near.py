@@ -365,6 +365,14 @@ class NearNativeGasAdapter:
             raise RuntimeError(f"NEAR RPC identity mismatch: expected {expected}.")
         return identity
 
+    async def _assert_receiver_exists(self, receiver_id: str, environment: str) -> None:
+        if len(receiver_id) == 64 and all(ch in "0123456789abcdef" for ch in receiver_id.lower()):
+            return  # A NEAR implicit account can be created by a native transfer.
+        try:
+            await self._balance(receiver_id, environment)
+        except Exception as exc:
+            raise RuntimeError("The destination NEAR account does not exist or cannot be read.") from exc
+
     async def _balance(self, account_id: str, environment: str) -> int:
         result = await self._rpc(
             "query",
@@ -421,6 +429,7 @@ class NearNativeGasAdapter:
         try:
             identity = await self._identity(environment)
             account_id, public_key, _ = self._wallet(environment)
+            await self._assert_receiver_exists(target, environment)
             if await self._identity(environment) != identity:
                 raise RuntimeError("NEAR RPC network identity changed during quote preparation.")
             protocol_fee_yocto, gas_price = await self._fee_quote(target, environment)
@@ -541,6 +550,7 @@ class NearNativeGasAdapter:
             signer_id, public_key, pair = self._wallet(environment)
             if signer_id != str(estimate.wallet_address):
                 raise GasNetworkError("The NEAR Gas signer changed after this quote was created.")
+            await self._assert_receiver_exists(target, environment)
             amount_yocto = int((Decimal(str(native_amount)) * YOCTO_PER_NEAR).to_integral_value(rounding=ROUND_CEILING))
             nonce, block_hash = await self._signing_context(signer_id, public_key, environment)
             protocol_fee, gas_price = await self._fee_quote(target, environment)
