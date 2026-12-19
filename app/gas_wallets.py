@@ -40,14 +40,69 @@ def _tron_address(private_key: str) -> str:
 
 
 
-def validate_non_evm_wallet(network: str, private_key: str) -> str:
-    """Validate a raw 32-byte seed/private key and derive its public address.
+def _base58_decode(value: str) -> bytes:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = 0
+    for char in value:
+        if char not in alphabet:
+            raise GasWalletValidationError("That NEAR private key has invalid Base58 characters.")
+        number = number * 58 + alphabet.index(char)
+    decoded = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    return b"\x00" * (len(value) - len(value.lstrip("1"))) + decoded
 
-    Ed25519 networks accept a 32-byte seed (64 hex chars). TRON accepts a secp256k1 private key (64 hex chars).
+
+def _base58_encode(data: bytes) -> str:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = int.from_bytes(data, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    leading = len(data) - len(data.lstrip(b"\x00"))
+    return "1" * leading + (encoded or ("" if leading else "1"))
+
+
+def _near_keypair(private_key: str) -> Keypair:
+    """Accept NEAR's ed25519:Base58 full-access key or a raw hex seed/key."""
+    raw = str(private_key or "").strip()
+    try:
+        if raw.lower().startswith("ed25519:"):
+            secret = _base58_decode(raw.split(":", 1)[1])
+            if len(secret) != 64:
+                raise GasWalletValidationError("A NEAR ed25519 private key must decode to 64 bytes.")
+            pair = Keypair.from_bytes(secret)
+            seed_pair = Keypair.from_seed(secret[:32])
+            if bytes(seed_pair.pubkey()) != bytes(pair.pubkey()):
+                raise GasWalletValidationError("The NEAR private key contains a mismatched public key.")
+            return pair
+        hex_value = raw[2:] if raw.lower().startswith("0x") else raw
+        if re.fullmatch(r"[0-9a-fA-F]{128}", hex_value):
+            secret = bytes.fromhex(hex_value)
+            pair = Keypair.from_bytes(secret)
+            seed_pair = Keypair.from_seed(secret[:32])
+            if bytes(seed_pair.pubkey()) != bytes(pair.pubkey()):
+                raise GasWalletValidationError("The NEAR private key contains a mismatched public key.")
+            return pair
+        return Keypair.from_seed(_hex_seed(raw))
+    except GasWalletValidationError:
+        raise
+    except Exception as exc:
+        raise GasWalletValidationError("That NEAR Ed25519 private key is invalid.") from exc
+
+
+def validate_non_evm_wallet(network: str, private_key: str) -> str:
+    """Validate supported chain keys and derive their public address/key.
+
+    SUI and Aptos accept a 32-byte Ed25519 seed (64 hex chars). NEAR accepts
+    that seed, a 64-byte hex secret key, or Meteor/NEAR's ed25519:Base58 key.
+    TRON accepts a secp256k1 private key (64 hex chars).
     """
     key = str(network or "").strip().lower()
-    seed = _hex_seed(private_key)
-    if key in {"sui", "aptos", "near"}:
+    if key == "near":
+        pair = _near_keypair(private_key)
+        return "ed25519:" + _base58_encode(bytes(pair.pubkey()))
+    if key in {"sui", "aptos"}:
+        seed = _hex_seed(private_key)
         try:
             pair = Keypair.from_seed(seed)
             public_key = bytes(pair.pubkey())
@@ -55,14 +110,12 @@ def validate_non_evm_wallet(network: str, private_key: str) -> str:
             raise GasWalletValidationError("That Ed25519 private seed is invalid.") from exc
         if key == "sui":
             return "0x" + hashlib.blake2b(b"\x00" + public_key, digest_size=32).hexdigest()
-        if key == "aptos":
-            return "0x" + hashlib.sha3_256(public_key + b"\x00").hexdigest()
-        return public_key.hex()
+        return "0x" + hashlib.sha3_256(public_key + b"\x00").hexdigest()
     if key == "tron":
+        seed = _hex_seed(private_key)
         try:
-            account = Account.from_key(seed)
+            Account.from_key(seed)
         except Exception as exc:
             raise GasWalletValidationError("That secp256k1 private key is invalid.") from exc
-        if key == "tron":
-            return _tron_address(seed.hex())
+        return _tron_address(seed.hex())
     raise GasWalletValidationError("Unsupported non-EVM network.")

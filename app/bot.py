@@ -5431,9 +5431,10 @@ async def admin_gas_non_evm_wallet_key(call: CallbackQuery):
     _pending_admin_actions[int(call.from_user.id)] = f"gas_non_evm_wallet:{network}:{environment}"
     await call.message.answer(
         f"<b>Set {network.upper()} {environment.upper()} Gas Wallet</b>\n\n"
-        "Send a dedicated 32-byte private seed as 64 hexadecimal characters (not a recovery phrase). "
-        "Noyra derives the public address, encrypts the key in Neon, and deletes your input message. "
-        "Use separate keys for Mainnet and Testnet. Transfers remain disabled until chain testing passes. Send /cancel to stop.",
+        ("For NEAR, send the exported Ed25519 private key (usually starts with <code>ed25519:</code>), "
+         "or a 64-character hex seed. For TRON, SUI and Aptos, send a 64-character hex private seed. "
+         "Do not send a recovery phrase. Noyra validates the key, encrypts it in Neon, and deletes your input. "
+         "Use separate Mainnet and Testnet keys. Transfers remain disabled until adapter testing passes. Send /cancel to stop."),
         parse_mode=ParseMode.HTML,
     )
     await call.answer()
@@ -14673,13 +14674,13 @@ async def _handle_pending_admin_action(
             wallet_map = json.loads(str(get_settings().GAS_NON_EVM_WALLETS_JSON or "{}"))
             if not isinstance(wallet_map, dict):
                 raise ValueError("invalid wallet map")
-            wallet_map[key_id] = raw.strip().lower().removeprefix("0x")
+            wallet_map[key_id] = raw.strip() if network == "near" and raw.strip().lower().startswith("ed25519:") else raw.strip().lower().removeprefix("0x")
         except (GasWalletValidationError, TypeError, ValueError):
             try:
                 await message.delete()
             except Exception:
                 pass
-            await _gas_answer(message, "That private key is invalid for this network. Send a 64-character hex seed/key or /cancel.")
+            await _gas_answer(message, "That private key is invalid. For NEAR, use the exported ed25519:Base58 key or a 64-character hex seed; for other networks use a 64-character hex seed. Send /cancel to stop.")
             return True
         try:
             await secure_config.set_encrypted_setting("GAS_NON_EVM_WALLETS_JSON", json.dumps(wallet_map, separators=(",", ":")))
