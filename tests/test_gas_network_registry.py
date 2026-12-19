@@ -135,3 +135,31 @@ def test_hot_account_uses_network_environment_wallet(monkeypatch):
     assert mainnet_account.address == mainnet.address
     assert testnet_account.address == testnet.address
     assert mainnet_account.address != testnet_account.address
+
+
+def test_new_multichain_mainnet_is_locked_by_default(monkeypatch):
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(GAS_MULTICHAIN_MAINNET_ENABLED=False),
+    )
+    with pytest.raises(gas_networks.GasNetworkError, match="Mainnet transfers are locked"):
+        gas_networks._ensure_multichain_mainnet_enabled({"wallet_key_id": "sei:mainnet"})
+
+
+def test_new_multichain_testnet_wallet_is_not_blocked(monkeypatch):
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(GAS_MULTICHAIN_MAINNET_ENABLED=False),
+    )
+    gas_networks._ensure_multichain_mainnet_enabled({"wallet_key_id": "sei:testnet"})
+
+
+def test_new_multichain_mainnet_can_only_unlock_with_explicit_setting(monkeypatch):
+    monkeypatch.setattr(
+        gas_networks,
+        "get_settings",
+        lambda: SimpleNamespace(GAS_MULTICHAIN_MAINNET_ENABLED=True),
+    )
+    gas_networks._ensure_multichain_mainnet_enabled({"wallet_key_id": "sei:mainnet"})
