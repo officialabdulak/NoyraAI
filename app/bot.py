@@ -5447,12 +5447,16 @@ async def admin_gas_zksync_mainnet_toggle(call: CallbackQuery):
         if bool(get_settings().GAS_NATIVE_PURCHASES_TESTNET_ONLY):
             await call.answer("Switch Gas to Mainnet mode first.", show_alert=True)
             return
+        # Read-only, fail-closed readiness gate; no transaction is signed or sent.
         try:
-            wallets = json.loads(str(get_settings().GAS_MULTICHAIN_WALLETS_JSON or "{}"))
-        except (TypeError, ValueError):
-            wallets = {}
-        if not (isinstance(wallets, dict) and wallets.get("zksync:mainnet")):
-            await call.answer("Configure the encrypted zkSync Era Mainnet wallet first.", show_alert=True)
+            from .gas_networks import GasNetworkError, verify_zksync_mainnet_readiness
+            await verify_zksync_mainnet_readiness()
+        except GasNetworkError as exc:
+            await call.answer(f"zkSync Mainnet stays locked: {str(exc)[:150]}", show_alert=True)
+            return
+        except Exception:
+            logger.warning("[GAS NETWORK] zkSync Mainnet readiness check failed unexpectedly.", exc_info=True)
+            await call.answer("zkSync readiness check failed. Broadcasts remain locked.", show_alert=True)
             return
     await secure_config.set_encrypted_setting("GAS_ZKSYNC_MAINNET_BROADCAST_ENABLED", not current)
     await _show_gas_wallet_admin(call)
@@ -9600,7 +9604,6 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "MODE": {"name": "Mode", "asset": "ETH", "chain_id": 34443, "aliases": ("mode network",), "enabled": True},
     "BLAST": {"name": "Blast", "asset": "ETH", "chain_id": 81457, "aliases": ("blast mainnet",), "enabled": True},
     "SONIC": {"name": "Sonic", "asset": "S", "chain_id": 146, "aliases": ("sonic chain",), "enabled": True},
-    "FANTOM": {"name": "Fantom Opera", "asset": "FTM", "aliases": ("fantom", "opera"), "enabled": False},
     "SEI": {"name": "Sei", "asset": "SEI", "chain_id": 1329, "aliases": ("sei network",), "enabled": True},
     "OPBNB": {"name": "opBNB", "asset": "BNB", "chain_id": 204, "aliases": ("opbnb network",), "enabled": True},
     "CRONOS": {"name": "Cronos", "asset": "CRO", "chain_id": 25, "aliases": ("cronos chain",), "enabled": True},
