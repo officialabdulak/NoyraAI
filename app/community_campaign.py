@@ -14,7 +14,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from .config import get_settings
 from .db import pool
-from .twitter import TwitterApiIo, parse_tweet_url
+from .twitter import fetch_tweets, parse_tweet_url
 from . import subscriptions
 
 logger = logging.getLogger(__name__)
@@ -932,7 +932,11 @@ async def verify_due_submissions(bot) -> dict[str, int]:
     for row in rows:
         submission_id = int(row["id"])
         try:
-            tweet = await TwitterApiIo().fetch_tweet(str(row["tweet_id"]))
+            tweet = (await fetch_tweets([str(row["tweet_id"])] )).get(str(row["tweet_id"]))
+            if not tweet:
+                counts["retry"] += 1
+                logger.warning("[CAMPAIGN] Tweet lookup returned no data for %s; verification deferred", row["tweet_id"])
+                continue
         except Exception:
             counts["retry"] += 1
             logger.warning("[CAMPAIGN] Tweet verification deferred for %s", row["tweet_id"], exc_info=True)
