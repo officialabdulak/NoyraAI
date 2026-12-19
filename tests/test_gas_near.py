@@ -113,3 +113,75 @@ def test_near_balance_is_returned_as_exact_yocto_integer():
     assert asyncio.run(gas_near.fetch_balance_yocto(
         "sender.testnet", client_factory=ContextClient
     )) == 123456789
+
+
+class FeeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.payload
+
+
+class FeeClient:
+    async def post(self, url, *, json):
+        method = json["method"]
+        if method == "EXPERIMENTAL_protocol_config":
+            return FeeResponse({"result": {
+                "min_gas_purchase_price": "150",
+                "account_creation_charge": "7000",
+                "runtime_config": {"transaction_costs": {
+                    "action_receipt_creation_config": {
+                        "send_not_sir": 10, "execution": 20,
+                    },
+                    "action_creation_config": {
+                        "transfer_cost": {
+                            "send_not_sir": 30, "execution": 40,
+                        },
+                    },
+                }},
+            }})
+        if method == "gas_price":
+            return FeeResponse({"result": {"gas_price": "100"}})
+        raise AssertionError(method)
+
+
+def test_near_fee_quote_uses_protocol_send_and_prepaid_execution_costs():
+    fee, gas_price = asyncio.run(
+        gas_near._near_protocol_fee(FeeClient(), "https://rpc.mainnet.near.org", "receiver.near")
+    )
+    assert fee == 13000
+    assert gas_price == 100
+
+
+def test_near_fee_quote_includes_implicit_account_creation_charge():
+    fee, _ = asyncio.run(
+        gas_near._near_protocol_fee(FeeClient(), "https://rpc.mainnet.near.org", "a" * 64)
+    )
+    assert fee == 20000
+
+
+def test_near_actual_fee_sums_final_transaction_and_receipt_burns():
+    fee, gas = gas_near._near_actual_fee({
+        "transaction_outcome": {"outcome": {"gas_burnt": 100, "tokens_burnt": "123"}},
+        "receipts_outcome": [
+            {"outcome": {"gas_burnt": 200, "tokens_burnt": "456"}},
+        ],
+    }, 100)
+    assert (fee, gas) == (579, 300)
+
+
+def test_near_failure_detection_includes_receipt_execution_failure():
+    assert gas_near._near_result_failure({
+        "status": {"SuccessReceiptId": "receipt"},
+        "receipts_outcome": [{"outcome": {"status": {"Failure": {"ActionError": {}}}}}],
+        "final_execution_status": "FINAL",
+    })
+
+
+def test_near_network_identity_uses_official_rpc_endpoints():
+    assert gas_near._near_rpc_url("mainnet") == gas_near.NEAR_MAINNET_RPC
+    assert gas_near._near_rpc_url("testnet") == gas_near.NEAR_TESTNET_RPC
