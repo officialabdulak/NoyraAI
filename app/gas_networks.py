@@ -224,6 +224,10 @@ class EvmNativeGasAdapter:
         if not network:
             raise GasNetworkError("This EVM network is not enabled in Noyra's verified network registry.")
 
+        wallet_key_id = str(network.get("wallet_key_id") or "")
+        if wallet_key_id.endswith(":mainnet") and not bool(get_settings().GAS_MULTICHAIN_MAINNET_ENABLED):
+            raise GasNetworkError("New multichain Mainnet transfers are locked pending testnet verification and explicit approval.")
+
         configured_url = str(
             network.get("rpc_url")
             or getattr(get_settings(), network.get("rpc_setting", ""), "")
