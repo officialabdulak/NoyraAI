@@ -44,7 +44,7 @@ def test_near_transfer_borsh_fields_and_signature_are_deterministic():
     assert first == second
     assert first.transaction_bytes.startswith(b"\x0e\x00\x00\x00sender.testnet")
     assert first.transaction_bytes[-21] == 1  # one action
-    assert first.transaction_bytes[-20] == 3  # Action::Transfer
+    assert first.transaction_bytes[-17] == 3  # Action::Transfer (after the u32 action count and before the u128 amount)
     assert first.transaction_bytes[-16:] == (123456789).to_bytes(16, "little")
     digest = hashlib.sha256(first.transaction_bytes).digest()
     assert first.transaction_hash == _base58_encode(digest)
