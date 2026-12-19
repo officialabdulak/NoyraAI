@@ -127,7 +127,7 @@ def _convert_bits(data: bytes, from_bits: int, to_bits: int, *, pad: bool) -> li
 def _bech32_decode(value: str) -> tuple[str, bytes]:
     alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
     address = str(value or "").strip()
-    if not address or len(address) > 90 or (address.lower() != address and address.upper() != address):
+    if not address or len(address) > 120 or (address.lower() != address and address.upper() != address):
         raise GasWalletValidationError("That Bech32 address has invalid casing or length.")
     address = address.lower()
     separator = address.rfind("1")
@@ -146,7 +146,7 @@ def _bech32_decode(value: str) -> tuple[str, bytes]:
 
 def validate_cardano_destination(destination: str) -> str:
     hrp, payload = _bech32_decode(destination)
-    if hrp != "addr_test" or len(payload) not in {29, 57} or payload[0] >> 4 not in {0, 2, 4, 6}:
+    if hrp != "addr_test" or len(payload) not in {29, 57} or payload[0] >> 4 not in {0, 2, 4, 6} or payload[0] & 0x0F != 0:
         raise GasWalletValidationError("Enter a valid Cardano Preprod address.")
     return str(destination).strip().lower()
 
