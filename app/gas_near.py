@@ -444,9 +444,8 @@ class NearNativeGasAdapter:
             raise GasNetworkError("The NEAR Gas hot wallet does not have enough liquid funds for this transfer and protocol fee.")
         await _near_readiness_reserve(balance, amount_yocto, fee_yocto)
         fee_usd = (fee_native * price).quantize(Decimal("0.00000001"), rounding=ROUND_CEILING)
-        # gas_limit/max_fee_per_gas carry protocol gas units and yocto/gas for
-        # generic quote persistence; chain_id=0 is a documented non-EVM sentinel.
-        gas_units = max(1, int(protocol_fee_yocto))
+        # NEAR fees are protocol-priced, not EVM gasLimit * gasPrice. Keep
+        # the generic EVM-only quote fields at zero; fee data lives in native_network_fee.
         return NativeTransferEstimate(
             asset="NEAR",
             network=f"NEAR {'Testnet' if environment == 'testnet' else 'Mainnet'}",
@@ -454,8 +453,8 @@ class NearNativeGasAdapter:
             explorer_url=NEAR_EXPLORER,
             wallet_address=account_id,
             destination_address=target,
-            gas_limit=gas_units,
-            max_fee_per_gas=int(gas_price),
+            gas_limit=0,
+            max_fee_per_gas=0,
             network_fee_native=fee_native,
             network_fee_usd=fee_usd,
         )
