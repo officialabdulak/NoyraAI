@@ -62,7 +62,7 @@ from .generator import (
 
 )
 
-from .twitter import extract_tweet_links, parse_tweet_url
+from .twitter import extract_tweet_links, parse_tweet_url, SocialDataProvider, TwitterAPIsProvider
 from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
@@ -14067,6 +14067,82 @@ async def reply_admin_provider_api_key(call: CallbackQuery):
     await call.answer()
 
 
+@router.callback_query(F.data.startswith("xprovider:"))
+async def x_provider_account_controls(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    parts = (call.data or "").split(":")
+    if len(parts) != 3 or parts[1] not in {"socialdata", "twitterapis"}:
+        await call.answer("Unknown provider action.", show_alert=True)
+        return
+    provider_key, action = parts[1], parts[2]
+    if provider_key == "socialdata":
+        label = "SocialData"
+        client = SocialDataProvider()
+        endpoint = "GET https://api.socialdata.tools/user/balance"
+        pending_action = "socialdata_api_key"
+    else:
+        label = "TwitterAPIs.com"
+        client = TwitterAPIsProvider()
+        endpoint = "GET https://api.twitterapis.com/account/me"
+        pending_action = "twitterapis_api_key"
+    api_key_ready = client.configured
+    if action == "open":
+        body = (
+            f"<b>{label} API Settings</b>\n\n"
+            f"<b>API Key:</b> {'Configured' if api_key_ready else 'Not configured'}\n"
+            "<b>Storage:</b> Neon runtime config · AES-256-GCM encrypted\n"
+            f"<b>Balance endpoint:</b> <code>{endpoint}</code>\n\n"
+            "The API key is never displayed after saving."
+        )
+        await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Set / Update API Key", callback_data=f"xprovider:{provider_key}:key")],
+            [InlineKeyboardButton(style="success", text="Check Balance", callback_data=f"xprovider:{provider_key}:balance")],
+            [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
+        ]))
+        await call.answer()
+        return
+    if action == "key":
+        if call.message.chat.type != "private":
+            await call.answer("Send API credentials only in your private chat with Noyra.", show_alert=True)
+            return
+        _pending_admin_actions[int(call.from_user.id)] = pending_action
+        await call.message.answer(
+            f"<b>Set / Update {label} API Key</b>\n\n"
+            "Send the API key in this private chat. Noyra will encrypt it in Neon and delete your input message.\n\n"
+            "Send /cancel to stop.", parse_mode=ParseMode.HTML,
+        )
+        await call.answer()
+        return
+    if action == "balance":
+        if not api_key_ready:
+            await call.answer("Set the API key first.", show_alert=True)
+            return
+        await call.answer("Checking provider balance…")
+        try:
+            data = await client.balance()
+            balance = Decimal(str(data["balance"]))
+            balance_text = "$" + (f"{balance:,.4f}" if balance < Decimal("1") else f"{balance:,.2f}")
+            lines = [f"<b>{label} Balance</b>", "", f"<b>Available:</b> <code>{balance_text}</code>"]
+            if data.get("credits_used") is not None:
+                used_text = "$" + f"{Decimal(str(data['credits_used'])):,.4f}"
+                lines.append(f"<b>Credits used:</b> <code>{used_text}</code>")
+            if data.get("total_requests") is not None:
+                lines.append(f"<b>Total requests:</b> <code>{int(data['total_requests']):,}</code>")
+            lines.extend(["", "<i>Balance check completed. The check itself is free.</i>"])
+            body = "\n".join(lines)
+        except Exception as exc:
+            logger.warning("[X_PROVIDER_BALANCE] %s check failed: %s", label, exc)
+            body = f"<b>{label} Balance Check Failed</b>\n\n{html.escape(str(exc)[:500])}"
+        await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Refresh Balance", callback_data=f"xprovider:{provider_key}:balance")],
+            [InlineKeyboardButton(style="success", text="← Provider Settings", callback_data=f"xprovider:{provider_key}:open")],
+        ]))
+        return
+    await call.answer("Unknown provider action.", show_alert=True)
+
+
 @router.callback_query(F.data == "reply_admin:status")
 async def reply_admin_status(
 
@@ -14143,10 +14219,10 @@ async def reply_admin_status(
     if role == "super_admin":
         rows.append([
             InlineKeyboardButton(style="success", text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
-            InlineKeyboardButton(style="success", text="SocialData API", callback_data="reply_admin:api_key:socialdata"),
+            InlineKeyboardButton(style="success", text="SocialData API", callback_data="xprovider:socialdata:open"),
         ])
         rows.append([
-            InlineKeyboardButton(style="success", text="TwitterAPIs.com API", callback_data="reply_admin:api_key:twitterapis"),
+            InlineKeyboardButton(style="success", text="TwitterAPIs.com API", callback_data="xprovider:twitterapis:open"),
             InlineKeyboardButton(style="success", text="CoinGecko API", callback_data="reply_admin:api_key:coingecko"),
         ])
     if role == "super_admin":
