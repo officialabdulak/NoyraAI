@@ -5492,6 +5492,8 @@ async def admin_gasr_list(call: CallbackQuery):
     state = gas_readiness.cached_state()
     rows = []
     for key, spec in gas_readiness.NETWORKS.items():
+        if key == "zksync":
+            continue  # zkSync Mainnet has its own direct ON/OFF control in Gas Wallet Settings.
         rows.append([
             InlineKeyboardButton(
                 style="success",
