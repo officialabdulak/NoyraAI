@@ -12,8 +12,8 @@ def test_arbitrum_rpc_fallbacks_are_configured_in_preferred_order(monkeypatch):
     config = gas_networks._network_config("ETH", 42161)
     assert config["rpc_url"] == "https://arb1.arbitrum.io/rpc"
     assert config["rpc_fallback_urls"] == [
+        "https://public.1rpc.io/arb",
         "https://arbitrum.drpc.org",
-        "https://1rpc.io/arb",
         "https://arbitrum-one-rpc.publicnode.com",
     ]
 
@@ -47,5 +47,5 @@ def test_web3_uses_next_arbitrum_rpc_when_first_endpoint_rejects_reads(monkeypat
 
     web3, network = asyncio.run(gas_networks.evm_native_gas_adapter._web3("ETH", 42161))
     assert network["chain_id"] == 42161
-    assert web3.eth.provider == "https://arbitrum.drpc.org"
-    assert urls[:2] == ["https://arb1.arbitrum.io/rpc", "https://arbitrum.drpc.org"]
+    assert web3.eth.provider == "https://public.1rpc.io/arb"
+    assert urls[:2] == ["https://arb1.arbitrum.io/rpc", "https://public.1rpc.io/arb"]
