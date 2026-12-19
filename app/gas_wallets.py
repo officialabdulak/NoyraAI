@@ -102,7 +102,7 @@ def validate_non_evm_wallet(network: str, private_key: str) -> str:
         if key == "aptos":
             return "0x" + hashlib.sha3_256(public_key + b"\\x00").hexdigest()
         return public_key.hex()
-    if key in {"tron", "sei"}:
+    if key == "tron":
         try:
             account = Account.from_key(seed)
             compressed = account._key_obj.public_key.to_compressed_bytes()
@@ -110,7 +110,4 @@ def validate_non_evm_wallet(network: str, private_key: str) -> str:
             raise GasWalletValidationError("That secp256k1 private key is invalid.") from exc
         if key == "tron":
             return _tron_address(seed.hex())
-        digest = hashlib.sha256(compressed).digest()
-        address = hashlib.new("ripemd160", digest).digest()
-        return _bech32("sei", address)
     raise GasWalletValidationError("Unsupported non-EVM network.")
