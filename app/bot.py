@@ -9585,7 +9585,7 @@ _NATIVE_GAS_NETWORK_CATALOG: dict[str, dict[str, Any]] = {
     "APTOS": {"name": "Aptos", "asset": "APT", "aliases": ("aptos network",), "enabled": False},
     "INJ": {"name": "Injective", "asset": "INJ", "aliases": ("injective",), "enabled": False},
     "NEAR": {"name": "NEAR Protocol", "asset": "NEAR", "aliases": ("near protocol",), "enabled": False},
-    "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": False},
+    "TRX": {"name": "TRON", "asset": "TRX", "aliases": ("tron",), "enabled": True},
     "ADA": {"name": "Cardano", "asset": "ADA", "aliases": ("cardano",), "enabled": False},
     "DOT": {"name": "Polkadot", "asset": "DOT", "aliases": ("polkadot",), "enabled": False},
     "ATOM": {"name": "Cosmos Hub", "asset": "ATOM", "aliases": ("cosmos", "cosmos hub"), "enabled": False},
