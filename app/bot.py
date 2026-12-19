@@ -14083,8 +14083,8 @@ async def reply_admin_receipt_logo(call: CallbackQuery):
         return
     _pending_admin_actions[int(call.from_user.id)] = "gas_receipt_logo"
     await call.message.answer(
-        "<b>Set Noyra Receipt Logo</b>\\n\\n"
-        "Send a square PNG, JPG or WEBP image under 2 MB. It will appear beside Noyra AI on all Gas receipts, including older receipt links.\\n\\n"
+        "<b>Set Noyra Receipt Logo</b>\n\n"
+        "Send a square PNG, JPG or WEBP image under 2 MB. It will appear beside Noyra AI on all Gas receipts, including older receipt links.\n\n"
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=_back_to_admin_keyboard("reply_admin:status"),
@@ -14242,9 +14242,9 @@ async def _handle_pending_admin_action(
             image_bytes = buffer.getvalue()
             if not image_bytes or len(image_bytes) > 2_000_000:
                 raise ValueError("Invalid image size.")
-            if image_bytes.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+            if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
                 mime = "image/png"
-            elif image_bytes.startswith(b"\\xff\\xd8\\xff"):
+            elif image_bytes.startswith(b"\xff\\xd8\xff"):
                 mime = "image/jpeg"
             elif image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
                 mime = "image/webp"
