@@ -1,0 +1,29 @@
+import asyncio
+from app import gas_polkadot
+
+class Response:
+    def __init__(self,result): self.result=result
+    def raise_for_status(self): pass
+    def json(self): return {"result":self.result}
+class Client:
+    def __init__(self,*,timeout): self.calls=0
+    async def __aenter__(self): return self
+    async def __aexit__(self,*args): return False
+    async def post(self,url,*,json):
+        method=json["method"]
+        return {"system_chain":Response("Paseo"),"chain_getBlockHash":Response("0x"+"a"*64),
+                "state_getRuntimeVersion":Response({"specVersion":42,"transactionVersion":3})}[method]
+
+def test_polkadot_paseo_probe_is_read_only():
+    result=asyncio.run(gas_polkadot.probe_testnet(client_factory=Client))
+    assert result["chain_name"]=="Paseo" and result["spec_version"]==42
+    assert result["broadcast_enabled"] is False and result["user_purchases_enabled"] is False
+
+def test_polkadot_probe_rejects_mainnet():
+    class Wrong(Client):
+        async def post(self,url,*,json):
+            if json["method"]=="system_chain": return Response("Polkadot")
+            return await super().post(url,json=json)
+    try: asyncio.run(gas_polkadot.probe_testnet(client_factory=Wrong))
+    except RuntimeError as exc: assert "unexpected chain" in str(exc)
+    else: raise AssertionError("mainnet must be rejected")
