@@ -372,6 +372,9 @@ class NearNativeGasAdapter:
             }, environment=environment),
             self._rpc("status", [], environment=environment),
         )
+        permission = access.get("permission")
+        if permission != "FullAccess":
+            raise RuntimeError("The configured NEAR key is not a FullAccess key and cannot send native transfers.")
         nonce = access.get("nonce")
         sync = status.get("sync_info") or {}
         block_hash = str(sync.get("latest_block_hash") or "")
