@@ -768,6 +768,31 @@ async def relock(network: str, environment: str, actor: Any, *, confirm: str, re
     await _force_lock(spec.key, env, actor_id, reason, action="relock")
 
 
+async def set_manual_enabled(network: str, environment: str, actor: Any, enabled: bool) -> None:
+    """Direct Super Admin ON/OFF control for zkSync Era Mainnet only.
+
+    This skips readiness setup and testnet evidence. Normal wallet, RPC, quote,
+    fee, signing and receipt checks remain in the purchase adapter.
+    """
+    actor_id = _require_super_admin(actor)
+    spec, env = spec_for(network), check_environment(environment)
+    if spec.key != "zksync" or env != "mainnet":
+        raise ReadinessError("Manual enable is available only for zkSync Era Mainnet.")
+    enabled = bool(enabled)
+
+    def apply(entry: dict[str, Any]) -> dict[str, Any]:
+        entry["locked"] = not enabled
+        if enabled:
+            entry.update({"unlocked_by": actor_id, "unlocked_at": _now(),
+                          "relock_reason": "", "manual_toggle": True})
+        else:
+            entry.update({"relocked_by": actor_id, "relocked_at": _now(),
+                          "relock_reason": "disabled by Super Admin", "manual_toggle": True})
+        return entry
+
+    await _mutate(spec.key, env, "manual_enable" if enabled else "manual_disable", actor_id, apply)
+
+
 async def _force_lock(network: str, environment: str, actor: Any, reason: str, *, action: str) -> None:
     def apply(entry: dict[str, Any]) -> dict[str, Any]:
         entry.update({"locked": True, "relocked_by": actor, "relocked_at": _now(), "relock_reason": str(reason)[:200]})
