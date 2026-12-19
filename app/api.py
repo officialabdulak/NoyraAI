@@ -28,7 +28,7 @@ async def gas_receipt_branding():
     logo_data_url = await get_bot_setting("gas_receipt_logo_data_url", "")
     return JSONResponse(
         {"ok": True, "logo_data_url": logo_data_url or None},
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+        headers={"Cache-Control": "private, no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache", "Expires": "0"},
     )
 
 
@@ -44,7 +44,10 @@ async def gas_receipt(token: str):
         return JSONResponse({"ok": False, "message": "Receipt is temporarily unavailable."}, status_code=503)
     if not receipt:
         return JSONResponse({"ok": False, "message": "Receipt not found."}, status_code=404)
-    return {"ok": True, "receipt": receipt}
+    return JSONResponse(
+        {"ok": True, "receipt": receipt},
+        headers={"Cache-Control": "private, no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache", "Expires": "0"},
+    )
 
 
 async def _process_volboo_event(transaction_reference: str) -> None:
