@@ -21,14 +21,14 @@ logger = logging.getLogger(__name__)
 
 # Keep provider requests comfortably sized. This is intentionally
 # conservative and can be raised later if the provider account allows it.
-TWITTERAPI_BATCH_SIZE = 50
+X_DATA_BATCH_SIZE = 100
 
 # Multiple fallback batches may run concurrently for very large inputs.
-TWITTERAPI_BATCH_CONCURRENCY = 2
+X_DATA_BATCH_CONCURRENCY = 2
 
 # Temporary provider/network failures should not kill an entire large batch.
-TWITTERAPI_MAX_ATTEMPTS = 3
-TWITTERAPI_RETRY_BASE_SECONDS = 1.0
+X_DATA_MAX_ATTEMPTS = 3
+X_DATA_RETRY_BASE_SECONDS = 1.0
 
 
 @dataclass
@@ -310,6 +310,9 @@ def _normalize_tweet_response(data, requested_ids: set[str]) -> dict[str, dict]:
             "tweet_id": tweet_id,
             "text": tweet_text,
             "username": username,
+            "author_id": str(author.get("id_str") or author.get("id") or item.get("author_id") or item.get("authorId") or ""),
+            "conversation_id": str(item.get("conversation_id") or item.get("conversationId") or tweet_id),
+            "in_reply_to_id": str(item.get("in_reply_to_status_id_str") or item.get("in_reply_to_status_id") or item.get("inReplyToId") or ""),
             "tweet_url": canonical_tweet_url(username, tweet_id),
             "likes": int(item.get("favorite_count") or item.get("likeCount") or item.get("likes") or 0),
             "replies": int(item.get("reply_count") or item.get("replyCount") or item.get("replies") or 0),
