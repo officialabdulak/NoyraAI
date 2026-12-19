@@ -5254,7 +5254,8 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         f"<b>TON Center API Key:</b> {'Saved encrypted' if ton_api_saved else 'Not configured'}\n"
         f"<b>Treasury Address:</b> {'Configured' if treasury_saved else 'Not configured'}\n"
         f"<b>Native Purchases:</b> {'ENABLED' if settings.GAS_NATIVE_PURCHASES_ENABLED else 'DISABLED'}\n"
-        f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n\n"
+        f"<b>Network Mode:</b> {'TESTNET' if settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY else 'MAINNET'}\n"
+        f"<b>Mainnet Broadcasts:</b> {'UNLOCKED' if settings.GAS_MAINNET_BROADCAST_ENABLED else 'LOCKED'}\n\n"
         "Native purchases are disabled by default and use testnet until a Super Admin explicitly switches the network. "
         "The EVM hot-wallet private key is encrypted in Noyra's runtime configuration and is never displayed."
     )
@@ -5348,11 +5349,11 @@ async def admin_gas_mainnet_confirm(call: CallbackQuery):
         return
     await _gas_edit_text(call.message,
         "<b>Switch Gas Purchases to Mainnet?</b>\n\n"
-        "This will use real Ethereum and BNB Smart Chain networks. A confirmed purchase can broadcast a real transaction from the configured EVM hot wallet.\n\n"
-        "Only continue after testnet checks and wallet funding controls are complete.",
+        "This selects Mainnet RPCs for diagnostics. Mainnet broadcasts remain hard-locked in code, even if Native Purchases is toggled on. No real transfer can be sent during this testing phase.\n\n"
+        "Keep the broadcast lock in place until every network has passed its Mainnet checks and you explicitly approve live purchases.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Confirm Mainnet", callback_data="reply_admin:gas_network_mode:mainnet")],
+            [InlineKeyboardButton(style="success", text="Confirm Mainnet Testing Mode", callback_data="reply_admin:gas_network_mode:mainnet")],
             [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:gas_wallets")],
         ]),
     )
