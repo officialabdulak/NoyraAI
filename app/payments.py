@@ -1600,7 +1600,7 @@ class PaymentService:
                 INSERT INTO credit_accounts(
                     telegram_id,balance,purchased_balance,giftable_balance
                 )
-                VALUES($1,$2,$2,CASE WHEN $3 THEN 0 ELSE $2 END)
+                VALUES($1,$2::BIGINT,$2::BIGINT,CASE WHEN $3 THEN 0::BIGINT ELSE $2::BIGINT END)
                 ON CONFLICT(telegram_id) DO UPDATE
                 SET balance=credit_accounts.balance+EXCLUDED.balance,
                     purchased_balance=credit_accounts.purchased_balance+EXCLUDED.purchased_balance,
