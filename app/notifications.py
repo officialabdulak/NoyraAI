@@ -696,16 +696,68 @@ async def send_credit_bonus_campaign_broadcast(bot, *, period_key: str) -> dict[
     return {"sent": sent, "failed": failed, "skipped": skipped}
 
 
-async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
-    active = await pool().fetchval(
-        """SELECT EXISTS(
-             SELECT 1 FROM bot_settings
-             WHERE key='credit_purchase_bonus_50_started_at'
-               AND NOW() < value::timestamptz + INTERVAL '72 hours'
-           )"""
+async def _send_credit_bonus_campaign_reminder(
+    bot, *, period_key: str, hours_left: int
+) -> dict[str, int]:
+    bot = BlockedUserCleanupBot(bot)
+    users = await pool().fetch(
+        "SELECT telegram_id FROM user_accounts WHERE account_status='active' ORDER BY telegram_id"
     )
-    if not active:
+    sent = failed = skipped = 0
+    message = (
+        f"🎉 <b>50% Credit Bonus — {hours_left} Hours Left!</b>\n\n"
+        f"Get 50% extra credits on every purchase for the next {hours_left} hours.\n\n"
+        "Bonus credits are for <b>replies only</b>, not "
+        "<b>𝕏 Boost / 𝕏 Views</b>."
+    )
+    keyboard = _credit_bonus_campaign_keyboard()
+    for row in users:
+        uid = int(row["telegram_id"])
+        claimed = await pool().fetchval(
+            """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
+               VALUES($1,'credit_purchase_bonus_50',$2) ON CONFLICT DO NOTHING RETURNING telegram_id""",
+            uid, period_key,
+        )
+        if claimed is None:
+            skipped += 1
+            continue
+        try:
+            await bot.send_message(uid, message, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            await pool().execute(
+                """UPDATE notification_deliveries SET sent_at=NOW()
+                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_50' AND period_key=$2""",
+                uid, period_key,
+            )
+            sent += 1
+        except Exception:
+            failed += 1
+            logger.info("[NOTIFICATIONS] Purchased-credit bonus reminder failed for %s", uid, exc_info=True)
+            await pool().execute(
+                """DELETE FROM notification_deliveries
+                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_50' AND period_key=$2""",
+                uid, period_key,
+            )
+        await asyncio.sleep(SEND_DELAY_SECONDS)
+    logger.info(
+        "[NOTIFICATIONS] Credit bonus reminder period=%s sent=%s failed=%s skipped=%s",
+        period_key, sent, failed, skipped,
+    )
+    return {"sent": sent, "failed": failed, "skipped": skipped}
+
+
+async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
+    started_at = await pool().fetchval(
+        """SELECT value::timestamptz FROM bot_settings
+           WHERE key='credit_purchase_bonus_50_started_at'"""
+    )
+    if not started_at:
         return
+    if started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    elapsed = now - started_at
+    if elapsed >= timedelta(hours=72):
+        return
+
     launch_claim = await pool().fetchval(
         """INSERT INTO bot_settings(key,value,updated_at)
            VALUES('credit_purchase_bonus_50_broadcast_done','true',NOW())
@@ -715,6 +767,22 @@ async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
         await send_credit_bonus_campaign_broadcast(
             bot, period_key="credit_purchase_bonus_50:launch"
         )
+
+    # If the worker was offline across more than one reminder point, send
+    # only the latest relevant reminder rather than a burst of stale notices.
+    if elapsed >= timedelta(hours=60):
+        hours_left = 12
+    elif elapsed >= timedelta(hours=48):
+        hours_left = 24
+    elif elapsed >= timedelta(hours=24):
+        hours_left = 48
+    else:
+        return
+    await _send_credit_bonus_campaign_reminder(
+        bot,
+        period_key=f"credit_purchase_bonus_50:reminder:{hours_left}h",
+        hours_left=hours_left,
+    )
 
 
 async def _send_missed_50_credit_regift_notices(bot, now: datetime) -> dict[str, int]:
