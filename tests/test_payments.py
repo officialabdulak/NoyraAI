@@ -508,3 +508,10 @@ def test_sweep_audit_checks_receipt_and_matching_transfer_amount(monkeypatch):
     assert result["verified"] == 1
     assert result["missing_matching_transfer"] == 1
     assert result["missing_sweep_hash"] == 1
+
+
+def test_verified_credit_wallet_upsert_explicitly_casts_bigint_parameters():
+    import inspect
+
+    source = inspect.getsource(PaymentService._credit_verified_payment)
+    assert "VALUES($1,$2::BIGINT,$2::BIGINT,CASE WHEN $3 THEN 0::BIGINT ELSE $2::BIGINT END)" in source
