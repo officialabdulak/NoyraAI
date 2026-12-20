@@ -16538,7 +16538,7 @@ async def _send_link_batch_summary(
             "",
             f"Starting balance: <code>{before:,}</code>",
             f"Credits used: <code>{spent:,}</code>",
-            f"Cost per reply: <code>{per_reply:,}</code>",
+            f"Cost per reply: 💳 <code>{per_reply:,}</code>",
             f"Remaining balance: <code>{after:,}</code>",
         ])
 
