@@ -65,3 +65,19 @@ def test_reply_spend_refuses_when_all_reply_eligible_pools_are_insufficient():
         paid_balance=5,
         giftable_balance=4,
     ) is None
+
+
+def test_purchase_credit_bonus_is_50_percent_and_rounds_down():
+    from app.credit_pools import calculate_purchase_bonus
+
+    assert calculate_purchase_bonus(100) == 50
+    assert calculate_purchase_bonus(101) == 50
+    assert calculate_purchase_bonus(1) == 0
+    assert calculate_purchase_bonus(0) == 0
+
+
+def test_purchase_credit_bonus_supports_explicit_percentage():
+    from app.credit_pools import calculate_purchase_bonus
+
+    assert calculate_purchase_bonus(1000, 50) == 500
+    assert calculate_purchase_bonus(1000, 25) == 250

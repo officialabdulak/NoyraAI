@@ -37,6 +37,7 @@ from .maintenance import maintenance_blocks_generation
 from .telegram_formatting import normalize_telegram_newlines
 from .db import pool
 from .credit_pricing import is_credit_purchase_whitelisted
+from .credit_pools import calculate_purchase_bonus
 from .feature_vote import router as feature_vote_router
 
 from . import repository
@@ -2754,9 +2755,11 @@ def _payment_checkout_text(intent: dict, *, status: str | None = None) -> str:
         checkout_label = f"<code>{plan_label} Subscription · Order Expires in {expiry_label}</code>"
     else:
         checkout_label = f"<code>Credit Purchase · 💳 {int(intent['credits']):,} credits</code>\n<code>Order Expires in {expiry_label}</code>"
+    lines.extend(["<code>Crypto Pay</code>", checkout_label])
+    bonus = int(intent.get("bonus_credits") or 0)
+    if purpose == "credits" and bonus > 0:
+        lines.append(f"<b>50% Bonus:</b> <b>+{bonus:,} G•C</b>")
     lines.extend([
-        "<code>Crypto Pay</code>",
-        checkout_label,
         "",
         f"<b>Amount:</b> <code>{html.escape(amount_label)}</code>",
         f"<b>Network:</b> <code>{html.escape(str(intent['network_name']))}</code>",
@@ -2796,6 +2799,9 @@ async def _show_active_payment(
             callback_data="credits:open",
         )
     ])
+    intent = dict(intent)
+    if str(intent.get("purpose") or "credits") == "credits":
+        intent["bonus_credits"] = await _credit_purchase_bonus_amount(int(intent.get("credits") or 0))
     await call.message.edit_text(
         _payment_checkout_text(intent, status=status),
         parse_mode=ParseMode.HTML,
@@ -2804,19 +2810,24 @@ async def _show_active_payment(
     )
 
 
-CREDIT_BONUS_PROMO_START = datetime(2026, 12, 5, tzinfo=timezone.utc)
-CREDIT_BONUS_PROMO_END = datetime(2026, 12, 11, tzinfo=timezone.utc)
+async def _credit_purchase_bonus_amount(credits: int) -> int:
+    active = await pool().fetchval(
+        """SELECT EXISTS(
+             SELECT 1 FROM bot_settings
+             WHERE key='credit_purchase_bonus_50_started_at'
+               AND NOW() < value::timestamptz + INTERVAL '72 hours'
+           )"""
+    )
+    return calculate_purchase_bonus(credits, 50) if active else 0
 
 
-def _credit_purchase_promo_text(credits: int) -> str:
-    now = datetime.now(timezone.utc)
-    if CREDIT_BONUS_PROMO_START <= now < CREDIT_BONUS_PROMO_END:
-        bonus = int(credits) * 25 // 100
-        return (
-            f"\n\n<b>7-Day Credit Bonus: +{bonus:,} credits (25%)</b>"
-            f"\n<b>Total after purchase:</b> {int(credits) + bonus:,} credits"
-        )
-    return ""
+def _credit_purchase_promo_text(credits: int, bonus: int = 0) -> str:
+    if int(bonus) <= 0:
+        return ""
+    return (
+        f"\n\n<b>50% Credit Bonus: +{int(bonus):,} G•C</b>"
+        f"\n<b>Total after purchase:</b> {int(credits) + int(bonus):,} credits"
+    )
 
 
 def _payment_method_keyboard_rows(
@@ -2905,8 +2916,9 @@ async def _show_crypto_payment_methods(
         return
     rows = _payment_method_keyboard_rows(methods, credits)
     rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")])
+    bonus = await _credit_purchase_bonus_amount(credits)
     promo_text = (
-        _credit_purchase_promo_text(credits)
+        _credit_purchase_promo_text(credits, bonus)
         .replace("<b>", "")
         .replace("</b>", "")
     )
@@ -2928,9 +2940,10 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
         if active_intent:
             await _show_active_payment(call, active_intent)
             return
+    bonus = await _credit_purchase_bonus_amount(credits)
     await call.message.edit_text(
         f"<code>Choose payment method</code>\n\n<code>Purchase: 💳 {credits:,} credits</code>"
-        + _credit_purchase_promo_text(credits),
+        + _credit_purchase_promo_text(credits, bonus),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
@@ -3121,9 +3134,10 @@ async def credits_choose_naira(call: CallbackQuery):
     except (PaystackError, ValueError) as exc:
         await call.answer(str(exc)[:180], show_alert=True)
         return
+    bonus = await _credit_purchase_bonus_amount(credits)
     if checkout.get("checkout_type") == "hosted":
         promo_text = (
-            _credit_purchase_promo_text(credits)
+            _credit_purchase_promo_text(credits, bonus)
             .replace("<b>", "")
             .replace("</b>", "")
         )
@@ -3154,7 +3168,7 @@ async def credits_choose_naira(call: CallbackQuery):
             f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code>\n\n"
             f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n"
             "<code>Do not transfer after expiry.</code>"
-            + _credit_purchase_promo_text(credits)
+            + _credit_purchase_promo_text(credits, bonus)
         )
         checkout_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
@@ -4662,6 +4676,7 @@ async def credits_method(call: CallbackQuery):
             "network_name": method["network_name"],
             "token_symbol": method["token_symbol"],
             "explorer_url": method["explorer_url"],
+            "bonus_credits": await _credit_purchase_bonus_amount(credits),
         }
         await call.message.edit_text(
             _payment_checkout_text(checkout_intent),
@@ -4827,6 +4842,9 @@ async def credits_check_payment(call: CallbackQuery):
         else int(intent.get("credits") or 0),
     )
 
+    intent = dict(intent)
+    if str(intent.get("purpose") or "credits") == "credits":
+        intent["bonus_credits"] = await _credit_purchase_bonus_amount(int(intent.get("credits") or 0))
     checkout_details = _payment_checkout_text(intent)
     await call.answer()
     await call.message.edit_text(
@@ -4882,10 +4900,26 @@ async def credits_check_payment(call: CallbackQuery):
             )
         else:
             credits = int(result.get("credits", 0))
-            success_text = (
-                "<b>Payment successful!</b>\n\n"
-                f"<b>{credits:,} credits</b> added to your account.{amount_line}"
-            )
+            bonus_credits = int(await pool().fetchval(
+                """SELECT COALESCE(SUM(cl.amount),0)
+                   FROM payments p
+                   JOIN credit_ledger cl
+                     ON cl.reference='credit-purchase-bonus-50:payment:' || p.tx_hash
+                   WHERE p.intent_id=$1""",
+                intent_id,
+            ) or 0)
+            if bonus_credits > 0:
+                success_text = (
+                    "<b>Payment successful!</b>\n\n"
+                    f"<b>Purchased:</b> {credits:,} credits\n"
+                    f"<b>50% Bonus:</b> +{bonus_credits:,} G•C\n"
+                    f"<b>Total credited:</b> {credits + bonus_credits:,} credits{amount_line}"
+                )
+            else:
+                success_text = (
+                    "<b>Payment successful!</b>\n\n"
+                    f"<b>{credits:,} credits</b> added to your account.{amount_line}"
+                )
         await call.message.edit_text(
             success_text,
             parse_mode=ParseMode.HTML,
@@ -19518,7 +19552,7 @@ async def generate_from_text(
         await message.bot.edit_message_text(
             f"<code>Choose payment method</code>\n\n"
             f"<code>Purchase: 💳 {credits:,} credits</code>"
-            + _credit_purchase_promo_text(credits),
+            + _credit_purchase_promo_text(credits, await _credit_purchase_bonus_amount(credits)),
             chat_id=chat_id,
             message_id=message_id,
             parse_mode=ParseMode.HTML,

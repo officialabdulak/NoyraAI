@@ -565,11 +565,20 @@ class VolbooService:
                     except Exception:
                         logger.warning("[VOLBOO] Could not notify admin %s", admin_id, exc_info=True)
             else:
+                bonus_row = await pool().fetchrow(
+                    "SELECT COALESCE(SUM(amount),0) AS bonus FROM credit_ledger WHERE reference=$1",
+                    f"credit-purchase-bonus-50:payment:{transaction_ref}",
+                )
+                bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
+                bonus_line = f"50% Bonus: <b>+{bonus:,} G•C</b>\n" if bonus > 0 else ""
+                total_credits = credits + bonus
                 await bot.send_message(
                     user_id,
                     f"<b>Naira payment received</b>\n\n"
                     f"Amount: <b>₦{amount:,.2f}</b>\n"
                     f"Credits added: <b>{credits:,}</b>\n"
+                    f"{bonus_line}"
+                    f"Total credited: <b>{total_credits:,}</b>\n"
                     f"Reference: <code>{transaction_ref}</code>",
                     parse_mode="HTML",
                 )

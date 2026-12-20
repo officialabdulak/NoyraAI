@@ -715,10 +715,10 @@ class PaystackService:
                 credits = int(claimed["credits"] or 0)
                 bonus_row = await pool().fetchrow(
                     "SELECT COALESCE(SUM(amount),0) AS bonus FROM credit_ledger WHERE reference=$1",
-                    f"credit-bonus-7d:payment:{reference}",
+                    f"credit-purchase-bonus-50:payment:{reference}",
                 )
                 bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
-                bonus_line = f"7-Day Bonus: <b>+{bonus:,} credits</b>\n" if bonus > 0 else ""
+                bonus_line = f"50% Bonus: <b>+{bonus:,} G•C</b>\n" if bonus > 0 else ""
                 message = (
                     "<b>✓ Successful Purchase</b>\n\n"
                     "Your Naira Pay payment has been received successfully.\n\n"

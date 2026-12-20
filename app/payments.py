@@ -21,6 +21,7 @@ from web3.logs import DISCARD
 from .config import get_settings
 from .db import pool
 from .credit_pricing import credit_purchase_usd_per_credit
+from .credit_pools import calculate_purchase_bonus
 from .gas import GasError, gas_service, normalize_usd
 
 logger = logging.getLogger(__name__)
@@ -1609,12 +1610,16 @@ class PaymentService:
                 int(intent["telegram_id"]), int(credits),
                 bool(intent.get("credit_purchase_whitelisted", False)),
             )
-            # Seven-day campaign bonus is G•C: reply-only, never P•C or giftable.
-            campaign_start = datetime(2026, 12, 5, tzinfo=timezone.utc)
-            campaign_end = datetime(2026, 12, 11, tzinfo=timezone.utc)
-            campaign_now = datetime.now(timezone.utc)
-            if campaign_start <= campaign_now < campaign_end:
-                bonus = int(credits) * 25 // 100
+            # Campaign bonus is G•C: reply-only, never P•C or giftable.
+            campaign_active = await conn.fetchval(
+                """SELECT EXISTS(
+                     SELECT 1 FROM bot_settings
+                     WHERE key='credit_purchase_bonus_50_started_at'
+                       AND NOW() < value::timestamptz + INTERVAL '72 hours'
+                   )"""
+            )
+            if campaign_active:
+                bonus = calculate_purchase_bonus(int(credits), 50)
                 if bonus > 0:
                     bonus_entry = await conn.fetchrow(
                         """
@@ -1624,10 +1629,12 @@ class PaymentService:
                         ON CONFLICT(reference) DO NOTHING RETURNING id
                         """,
                         int(intent["telegram_id"]), bonus,
-                        f"credit-bonus-7d:payment:{tx_hash}",
-                        f"7-day campaign 25% purchased-credit bonus ({credits} purchased)",
-                        json.dumps({"source":"credit_bonus_7d_admin_purchase","campaign":"credit_bonus_7d","percent":25,
-                                    "purchase_credits":int(credits),"payment_tx_hash":tx_hash}),
+                        f"credit-purchase-bonus-50:payment:{tx_hash}",
+                        f"3-day 50% purchased-credit bonus ({credits} purchased; reply-only)",
+                        json.dumps({"source":"credit_purchase_bonus_50_reply_only",
+                                    "campaign":"credit_purchase_bonus_50","percent":50,
+                                    "purchase_credits":int(credits),"payment_tx_hash":tx_hash,
+                                    "reply_only":True}),
                     )
                     if bonus_entry:
                         await conn.execute(
@@ -2376,10 +2383,10 @@ class PaymentService:
                 credits = int(row["credited_credits"] or row["credits"] or 0)
                 bonus_row = await pool().fetchrow(
                     "SELECT COALESCE(SUM(amount),0) AS bonus FROM credit_ledger WHERE reference=$1",
-                    f"credit-bonus-7d:payment:{row['tx_hash']}",
+                    f"credit-purchase-bonus-50:payment:{row['tx_hash']}",
                 )
                 bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
-                bonus_line = f"7-Day Bonus: <b>+{bonus:,} credits</b>\n" if bonus > 0 else ""
+                bonus_line = f"50% Bonus: <b>+{bonus:,} G•C</b>\n" if bonus > 0 else ""
                 message = (
                     "<b>✓ Successful Purchase</b>\n\n"
                     "Your Crypto Pay payment has been received successfully.\n\n"
