@@ -705,8 +705,8 @@ async def _send_credit_bonus_campaign_reminder(
     )
     sent = failed = skipped = 0
     message = (
-        f"🎉 <b>50% Credit Bonus — {hours_left} Hours Left!</b>\\n\\n"
-        f"Get 50% extra credits on every purchase for the next {hours_left} hours.\\n\\n"
+        f"🎉 <b>50% Credit Bonus — {hours_left} Hours Left!</b>\n\n"
+        f"Get 50% extra credits on every purchase for the next {hours_left} hours.\n\n"
         "Bonus credits are for <b>replies only</b>, not "
         "<b>𝕏 Boost / 𝕏 Views</b>."
     )
