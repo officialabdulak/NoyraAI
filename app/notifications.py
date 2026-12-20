@@ -644,10 +644,9 @@ async def _deliver_due(bot, now: datetime) -> None:
 
 def _credit_bonus_campaign_message() -> str:
     return (
-        "🎉 <b>3-Day Purchased Credit Bonus</b>\\n\\n"
-        "Purchase credits during this 72-hour campaign and receive an extra "
-        "<b>50% bonus</b>.\\n\\n"
-        "Bonus credits are for <b>replies only</b> and cannot be used for "
+        "🎉 <b>50% Credit Bonus — 3 Days!</b>\n\n"
+        "Get 50% extra credits on every purchase for the next 72 hours.\n\n"
+        "Bonus credits are for <b>replies only</b>, not "
         "<b>𝕏 Boost / 𝕏 Views</b>."
     )
 
