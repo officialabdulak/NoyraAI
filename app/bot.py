@@ -18506,15 +18506,15 @@ async def _handle_link_batch(
 
                 if pending_generation:
                     async with _typing_action(message.bot, message.chat.id):
-                    (
-                        newly_generated,
-                        generation_not_processed,
-                    ) = await _generate_batch_with_retries(
-                        telegram_id=telegram_id,
-                        valid=pending_generation,
-                        role=role,
-                        on_done=on_generation_done,
-                    )
+                        (
+                            newly_generated,
+                            generation_not_processed,
+                        ) = await _generate_batch_with_retries(
+                            telegram_id=telegram_id,
+                            valid=pending_generation,
+                            role=role,
+                            on_done=on_generation_done,
+                        )
                     generated_by_index.update(newly_generated)
 
             if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true" or maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
