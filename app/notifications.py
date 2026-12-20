@@ -768,18 +768,21 @@ async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
             bot, period_key="credit_purchase_bonus_50:launch"
         )
 
-    reminders = (
-        (timedelta(hours=24), 48),
-        (timedelta(hours=48), 24),
-        (timedelta(hours=60), 12),
+    # If the worker was offline across more than one reminder point, send
+    # only the latest relevant reminder rather than a burst of stale notices.
+    if elapsed >= timedelta(hours=60):
+        hours_left = 12
+    elif elapsed >= timedelta(hours=48):
+        hours_left = 24
+    elif elapsed >= timedelta(hours=24):
+        hours_left = 48
+    else:
+        return
+    await _send_credit_bonus_campaign_reminder(
+        bot,
+        period_key=f"credit_purchase_bonus_50:reminder:{hours_left}h",
+        hours_left=hours_left,
     )
-    for elapsed_at, hours_left in reminders:
-        if elapsed >= elapsed_at:
-            await _send_credit_bonus_campaign_reminder(
-                bot,
-                period_key=f"credit_purchase_bonus_50:reminder:{hours_left}h",
-                hours_left=hours_left,
-            )
 
 
 async def _send_missed_50_credit_regift_notices(bot, now: datetime) -> dict[str, int]:
