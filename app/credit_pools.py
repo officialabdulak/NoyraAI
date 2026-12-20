@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 
+def calculate_purchase_bonus(purchased_credits: int, percent: int = 50) -> int:
+    """Return whole reply-only bonus credits, rounding down."""
+    return max(0, int(purchased_credits)) * max(0, int(percent)) // 100
+
+
 def allocate_reply_spend(
     amount: int,
     daily_remaining: int,
