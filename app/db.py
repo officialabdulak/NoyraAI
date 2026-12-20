@@ -78,6 +78,11 @@ CREATE TABLE IF NOT EXISTS bot_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Start the 72-hour purchased-credit bonus once, at the first production migration.
+INSERT INTO bot_settings(key,value)
+VALUES('credit_purchase_bonus_50_started_at',NOW()::text)
+ON CONFLICT(key) DO NOTHING;
+
 INSERT INTO bot_settings(key, value)
 VALUES('creator_external_replies', 'false')
 ON CONFLICT(key) DO NOTHING;
