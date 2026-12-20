@@ -16,7 +16,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from .config import get_settings
 from .db import pool
-from .credit_pricing import is_credit_purchase_whitelisted
+from .credit_pricing import is_credit_purchase_bonus_campaign_active, is_credit_purchase_whitelisted
 from .payments import payment_service
 from . import subscriptions
 
@@ -360,6 +360,7 @@ class VolbooService:
         )
         whitelist_snapshot = (
             await is_credit_purchase_whitelisted(int(account_snapshot["telegram_id"]))
+            and not await is_credit_purchase_bonus_campaign_active()
             if account_snapshot else None
         )
         inserted = await pool().fetchrow(
