@@ -130,6 +130,35 @@ def _maintenance_navigation_keyboard() -> InlineKeyboardMarkup:
 logger = logging.getLogger(__name__)
 
 
+@asynccontextmanager
+async def _typing_action(bot, chat_id: int):
+    """Keep Telegram's native typing indicator visible during reply generation."""
+    stopped = asyncio.Event()
+
+    async def refresh_typing() -> None:
+        while not stopped.is_set():
+            try:
+                await bot.send_chat_action(chat_id=chat_id, action="typing")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug("[TELEGRAM] Could not refresh typing indicator", exc_info=True)
+            try:
+                await asyncio.wait_for(stopped.wait(), timeout=4)
+            except asyncio.TimeoutError:
+                pass
+
+    task = asyncio.create_task(refresh_typing(), name=f"noyra-typing-{chat_id}")
+    try:
+        yield
+    finally:
+        stopped.set()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 async def _notify_super_admin_new_order(
     bot, *, username: str | None, service: str, order_id: str,
     post_url: str, quantity: int, unit: str, credits: int, status: str = "Processing",
@@ -1911,11 +1940,12 @@ async def _regenerate_review_batch(call: CallbackQuery, items: dict[str, dict], 
                     failed[tweet_id] = item
                     continue
                 try:
-                    generated = await generate_reply(
-                        telegram_id=telegram_id,
-                        tweet=resolved.as_dict(),
-                        role=role,
-                    )
+                    async with _typing_action(call.bot, call.message.chat.id):
+                        generated = await generate_reply(
+                            telegram_id=telegram_id,
+                            tweet=resolved.as_dict(),
+                            role=role,
+                        )
                     delivered_replies.append(generated)
                     blocks.append(_result_block(resolved, generated, number=len(blocks) + 1))
                 except Exception:
@@ -11207,11 +11237,12 @@ async def link_review_action(call: CallbackQuery):
                             str(resolved or "This X post could not be retrieved. The option remains available.")
                         )
                     else:
-                        generated = await generate_reply(
-                            telegram_id=call.from_user.id,
-                            tweet=resolved.as_dict(),
-                            role=role,
-                        )
+                        async with _typing_action(call.bot, call.message.chat.id):
+                            generated = await generate_reply(
+                                telegram_id=call.from_user.id,
+                                tweet=resolved.as_dict(),
+                                role=role,
+                            )
                         await call.message.answer(
                             _result_block(resolved, generated),
                             parse_mode=ParseMode.HTML,
@@ -17208,11 +17239,12 @@ async def _handle_single_non_link(
 
         resolved = await resolve_input(text, role=role)
         try:
-            generated = await generate_reply(
-                telegram_id=telegram_id,
-                tweet=resolved.as_dict(),
-                role=role,
-            )
+            async with _typing_action(message.bot, message.chat.id):
+                generated = await generate_reply(
+                    telegram_id=telegram_id,
+                    tweet=resolved.as_dict(),
+                    role=role,
+                )
         except RuntimeError as exc:
             paused = (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true"
             if paused or "temporarily paused" in str(exc).lower():
@@ -18473,6 +18505,7 @@ async def _handle_link_batch(
                         pending_generation.append((original_index, resolved))
 
                 if pending_generation:
+                    async with _typing_action(message.bot, message.chat.id):
                     (
                         newly_generated,
                         generation_not_processed,
