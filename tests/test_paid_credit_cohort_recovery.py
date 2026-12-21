@@ -106,3 +106,18 @@ def test_super_admin_overview_reconciles_wallet_pools_before_reporting():
     assert "SELECT telegram_id FROM credit_accounts ORDER BY telegram_id" in overview_sql
     assert "await _reconcile_purchased_balance(conn, int(account_row[\"telegram_id\"]))" in overview_sql
     assert "GREATEST(w.wallet_balance-w.paid,0) AS bonus" in overview_sql
+
+
+def test_x_boost_likes_and_bookmarks_do_not_double_deduct_purchased_balance():
+    for module in ("app/likes.py", "app/bookmarks.py"):
+        source = Path(module).read_text()
+        reserve_start = source.index("async def reserve_order")
+        reserve_end = source.index("\n\nasync def ", reserve_start + 1)
+        reserve_sql = source[reserve_start:reserve_end]
+
+        # The ledger trigger consumes purchased_credits_used. The reservation
+        # must not also subtract purchased_balance directly.
+        assert "purchased_credits_used" in reserve_sql
+        assert "purchased_balance=GREATEST(0,purchased_balance-$2)" not in reserve_sql
+        assert "balance=balance-$2" in reserve_sql
+        assert "giftable_balance=GREATEST(0,giftable_balance-$3)" in reserve_sql
