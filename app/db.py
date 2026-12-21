@@ -897,7 +897,13 @@ WITH paid_evidence AS (
         ca.telegram_id,
         COALESCE(a.paid_after,0) AS paid_baseline,
         COALESCE((
-            SELECT SUM(cl.amount)
+            SELECT SUM(
+                CASE
+                    WHEN cl.reference LIKE 'gift-reverse:%'
+                        THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                    ELSE cl.amount
+                END
+            )
             FROM credit_ledger cl
             WHERE cl.telegram_id=ca.telegram_id
               AND cl.created_at > COALESCE(a.migrated_at,'-infinity'::timestamptz)
@@ -905,6 +911,7 @@ WITH paid_evidence AS (
               AND (
                   cl.metadata->>'source'='admin_purchase'
                   OR cl.reference LIKE 'gift-claim:%'
+                  OR cl.reference LIKE 'gift-reverse:%'
                   OR cl.metadata->>'source' IN (
                       'x_views_refund','x_bookmarks_refund',
                       'x_repost_refund','x_likes_refund'
