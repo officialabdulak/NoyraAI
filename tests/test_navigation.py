@@ -27,6 +27,14 @@ def test_each_reusable_screen_keyboard_declares_its_parent():
     assert _back_button(bot._manage_admins_keyboard()) == "reply_admin:status"
 
 
+def test_dashboard_labels_wallet_balance_as_total_credits():
+    source = inspect.getsource(bot._user_dashboard_text)
+
+    assert "<b>Total credits:</b>" in source
+    assert "<b>Purchased credits:</b>" not in source
+    assert "<b>Balance:</b>" not in source
+
+
 def test_dashboard_callback_has_one_owner_and_payment_back_route_exists():
     source = inspect.getsource(bot)
 
