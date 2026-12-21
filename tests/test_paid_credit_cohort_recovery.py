@@ -94,3 +94,15 @@ def test_live_paid_balance_reconciliation_locks_wallet_before_ledger_snapshot():
     snapshot = reconcile_sql.index("paid_pool AS")
     assert lock < snapshot
     assert "x_likes_refund" in reconcile_sql
+
+
+
+def test_super_admin_overview_reconciles_wallet_pools_before_reporting():
+    repository_sql = Path("app/repository.py").read_text()
+    start = repository_sql.rindex("async def get_super_admin_credit_overview")
+    end = repository_sql.index("\n\nasync def get_referral_stats", start)
+    overview_sql = repository_sql[start:end]
+
+    assert "SELECT telegram_id FROM credit_accounts ORDER BY telegram_id" in overview_sql
+    assert "await _reconcile_purchased_balance(conn, int(account_row[\"telegram_id\"]))" in overview_sql
+    assert "GREATEST(w.wallet_balance-w.paid,0) AS bonus" in overview_sql
