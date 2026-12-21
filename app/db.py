@@ -1696,6 +1696,40 @@ ON gas_purchase_quotes(status, updated_at)
 WHERE status IN ('reserved','broadcast');
 
 
+-- Read-only wallet reconciliation. Daily/trial allowances are consumed before
+-- wallet credits, but their debit amounts are recorded in credit_ledger.amount.
+-- Add those allowance portions back when comparing the persistent wallet.
+-- Keep allowance usage visible as separate audit metrics.
+CREATE OR REPLACE VIEW credit_wallet_reconciliation AS
+WITH ledger_totals AS (
+    SELECT
+        telegram_id,
+        SUM(
+            amount
+            + CASE WHEN entry_type = 'debit' THEN
+                COALESCE((metadata->>'daily_credits_used')::BIGINT, 0)
+                + COALESCE((metadata->>'trial_credits_used')::BIGINT, 0)
+              ELSE 0 END
+        )::BIGINT AS wallet_ledger_net,
+        SUM(COALESCE((metadata->>'daily_credits_used')::BIGINT, 0))::BIGINT
+            AS daily_credits_used,
+        SUM(COALESCE((metadata->>'trial_credits_used')::BIGINT, 0))::BIGINT
+            AS trial_credits_used
+    FROM credit_ledger
+    GROUP BY telegram_id
+)
+SELECT
+    ca.telegram_id,
+    ca.balance AS wallet_balance,
+    COALESCE(lt.wallet_ledger_net, 0)::BIGINT AS wallet_ledger_net,
+    (ca.balance - COALESCE(lt.wallet_ledger_net, 0))::BIGINT AS difference,
+    COALESCE(lt.daily_credits_used, 0)::BIGINT AS daily_credits_used,
+    COALESCE(lt.trial_credits_used, 0)::BIGINT AS trial_credits_used,
+    (ca.balance = COALESCE(lt.wallet_ledger_net, 0)) AS reconciled
+FROM credit_accounts ca
+LEFT JOIN ledger_totals lt ON lt.telegram_id = ca.telegram_id;
+
+
 """
 
 
