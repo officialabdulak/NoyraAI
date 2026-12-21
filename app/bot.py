@@ -1667,7 +1667,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     )
     daily_remaining = min(daily_limit, max(0, int(balances.get("daily") or 0)))
     daily_allowance_value = (
-        f"<b>Daily allowance:</b> <code>{daily_remaining:,}/{daily_limit:,}</code> "
+        f"<b>Daily Free:</b> <code>{daily_remaining:,}/{daily_limit:,}</code> "
         f"<code>(resets at 00:00 UTC)</code>\n\n"
     )
     wallet_lines = (

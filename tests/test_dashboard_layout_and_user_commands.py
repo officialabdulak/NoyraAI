@@ -35,3 +35,14 @@ def test_help_is_registered_and_sendvote_is_not_in_telegram_command_menu():
     assert 'BotCommand(command="sendvote"' not in command_block
     assert '@router.message(Command("help"))' in bot_source
     assert '@router.message(Command("sendvote"))' in (ROOT / "app" / "feature_vote.py").read_text()
+
+
+
+def test_dashboard_uses_daily_free_label():
+    source = (ROOT / "app" / "bot.py").read_text()
+    start = source.index("async def _user_dashboard_text(")
+    end = source.index("\n\n@router.callback_query", start)
+    dashboard = source[start:end]
+
+    assert '<b>Daily Free:</b>' in dashboard
+    assert '<b>Daily allowance:</b>' not in dashboard
