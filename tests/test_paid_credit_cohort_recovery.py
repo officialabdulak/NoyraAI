@@ -91,6 +91,6 @@ def test_live_paid_balance_reconciliation_locks_wallet_before_ledger_snapshot():
     reconcile_sql = repository_sql[start:end]
 
     lock = reconcile_sql.index("FOR UPDATE")
-    snapshot = reconcile_sql.index("WITH paid_pool")
+    snapshot = reconcile_sql.index("paid_pool AS")
     assert lock < snapshot
     assert "x_likes_refund" in reconcile_sql
