@@ -85,7 +85,7 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
             await conn.execute(
                 """UPDATE credit_accounts
                    SET balance=balance-$2,
-                       purchased_balance=GREATEST(0,purchased_balance-$2),
+                       -- The credit-ledger trigger owns purchased_balance updates.
                        giftable_balance=GREATEST(0,giftable_balance-$3),
                        updated_at=NOW()
                    WHERE telegram_id=$1""",
