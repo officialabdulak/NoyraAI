@@ -14,8 +14,11 @@ def test_paid_credit_recovery_uses_all_user_payment_and_admin_grant_evidence():
     assert "p.telegram_id=ca.telegram_id" in db_sql
     assert "p.credited_credits" in db_sql
     assert "cl.metadata->>'source'='admin_purchase'" in db_sql
-    assert "COALESCE(a.paid_after,0)" in db_sql
-    assert "a.paid_before" not in db_sql
+    start = db_sql.index("-- Cohort-wide paid-credit recovery")
+    end = db_sql.index("-- giftable_balance is a subset of P•C", start)
+    recovery_sql = db_sql[start:end]
+    assert "COALESCE(a.paid_after,0)" in recovery_sql
+    assert "a.paid_before" not in recovery_sql
 
 
 def test_live_paid_balance_reconciliation_uses_post_migration_paid_baseline():
