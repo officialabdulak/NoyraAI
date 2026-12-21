@@ -6672,6 +6672,7 @@ async def x_premium_open(call: CallbackQuery):
         "<code>Get 𝕏 Premium for $4</code>\n\n"
         "Contact <a href=\"https://t.me/Oaaketh\">@Oaaketh</a> to get yours.",
         parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
                 InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
