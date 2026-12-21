@@ -204,7 +204,7 @@ def _quote_row(status="quoted", expires_in_seconds=60, total="10.20000000"):
         "status": status,
         "expires_at": datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds),
         "session_id": __import__("uuid").uuid4(),
-        "session_expires_at": datetime.now(timezone.utc) + timedelta(minutes=15),
+        "session_expires_at": datetime.now(timezone.utc) + timedelta(minutes=5),
     }
 
 

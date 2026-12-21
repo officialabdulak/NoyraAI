@@ -10231,7 +10231,7 @@ async def _refresh_native_gas_quote_session(
                     await _gas_bot_edit_message_text(
                         bot,
                         "<b>Gas quote expired</b>\n\n"
-                        "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
+                        "This 5-minute quote session has ended. Start a new purchase to get a fresh quote.",
                         chat_id=chat_id, message_id=message_id,
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -10314,7 +10314,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
         await _gas_edit_text(
             call.message,
             "<b>Gas quote expired</b>\n\n"
-            "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
+            "This 5-minute quote session has ended. Start a new purchase to get a fresh quote.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
@@ -10411,7 +10411,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 await _gas_edit_text(
                     call.message,
                     "<b>Gas quote expired</b>\n\n"
-                    "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
+                    "This 5-minute quote session has ended. Start a new purchase to get a fresh quote.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
