@@ -58,3 +58,35 @@ def test_super_admin_credit_overview_uses_reconciled_wallet_paid_balance():
     assert "COALESCE(c.purchased_balance,0)" in overview_sql
     assert "paid_pool AS" not in overview_sql
     assert "pp.paid" not in overview_sql
+
+
+def test_startup_paid_credit_recovery_rebuilds_remaining_paid_pool_not_gross_paid_total():
+    db_sql = Path("app/db.py").read_text()
+    start = db_sql.index("-- Cohort-wide paid-credit recovery")
+    end = db_sql.index("-- giftable_balance is a subset of P•C", start)
+    recovery_sql = db_sql[start:end]
+
+    # The stored derived balance must never be used as evidence for itself.
+    assert "COALESCE(ca.purchased_balance,0)" not in recovery_sql
+    # Mirrored payment records are fallback evidence, not additional credits.
+    assert "GREATEST(pe.ledger_payment_credits,pe.external_payment_credits)" in recovery_sql
+    # All paid spending is subtracted, including X Likes/X Boost debits.
+    assert "AS paid_debit_delta" in recovery_sql
+    assert "cl.metadata ? 'purchased_credits_used'" in recovery_sql
+    assert "x_likes_refund" in recovery_sql
+    # The repair may lower an overstated P•C classification.
+    assert "SET purchased_balance = LEAST(" in recovery_sql
+    assert "SET balance=" not in recovery_sql
+    assert "INSERT INTO credit_ledger" not in recovery_sql
+
+
+def test_live_paid_balance_reconciliation_locks_wallet_before_ledger_snapshot():
+    repository_sql = Path("app/repository.py").read_text()
+    start = repository_sql.index("async def _reconcile_purchased_balance")
+    end = repository_sql.index("async def get_credit_balances", start)
+    reconcile_sql = repository_sql[start:end]
+
+    lock = reconcile_sql.index("FOR UPDATE")
+    snapshot = reconcile_sql.index("WITH paid_pool")
+    assert lock < snapshot
+    assert "x_likes_refund" in reconcile_sql
