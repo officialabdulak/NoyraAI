@@ -30224,6 +30224,13 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
 
 async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
     """Rebuild P•C from its migration baseline and immutable ledger; G•C is the wallet remainder."""
+    # Lock the wallet before taking the ledger snapshot. Without this separate
+    # statement, a concurrent reconciliation can wait behind a purchase and
+    # then overwrite its debit using a snapshot taken before that debit committed.
+    await conn.fetchval(
+        "SELECT telegram_id FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+        int(telegram_id),
+    )
     await conn.execute(
         """WITH paid_pool AS (
                SELECT a.telegram_id,
@@ -30234,7 +30241,7 @@ async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
                                     OR cl.reference LIKE 'gift-claim:%')
                               THEN cl.amount
                           WHEN cl.entry_type='credit' AND cl.amount>0
-                               AND cl.metadata->>'source' IN ('x_views_refund','x_bookmarks_refund','x_repost_refund')
+                               AND cl.metadata->>'source' IN ('x_views_refund','x_bookmarks_refund','x_repost_refund','x_likes_refund')
                               THEN cl.amount
                           WHEN cl.entry_type='credit' AND cl.amount>0
                                AND cl.reference LIKE 'gift-reverse:%'
