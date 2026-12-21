@@ -30223,45 +30223,104 @@ async def _ensure_daily_allowance(conn, telegram_id: int) -> None:
 
 
 async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
-    """Rebuild P•C from its migration baseline and immutable ledger; G•C is the wallet remainder."""
+    """Rebuild remaining P•C from the migration baseline, payment evidence, and paid debits."""
+    # Lock the wallet before taking the ledger snapshot. Without this separate
+    # statement, a concurrent reconciliation can wait behind a purchase and
+    # then overwrite its debit using a snapshot taken before that debit committed.
+    await conn.fetchval(
+        "SELECT telegram_id FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE",
+        int(telegram_id),
+    )
     await conn.execute(
-        """WITH paid_pool AS (
-               SELECT a.telegram_id,
-                      GREATEST(0, COALESCE(a.paid_after,0) + COALESCE(SUM(CASE
-                          WHEN cl.entry_type='credit' AND cl.amount>0
-                               AND (cl.reference LIKE 'payment:%'
-                                    OR cl.metadata->>'source'='admin_purchase'
-                                    OR cl.reference LIKE 'gift-claim:%')
-                              THEN cl.amount
-                          WHEN cl.entry_type='credit' AND cl.amount>0
-                               AND cl.metadata->>'source' IN ('x_views_refund','x_bookmarks_refund','x_repost_refund')
-                              THEN cl.amount
-                          WHEN cl.entry_type='credit' AND cl.amount>0
-                               AND cl.reference LIKE 'gift-reverse:%'
-                              THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                          WHEN cl.entry_type='debit' AND cl.amount<0
-                               AND cl.metadata->>'source' IN ('admin_transferability_adjustment','signup_trial_expiry','legacy_bonus_expiry')
-                              THEN 0
-                          WHEN cl.entry_type='debit' AND cl.amount<0
-                               AND cl.metadata ? 'purchased_credits_used'
-                              THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                          WHEN cl.entry_type='debit' AND cl.amount<0
-                               AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                                    OR cl.reference LIKE 'admin-credit-deduct:%'
-                                    OR cl.reference LIKE 'gift-send:%')
-                              THEN cl.amount
-                          WHEN cl.entry_type='debit' AND cl.amount<0
-                               AND (cl.metadata ? 'daily_credits_used' OR cl.metadata ? 'trial_credits_used')
-                              THEN LEAST(0,cl.amount
-                                  + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
-                                  + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0))
-                          WHEN cl.entry_type='debit' AND cl.amount<0 THEN cl.amount
-                          ELSE 0 END),0)) AS paid_balance
+        """WITH paid_evidence AS (
+               SELECT
+                   a.telegram_id,
+                   COALESCE(a.paid_after,0) AS paid_baseline,
+                   COALESCE((
+                       SELECT SUM(CASE
+                           WHEN cl.reference LIKE 'gift-reverse:%'
+                               THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
+                           ELSE cl.amount
+                       END)
+                       FROM credit_ledger cl
+                       WHERE cl.telegram_id=a.telegram_id
+                         AND cl.created_at>a.migrated_at
+                         AND cl.entry_type='credit' AND cl.amount>0
+                         AND (
+                             cl.metadata->>'source'='admin_purchase'
+                             OR cl.reference LIKE 'gift-claim:%'
+                             OR cl.reference LIKE 'gift-reverse:%'
+                             OR cl.metadata->>'source' IN (
+                                 'x_views_refund','x_bookmarks_refund',
+                                 'x_repost_refund','x_likes_refund'
+                             )
+                         )
+                   ),0) AS other_paid_credits,
+                   COALESCE((
+                       SELECT SUM(cl.amount)
+                       FROM credit_ledger cl
+                       WHERE cl.telegram_id=a.telegram_id
+                         AND cl.created_at>a.migrated_at
+                         AND cl.entry_type='credit' AND cl.amount>0
+                         AND cl.reference LIKE 'payment:%'
+                   ),0) AS ledger_payment_credits,
+                   COALESCE((
+                       SELECT SUM(GREATEST(0,p.credited_credits))
+                       FROM payments p
+                       WHERE p.telegram_id=a.telegram_id
+                         AND p.status IN ('verified','sweep_pending','sweeping','swept')
+                         AND p.created_at>a.migrated_at
+                   ),0)
+                   + COALESCE((
+                       SELECT SUM(GREATEST(0,pt.credits))
+                       FROM paystack_transactions pt
+                       WHERE pt.telegram_id=a.telegram_id
+                         AND pt.purpose='credits' AND pt.status='paid'
+                         AND COALESCE(pt.paid_at,pt.created_at)>a.migrated_at
+                   ),0)
+                   + COALESCE((
+                       SELECT SUM(GREATEST(0,ve.credited_credits))
+                       FROM volboo_payment_events ve
+                       WHERE ve.telegram_id=a.telegram_id
+                         AND ve.status='processed'
+                         AND COALESCE(ve.processed_at,ve.received_at)>a.migrated_at
+                   ),0) AS external_payment_credits,
+                   COALESCE((
+                       SELECT SUM(CASE
+                           WHEN cl.entry_type<>'debit' OR cl.amount>=0 THEN 0
+                           WHEN cl.metadata->>'source' IN (
+                               'admin_transferability_adjustment',
+                               'signup_trial_expiry',
+                               'legacy_bonus_expiry'
+                           ) THEN 0
+                           WHEN cl.metadata ? 'purchased_credits_used'
+                               THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                           WHEN cl.metadata ? 'daily_credits_used'
+                                OR cl.metadata ? 'trial_credits_used'
+                               THEN LEAST(
+                                   0,
+                                   cl.amount
+                                   + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                                   + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0)
+                               )
+                           ELSE cl.amount
+                       END)
+                       FROM credit_ledger cl
+                       WHERE cl.telegram_id=a.telegram_id
+                         AND cl.created_at>a.migrated_at
+                   ),0) AS paid_debit_delta
                FROM credit_pool_migration_audit a
-               LEFT JOIN credit_ledger cl
-                 ON cl.telegram_id=a.telegram_id AND cl.created_at>a.migrated_at
                WHERE a.telegram_id=$1
-               GROUP BY a.telegram_id,a.paid_after
+           ),
+           paid_pool AS (
+               SELECT telegram_id,
+                      GREATEST(
+                          0,
+                          paid_baseline + other_paid_credits
+                          + GREATEST(ledger_payment_credits,external_payment_credits)
+                          + paid_debit_delta
+                      ) AS paid_balance
+               FROM paid_evidence
            )
            UPDATE credit_accounts ca
            SET purchased_balance=LEAST(
@@ -30280,7 +30339,6 @@ async def _reconcile_purchased_balance(conn, telegram_id: int) -> None:
            WHERE ca.telegram_id=$1 AND pp.telegram_id=ca.telegram_id""",
         int(telegram_id),
     )
-
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
     async with pool().acquire() as conn:

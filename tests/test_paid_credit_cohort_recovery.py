@@ -8,13 +8,17 @@ def test_paid_credit_recovery_uses_all_user_payment_and_admin_grant_evidence():
     # user ID, and includes historical verified payment evidence plus explicit
     # Super Admin P•C grants even when the old snapshot was missing/inaccurate.
     assert "UPDATE credit_accounts ca" in db_sql
-    assert "WHERE ca.telegram_id IS NOT NULL" in db_sql
+    assert "FROM credit_accounts ca" in db_sql
+    assert "LEFT JOIN credit_pool_migration_audit a ON a.telegram_id=ca.telegram_id" in db_sql
     assert "FROM payments p" in db_sql
     assert "p.telegram_id=ca.telegram_id" in db_sql
     assert "p.credited_credits" in db_sql
     assert "cl.metadata->>'source'='admin_purchase'" in db_sql
-    assert "paid_after FROM credit_pool_migration_audit a" in db_sql
-    assert "paid_before FROM credit_pool_migration_audit a" not in db_sql
+    start = db_sql.index("-- Cohort-wide paid-credit recovery")
+    end = db_sql.index("-- giftable_balance is a subset of P•C", start)
+    recovery_sql = db_sql[start:end]
+    assert "COALESCE(a.paid_after,0)" in recovery_sql
+    assert "a.paid_before" not in recovery_sql
 
 
 def test_live_paid_balance_reconciliation_uses_post_migration_paid_baseline():
@@ -58,3 +62,35 @@ def test_super_admin_credit_overview_uses_reconciled_wallet_paid_balance():
     assert "COALESCE(c.purchased_balance,0)" in overview_sql
     assert "paid_pool AS" not in overview_sql
     assert "pp.paid" not in overview_sql
+
+
+def test_startup_paid_credit_recovery_rebuilds_remaining_paid_pool_not_gross_paid_total():
+    db_sql = Path("app/db.py").read_text()
+    start = db_sql.index("-- Cohort-wide paid-credit recovery")
+    end = db_sql.index("-- giftable_balance is a subset of P•C", start)
+    recovery_sql = db_sql[start:end]
+
+    # The stored derived balance must never be used as evidence for itself.
+    assert "COALESCE(ca.purchased_balance,0)" not in recovery_sql
+    # Mirrored payment records are fallback evidence, not additional credits.
+    assert "GREATEST(pe.ledger_payment_credits,pe.external_payment_credits)" in recovery_sql
+    # All paid spending is subtracted, including X Likes/X Boost debits.
+    assert "AS paid_debit_delta" in recovery_sql
+    assert "cl.metadata ? 'purchased_credits_used'" in recovery_sql
+    assert "x_likes_refund" in recovery_sql
+    # The repair may lower an overstated P•C classification.
+    assert "SET purchased_balance = LEAST(" in recovery_sql
+    assert "SET balance=" not in recovery_sql
+    assert "INSERT INTO credit_ledger" not in recovery_sql
+
+
+def test_live_paid_balance_reconciliation_locks_wallet_before_ledger_snapshot():
+    repository_sql = Path("app/repository.py").read_text()
+    start = repository_sql.index("async def _reconcile_purchased_balance")
+    end = repository_sql.index("async def get_credit_balances", start)
+    reconcile_sql = repository_sql[start:end]
+
+    lock = reconcile_sql.index("FOR UPDATE")
+    snapshot = reconcile_sql.index("paid_pool AS")
+    assert lock < snapshot
+    assert "x_likes_refund" in reconcile_sql

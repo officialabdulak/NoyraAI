@@ -886,65 +886,122 @@ SET purchased_balance = LEAST(
     ),0))
 );
 
--- Cohort-wide paid-credit recovery for accounts whose historical wallet rows
--- predate reliable purchased_balance tracking. Payment records and explicit
--- Super Admin P•C ledger grants are additional evidence for EVERY account.
--- This is a classification repair only: total balance and ledger are untouched.
-UPDATE credit_accounts ca
-SET purchased_balance = LEAST(
-    GREATEST(COALESCE(ca.balance,0),0),
-    GREATEST(
-        0,
-        COALESCE(ca.purchased_balance,0),
-        COALESCE((SELECT a.paid_after FROM credit_pool_migration_audit a
-                  WHERE a.telegram_id=ca.telegram_id),0),
+-- Cohort-wide paid-credit recovery. Rebuild remaining P•C from the
+-- migration baseline + paid inflows - P•C debits. Never use the stored
+-- purchased_balance as evidence: it is the derived value being repaired.
+-- Payment tables are fallback evidence for paid inflows whose ledger row is
+-- missing; GREATEST compares mirrored payment evidence instead of adding it.
+-- This changes classification only; total wallet balances and ledger stay intact.
+-- Run once under a transaction-scoped advisory lock so parallel app replicas
+-- cannot apply an old startup snapshot after a concurrent purchase.
+DO $credit_pool_recovery$
+BEGIN
+    PERFORM pg_advisory_xact_lock(88210420261221);
+    IF NOT EXISTS (SELECT 1 FROM bot_settings WHERE key='credit_pool_net_recovery_v2') THEN
+        WITH paid_evidence AS (
+    SELECT
+        ca.telegram_id,
+        COALESCE(a.paid_after,0) AS paid_baseline,
         COALESCE((
             SELECT SUM(
                 CASE
-                    WHEN cl.entry_type='credit' AND cl.amount>0
-                         AND (cl.reference LIKE 'payment:%'
-                              OR cl.metadata->>'source'='admin_purchase'
-                              OR cl.reference LIKE 'gift-claim:%'
-                              OR cl.metadata->>'source' IN ('x_views_refund','x_repost_refund','x_likes_refund'))
-                        THEN cl.amount
-                    WHEN cl.entry_type='credit' AND cl.amount>0
-                         AND cl.reference LIKE 'gift-reverse:%'
+                    WHEN cl.reference LIKE 'gift-reverse:%'
                         THEN GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_restored')::BIGINT,0))
-                    WHEN cl.entry_type='debit' AND cl.amount<0
-                         AND cl.metadata ? 'purchased_credits_used'
-                        THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
-                    WHEN cl.entry_type='debit' AND cl.amount<0
-                         AND (cl.metadata->>'source' IN ('x_views_order','admin_adjustment')
-                              OR cl.reference LIKE 'admin-credit-deduct:%'
-                              OR cl.reference LIKE 'gift-send:%')
-                        THEN cl.amount
-                    ELSE 0
+                    ELSE cl.amount
                 END
             )
             FROM credit_ledger cl
             WHERE cl.telegram_id=ca.telegram_id
-        ),0),
+              AND cl.created_at > COALESCE(a.migrated_at,'-infinity'::timestamptz)
+              AND cl.entry_type='credit' AND cl.amount>0
+              AND (
+                  cl.metadata->>'source'='admin_purchase'
+                  OR cl.reference LIKE 'gift-claim:%'
+                  OR cl.reference LIKE 'gift-reverse:%'
+                  OR cl.metadata->>'source' IN (
+                      'x_views_refund','x_bookmarks_refund',
+                      'x_repost_refund','x_likes_refund'
+                  )
+              )
+        ),0) AS other_paid_credits,
+        COALESCE((
+            SELECT SUM(cl.amount)
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=ca.telegram_id
+              AND cl.created_at > COALESCE(a.migrated_at,'-infinity'::timestamptz)
+              AND cl.entry_type='credit' AND cl.amount>0
+              AND cl.reference LIKE 'payment:%'
+        ),0) AS ledger_payment_credits,
         COALESCE((
             SELECT SUM(GREATEST(0,p.credited_credits))
             FROM payments p
             WHERE p.telegram_id=ca.telegram_id
               AND p.status IN ('verified','sweep_pending','sweeping','swept')
-        ),0),
-        COALESCE((
+              AND p.created_at > COALESCE(a.migrated_at,'-infinity'::timestamptz)
+        ),0)
+        + COALESCE((
             SELECT SUM(GREATEST(0,pt.credits))
             FROM paystack_transactions pt
             WHERE pt.telegram_id=ca.telegram_id
               AND pt.purpose='credits' AND pt.status='paid'
-        ),0),
-        COALESCE((
+              AND COALESCE(pt.paid_at,pt.created_at) > COALESCE(a.migrated_at,'-infinity'::timestamptz)
+        ),0)
+        + COALESCE((
             SELECT SUM(GREATEST(0,ve.credited_credits))
             FROM volboo_payment_events ve
             WHERE ve.telegram_id=ca.telegram_id
               AND ve.status='processed'
-        ),0)
+              AND COALESCE(ve.processed_at,ve.received_at) > COALESCE(a.migrated_at,'-infinity'::timestamptz)
+        ),0) AS external_payment_credits,
+        COALESCE((
+            SELECT SUM(
+                CASE
+                    WHEN cl.entry_type<>'debit' OR cl.amount>=0 THEN 0
+                    WHEN cl.metadata->>'source' IN (
+                        'admin_transferability_adjustment',
+                        'signup_trial_expiry',
+                        'legacy_bonus_expiry'
+                    ) THEN 0
+                    WHEN cl.metadata ? 'purchased_credits_used'
+                        THEN -GREATEST(0,COALESCE((cl.metadata->>'purchased_credits_used')::BIGINT,0))
+                    WHEN cl.metadata ? 'daily_credits_used'
+                         OR cl.metadata ? 'trial_credits_used'
+                        THEN LEAST(
+                            0,
+                            cl.amount
+                            + COALESCE((cl.metadata->>'daily_credits_used')::BIGINT,0)
+                            + COALESCE((cl.metadata->>'trial_credits_used')::BIGINT,0)
+                        )
+                    ELSE cl.amount
+                END
+            )
+            FROM credit_ledger cl
+            WHERE cl.telegram_id=ca.telegram_id
+              AND cl.created_at > COALESCE(a.migrated_at,'-infinity'::timestamptz)
+        ),0) AS paid_debit_delta
+    FROM credit_accounts ca
+    LEFT JOIN credit_pool_migration_audit a ON a.telegram_id=ca.telegram_id
+)
+UPDATE credit_accounts ca
+SET purchased_balance = LEAST(
+    GREATEST(COALESCE(ca.balance,0),0),
+    GREATEST(
+        0,
+        pe.paid_baseline
+        + pe.other_paid_credits
+        + GREATEST(pe.ledger_payment_credits,pe.external_payment_credits)
+        + pe.paid_debit_delta
     )
 )
-WHERE ca.telegram_id IS NOT NULL;
+FROM paid_evidence pe
+WHERE ca.telegram_id=pe.telegram_id;
+
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('credit_pool_net_recovery_v2','done',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='done',updated_at=NOW();
+    END IF;
+END
+$credit_pool_recovery$;
 
 -- giftable_balance is a subset of P•C, never G•C. Rebuild it from the
 -- append-only ledger on every startup so historical campaign bonuses cannot
