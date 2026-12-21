@@ -6670,7 +6670,7 @@ async def x_premium_open(call: CallbackQuery):
         return
     await call.message.edit_text(
         "<code>Get 𝕏 Premium for $4</code>\n\n"
-        "<code>Contact @Oaaketh to get yours.</code>",
+        "Contact <a href=\"https://t.me/Oaaketh\">@Oaaketh</a> to get yours.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
