@@ -1671,8 +1671,8 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         f"<code>(resets at 00:00 UTC)</code>\n\n"
     )
     wallet_lines = (
-        f"<b>Purchased credits:</b> <code>{balances['purchased']:,}</code>\n"
-        if balances["purchased"] > 0 else "<b>Balance:</b> <code>0</code>\n"
+        f"<b>Total credits:</b> <code>{balances['purchased']:,}</code>\n"
+        if balances["purchased"] > 0 else "<b>Total credits:</b> <code>0</code>\n"
     )
     if balances.get("trial", 0) > 0:
         wallet_lines += f"<b>Trial credits:</b> <code>{balances['trial']:,}</code>\n"
