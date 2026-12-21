@@ -6674,7 +6674,7 @@ async def x_premium_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+                InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
             ],
         ]),
