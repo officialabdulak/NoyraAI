@@ -41,7 +41,7 @@ def test_help_is_registered_and_sendvote_is_not_in_telegram_command_menu():
 def test_dashboard_uses_daily_free_label():
     source = (ROOT / "app" / "bot.py").read_text()
     start = source.index("async def _user_dashboard_text(")
-    end = source.index("\\n\\n@router.callback_query", start)
+    end = source.index("\n\n@router.callback_query", start)
     dashboard = source[start:end]
 
     assert '<b>Daily Free:</b>' in dashboard
