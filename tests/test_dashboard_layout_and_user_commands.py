@@ -46,3 +46,24 @@ def test_dashboard_uses_daily_free_label():
 
     assert '<b>Daily Free:</b>' in dashboard
     assert '<b>Daily allowance:</b>' not in dashboard
+
+def test_x_premium_is_available_from_boost_and_has_contact_navigation():
+    source = (ROOT / "app" / "bot.py").read_text()
+    start = source.index("def _x_boost_keyboard()")
+    end = source.index("\n\n@router.callback_query", start)
+    keyboard = source[start:end]
+
+    premium = keyboard.index('text="𝕏 Premium", callback_data="xboost:premium"')
+    views = keyboard.index('text="𝕏 Views", callback_data="xviews:open"')
+    likes = keyboard.index('text="𝕏 Likes", callback_data="xboost:likes"')
+    assert premium < views < likes
+
+    handler_start = source.index('@router.callback_query(F.data == "xboost:premium")')
+    handler_end = source.index("\n\nasync def _notify_bookmarks_manual_review", handler_start)
+    handler = source[handler_start:handler_end]
+    assert "Get 𝕏 Premium for $4" in handler
+    assert "Contact @Oaaketh to get yours." in handler
+    assert 'text="Contact @Oaaketh"' not in handler
+    assert 'url="https://t.me/Oaaketh"' not in handler
+    assert 'callback_data="xboost:open"' in handler
+    assert 'callback_data="user_dashboard:open"' in handler
