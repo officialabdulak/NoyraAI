@@ -892,7 +892,13 @@ SET purchased_balance = LEAST(
 -- Payment tables are fallback evidence for paid inflows whose ledger row is
 -- missing; GREATEST compares mirrored payment evidence instead of adding it.
 -- This changes classification only; total wallet balances and ledger stay intact.
-WITH paid_evidence AS (
+-- Run once under a transaction-scoped advisory lock so parallel app replicas
+-- cannot apply an old startup snapshot after a concurrent purchase.
+DO $credit_pool_recovery$
+BEGIN
+    PERFORM pg_advisory_xact_lock(88210420261221);
+    IF NOT EXISTS (SELECT 1 FROM bot_settings WHERE key='credit_pool_net_recovery_v2') THEN
+        WITH paid_evidence AS (
     SELECT
         ca.telegram_id,
         COALESCE(a.paid_after,0) AS paid_baseline,
@@ -989,6 +995,13 @@ SET purchased_balance = LEAST(
 )
 FROM paid_evidence pe
 WHERE ca.telegram_id=pe.telegram_id;
+
+        INSERT INTO bot_settings(key,value,updated_at)
+        VALUES('credit_pool_net_recovery_v2','done',NOW())
+        ON CONFLICT(key) DO UPDATE SET value='done',updated_at=NOW();
+    END IF;
+END
+$credit_pool_recovery$;
 
 -- giftable_balance is a subset of P•C, never G•C. Rebuild it from the
 -- append-only ledger on every startup so historical campaign bonuses cannot
