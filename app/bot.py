@@ -6631,6 +6631,7 @@ async def _x_views_capture_input(message: Message) -> bool:
 
 def _x_boost_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(style="success", text="𝕏 Premium", callback_data="xboost:premium")],
         [
             InlineKeyboardButton(style="success", text="𝕏 Views", callback_data="xviews:open"),
             InlineKeyboardButton(style="success", text="𝕏 Likes", callback_data="xboost:likes"),
@@ -6658,6 +6659,26 @@ async def x_boost_open(call: CallbackQuery):
         "<code>𝕏 Boost</code>\n\n<code>Select the 𝕏 service you want. Boost your 𝕏 with...</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_boost_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xboost:premium")
+async def x_premium_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<code>Get 𝕏 Premium for $4</code>\n\n"
+        "<code>Contact @Oaaketh for 𝕏 Premium.</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Contact @Oaaketh", url="https://t.me/Oaaketh")],
+            [
+                InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            ],
+        ]),
     )
     await call.answer()
 
