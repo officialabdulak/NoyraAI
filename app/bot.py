@@ -6670,10 +6670,9 @@ async def x_premium_open(call: CallbackQuery):
         return
     await call.message.edit_text(
         "<code>Get 𝕏 Premium for $4</code>\n\n"
-        "<code>Contact @Oaaketh for 𝕏 Premium.</code>",
+        "<code>Contact @Oaaketh to get yours.</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Contact @Oaaketh", url="https://t.me/Oaaketh")],
             [
                 InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
