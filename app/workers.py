@@ -9,26 +9,25 @@ from aiogram import Bot
 from .config import get_settings
 from .db import close, connect
 from .secure_config import load_encrypted_settings
-from . import bookmarks, likes, repost, subscriptions
-from .notifications import notification_worker, subscriber_allowance_reset_worker
-from .trial_credits import trial_expiry_worker
-from .weekend_broadcast import weekend_broadcast_worker
-from .feature_announcement import feature_announcement_worker
-from .noyra_engage_broadcast import noyra_engage_broadcast_worker
-from .x_views_delivery import x_views_delivery_worker
-from .provider_balance_monitor import ensure_schema as ensure_provider_balance_schema
-from .provider_balance_monitor import provider_balance_monitor_worker
-from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 
 logger = logging.getLogger(__name__)
+
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "bookmarks"}
+
+
+def _worker_group() -> str:
+    group = os.getenv("NOYRA_WORKER_GROUP", "all").strip().lower()
+    if group not in SUPPORTED_GROUPS:
+        raise ValueError(
+            "NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', "
+            "'xviews', 'bookmarks', or 'all'"
+        )
+    return group
 
 
 async def run_workers() -> None:
     """Run one isolated secondary worker group without Telegram polling."""
-    group = os.getenv("NOYRA_WORKER_GROUP", "all").strip().lower()
-    if group not in {"all", "a", "b", "b1", "b2"}:
-        raise ValueError("NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', or 'all'")
-
+    group = _worker_group()
     settings = get_settings()
     await connect(settings.DATABASE_URL, initialize_schema=False)
     bot: Bot | None = None
@@ -38,45 +37,60 @@ async def run_workers() -> None:
         await load_encrypted_settings()
         settings = get_settings()
         bot = Bot(token=settings.BOT_TOKEN)
+        workers = []
 
-        # Keep worker-owned schemas ready without running the full application
-        # migration set a second time on this separate process.
-        await subscriptions.ensure_schema()
-        await ensure_referral_campaign_schema()
-        await bookmarks.ensure_schema()
-        await likes.ensure_schema()
-        await repost.ensure_schema()
-        await ensure_provider_balance_schema()
+        # Import and initialize only the modules required by this replica.
+        # This keeps isolated worker processes from loading unrelated services.
+        if group in {"all", "a"}:
+            from . import subscriptions
+            from .notifications import notification_worker, subscriber_allowance_reset_worker
+            from .trial_credits import trial_expiry_worker
+            from .weekend_broadcast import weekend_broadcast_worker
+            from .feature_announcement import feature_announcement_worker
+            from .noyra_engage_broadcast import noyra_engage_broadcast_worker
+            from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 
-        group_a = (
-            ("noyra-random-notifications", lambda: notification_worker(bot)),
-            ("noyra-trial-credit-expiry", lambda: trial_expiry_worker(bot)),
-            ("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)),
-            ("noyra-weekend-broadcast", lambda: weekend_broadcast_worker(bot)),
-            ("noyra-feature-announcement", lambda: feature_announcement_worker(bot)),
-            ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
-        )
-        group_b1 = (
-            ("noyra-x-views-delivery", lambda: x_views_delivery_worker(bot)),
-            ("noyra-x-bookmarks-delivery", lambda: bookmarks.bookmarks_delivery_worker(bot)),
-        )
-        group_b2 = (
-            ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
-            ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
-            ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
-        )
-        group_b = group_b1 + group_b2
-        workers = (
-            group_a + group_b
-            if group == "all"
-            else group_a
-            if group == "a"
-            else group_b1
-            if group == "b1"
-            else group_b2
-            if group == "b2"
-            else group_b
-        )
+            await subscriptions.ensure_schema()
+            await ensure_referral_campaign_schema()
+            workers.extend((
+                ("noyra-random-notifications", lambda: notification_worker(bot)),
+                ("noyra-trial-credit-expiry", lambda: trial_expiry_worker(bot)),
+                ("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)),
+                ("noyra-weekend-broadcast", lambda: weekend_broadcast_worker(bot)),
+                ("noyra-feature-announcement", lambda: feature_announcement_worker(bot)),
+                ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
+            ))
+
+        if group in {"all", "b1", "b", "xviews"}:
+            from .x_views_delivery import x_views_delivery_worker
+
+            workers.append(
+                ("noyra-x-views-delivery", lambda: x_views_delivery_worker(bot))
+            )
+
+        if group in {"all", "b1", "b", "bookmarks"}:
+            from . import bookmarks
+
+            await bookmarks.ensure_schema()
+            workers.append(
+                ("noyra-x-bookmarks-delivery", lambda: bookmarks.bookmarks_delivery_worker(bot))
+            )
+
+        if group in {"all", "b2", "b"}:
+            from . import likes, repost
+            from .provider_balance_monitor import (
+                ensure_schema as ensure_provider_balance_schema,
+                provider_balance_monitor_worker,
+            )
+
+            await likes.ensure_schema()
+            await repost.ensure_schema()
+            await ensure_provider_balance_schema()
+            workers.extend((
+                ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
+                ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
+                ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
+            ))
 
         for name, coroutine_factory in workers:
             tasks.append(asyncio.create_task(coroutine_factory(), name=name))
