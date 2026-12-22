@@ -576,14 +576,13 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
 
 
 class CallbackButtonSelectionMiddleware(BaseMiddleware):
-    """Apply the pressed-button style after the callback handler has run."""
+    """Turn the pressed inline button blue while keeping other buttons green."""
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
-        # Never put a Telegram API edit in front of the callback handler: it
-        # delays the handler's callback.answer() and leaves the client spinner up.
-        result = await handler(event, data)
+        # Do not edit the setup keyboard before processing X-link callbacks.
+        # The callback handler should own the first tap without an animation race.
         if str(event.data or "").startswith("xlink:"):
-            return result
+            return await handler(event, data)
         message = event.message
         markup = getattr(message, "reply_markup", None) if message else None
         if markup and event.data and hasattr(message, "edit_reply_markup"):
@@ -606,7 +605,7 @@ class CallbackButtonSelectionMiddleware(BaseMiddleware):
                     await message.edit_reply_markup(reply_markup=updated_markup)
             except Exception:
                 logger.debug("Could not update selected inline button style", exc_info=True)
-        return result
+        return await handler(event, data)
 
 
 
