@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 
 from aiogram import Bot
 
@@ -23,7 +24,11 @@ logger = logging.getLogger(__name__)
 
 
 async def run_workers() -> None:
-    """Run the secondary half of Noyra's background workers without Telegram polling."""
+    """Run one isolated secondary worker group without Telegram polling."""
+    group = os.getenv("NOYRA_WORKER_GROUP", "all").strip().lower()
+    if group not in {"all", "a", "b"}:
+        raise ValueError("NOYRA_WORKER_GROUP must be 'a', 'b', or 'all'")
+
     settings = get_settings()
     await connect(settings.DATABASE_URL, initialize_schema=False)
     bot: Bot | None = None
@@ -43,25 +48,28 @@ async def run_workers() -> None:
         await repost.ensure_schema()
         await ensure_provider_balance_schema()
 
-        workers = (
-            ("noyra-random-notifications", notification_worker(bot)),
-            ("noyra-trial-credit-expiry", trial_expiry_worker(bot)),
-            ("noyra-subscriber-allowance-reset", subscriber_allowance_reset_worker(bot)),
-            ("noyra-weekend-broadcast", weekend_broadcast_worker(bot)),
-            ("noyra-feature-announcement", feature_announcement_worker(bot)),
-            ("noyra-engage-broadcast", noyra_engage_broadcast_worker(bot)),
-            ("noyra-x-views-delivery", x_views_delivery_worker(bot)),
-            ("noyra-x-bookmarks-delivery", bookmarks.bookmarks_delivery_worker(bot)),
-            ("noyra-x-likes-delivery", likes.likes_delivery_worker(bot)),
-            ("noyra-x-repost-delivery", repost.repost_delivery_worker(bot)),
-            ("noyra-provider-balance-monitor", provider_balance_monitor_worker(bot)),
+        group_a = (
+            ("noyra-random-notifications", lambda: notification_worker(bot)),
+            ("noyra-trial-credit-expiry", lambda: trial_expiry_worker(bot)),
+            ("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)),
+            ("noyra-weekend-broadcast", lambda: weekend_broadcast_worker(bot)),
+            ("noyra-feature-announcement", lambda: feature_announcement_worker(bot)),
+            ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
         )
+        group_b = (
+            ("noyra-x-views-delivery", lambda: x_views_delivery_worker(bot)),
+            ("noyra-x-bookmarks-delivery", lambda: bookmarks.bookmarks_delivery_worker(bot)),
+            ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
+            ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
+            ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
+        )
+        workers = group_a + group_b if group == "all" else group_a if group == "a" else group_b
 
-        for name, coroutine in workers:
-            tasks.append(asyncio.create_task(coroutine, name=name))
+        for name, coroutine_factory in workers:
+            tasks.append(asyncio.create_task(coroutine_factory(), name=name))
             logger.info("Started secondary worker: %s", name)
 
-        logger.info("Noyra secondary worker process started (%s workers)", len(tasks))
+        logger.info("Noyra secondary worker group %s started (%s workers)", group, len(tasks))
         await asyncio.gather(*tasks)
     finally:
         for task in tasks:
