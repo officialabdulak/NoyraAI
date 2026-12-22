@@ -13,6 +13,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
+POLL_INTERVAL_SECONDS = 300
+
 BOOKMARKS_SERVICE_ID = 28750
 BOOKMARKS_MIN = 10
 BOOKMARKS_MAX = 2500
@@ -350,4 +352,4 @@ async def bookmarks_delivery_worker(bot) -> None:
             raise
         except Exception:
             logger.exception("[BOOKMARKS] Delivery worker cycle failed")
-        await asyncio.sleep(60)
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
