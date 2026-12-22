@@ -7,6 +7,7 @@ import uuid
 
 from . import repository
 from .db import pool
+from .credit_pricing import x_service_credits_per_unit
 from .the_owlet import TheOwletError, the_owlet_client
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -25,7 +26,7 @@ async def ensure_schema() -> None:
             telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
             post_url TEXT NOT NULL,
             quantity BIGINT NOT NULL CHECK (quantity BETWEEN 10 AND 2500),
-            credits BIGINT NOT NULL CHECK (credits = quantity * 4),
+            credits BIGINT NOT NULL CHECK (credits > 0),
             provider TEXT NOT NULL DEFAULT 'the_owlet',
             provider_order_id TEXT,
             status TEXT NOT NULL DEFAULT 'submitting',
@@ -39,6 +40,8 @@ async def ensure_schema() -> None:
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    await pool().execute("""ALTER TABLE x_bookmarks_orders DROP CONSTRAINT IF EXISTS x_bookmarks_orders_credits_check""")
+    await pool().execute("""ALTER TABLE x_bookmarks_orders ADD CONSTRAINT x_bookmarks_orders_credits_check CHECK (credits > 0)""")
     await pool().execute("""ALTER TABLE x_bookmarks_orders ADD COLUMN IF NOT EXISTS failure_notified_at TIMESTAMPTZ""")
     await pool().execute("""ALTER TABLE x_bookmarks_orders ADD COLUMN IF NOT EXISTS customer_message_chat_id BIGINT""")
     await pool().execute("""ALTER TABLE x_bookmarks_orders ADD COLUMN IF NOT EXISTS customer_message_id BIGINT""")
@@ -56,11 +59,14 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                         quantity: int, credits: int, message_chat_id: int,
                         message_id: int) -> dict | None:
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
-    if not BOOKMARKS_MIN <= quantity <= BOOKMARKS_MAX or credits != quantity * 4:
+    if not BOOKMARKS_MIN <= quantity <= BOOKMARKS_MAX or credits <= 0:
         raise ValueError("Invalid bookmarks quantity or price.")
     order_uuid = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
+            unit_price = await x_service_credits_per_unit(telegram_id, "bookmarks", conn=conn)
+            if credits != quantity * unit_price:
+                raise ValueError("Invalid bookmarks price for this account.")
             existing = await conn.fetchrow(
                 "SELECT id FROM x_bookmarks_orders WHERE id=$1 FOR UPDATE", order_uuid
             )
