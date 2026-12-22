@@ -41,3 +41,32 @@ async def credit_purchase_ngn_per_credit(telegram_id: int) -> Decimal | None:
     if await is_credit_purchase_whitelisted(telegram_id):
         return WHITELIST_NGN_PER_CREDIT
     return None
+
+
+# Special service pricing applies only to users on the Credits Purchase Whitelist.
+# Regular-user prices remain the module defaults.
+_X_SERVICE_CREDITS = {
+    "likes": {"regular": 2, "special": 3},
+    "reposts": {"regular": 12, "special": 15},
+    "bookmarks": {"regular": 4, "special": 5},
+}
+_X_VIEWS_CREDITS_PER_1000 = {
+    "quick": {"regular": 15, "special": 20},
+    "slow": {"regular": 10, "special": 15},
+}
+
+
+async def x_service_credits_per_unit(telegram_id: int, service: str, *, conn=None) -> int:
+    key = str(service or "").strip().lower()
+    if key not in _X_SERVICE_CREDITS:
+        raise ValueError("Unknown X service.")
+    special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
+    return int(_X_SERVICE_CREDITS[key]["special" if special else "regular"])
+
+
+async def x_views_credits_per_1000(telegram_id: int, delivery: str, *, conn=None) -> int:
+    key = str(delivery or "").strip().lower()
+    if key not in _X_VIEWS_CREDITS_PER_1000:
+        raise ValueError("Unknown X Views delivery type.")
+    special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
+    return int(_X_VIEWS_CREDITS_PER_1000[key]["special" if special else "regular"])
