@@ -13,6 +13,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
+POLL_INTERVAL_SECONDS = 300
+
 LIKES_SERVICE_ID = 28742
 LIKES_MIN = 50
 LIKES_MAX = 1500
@@ -350,4 +352,4 @@ async def likes_delivery_worker(bot) -> None:
             raise
         except Exception:
             logger.exception("[LIKES] Delivery worker cycle failed")
-        await asyncio.sleep(60)
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
