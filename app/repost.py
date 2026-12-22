@@ -13,6 +13,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
+POLL_INTERVAL_SECONDS = 300
+
 REPOST_SERVICE_ID = 6887
 REPOST_MIN = 50
 REPOST_MAX = 2000
@@ -348,4 +350,4 @@ async def repost_delivery_worker(bot) -> None:
             raise
         except Exception:
             logger.exception("[REPOST] Delivery worker cycle failed")
-        await asyncio.sleep(60)
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
