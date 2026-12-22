@@ -17,7 +17,7 @@ from . import subscriptions
 from .config import get_settings
 
 logger = logging.getLogger(__name__)
-POLL_SECONDS = 60
+POLL_SECONDS = 300
 SEND_DELAY_SECONDS = 0.08
 MODE_LABELS = {"basic": "Basic", "custom": "Custom", "plus": "Plus", "ultra": "Ultra"}
 
