@@ -1813,7 +1813,11 @@ async def connect(
         if initialize_schema:
             async with _pool.acquire() as conn:
                 await conn.execute(SCHEMA)
-                await conn.execute(MIGRATIONS)
+                # The full idempotent migration batch has grown beyond the
+                # normal 30-second query budget on the production Neon branch.
+                # Give this startup-only operation more time without relaxing
+                # command timeouts for ordinary application queries.
+                await conn.execute(MIGRATIONS, timeout=180)
 
     return _pool
 
