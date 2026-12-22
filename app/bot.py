@@ -6527,7 +6527,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         state["stage"] = "choose_package"
         await _save_durable_x_views_state(telegram_id, state)
         await edit(
-            f"<b>Slow Drip · {html.escape(raw)}</b>\n\nChoose a views package or Custom quantity.",
+            f"<b>Slow Drip · {html.escape(raw)}</b>\n\nPrice: {int(state.get('rate') or 10)} credits per 1,000 views. Choose a views package or Custom quantity.",
             _x_views_package_keyboard("slow", int(state.get("rate") or await x_views_credits_per_1000(telegram_id, "slow"))),
         )
         try:
@@ -6780,7 +6780,7 @@ async def x_bookmarks_custom(call: CallbackQuery):
     await call.message.edit_text(
         "<code>Custom 𝕏 Bookmarks</code>\n\nEnter a whole-number quantity.\n"
         "<code>Minimum: 10 · Maximum: 2,500</code>\n"
-        "<code>Price: 4 credits per bookmark</code>.",
+        f"<code>Price: {await x_service_credits_per_unit(int(call.from_user.id), 'bookmarks')} credits per bookmark</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_bookmarks_cancel_keyboard(),
     )
     await call.answer()
@@ -7271,7 +7271,7 @@ async def x_likes_custom(call: CallbackQuery):
     await call.message.edit_text(
         "<code>Custom 𝕏 Likes</code>\n\nEnter a whole-number quantity.\n"
         "<code>Minimum: 50 · Maximum: 1,500</code>\n"
-        "<code>Price: 2 credits per like</code>.",
+        f"<code>Price: {await x_service_credits_per_unit(int(call.from_user.id), 'likes')} credits per like</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
     )
     await call.answer()
@@ -7785,7 +7785,7 @@ async def x_repost_custom(call: CallbackQuery):
     await call.message.edit_text(
         "<code>Custom 𝕏 Reposts</code>\n\nEnter a whole-number quantity.\n"
         "<code>Minimum: 50 · Maximum: 2,000</code>\n"
-        "<code>Price: 12 credits per repost</code>.",
+        f"<code>Price: {await x_service_credits_per_unit(int(call.from_user.id), 'reposts')} credits per repost</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
     )
     await call.answer()
@@ -8138,7 +8138,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
         }
         await _save_durable_x_views_state(int(call.from_user.id), _pending_x_views[int(call.from_user.id)])
         await call.message.edit_text(
-            "<b>Slow Drip · Delivery Duration</b>\n\n"
+            f"<b>Slow Drip · {rate} credits per 1,000 views</b>\n\n"
             "Choose how long you want your views delivered.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -8202,7 +8202,7 @@ async def x_views_choose_duration(call: CallbackQuery):
     _pending_x_views[int(call.from_user.id)] = state
     await _save_durable_x_views_state(int(call.from_user.id), state)
     await call.message.edit_text(
-        f"<b>Slow Drip · {hours} Hours</b>\n\nChoose a views package or Custom quantity.",
+        f"<b>Slow Drip · {hours} Hours</b>\n\nPrice: {int(state.get('rate') or 10)} credits per 1,000 views. Choose a views package or Custom quantity.",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_views_package_keyboard("slow", int(state.get("rate") or 10)),
     )
