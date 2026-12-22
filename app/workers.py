@@ -12,7 +12,7 @@ from .secure_config import load_encrypted_settings
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "idle"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "provider_balance", "idle"}
 
 
 def _worker_group() -> str:
@@ -20,7 +20,7 @@ def _worker_group() -> str:
     if group not in SUPPORTED_GROUPS:
         raise ValueError(
             "NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', "
-            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', 'bookmarks_xviews2', or 'idle'"
+            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', 'bookmarks_xviews2', 'provider_balance', or 'idle'"
         )
     return group
 
@@ -98,7 +98,7 @@ async def run_workers() -> None:
                 ("noyra-x-bookmarks-delivery", lambda: bookmarks.bookmarks_delivery_worker(bot))
             )
 
-        if group in {"all", "b2", "b", "b2_xviews1"}:
+        if group in {"all", "b2", "b"}:
             from . import likes, repost
             from .provider_balance_monitor import (
                 ensure_schema as ensure_provider_balance_schema,
@@ -113,6 +113,27 @@ async def run_workers() -> None:
                 ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
                 ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
             ))
+
+        if group == "b2_xviews1":
+            from . import likes, repost
+
+            await likes.ensure_schema()
+            await repost.ensure_schema()
+            workers.extend((
+                ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
+                ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
+            ))
+
+        if group == "provider_balance":
+            from .provider_balance_monitor import (
+                ensure_schema as ensure_provider_balance_schema,
+                provider_balance_monitor_worker,
+            )
+
+            await ensure_provider_balance_schema()
+            workers.append(
+                ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot))
+            )
 
         for name, coroutine_factory in workers:
             tasks.append(asyncio.create_task(coroutine_factory(), name=name))
