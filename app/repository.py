@@ -517,7 +517,7 @@ async def count_x_views_bonus_recipients() -> int:
     return int(row["total"] or 0)
 
 
-async def list_owlet_quick_orders_for_rss_recovery(limit: int = 300) -> list[dict]:
+async def list_owlet_quick_orders_for_rss_recovery(limit: int = 300, *, shard_count: int = 1, shard_index: int = 0) -> list[dict]:
     """Find Quick Drip orders stuck awaiting Owlet response with no provider ID."""
     rows = await pool().fetch(
         """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,
@@ -527,30 +527,32 @@ async def list_owlet_quick_orders_for_rss_recovery(limit: int = 300) -> list[dic
              AND provider='owlet'
              AND provider_order_id IS NULL
              AND status IN ('checking','submitting')
+             AND ($2::int <= 1 OR MOD(ABS(hashtextextended(id::text, 0)), $2::int) = $3::int)
            ORDER BY created_at ASC
            LIMIT $1""",
-        max(1, min(int(limit), 500)),
+        max(1, min(int(limit), 500)), max(1,int(shard_count)), max(0,int(shard_index)),
     )
     return [dict(row) for row in rows]
 
 
-async def list_x_views_orders_needing_sync(limit: int = 100) -> list[dict]:
+async def list_x_views_orders_needing_sync(limit: int = 100, *, shard_count: int = 1, shard_index: int = 0) -> list[dict]:
     """Return non-terminal provider orders for an explicit status refresh."""
     rows = await pool().fetch(
         """SELECT id,telegram_id,post_url,quantity,credits,provider,provider_order_id,status,provider_response,delivery_type,delivery_state,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
            WHERE provider_order_id IS NOT NULL
              AND status IN ('submitting','pending','processing','checking','in_progress','partial','cancelled','canceled')
+             AND ($2::int <= 1 OR MOD(ABS(hashtextextended(id::text, 0)), $2::int) = $3::int)
            ORDER BY updated_at ASC
            LIMIT $1""",
-        max(1, min(int(limit), 500)),
+        max(1, min(int(limit), 500)), max(1,int(shard_count)), max(0,int(shard_index)),
     )
     return [dict(row) for row in rows]
 
 
 
 
-async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
+async def list_active_slow_x_views_orders(limit: int = 100, *, shard_count: int = 1, shard_index: int = 0) -> list[dict]:
     rows = await pool().fetch(
         """SELECT id,telegram_id,post_url,quantity,credits,status,provider,provider_order_id,
                   provider_response,delivery_duration_seconds,delivery_started_at,delivery_deadline_at,
@@ -565,9 +567,10 @@ async def list_active_slow_x_views_orders(limit: int = 100) -> list[dict]:
                      AND COALESCE((delivery_state->>'remaining_views')::bigint,0)>0
                  )
              )
+             AND ($2::int <= 1 OR MOD(ABS(hashtextextended(id::text, 0)), $2::int) = $3::int)
            ORDER BY COALESCE(delivery_next_batch_at,updated_at),created_at
            LIMIT $1""",
-        max(1, min(int(limit), 500)),
+        max(1, min(int(limit), 500)), max(1,int(shard_count)), max(0,int(shard_index)),
     )
     return [dict(row) for row in rows]
 
@@ -599,7 +602,7 @@ async def update_x_views_delivery_state(
     )
 
 
-async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]:
+async def list_x_views_orders_pending_completion(limit: int = 100, *, shard_count: int = 1, shard_index: int = 0) -> list[dict]:
     rows = await pool().fetch(
         """SELECT id,telegram_id,post_url,quantity,credits,delivery_type,delivery_state,status,completion_notified_at,order_chat_id,order_message_id
            FROM x_views_orders
@@ -611,8 +614,9 @@ async def list_x_views_orders_pending_completion(limit: int = 100) -> list[dict]
                      AND COALESCE((delivery_state->>'completed_views')::bigint,0)>=quantity
                  )
              )
+             AND ($2::int <= 1 OR MOD(ABS(hashtextextended(id::text, 0)), $2::int) = $3::int)
            ORDER BY updated_at ASC LIMIT $1""",
-        max(1, min(int(limit), 500)),
+        max(1, min(int(limit), 500)), max(1,int(shard_count)), max(0,int(shard_index)),
     )
     return [dict(row) for row in rows]
 
