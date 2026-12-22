@@ -24,6 +24,9 @@ from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions, x_identity
 from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker, volboo_service
+from . import bookmarks as x_bookmarks
+from . import likes as x_likes
+from . import repost as x_repost
 from .order_notification_replay import ensure_missed_alert_replay_jobs, missed_alert_replay_worker
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 
@@ -387,6 +390,9 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
+    await x_bookmarks.ensure_schema()
+    await x_likes.ensure_schema()
+    await x_repost.ensure_schema()
         await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
