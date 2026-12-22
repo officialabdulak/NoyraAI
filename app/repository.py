@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .credit_pricing import x_views_credits_per_1000
 
 
 
@@ -4071,6 +4072,10 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
+            expected_rate = await x_views_credits_per_1000(telegram_id, delivery_type, conn=conn)
+            expected_credits = (quantity * expected_rate + 999) // 1000
+            if credits != expected_credits:
+                raise ValueError("Invalid X Views price for this account.")
             existing = await conn.fetchrow("SELECT * FROM x_views_orders WHERE id=$1 FOR UPDATE", order_id)
             if existing:
                 # A reservation ID is single-use. Never let a retried callback submit the same provider order again.
