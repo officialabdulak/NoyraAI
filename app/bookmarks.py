@@ -14,7 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 logger = logging.getLogger(__name__)
 
 POLL_INTERVAL_SECONDS = 300
-IDLE_POLL_INTERVAL_SECONDS = 600
+IDLE_POLL_INTERVAL_SECONDS = 300
 
 BOOKMARKS_SERVICE_ID = 28750
 BOOKMARKS_MIN = 10
