@@ -7,6 +7,8 @@ from app.credit_pricing import (
     WHITELIST_USD_PER_CREDIT,
     credit_purchase_ngn_per_credit,
     credit_purchase_usd_per_credit,
+    x_service_credits_per_unit,
+    x_views_credits_per_1000,
 )
 
 
@@ -29,6 +31,29 @@ class CreditPurchaseWhitelistPricingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_crypto_whitelist_rate_is_75_cents_per_thousand_credits(self):
         self.assertEqual(Decimal(1000) * WHITELIST_USD_PER_CREDIT, Decimal("0.75"))
+
+
+    async def test_regular_x_service_rates_remain_unchanged(self):
+        with patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=False)):
+            self.assertEqual(await x_service_credits_per_unit(123, "likes"), 2)
+            self.assertEqual(await x_service_credits_per_unit(123, "reposts"), 12)
+            self.assertEqual(await x_service_credits_per_unit(123, "bookmarks"), 4)
+            self.assertEqual(await x_views_credits_per_1000(123, "slow"), 10)
+            self.assertEqual(await x_views_credits_per_1000(123, "quick"), 15)
+
+    async def test_whitelisted_x_service_rates_use_special_prices(self):
+        with patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=True)):
+            self.assertEqual(await x_service_credits_per_unit(123, "likes"), 3)
+            self.assertEqual(await x_service_credits_per_unit(123, "reposts"), 15)
+            self.assertEqual(await x_service_credits_per_unit(123, "bookmarks"), 5)
+            self.assertEqual(await x_views_credits_per_1000(123, "slow"), 15)
+            self.assertEqual(await x_views_credits_per_1000(123, "quick"), 20)
+
+    async def test_unknown_service_pricing_is_rejected(self):
+        with self.assertRaises(ValueError):
+            await x_service_credits_per_unit(123, "followers")
+        with self.assertRaises(ValueError):
+            await x_views_credits_per_1000(123, "unknown")
 
 
 if __name__ == "__main__":

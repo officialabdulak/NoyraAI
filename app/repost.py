@@ -7,6 +7,7 @@ import uuid
 
 from . import repository
 from .db import pool
+from .credit_pricing import x_service_credits_per_unit
 from .rss import RssError, rss_client
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -25,7 +26,7 @@ async def ensure_schema() -> None:
             telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
             post_url TEXT NOT NULL,
             quantity BIGINT NOT NULL CHECK (quantity BETWEEN 50 AND 2000),
-            credits BIGINT NOT NULL CHECK (credits = quantity * 12),
+            credits BIGINT NOT NULL CHECK (credits > 0),
             provider TEXT NOT NULL DEFAULT 'rss',
             provider_order_id TEXT,
             status TEXT NOT NULL DEFAULT 'submitting',
@@ -39,6 +40,8 @@ async def ensure_schema() -> None:
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    await pool().execute("""ALTER TABLE x_repost_orders DROP CONSTRAINT IF EXISTS x_repost_orders_credits_check""")
+    await pool().execute("""ALTER TABLE x_repost_orders ADD CONSTRAINT x_repost_orders_credits_check CHECK (credits > 0)""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS customer_message_chat_id BIGINT""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS customer_message_id BIGINT""")
     await pool().execute("""
@@ -55,11 +58,14 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                         quantity: int, credits: int, message_chat_id: int,
                         message_id: int) -> dict | None:
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
-    if not REPOST_MIN <= quantity <= REPOST_MAX or credits != quantity * REPOST_CREDITS_PER_UNIT:
+    if not REPOST_MIN <= quantity <= REPOST_MAX or credits <= 0:
         raise ValueError("Invalid repost quantity or price.")
     order_uuid = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
+            unit_price = await x_service_credits_per_unit(telegram_id, "reposts", conn=conn)
+            if credits != quantity * unit_price:
+                raise ValueError("Invalid repost price for this account.")
             existing = await conn.fetchrow(
                 "SELECT id FROM x_repost_orders WHERE id=$1 FOR UPDATE", order_uuid
             )
