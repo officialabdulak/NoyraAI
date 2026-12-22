@@ -2376,8 +2376,8 @@ class PaymentService:
                     f"{sweep_link}"
                 )
                 keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                    InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton( text="My Gas", callback_data="gas:open"),
                 ]])
             else:
                 credits = int(row["credited_credits"] or row["credits"] or 0)
@@ -2396,8 +2396,8 @@ class PaymentService:
                     "Thank you for purchasing Noyra Credits!"
                 )
                 keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                    InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton( text="My Credits", callback_data="credits:open"),
                 ]])
             await bot.send_message(
                 telegram_id, message, parse_mode="HTML", reply_markup=keyboard
