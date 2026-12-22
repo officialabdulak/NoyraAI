@@ -20,7 +20,7 @@ def _worker_group() -> str:
     if group not in SUPPORTED_GROUPS:
         raise ValueError(
             "NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', "
-            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', or 'bookmarks_xviews2', or 'idle'"
+            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', 'bookmarks_xviews2', or 'idle'"
         )
     return group
 
