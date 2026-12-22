@@ -7252,7 +7252,7 @@ async def x_likes_quantity(call: CallbackQuery):
     }
     await call.message.edit_text(
         f"<code>{quantity:,} 𝕏 Likes</code>\n\n"
-        f"<code>Cost: 💳 {quantity * int(_pending_x_likes[int(call.from_user.id)]['credits']) // quantity:,} credits per like · {int(_pending_x_likes[int(call.from_user.id)]['credits']):,} total</code>\n\n"
+        f"<code>Price: {int(_pending_x_likes[int(call.from_user.id)]['credits']) // quantity} credits per like · Total: 💳 {int(_pending_x_likes[int(call.from_user.id)]['credits']):,}</code>\n\n"
         "Send the public 𝕏 post link you want to receive likes.",
         parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
     )
