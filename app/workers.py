@@ -12,7 +12,7 @@ from .secure_config import load_encrypted_settings
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "bookmarks"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "bookmarks"}
 
 
 def _worker_group() -> str:
@@ -20,7 +20,7 @@ def _worker_group() -> str:
     if group not in SUPPORTED_GROUPS:
         raise ValueError(
             "NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', "
-            "'xviews', 'bookmarks', or 'all'"
+            "'xviews', 'xviews0', 'xviews1', 'bookmarks', or 'all'"
         )
     return group
 
@@ -61,11 +61,15 @@ async def run_workers() -> None:
                 ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
             ))
 
-        if group in {"all", "b1", "b", "xviews"}:
+        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1"}:
             from .x_views_delivery import x_views_delivery_worker
 
+            shard_count = 2 if group in {"xviews0", "xviews1"} else 1
+            shard_index = 1 if group == "xviews1" else 0
             workers.append(
-                ("noyra-x-views-delivery", lambda: x_views_delivery_worker(bot))
+                ("noyra-x-views-delivery", lambda: x_views_delivery_worker(
+                    bot, shard_count=shard_count, shard_index=shard_index
+                ))
             )
 
         if group in {"all", "b1", "b", "bookmarks"}:
