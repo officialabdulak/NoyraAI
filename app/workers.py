@@ -12,7 +12,7 @@ from .secure_config import load_encrypted_settings
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "bookmarks"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2"}
 
 
 def _worker_group() -> str:
@@ -20,7 +20,7 @@ def _worker_group() -> str:
     if group not in SUPPORTED_GROUPS:
         raise ValueError(
             "NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', "
-            "'xviews', 'xviews0', 'xviews1', 'bookmarks', or 'all'"
+            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', or 'bookmarks_xviews2'"
         )
     return group
 
@@ -41,7 +41,7 @@ async def run_workers() -> None:
 
         # Import and initialize only the modules required by this replica.
         # This keeps isolated worker processes from loading unrelated services.
-        if group in {"all", "a"}:
+        if group in {"all", "a", "a_xviews0"}:
             from . import subscriptions
             from .notifications import notification_worker, subscriber_allowance_reset_worker
             from .trial_credits import trial_expiry_worker
@@ -61,18 +61,18 @@ async def run_workers() -> None:
                 ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
             ))
 
-        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1"}:
+        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2"}:
             from .x_views_delivery import x_views_delivery_worker
 
-            shard_count = 2 if group in {"xviews0", "xviews1"} else 1
-            shard_index = 1 if group == "xviews1" else 0
+            shard_count = 3 if group in {"a_xviews0", "b2_xviews1", "bookmarks_xviews2", "xviews2"} else (2 if group in {"xviews0", "xviews1"} else 1)
+            shard_index = {"xviews1": 1, "xviews2": 2, "b2_xviews1": 1, "bookmarks_xviews2": 2}.get(group, 0)
             workers.append(
                 ("noyra-x-views-delivery", lambda: x_views_delivery_worker(
                     bot, shard_count=shard_count, shard_index=shard_index
                 ))
             )
 
-        if group in {"all", "b1", "b", "bookmarks"}:
+        if group in {"all", "b1", "b", "bookmarks", "bookmarks_xviews2"}:
             from . import bookmarks
 
             await bookmarks.ensure_schema()
@@ -80,7 +80,7 @@ async def run_workers() -> None:
                 ("noyra-x-bookmarks-delivery", lambda: bookmarks.bookmarks_delivery_worker(bot))
             )
 
-        if group in {"all", "b2", "b"}:
+        if group in {"all", "b2", "b", "b2_xviews1"}:
             from . import likes, repost
             from .provider_balance_monitor import (
                 ensure_schema as ensure_provider_balance_schema,
