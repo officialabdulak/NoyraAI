@@ -576,35 +576,15 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
 
 
 class CallbackButtonSelectionMiddleware(BaseMiddleware):
-    """Turn the pressed inline button blue while keeping other buttons green."""
+    """Pass callbacks through without mutating the message keyboard.
+
+    Editing reply_markup in callback middleware races with handlers that replace
+    the message, and adds a Telegram API round-trip before callback.answer().
+    Keep this middleware transparent so each callback handler owns its update
+    and acknowledgement.
+    """
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
-        # Do not edit the setup keyboard before processing X-link callbacks.
-        # The callback handler should own the first tap without an animation race.
-        if str(event.data or "").startswith("xlink:"):
-            return await handler(event, data)
-        message = event.message
-        markup = getattr(message, "reply_markup", None) if message else None
-        if markup and event.data and hasattr(message, "edit_reply_markup"):
-            try:
-                rows = []
-                selected = False
-                for row in markup.inline_keyboard:
-                    updated_row = []
-                    for button in row:
-                        if button.callback_data == event.data:
-                            updated_row.append(button.model_copy(update={"style": "primary"}))
-                            selected = True
-                        elif button.callback_data:
-                            updated_row.append(button.model_copy(update={"style": button.style or "success"}))
-                        else:
-                            updated_row.append(button)
-                    rows.append(updated_row)
-                if selected:
-                    updated_markup = markup.model_copy(update={"inline_keyboard": rows})
-                    await message.edit_reply_markup(reply_markup=updated_markup)
-            except Exception:
-                logger.debug("Could not update selected inline button style", exc_info=True)
         return await handler(event, data)
 
 
