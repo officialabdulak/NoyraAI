@@ -393,7 +393,7 @@ async def lifespan(app: FastAPI):
     await x_bookmarks.ensure_schema()
     await x_likes.ensure_schema()
     await x_repost.ensure_schema()
-        await ensure_missed_alert_replay_jobs()
+    await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
     # One-time pricing migration: move new Naira checkouts from the legacy
