@@ -581,11 +581,11 @@ async def _process_slow_order(bot, order: dict) -> None:
     )
 
 
-async def recover_stuck_owlet_quick_orders(bot) -> dict:
+async def recover_stuck_owlet_quick_orders(bot, *, shard_count: int = 1, shard_index: int = 0) -> dict:
     """Resubmit Owlet-uncertain Quick Drip orders to RSS and alert Super Admins."""
     from .config import get_settings
 
-    orders = await repository.list_owlet_quick_orders_for_rss_recovery(limit=300)
+    orders = await repository.list_owlet_quick_orders_for_rss_recovery(limit=300, shard_count=shard_count, shard_index=shard_index)
     recovered = 0
     for order in orders:
         order_id = str(order.get("id") or "")
@@ -650,16 +650,16 @@ async def recover_stuck_owlet_quick_orders(bot) -> dict:
     return {"affected": affected, "recovered": recovered, "failed_pending": failed_pending}
 
 
-async def x_views_delivery_worker(bot) -> None:
-    """Refresh X Views order status every minute and advance hidden Slow Drip batches."""
+async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int = 0) -> None:
+    """Refresh one deterministic X Views order shard every minute."""
     recovery_checked = False
     while True:
         try:
             if not recovery_checked:
-                recovery = await recover_stuck_owlet_quick_orders(bot)
+                recovery = await recover_stuck_owlet_quick_orders(bot, shard_count=shard_count, shard_index=shard_index)
                 logger.info("[X_VIEWS] Owlet-to-RSS stuck Quick Drip recovery complete: affected=%s recovered=%s failed_pending=%s", recovery["affected"], recovery["recovered"], recovery["failed_pending"])
                 recovery_checked = True
-            orders = await repository.list_x_views_orders_needing_sync(limit=300)
+            orders = await repository.list_x_views_orders_needing_sync(limit=300, shard_count=shard_count, shard_index=shard_index)
             for order in orders:
                 try:
                     if (
@@ -673,7 +673,7 @@ async def x_views_delivery_worker(bot) -> None:
                 except Exception:
                     logger.exception("[X_VIEWS] Quick Drip sync failed for order %s", str(order.get("id"))[:8])
 
-            slow_orders = await repository.list_active_slow_x_views_orders(limit=300)
+            slow_orders = await repository.list_active_slow_x_views_orders(limit=300, shard_count=shard_count, shard_index=shard_index)
             for order in slow_orders:
                 try:
                     if _is_pending_legacy_replacement(order):
@@ -684,7 +684,7 @@ async def x_views_delivery_worker(bot) -> None:
                 except Exception:
                     logger.exception("[X_VIEWS] Slow Drip scheduler failed for order %s", str(order.get("id"))[:8])
 
-            for order in await repository.list_x_views_orders_pending_completion(limit=300):
+            for order in await repository.list_x_views_orders_pending_completion(limit=300, shard_count=shard_count, shard_index=shard_index):
                 try:
                     await _notify_completed(
                         bot, order,
