@@ -15,7 +15,7 @@ from .rss import RssError, rss_client
 
 logger = logging.getLogger(__name__)
 
-POLL_INTERVAL_SECONDS = 60
+POLL_INTERVAL_SECONDS = 300
 BATCH_INTERVAL = timedelta(minutes=90)
 FINISH_BUFFER = timedelta(minutes=45)
 MIN_BATCH_INTERVAL = timedelta(minutes=15)
@@ -651,7 +651,7 @@ async def recover_stuck_owlet_quick_orders(bot, *, shard_count: int = 1, shard_i
 
 
 async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int = 0) -> None:
-    """Refresh one deterministic X Views order shard every minute."""
+    """Refresh one deterministic X Views order shard every five minutes."""
     recovery_checked = False
     while True:
         try:
