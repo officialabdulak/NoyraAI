@@ -6528,7 +6528,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         await _save_durable_x_views_state(telegram_id, state)
         await edit(
             f"<b>Slow Drip · {html.escape(raw)}</b>\n\nChoose a views package or Custom quantity.",
-            _x_views_package_keyboard("slow", int(state.get("rate") or 10)),
+            _x_views_package_keyboard("slow", int(state.get("rate") or await x_views_credits_per_1000(telegram_id, "slow"))),
         )
         try:
             await message.delete()
@@ -6551,7 +6551,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         try:
             if quantity < _X_VIEWS_CUSTOM_MIN or quantity > _X_VIEWS_CUSTOM_MAX:
                 raise ValueError("Choose any quantity from 100 to 20,000,000 views.")
-            rate = int(state.get("rate") or 15)
+            rate = int(state.get("rate") or await x_views_credits_per_1000(telegram_id, str(state.get("delivery") or "quick")))
             cost = (quantity * rate + 999) // 1000
         except ValueError as exc:
             await edit(f"<b>Invalid quantity.</b>\n\n{html.escape(str(exc))}", _x_views_cancel_keyboard())
@@ -8130,7 +8130,7 @@ async def x_views_choose_delivery(call: CallbackQuery):
     if delivery not in {"quick", "slow"}:
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
-    rate = 15 if delivery == "quick" else 10
+    rate = await x_views_credits_per_1000(int(call.from_user.id), delivery)
     if delivery == "slow":
         _pending_x_views[int(call.from_user.id)] = {
             "stage": "duration", "delivery": delivery, "rate": rate,
@@ -8218,7 +8218,8 @@ async def x_views_choose_package(call: CallbackQuery):
     delivery = parts[-2] if len(parts) == 4 else "slow"
     try:
         quantity = int(parts[-1])
-        rate = 15 if delivery == "quick" else 10
+        previous_state = _pending_x_views.get(int(call.from_user.id)) or {}
+        rate = int(previous_state.get("rate") or await x_views_credits_per_1000(int(call.from_user.id), delivery))
         if quantity not in {1000, 5000, 10000, 20000}:
             raise ValueError
         cost = quantity * rate // 1000
@@ -8252,8 +8253,8 @@ async def x_views_custom(call: CallbackQuery):
     if delivery not in {"quick", "slow"}:
         await call.answer("That delivery option is unavailable.", show_alert=True)
         return
-    rate = 15 if delivery == "quick" else 10
     previous_state = _pending_x_views.get(int(call.from_user.id)) or {}
+    rate = await x_views_credits_per_1000(int(call.from_user.id), delivery)
     _pending_x_views[int(call.from_user.id)] = {
         "stage": "quantity", "delivery": delivery, "rate": rate,
         "duration_seconds": int(previous_state.get("duration_seconds") or 0),
