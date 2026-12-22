@@ -18,23 +18,14 @@ from .secure_config import load_encrypted_settings, set_encrypted_setting
 from .db import close, connect, pool
 from .payments import payment_service
 from .paystack import paystack_service
-from .notifications import notification_worker, subscriber_allowance_reset_worker
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
-from .trial_credits import (expire_legacy_signup_trials, expire_legacy_referral_admin_gifts, trial_expiry_worker)
+from .trial_credits import expire_legacy_signup_trials, expire_legacy_referral_admin_gifts
 from .blocked_users import cleanup_historical_blocked_users
 from . import subscriptions, x_identity
 from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker, volboo_service
-from .weekend_broadcast import weekend_broadcast_worker
-from .feature_announcement import feature_announcement_worker
-from .noyra_engage_broadcast import noyra_engage_broadcast_worker
-from .x_views_delivery import x_views_delivery_worker
-from . import bookmarks as x_bookmarks
-from . import likes as x_likes
-from . import repost as x_repost
 from .order_notification_replay import ensure_missed_alert_replay_jobs, missed_alert_replay_worker
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
-from .provider_balance_monitor import ensure_schema as ensure_provider_balance_schema, provider_balance_monitor_worker
 
 
 settings = get_settings()
@@ -93,19 +84,9 @@ bot: Bot | None = None
 dp = build_dispatcher()
 
 polling_task: asyncio.Task | None = None
-notification_task: asyncio.Task | None = None
-subscriber_allowance_task: asyncio.Task | None = None
-trial_expiry_task: asyncio.Task | None = None
 command_registration_task: asyncio.Task | None = None
 raid_reader_task: asyncio.Task | None = None
 volboo_event_task: asyncio.Task | None = None
-weekend_broadcast_task: asyncio.Task | None = None
-feature_announcement_task: asyncio.Task | None = None
-noyra_engage_broadcast_task: asyncio.Task | None = None
-x_views_delivery_task: asyncio.Task | None = None
-bookmarks_delivery_task: asyncio.Task | None = None
-likes_delivery_task: asyncio.Task | None = None
-repost_delivery_task: asyncio.Task | None = None
 missed_alert_replay_task: asyncio.Task | None = None
 feedback_prompt_task: asyncio.Task | None = None
 paystack_checkout_cleanup_task: asyncio.Task | None = None
@@ -113,7 +94,6 @@ purchase_alert_task: asyncio.Task | None = None
 signup_alert_task: asyncio.Task | None = None
 feature_vote_task: asyncio.Task | None = None
 x_identity_task: asyncio.Task | None = None
-provider_balance_task: asyncio.Task | None = None
 
 # Temporarily pause Raid Reader while investigating NoyraAI memory restarts.
 RAID_READER_ENABLED = False
@@ -402,16 +382,12 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, notification_task, subscriber_allowance_task, command_registration_task, trial_expiry_task, raid_reader_task, volboo_event_task, weekend_broadcast_task, feature_announcement_task, noyra_engage_broadcast_task, x_views_delivery_task, bookmarks_delivery_task, likes_delivery_task, repost_delivery_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, provider_balance_task, gas_reconciliation_task
+    global bot, polling_task, command_registration_task, raid_reader_task, volboo_event_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, gas_reconciliation_task
 
     logger.info("Starting Noyra AI...")
 
     await connect(settings.DATABASE_URL)
-    await ensure_provider_balance_schema()
-    await x_bookmarks.ensure_schema()
-    await x_likes.ensure_schema()
-    await x_repost.ensure_schema()
-    await ensure_missed_alert_replay_jobs()
+        await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
     # One-time pricing migration: move new Naira checkouts from the legacy
@@ -560,50 +536,10 @@ async def lifespan(app: FastAPI):
         raid_reader_task = asyncio.create_task(raid_reader_worker(bot), name="noyra-raid-reader")
     else:
         logger.warning("Raid Reader is temporarily paused for memory investigation.")
-    notification_task = asyncio.create_task(
-        notification_worker(bot),
-        name="noyra-random-notifications",
-    )
-    trial_expiry_task = asyncio.create_task(
-        trial_expiry_worker(bot),
-        name="noyra-trial-credit-expiry",
-    )
-    subscriber_allowance_task = asyncio.create_task(
-        subscriber_allowance_reset_worker(bot),
-        name="noyra-subscriber-allowance-reset",
-    )
 
-    weekend_broadcast_task = asyncio.create_task(
-        weekend_broadcast_worker(bot),
-        name="noyra-weekend-broadcast",
-    )
-    feature_announcement_task = asyncio.create_task(
-        feature_announcement_worker(bot),
-        name="noyra-feature-announcement",
-    )
-    noyra_engage_broadcast_task = asyncio.create_task(
-        noyra_engage_broadcast_worker(bot),
-        name="noyra-engage-broadcast",
-    )
-    x_views_delivery_task = asyncio.create_task(
-        x_views_delivery_worker(bot),
-        name="noyra-x-views-delivery",
-    )
 
-    bookmarks_delivery_task = asyncio.create_task(
-        x_bookmarks.bookmarks_delivery_worker(bot),
-        name="noyra-x-bookmarks-delivery",
-    )
 
-    likes_delivery_task = asyncio.create_task(
-        x_likes.likes_delivery_worker(bot),
-        name="noyra-x-likes-delivery",
-    )
 
-    repost_delivery_task = asyncio.create_task(
-        x_repost.repost_delivery_worker(bot),
-        name="noyra-x-repost-delivery",
-    )
 
     feedback_prompt_task = asyncio.create_task(
         feedback_prompt_worker(bot),
@@ -614,10 +550,6 @@ async def lifespan(app: FastAPI):
     # Keep X account linking and subscriber allowance/billing workers running.
     # Resume by restoring the x_identity_worker task below.
 
-    provider_balance_task = asyncio.create_task(
-        provider_balance_monitor_worker(bot),
-        name="noyra-provider-balance-monitor",
-    )
 
     try:
         yield
@@ -669,106 +601,6 @@ async def lifespan(app: FastAPI):
                 logger.exception("Telegram command registration task stopped with an error")
         command_registration_task = None
 
-        if notification_task and not notification_task.done():
-            notification_task.cancel()
-            try:
-                await notification_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("Notification worker stopped with an error")
-        notification_task = None
-
-        if trial_expiry_task and not trial_expiry_task.done():
-            trial_expiry_task.cancel()
-            try:
-                await trial_expiry_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("Trial credit expiry worker stopped with an error")
-        trial_expiry_task = None
-
-        if subscriber_allowance_task and not subscriber_allowance_task.done():
-            subscriber_allowance_task.cancel()
-            try:
-                await subscriber_allowance_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("Subscriber allowance reset task stopped with an error")
-        subscriber_allowance_task = None
-
-        if weekend_broadcast_task and not weekend_broadcast_task.done():
-            weekend_broadcast_task.cancel()
-            try:
-                await weekend_broadcast_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("Weekend broadcast task stopped with an error")
-        weekend_broadcast_task = None
-
-        if feature_announcement_task and not feature_announcement_task.done():
-            feature_announcement_task.cancel()
-            try:
-                await feature_announcement_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("Feature announcement task stopped with an error")
-        feature_announcement_task = None
-
-        if noyra_engage_broadcast_task and not noyra_engage_broadcast_task.done():
-            noyra_engage_broadcast_task.cancel()
-            try:
-                await noyra_engage_broadcast_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("Noyra Engage broadcast task stopped with an error")
-        noyra_engage_broadcast_task = None
-
-        if x_views_delivery_task and not x_views_delivery_task.done():
-            x_views_delivery_task.cancel()
-            try:
-                await x_views_delivery_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("X Views delivery worker stopped with an error")
-        x_views_delivery_task = None
-
-        if bookmarks_delivery_task and not bookmarks_delivery_task.done():
-            bookmarks_delivery_task.cancel()
-            try:
-                await bookmarks_delivery_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("X Bookmarks delivery worker stopped with an error")
-        bookmarks_delivery_task = None
-
-        if likes_delivery_task and not likes_delivery_task.done():
-            likes_delivery_task.cancel()
-            try:
-                await likes_delivery_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("X Likes delivery worker stopped with an error")
-        likes_delivery_task = None
-
-        if repost_delivery_task and not repost_delivery_task.done():
-            repost_delivery_task.cancel()
-            try:
-                await repost_delivery_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("X Repost delivery worker stopped with an error")
-        repost_delivery_task = None
-
         if missed_alert_replay_task and not missed_alert_replay_task.done():
             missed_alert_replay_task.cancel()
             try:
@@ -798,16 +630,6 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("X identity verification worker stopped with an error")
         x_identity_task = None
-
-        if provider_balance_task and not provider_balance_task.done():
-            provider_balance_task.cancel()
-            try:
-                await provider_balance_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                logger.exception("Provider balance monitor stopped with an error")
-        provider_balance_task = None
 
         if paystack_checkout_cleanup_task and not paystack_checkout_cleanup_task.done():
             paystack_checkout_cleanup_task.cancel()
