@@ -1790,14 +1790,19 @@ LEFT JOIN ledger_totals lt ON lt.telegram_id = ca.telegram_id;
 """
 
 
-async def connect(database_url: str, initialize_schema: bool = True) -> asyncpg.Pool:
+async def connect(
+    database_url: str,
+    initialize_schema: bool = True,
+    *,
+    max_size: int = 10,
+) -> asyncpg.Pool:
     global _pool
 
     if _pool is None:
         _pool = await asyncpg.create_pool(
             database_url,
             min_size=1,
-            max_size=10,
+            max_size=max(1, int(max_size)),
             command_timeout=30,
             # Avoid stale prepared-statement plans after Neon/Postgres schema
             # changes invalidate cached result descriptions on pooled sessions.
