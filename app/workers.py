@@ -12,7 +12,7 @@ from .secure_config import load_encrypted_settings
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "idle"}
 
 
 def _worker_group() -> str:
@@ -20,7 +20,7 @@ def _worker_group() -> str:
     if group not in SUPPORTED_GROUPS:
         raise ValueError(
             "NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', "
-            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', or 'bookmarks_xviews2'"
+            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', or 'bookmarks_xviews2', or 'idle'"
         )
     return group
 
@@ -53,6 +53,10 @@ async def run_workers() -> None:
         settings = get_settings()
         bot = Bot(token=settings.BOT_TOKEN)
         workers = []
+
+        if group == "idle":
+            logger.info("Noyra secondary worker group idle; waiting without processing orders")
+            await asyncio.Event().wait()
 
         # Import and initialize only the modules required by this replica.
         # This keeps isolated worker processes from loading unrelated services.
