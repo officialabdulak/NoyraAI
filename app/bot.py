@@ -609,7 +609,15 @@ class CallbackAcknowledgementMiddleware(BaseMiddleware):
         task = asyncio.create_task(handler(event, data))
         done, _ = await asyncio.wait({task}, timeout=0.75)
         if task in done:
-            result = await task
+            try:
+                result = await task
+            except BaseException:
+                if not answered:
+                    try:
+                        await answer_once()
+                    except Exception:
+                        logger.debug("Could not acknowledge failed callback", exc_info=True)
+                raise
             if not answered:
                 try:
                     await answer_once()
