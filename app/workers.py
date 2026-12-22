@@ -25,6 +25,21 @@ def _worker_group() -> str:
     return group
 
 
+def _xviews_shard_config(group: str) -> tuple[int, int]:
+    """Return the deterministic X Views partition for this worker group."""
+    three_way = {
+        "a_xviews0": 0,
+        "b2_xviews1": 1,
+        "bookmarks_xviews2": 2,
+        "xviews2": 2,
+    }
+    if group in three_way:
+        return 3, three_way[group]
+    if group in {"xviews0", "xviews1"}:
+        return 2, 1 if group == "xviews1" else 0
+    return 1, 0
+
+
 async def run_workers() -> None:
     """Run one isolated secondary worker group without Telegram polling."""
     group = _worker_group()
@@ -64,8 +79,7 @@ async def run_workers() -> None:
         if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2"}:
             from .x_views_delivery import x_views_delivery_worker
 
-            shard_count = 3 if group in {"a_xviews0", "b2_xviews1", "bookmarks_xviews2", "xviews2"} else (2 if group in {"xviews0", "xviews1"} else 1)
-            shard_index = {"xviews1": 1, "xviews2": 2, "b2_xviews1": 1, "bookmarks_xviews2": 2}.get(group, 0)
+            shard_count, shard_index = _xviews_shard_config(group)
             workers.append(
                 ("noyra-x-views-delivery", lambda: x_views_delivery_worker(
                     bot, shard_count=shard_count, shard_index=shard_index
