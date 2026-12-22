@@ -548,6 +548,15 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
         # lock so the first Send tap is handled immediately.
         if isinstance(event, CallbackQuery) and str(event.data or "").startswith("xlink:"):
             return await handler(event, data)
+
+        # A plain /start is a navigation/recovery command, not a workflow input.
+        # Let it run without waiting behind a slow callback holding this user's
+        # workflow lock. It does not alter the durable prompt snapshot.
+        if isinstance(event, Message) and event.text:
+            command = event.text.split(maxsplit=1)[0].split("@", 1)[0].lower()
+            if command == "/start" and len(event.text.split(maxsplit=1)) == 1:
+                return await handler(event, data)
+
         telegram_id = int(user.id) if user and getattr(user, "id", None) else None
         if telegram_id is None:
             return await handler(event, data)
@@ -575,17 +584,53 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
                         logger.exception("[WORKFLOW] Could not checkpoint active session for Telegram ID %s", telegram_id)
 
 
-class CallbackButtonSelectionMiddleware(BaseMiddleware):
-    """Pass callbacks through without mutating the message keyboard.
-
-    Editing reply_markup in callback middleware races with handlers that replace
-    the message, and adds a Telegram API round-trip before callback.answer().
-    Keep this middleware transparent so each callback handler owns its update
-    and acknowledgement.
-    """
+class CallbackAcknowledgementMiddleware(BaseMiddleware):
+    """Acknowledge callback taps promptly, even when their handlers need DB work."""
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
-        return await handler(event, data)
+        original_answer = event.answer
+        answered = False
+
+        async def answer_once(*args, **kwargs):
+            nonlocal answered
+            if answered:
+                return True
+            answered = True
+            return await original_answer(*args, **kwargs)
+
+        # Make handler-level call.answer() idempotent: if the fallback already
+        # acknowledged the tap, a later handler acknowledgement must not fail.
+        try:
+            object.__setattr__(event, "answer", answer_once)
+        except Exception:
+            logger.exception("Could not install idempotent callback acknowledgement")
+            return await handler(event, data)
+
+        task = asyncio.create_task(handler(event, data))
+        done, _ = await asyncio.wait({task}, timeout=0.75)
+        if task in done:
+            try:
+                result = await task
+            except BaseException:
+                if not answered:
+                    try:
+                        await answer_once()
+                    except Exception:
+                        logger.debug("Could not acknowledge failed callback", exc_info=True)
+                raise
+            if not answered:
+                try:
+                    await answer_once()
+                except Exception:
+                    logger.debug("Could not acknowledge completed callback", exc_info=True)
+            return result
+
+        if not answered:
+            try:
+                await answer_once()
+            except Exception:
+                logger.debug("Could not acknowledge callback promptly", exc_info=True)
+        return await task
 
 
 
@@ -19884,10 +19929,12 @@ def build_dispatcher() -> Dispatcher:
 
     dispatcher = Dispatcher()
     workflow_middleware = PersistentUserWorkflowMiddleware()
+    # Acknowledge callback queries before workflow restoration, identity checks,
+    # or handlers can perform slow database work.
+    dispatcher.callback_query.outer_middleware(CallbackAcknowledgementMiddleware())
     dispatcher.message.outer_middleware(workflow_middleware)
     dispatcher.callback_query.outer_middleware(workflow_middleware)
     dispatcher.callback_query.outer_middleware(XIdentityGateMiddleware())
-    dispatcher.callback_query.outer_middleware(CallbackButtonSelectionMiddleware())
     # Feature-vote handlers must precede the general message/callback handlers.
     dispatcher.include_router(feature_vote_router)
     dispatcher.include_router(router)
