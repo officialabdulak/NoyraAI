@@ -13,6 +13,9 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
+POLL_INTERVAL_SECONDS = 300
+IDLE_POLL_INTERVAL_SECONDS = 300
+
 REPOST_SERVICE_ID = 6887
 REPOST_MIN = 50
 REPOST_MAX = 2000
@@ -299,6 +302,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
 
 async def repost_delivery_worker(bot) -> None:
     while True:
+        has_work = False
         try:
             rows = await pool().fetch(
                 """SELECT * FROM x_repost_orders
@@ -310,6 +314,7 @@ async def repost_delivery_worker(bot) -> None:
                       OR (status='completed' AND completed_notified_at IS NULL)
                    ORDER BY updated_at LIMIT 100"""
             )
+            has_work = bool(rows)
             for raw in rows:
                 order = dict(raw)
                 order_id = str(order["id"])
@@ -348,4 +353,5 @@ async def repost_delivery_worker(bot) -> None:
             raise
         except Exception:
             logger.exception("[REPOST] Delivery worker cycle failed")
-        await asyncio.sleep(60)
+            has_work = True
+        await asyncio.sleep(POLL_INTERVAL_SECONDS if has_work else IDLE_POLL_INTERVAL_SECONDS)

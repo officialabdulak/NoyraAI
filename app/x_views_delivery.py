@@ -15,7 +15,8 @@ from .rss import RssError, rss_client
 
 logger = logging.getLogger(__name__)
 
-POLL_INTERVAL_SECONDS = 60
+POLL_INTERVAL_SECONDS = 300
+IDLE_POLL_INTERVAL_SECONDS = 300
 BATCH_INTERVAL = timedelta(minutes=90)
 FINISH_BUFFER = timedelta(minutes=45)
 MIN_BATCH_INTERVAL = timedelta(minutes=15)
@@ -651,7 +652,7 @@ async def recover_stuck_owlet_quick_orders(bot, *, shard_count: int = 1, shard_i
 
 
 async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int = 0) -> None:
-    """Refresh one deterministic X Views order shard every minute."""
+    """Refresh one deterministic X Views order shard every five minutes."""
     recovery_checked = False
     while True:
         try:
@@ -660,6 +661,7 @@ async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int
                 logger.info("[X_VIEWS] Owlet-to-RSS stuck Quick Drip recovery complete: affected=%s recovered=%s failed_pending=%s", recovery["affected"], recovery["recovered"], recovery["failed_pending"])
                 recovery_checked = True
             orders = await repository.list_x_views_orders_needing_sync(limit=300, shard_count=shard_count, shard_index=shard_index)
+            has_work = bool(orders)
             for order in orders:
                 try:
                     if (
@@ -674,6 +676,7 @@ async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int
                     logger.exception("[X_VIEWS] Quick Drip sync failed for order %s", str(order.get("id"))[:8])
 
             slow_orders = await repository.list_active_slow_x_views_orders(limit=300, shard_count=shard_count, shard_index=shard_index)
+            has_work = has_work or bool(slow_orders)
             for order in slow_orders:
                 try:
                     if _is_pending_legacy_replacement(order):
@@ -684,7 +687,9 @@ async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int
                 except Exception:
                     logger.exception("[X_VIEWS] Slow Drip scheduler failed for order %s", str(order.get("id"))[:8])
 
-            for order in await repository.list_x_views_orders_pending_completion(limit=300, shard_count=shard_count, shard_index=shard_index):
+            pending_completion = await repository.list_x_views_orders_pending_completion(limit=300, shard_count=shard_count, shard_index=shard_index)
+            has_work = has_work or bool(pending_completion)
+            for order in pending_completion:
                 try:
                     await _notify_completed(
                         bot, order,
@@ -701,4 +706,5 @@ async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int
             raise
         except Exception:
             logger.exception("[X_VIEWS] Delivery worker cycle failed")
-        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+            has_work = True
+        await asyncio.sleep(POLL_INTERVAL_SECONDS if has_work else IDLE_POLL_INTERVAL_SECONDS)

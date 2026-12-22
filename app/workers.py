@@ -7,10 +7,66 @@ import os
 from aiogram import Bot
 
 from .config import get_settings
-from .db import close, connect
+from .db import close, connect, pool
 from .secure_config import load_encrypted_settings
 
 logger = logging.getLogger(__name__)
+
+WORKER_POOL_MAX_SIZE = 4
+MEMORY_LOG_INTERVAL_SECONDS = 300
+
+WORKER_START_OFFSETS = {
+    "a_xviews0": {
+        "noyra-x-views-delivery": 0,
+        "noyra-random-notifications": 25,
+        "noyra-trial-credit-expiry": 50,
+        "noyra-subscriber-allowance-reset": 75,
+        "noyra-weekend-broadcast": 100,
+        "noyra-feature-announcement": 125,
+        "noyra-engage-broadcast": 150,
+    },
+    "b2_xviews1": {
+        "noyra-x-views-delivery": 0,
+        "noyra-x-likes-delivery": 45,
+        "noyra-x-repost-delivery": 90,
+    },
+    "bookmarks_xviews2": {
+        "noyra-x-views-delivery": 0,
+        "noyra-x-bookmarks-delivery": 60,
+    },
+}
+
+
+async def _run_staggered_worker(name: str, coroutine_factory, delay_seconds: int) -> None:
+    if delay_seconds > 0:
+        logger.info("Worker %s staggered by %s seconds", name, delay_seconds)
+        await asyncio.sleep(delay_seconds)
+    await coroutine_factory()
+
+
+async def _worker_memory_telemetry() -> None:
+    """Log process RSS and asyncpg pool occupancy without querying the database."""
+    while True:
+        try:
+            memory = {}
+            with open("/proc/self/status", encoding="utf-8") as status_file:
+                for line in status_file:
+                    if line.startswith(("VmRSS:", "VmHWM:")):
+                        key, value = line.split(":", 1)
+                        memory[key] = value.strip()
+            db_pool = pool()
+            logger.info(
+                "[WORKER_MEMORY] VmRSS=%s VmHWM=%s db_pool_size=%s db_pool_idle=%s",
+                memory.get("VmRSS", "unknown"),
+                memory.get("VmHWM", "unknown"),
+                db_pool.get_size(),
+                db_pool.get_idle_size(),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Worker memory telemetry failed", exc_info=True)
+        await asyncio.sleep(MEMORY_LOG_INTERVAL_SECONDS)
 
 SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "provider_balance", "idle"}
 
@@ -44,9 +100,10 @@ async def run_workers() -> None:
     """Run one isolated secondary worker group without Telegram polling."""
     group = _worker_group()
     settings = get_settings()
-    await connect(settings.DATABASE_URL, initialize_schema=False)
+    await connect(settings.DATABASE_URL, initialize_schema=False, max_size=WORKER_POOL_MAX_SIZE)
     bot: Bot | None = None
     tasks: list[asyncio.Task] = []
+    telemetry_task: asyncio.Task | None = None
 
     try:
         await load_encrypted_settings()
@@ -135,13 +192,25 @@ async def run_workers() -> None:
                 ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot))
             )
 
+        offsets = WORKER_START_OFFSETS.get(group, {})
         for name, coroutine_factory in workers:
-            tasks.append(asyncio.create_task(coroutine_factory(), name=name))
-            logger.info("Started secondary worker: %s", name)
+            delay = int(offsets.get(name, 0))
+            tasks.append(asyncio.create_task(
+                _run_staggered_worker(name, coroutine_factory, delay),
+                name=name,
+            ))
+            logger.info("Scheduled secondary worker: %s (startup offset=%ss)", name, delay)
 
+        telemetry_task = asyncio.create_task(
+            _worker_memory_telemetry(),
+            name="noyra-worker-memory-telemetry",
+        )
         logger.info("Noyra secondary worker group %s started (%s workers)", group, len(tasks))
         await asyncio.gather(*tasks)
     finally:
+        if telemetry_task is not None and not telemetry_task.done():
+            telemetry_task.cancel()
+            await asyncio.gather(telemetry_task, return_exceptions=True)
         for task in tasks:
             if not task.done():
                 task.cancel()

@@ -13,6 +13,9 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
 
+POLL_INTERVAL_SECONDS = 300
+IDLE_POLL_INTERVAL_SECONDS = 300
+
 BOOKMARKS_SERVICE_ID = 28750
 BOOKMARKS_MIN = 10
 BOOKMARKS_MAX = 2500
@@ -301,6 +304,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
 
 async def bookmarks_delivery_worker(bot) -> None:
     while True:
+        has_work = False
         try:
             rows = await pool().fetch(
                 """SELECT * FROM x_bookmarks_orders
@@ -312,6 +316,7 @@ async def bookmarks_delivery_worker(bot) -> None:
                       OR (status='completed' AND completed_notified_at IS NULL)
                    ORDER BY updated_at LIMIT 100"""
             )
+            has_work = bool(rows)
             for raw in rows:
                 order = dict(raw)
                 order_id = str(order["id"])
@@ -350,4 +355,5 @@ async def bookmarks_delivery_worker(bot) -> None:
             raise
         except Exception:
             logger.exception("[BOOKMARKS] Delivery worker cycle failed")
-        await asyncio.sleep(60)
+            has_work = True
+        await asyncio.sleep(POLL_INTERVAL_SECONDS if has_work else IDLE_POLL_INTERVAL_SECONDS)

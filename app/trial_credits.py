@@ -205,4 +205,4 @@ async def trial_expiry_worker(bot) -> None:
             raise
         except Exception:
             logger.exception("[TRIAL] Expiry worker failed")
-        await asyncio.sleep(60)
+        await asyncio.sleep(300)

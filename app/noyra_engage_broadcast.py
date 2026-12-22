@@ -153,4 +153,4 @@ async def noyra_engage_broadcast_worker(bot: Bot) -> None:
             raise
         except Exception:
             logger.exception("Noyra Engage broadcast pass failed")
-        await asyncio.sleep(30)
+        await asyncio.sleep(300)
