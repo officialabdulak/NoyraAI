@@ -62,7 +62,7 @@ def test_x_premium_is_available_from_boost_and_has_contact_navigation():
     handler_end = source.index("\n\nasync def _notify_bookmarks_manual_review", handler_start)
     handler = source[handler_start:handler_end]
     assert "Get 𝕏 Premium for $4" in handler
-    assert "Contact @Oaaketh to get yours." in handler
+    assert 'Contact <a href=\\"https://t.me/Oaaketh\\">@Oaaketh</a> to get yours.' in handler
     assert 'text="Contact @Oaaketh"' not in handler
     assert 'url="https://t.me/Oaaketh"' not in handler
     assert 'callback_data="xboost:open"' in handler
