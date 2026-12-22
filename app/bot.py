@@ -6800,6 +6800,9 @@ async def x_bookmarks_cancel(call: CallbackQuery):
 async def x_bookmarks_confirm(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
     state = _pending_x_bookmarks.get(telegram_id) or {}
+    if state.get("stage") == "maintenance":
+        await call.answer(state.get("maintenance_message") or "Bookmarks service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
+        return
     if state.get("stage") != "confirm":
         await call.answer("Please start a new bookmarks order.", show_alert=True)
         return
@@ -6911,6 +6914,22 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                 provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
             )
             refunded = await x_bookmarks.refund_order(order_id, reason=str(exc))
+            if refunded:
+                state["stage"] = "maintenance"
+                state["maintenance_message"] = "Bookmarks service is temporarily under maintenance right now. Your credits and balance were unchanged."
+                _pending_x_bookmarks[telegram_id] = state
+                try:
+                    await call.message.edit_text(
+                        "<code>Bookmarks service is temporarily under maintenance right now. Your credits and balance were unchanged.</code>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(style="success", text="Check Again", callback_data="xbookmarks:confirm")
+                        ]]),
+                    )
+                except Exception:
+                    logger.exception("[BOOKMARKS] Could not restore maintenance message")
+                await call.answer("Bookmarks service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
+                return
             if refunded:
                 failure_body = (
                     "<code>𝕏 Bookmarks Order Failed</code>\n\n"
@@ -7291,6 +7310,9 @@ async def x_likes_cancel(call: CallbackQuery):
 async def x_likes_confirm(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
     state = _pending_x_likes.get(telegram_id) or {}
+    if state.get("stage") == "maintenance":
+        await call.answer(state.get("maintenance_message") or "Likes service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
+        return
     if state.get("stage") != "confirm":
         await call.answer("Please start a new likes order.", show_alert=True)
         return
@@ -7402,6 +7424,22 @@ async def x_likes_confirm(call: CallbackQuery):
                 provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
             )
             refunded = await x_likes.refund_order(order_id, reason=str(exc))
+            if refunded:
+                state["stage"] = "maintenance"
+                state["maintenance_message"] = "Likes service is temporarily under maintenance right now. Your credits and balance were unchanged."
+                _pending_x_likes[telegram_id] = state
+                try:
+                    await call.message.edit_text(
+                        "<code>Likes service is temporarily under maintenance right now. Your credits and balance were unchanged.</code>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(style="success", text="Check Again", callback_data="xlikes:confirm")
+                        ]]),
+                    )
+                except Exception:
+                    logger.exception("[LIKES] Could not restore maintenance message")
+                await call.answer("Likes service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
+                return
             if refunded:
                 failure_body = (
                     "<code>𝕏 Likes Order Failed</code>\n\n"
@@ -7805,6 +7843,9 @@ async def x_repost_cancel(call: CallbackQuery):
 async def x_repost_confirm(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
     state = _pending_x_reposts.get(telegram_id) or {}
+    if state.get("stage") == "maintenance":
+        await call.answer(state.get("maintenance_message") or "Repost service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
+        return
     if state.get("stage") != "confirm":
         await call.answer("Please start a new repost order.", show_alert=True)
         return
@@ -7937,6 +7978,22 @@ async def x_repost_confirm(call: CallbackQuery):
                 provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
             )
             refunded = await x_repost.refund_order(order_id, reason=str(exc))
+            if refunded:
+                state["stage"] = "maintenance"
+                state["maintenance_message"] = "Repost service is temporarily under maintenance right now. Your credits and balance were unchanged."
+                _pending_x_reposts[telegram_id] = state
+                try:
+                    await call.message.edit_text(
+                        "<code>Repost service is temporarily under maintenance right now. Your credits and balance were unchanged.</code>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                            InlineKeyboardButton(style="success", text="Check Again", callback_data="xrepost:confirm")
+                        ]]),
+                    )
+                except Exception:
+                    logger.exception("[REPOST] Could not restore maintenance message")
+                await call.answer("Repost service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
+                return
             if refunded:
                 failure_body = (
                     "<code>𝕏 Repost Order Failed</code>\n\n"
