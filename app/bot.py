@@ -350,6 +350,7 @@ _workflow_locks: dict[int, asyncio.Lock] = {}
 # Neon before every update can overwrite a newly-created prompt with an older
 # snapshot if a callback/message checkpoint is delayed or races.
 _workflow_restored_users: set[int] = set()
+_workflow_last_saved_payload: dict[int, str] = {}
 
 
 def _workflow_lock(telegram_id: int) -> asyncio.Lock:
@@ -446,6 +447,9 @@ async def _restore_user_workflow_state(telegram_id: int) -> None:
         else:
             target.discard(telegram_id)
 
+    # The restored snapshot is already persisted; unchanged updates need no write.
+    _workflow_last_saved_payload[telegram_id] = _workflow_snapshot_json(telegram_id)
+
 
 async def _restore_pending_admin_action(telegram_id: int) -> str | None:
     """Restore a dedicated user-search prompt before consulting legacy workflow state."""
@@ -492,21 +496,27 @@ async def _clear_admin_user_search_session(telegram_id: int) -> None:
     )
 
 
-async def _save_user_workflow_state(telegram_id: int) -> None:
-    """Checkpoint independent workflow rows in one database round-trip."""
-    telegram_id = int(telegram_id)
+def _workflow_snapshot_json(telegram_id: int) -> str:
+    """Return a deterministic snapshot of this user's durable prompt state."""
     payload = {}
-    workflow_names = [*_DURABLE_WORKFLOW_DICTS, *_DURABLE_WORKFLOW_SETS]
     for name in _DURABLE_WORKFLOW_DICTS:
-        value = globals()[name].get(telegram_id)
+        value = globals()[name].get(int(telegram_id))
         if value is not None and value != {} and value != []:
             payload[name] = value
     for name in _DURABLE_WORKFLOW_SETS:
-        if telegram_id in globals()[name]:
+        if int(telegram_id) in globals()[name]:
             payload[name] = True
+    return json.dumps(payload, default=str, sort_keys=True)
 
-    # Each key is still a separate database row. Upsert active sessions and
-    # delete only inactive rows belonging to this user's known workflows.
+
+async def _save_user_workflow_state(telegram_id: int) -> None:
+    """Checkpoint only when durable prompt state actually changed."""
+    telegram_id = int(telegram_id)
+    snapshot = _workflow_snapshot_json(telegram_id)
+    if _workflow_last_saved_payload.get(telegram_id) == snapshot:
+        return
+    payload = json.loads(snapshot)
+    workflow_names = [*_DURABLE_WORKFLOW_DICTS, *_DURABLE_WORKFLOW_SETS]
     await pool().execute(
         """WITH incoming AS (
                SELECT key, value FROM jsonb_each($2::jsonb)
@@ -524,6 +534,8 @@ async def _save_user_workflow_state(telegram_id: int) -> None:
              AND workflow_key NOT IN (SELECT workflow_key FROM upserted)""",
         telegram_id, json.dumps(payload, default=str), workflow_names,
     )
+    # Update the cache only after Neon confirms the checkpoint.
+    _workflow_last_saved_payload[telegram_id] = snapshot
 
 
 class PersistentUserWorkflowMiddleware(BaseMiddleware):
@@ -564,13 +576,14 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
 
 
 class CallbackButtonSelectionMiddleware(BaseMiddleware):
-    """Turn the pressed inline button blue while keeping other buttons green."""
+    """Apply the pressed-button style after the callback handler has run."""
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
-        # Do not edit the setup keyboard before processing X-link callbacks.
-        # The callback handler should own the first tap without an animation race.
+        # Never put a Telegram API edit in front of the callback handler: it
+        # delays the handler's callback.answer() and leaves the client spinner up.
+        result = await handler(event, data)
         if str(event.data or "").startswith("xlink:"):
-            return await handler(event, data)
+            return result
         message = event.message
         markup = getattr(message, "reply_markup", None) if message else None
         if markup and event.data and hasattr(message, "edit_reply_markup"):
@@ -593,7 +606,7 @@ class CallbackButtonSelectionMiddleware(BaseMiddleware):
                     await message.edit_reply_markup(reply_markup=updated_markup)
             except Exception:
                 logger.debug("Could not update selected inline button style", exc_info=True)
-        return await handler(event, data)
+        return result
 
 
 
