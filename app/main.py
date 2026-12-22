@@ -114,6 +114,9 @@ signup_alert_task: asyncio.Task | None = None
 feature_vote_task: asyncio.Task | None = None
 x_identity_task: asyncio.Task | None = None
 provider_balance_task: asyncio.Task | None = None
+
+# Temporarily pause Raid Reader while investigating NoyraAI memory restarts.
+RAID_READER_ENABLED = False
 gas_reconciliation_task: asyncio.Task | None = None
 
 
@@ -552,8 +555,11 @@ async def lifespan(app: FastAPI):
 
     logger.info("Noyra AI polling started")
     # Oaak.eth and VIP run in independent Railway services.
-    # Raid Reader intentionally remains part of the Noyra AI service.
-    raid_reader_task = asyncio.create_task(raid_reader_worker(bot), name="noyra-raid-reader")
+    # Raid Reader is temporarily paused while investigating memory usage.
+    if RAID_READER_ENABLED:
+        raid_reader_task = asyncio.create_task(raid_reader_worker(bot), name="noyra-raid-reader")
+    else:
+        logger.warning("Raid Reader is temporarily paused for memory investigation.")
     notification_task = asyncio.create_task(
         notification_worker(bot),
         name="noyra-random-notifications",
