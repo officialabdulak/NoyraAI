@@ -8041,14 +8041,15 @@ async def _x_repost_capture_input(message: Message) -> bool:
                 pass
             return True
         quantity = int(raw)
+        repost_rate = await x_service_credits_per_unit(telegram_id, "reposts")
         state.update({
             "quantity": quantity,
-            "credits": quantity * x_repost.REPOST_CREDITS_PER_UNIT,
+            "credits": quantity * repost_rate,
             "stage": "link",
         })
         await edit(
             f"<b>{quantity:,} 𝕏 Reposts</b>\n\n"
-            f"Cost: <b>💳 {quantity * x_repost.REPOST_CREDITS_PER_UNIT:,} credits</b>\n\n"
+            f"Cost: <b>💳 {int(state['credits']):,} credits</b>\n\n"
             "Send the public 𝕏 post link you want to receive reposts.",
             _x_repost_cancel_keyboard(),
         )
