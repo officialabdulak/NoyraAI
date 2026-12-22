@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 async def run_workers() -> None:
     """Run one isolated secondary worker group without Telegram polling."""
     group = os.getenv("NOYRA_WORKER_GROUP", "all").strip().lower()
-    if group not in {"all", "a", "b"}:
-        raise ValueError("NOYRA_WORKER_GROUP must be 'a', 'b', or 'all'")
+    if group not in {"all", "a", "b", "b1", "b2"}:
+        raise ValueError("NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', or 'all'")
 
     settings = get_settings()
     await connect(settings.DATABASE_URL, initialize_schema=False)
@@ -56,14 +56,27 @@ async def run_workers() -> None:
             ("noyra-feature-announcement", lambda: feature_announcement_worker(bot)),
             ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
         )
-        group_b = (
+        group_b1 = (
             ("noyra-x-views-delivery", lambda: x_views_delivery_worker(bot)),
             ("noyra-x-bookmarks-delivery", lambda: bookmarks.bookmarks_delivery_worker(bot)),
+        )
+        group_b2 = (
             ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
             ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
             ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
         )
-        workers = group_a + group_b if group == "all" else group_a if group == "a" else group_b
+        group_b = group_b1 + group_b2
+        workers = (
+            group_a + group_b
+            if group == "all"
+            else group_a
+            if group == "a"
+            else group_b1
+            if group == "b1"
+            else group_b2
+            if group == "b2"
+            else group_b
+        )
 
         for name, coroutine_factory in workers:
             tasks.append(asyncio.create_task(coroutine_factory(), name=name))
