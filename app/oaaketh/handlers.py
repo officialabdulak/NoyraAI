@@ -128,11 +128,10 @@ def _action_keyboard(
 ) -> InlineKeyboardMarkup:
     label = "Like" if kind == "like" else "Repost"
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=label, url=url, style="success"),
+        InlineKeyboardButton(text=label, url=url,),
         InlineKeyboardButton(
             text=f"Done {int(done_count)}",
-            callback_data=f"oaaketh:done:{action_id}",
-            style="primary" if done_clicked else "success",
+            callback_data=f"oaaketh:done:{action_id}",if done_clicked else "success",
         ),
     ]])
 
@@ -530,7 +529,6 @@ async def session_done(call: CallbackQuery) -> None:
                 InlineKeyboardButton(
                     text=f"DONE {count}",
                     callback_data=f"oaaketh:sessiondone:{session_id}",
-                    style="success",
                 )
             ]])
         )
@@ -631,13 +629,12 @@ def _groups_keyboard(action: str = "group") -> InlineKeyboardMarkup:
             row.append(InlineKeyboardButton(
                 text=title,
                 callback_data=f"oaaketh:admin:{action}:{chat_id}",
-                style="success",
             ))
         if row:
             rows.append(row)
     rows.append([
-        InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success"),
-        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success"),
+        InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home",),
+        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel",),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -646,8 +643,7 @@ def _admin_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
     def button(label: str, action: str) -> InlineKeyboardButton:
         return InlineKeyboardButton(
             text=label,
-            callback_data=f"oaaketh:admin:{action}",
-            style="primary" if active == action else "success",
+            callback_data=f"oaaketh:admin:{action}",if active == action else "success",
         )
 
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -689,23 +685,22 @@ async def _settings_text(bot) -> str:
 def _settings_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="VIP Bot Token", callback_data="oaaketh:admin:vip:token", style="success"),
-            InlineKeyboardButton(text="Test VIP Bot", callback_data="oaaketh:admin:vip:test", style="success"),
+            InlineKeyboardButton(text="VIP Bot Token", callback_data="oaaketh:admin:vip:token",),
+            InlineKeyboardButton(text="Test VIP Bot", callback_data="oaaketh:admin:vip:test",),
         ],
-        [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")],
+        [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home",)],
     ])
 
 
 def _vips_keyboard(vips: list[dict]) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text="Add VIP", callback_data="oaaketh:admin:vip:add", style="success")]]
+    rows = [[InlineKeyboardButton(text="Add VIP", callback_data="oaaketh:admin:vip:add",)]]
     for item in vips:
         label = str(item.get("telegram_username") or item.get("display_name") or item["telegram_id"])
         rows.append([InlineKeyboardButton(
             text=f"Remove {label}"[:60],
             callback_data=f"oaaketh:admin:vip:remove:{int(item['telegram_id'])}",
-            style="danger",
         )])
-    rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:settings", style="success")])
+    rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:settings",)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -727,22 +722,20 @@ def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
             row.append(InlineKeyboardButton(
                 text=_TOPIC_LABELS[key],
                 callback_data=f"oaaketh:admin:topic:{chat_id}:{key}",
-                style="success",
             ))
         rows.append(row)
     rows.extend([
         [InlineKeyboardButton(
             text="Welcome Image",
             callback_data=f"oaaketh:admin:welcomeimage:{chat_id}",
-            style="primary",
         )],
         [
             InlineKeyboardButton(text="Edit Group", callback_data=f"oaaketh:admin:editgroup:{chat_id}"),
             InlineKeyboardButton(text="Remove Group", callback_data=f"oaaketh:admin:confirmremove:{chat_id}"),
         ],
         [
-            InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:groups", style="success"),
-            InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success"),
+            InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:groups",),
+            InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel",),
         ],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -750,8 +743,8 @@ def _group_keyboard(chat_id: int) -> InlineKeyboardMarkup:
 
 def _back_cancel_keyboard(back_data: str = "oaaketh:admin:home") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Back", callback_data=back_data, style="success"),
-        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success"),
+        InlineKeyboardButton(text="Back", callback_data=back_data,),
+        InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel",),
     ]])
 
 
@@ -915,7 +908,7 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         _ADMIN_PENDING.pop(user_id, None)
         await engagement.delete_oaaketh_admin_pending(user_id)
         await _edit_panel(call.bot, panel_key, "<b>Control panel closed.</b>\nSend /start to open it again.", InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Open Panel", callback_data="oaaketh:admin:home", style="success")
+            InlineKeyboardButton(text="Open Panel", callback_data="oaaketh:admin:home",)
         ]]))
     elif data == "oaaketh:admin:add":
         await _prompt_input(
@@ -928,15 +921,14 @@ async def admin_callbacks(call: CallbackQuery) -> None:
             await call.answer("Only the Owner can manage bot admins.", show_alert=True)
             return
         admins = await engagement.list_oaaketh_admins()
-        rows = [[InlineKeyboardButton(text="Add Admin", callback_data="oaaketh:admin:addadmin", style="primary")]]
+        rows = [[InlineKeyboardButton(text="Add Admin", callback_data="oaaketh:admin:addadmin",)]]
         for item in admins:
             if str(item["role"]) == "admin":
                 rows.append([InlineKeyboardButton(
                     text=f"Remove {item['telegram_id']}",
                     callback_data=f"oaaketh:admin:removeadmin:{item['telegram_id']}",
-                    style="danger",
                 )])
-        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
+        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home",)])
         body = "<b>Oaak.eth Admins</b>\n\n" + "\n".join(
             f"{'Owner' if str(item['role']) == 'owner' else 'Admin'} · <code>{item['telegram_id']}</code>"
             for item in admins
@@ -959,11 +951,11 @@ async def admin_callbacks(call: CallbackQuery) -> None:
         removed = await engagement.remove_oaaketh_admin(target_id, user_id)
         await call.answer("Admin removed." if removed else "Owner cannot be removed.", show_alert=True)
         admins = await engagement.list_oaaketh_admins()
-        rows = [[InlineKeyboardButton(text="Add Admin", callback_data="oaaketh:admin:addadmin", style="primary")]]
+        rows = [[InlineKeyboardButton(text="Add Admin", callback_data="oaaketh:admin:addadmin",)]]
         for item in admins:
             if str(item["role"]) == "admin":
-                rows.append([InlineKeyboardButton(text=f"Remove {item['telegram_id']}", callback_data=f"oaaketh:admin:removeadmin:{item['telegram_id']}", style="danger")])
-        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
+                rows.append([InlineKeyboardButton(text=f"Remove {item['telegram_id']}", callback_data=f"oaaketh:admin:removeadmin:{item['telegram_id']}",)])
+        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home",)])
         body = "<b>Oaak.eth Admins</b>\n\n" + "\n".join(
             f"{'Owner' if str(item['role']) == 'owner' else 'Admin'} · <code>{item['telegram_id']}</code>" for item in admins
         )
@@ -984,16 +976,15 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 row.append(InlineKeyboardButton(
                     text=title,
                     callback_data=f"oaaketh:admin:group:{chat_id}",
-                    style="success",
                 ))
             if row:
                 rows.append(row)
         # Add/Remove actions share one row beneath the group selectors.
         rows.append([
-            InlineKeyboardButton(text="Add Groups", callback_data="oaaketh:admin:add", style="success"),
-            InlineKeyboardButton(text="Remove Groups", callback_data="oaaketh:admin:remove", style="success"),
+            InlineKeyboardButton(text="Add Groups", callback_data="oaaketh:admin:add",),
+            InlineKeyboardButton(text="Remove Groups", callback_data="oaaketh:admin:remove",),
         ])
-        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home", style="success")])
+        rows.append([InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:home",)])
         body = "<b>Manage Groups</b>\n\nAdd or remove a group, or select one to edit its settings."
         if not groups:
             body = "<b>Manage Groups</b>\n\nNo groups added yet. Add your first group."
@@ -1066,8 +1057,8 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 call.bot, panel_key,
                 f"Remove <b>{html.escape(str(group.get('title') or 'Group'))}</b>?\n<code>{chat_id}</code>",
                 InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}", style="danger")],
-                    [InlineKeyboardButton(text="Back", callback_data=f"oaaketh:admin:group:{chat_id}", style="success"), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success")],
+                    [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}",)],
+                    [InlineKeyboardButton(text="Back", callback_data=f"oaaketh:admin:group:{chat_id}",), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel",)],
                 ]),
             )
     elif data.startswith("oaaketh:admin:removegroup:"):
@@ -1080,8 +1071,8 @@ async def admin_callbacks(call: CallbackQuery) -> None:
                 call.bot, panel_key,
                 f"Remove <b>{html.escape(str(group.get('title') or 'Group'))}</b>?\n<code>{chat_id}</code>",
                 InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}", style="danger")],
-                    [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:remove", style="success"), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel", style="success")],
+                    [InlineKeyboardButton(text="Yes, Remove", callback_data=f"oaaketh:admin:delete:{chat_id}",)],
+                    [InlineKeyboardButton(text="Back", callback_data="oaaketh:admin:remove",), InlineKeyboardButton(text="Cancel", callback_data="oaaketh:admin:cancel",)],
                 ]),
             )
     elif data.startswith("oaaketh:admin:delete:"):
