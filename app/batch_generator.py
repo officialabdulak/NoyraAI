@@ -137,6 +137,7 @@ async def _process_chunk(
     chunk: list[tuple[int, dict]],
     role: str,
     raid_reader_mode: bool = False,
+    on_item_done: Callable[[int, object | None, Exception | None], Awaitable[None] | None] | None = None,
 ) -> dict[int, object]:
     from .generator import (
         GeneratedReply,
@@ -399,6 +400,12 @@ async def _process_chunk(
                     angle=state["angle"],
                 )
                 state["done"] = True
+                if on_item_done is not None:
+                    callback_result = on_item_done(
+                        int(state["original_index"]), state["result"], None
+                    )
+                    if inspect.isawaitable(callback_result):
+                        await callback_result
             else:
                 state["last_reject_reason"] = state["reject_reason"]
                 state["failure_note"] = (
@@ -409,43 +416,9 @@ async def _process_chunk(
                 state["previous"].append(candidate)
                 state["used_angles"].append(state["angle"])
 
-    # Manual user batches get a per-post recovery path if the structured batch
-    # response could not produce an accepted item. Some provider responses can
-    # omit IDs or return malformed JSON even when single-reply completion works.
-    # Keep Raid Reader behavior unchanged; its compact CT batch path is separate.
-    if not raid_reader_mode:
-        from .generator import generate_reply
-
-        original_tweets = {
-            int(original_index): tweet
-            for original_index, tweet in chunk
-        }
-        for state in states:
-            if state["done"]:
-                continue
-            original_index = int(state["original_index"])
-            tweet = original_tweets.get(original_index)
-            if not tweet:
-                continue
-            try:
-                recovered = await generate_reply(
-                    telegram_id=telegram_id,
-                    tweet=tweet,
-                    role=role,
-                )
-                state["result"] = recovered
-                state["done"] = True
-                logger.info(
-                    "[BATCH] Recovered manual generation with single-post fallback user=%s tweet=%s",
-                    telegram_id,
-                    state["tweet_id"],
-                )
-            except Exception:
-                logger.exception(
-                    "[BATCH] Single-post fallback failed user=%s tweet=%s",
-                    telegram_id,
-                    state["tweet_id"],
-                )
+    # Per-post fallback is centralized in the outer batch coordinator. Keeping
+    # recovery here would serialize failed items inside each chunk and then let
+    # the outer coordinator retry the same items again.
 
     output: dict[int, object] = {}
     for state in states:
@@ -479,6 +452,23 @@ async def generate_replies_batch(
 
     async def run_chunk(start: int, chunk: list[tuple[int, dict]]) -> None:
         chunk_results: dict[int, object] = {}
+        reported: set[int] = set()
+
+        async def report_done(
+            index: int, generated: object | None, error: Exception | None
+        ) -> None:
+            if index in reported:
+                return
+            reported.add(index)
+            if on_done is None:
+                return
+            try:
+                callback_result = on_done(index, generated, error)
+                if inspect.isawaitable(callback_result):
+                    await callback_result
+            except Exception:
+                logger.exception("[BATCH] Progress callback failed index=%s", index)
+
         try:
             async with semaphore:
                 chunk_results = await _process_chunk(
@@ -486,6 +476,7 @@ async def generate_replies_batch(
                     chunk=chunk,
                     role=role,
                     raid_reader_mode=raid_reader_mode,
+                    on_item_done=report_done,
                 )
         except Exception as exc:
             logger.exception("[BATCH] Chunk failed start=%s size=%s", start, len(chunk))
@@ -496,13 +487,7 @@ async def generate_replies_batch(
             results[index] = value
             generated = value if not isinstance(value, Exception) else None
             error = value if isinstance(value, Exception) else None
-            if on_done is not None:
-                try:
-                    callback_result = on_done(index, generated, error)
-                    if inspect.isawaitable(callback_result):
-                        await callback_result
-                except Exception:
-                    logger.exception("[BATCH] Progress callback failed index=%s", index)
+            await report_done(index, generated, error)
 
     chunks = [
         list(enumerate(items))[start:start + BATCH_SIZE]

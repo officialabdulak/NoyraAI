@@ -615,7 +615,9 @@ MAX_BATCH_LINKS = 200
 
 BATCH_RESOLVE_ATTEMPTS = 3
 
-BATCH_GENERATION_ATTEMPTS = 3
+# Each chunk performs its own mode-specific quality retries.
+# Run the batch once, then recover only unresolved links concurrently.
+BATCH_GENERATION_ATTEMPTS = 1
 
 BATCH_RETRY_DELAY_SECONDS = 1.0
 
@@ -17758,9 +17760,8 @@ async def _generate_batch_with_retries(
 
 
 
-    mode = await repository.get_creator_reply_mode(telegram_id, role)
-    # Basic and Custom do not use a judge, but still receive the same
-    # outer retry protection for transient generation and quality failures.
+    # Candidate retries happen inside each mode's batch-generation loop.
+    # The coordinator runs that batch once, then recovers only unresolved links.
     batch_attempts = BATCH_GENERATION_ATTEMPTS
 
     for attempt in range(
@@ -17812,36 +17813,14 @@ async def _generate_batch_with_retries(
 
 
 
-            original_index = current[
+            original_index = current[local_index][0]
 
-                local_index
-
-            ][0]
-
-
-
-            # Count successful replies immediately so Telegram shows a genuinely
-
-            # live 1/100, 2/100, 3/100... counter.
-
-            #
-
-            # A temporary failed attempt is NOT counted here because that item
-
-            # will be retried. If all retries fail, it is counted once below.
-
+            # Record success before the chunk returns. If a later item raises a
+            # chunk-level error, this link must not be generated a second time.
             if generated_reply is not None:
-
-                await mark_done(
-
-                    original_index,
-
-                    generated_reply,
-
-                    None,
-
-                )
-
+                successes[original_index] = generated_reply
+                backend_errors.pop(original_index, None)
+                await mark_done(original_index, generated_reply, None)
 
 
         try:
@@ -17907,6 +17886,9 @@ async def _generate_batch_with_retries(
             current
 
         ):
+
+            if original_index in finalized:
+                continue
 
             result = (
 
@@ -18029,43 +18011,51 @@ async def _generate_batch_with_retries(
 
 
 
-    # Manual generation gets a final per-post recovery pass outside the batch
-    # worker as well. This catches failures that happen before _process_chunk
-    # reaches its own recovery block (for example, a chunk-level exception).
-    # Raid Reader remains on its separate compact batch path.
+    # Recover only the links still pending after their batch-level quality
+    # attempts. Run single-link recovery with a bounded semaphore rather than
+    # awaiting every post serially. Successful links have already been marked
+    # complete by the batch worker and are never regenerated here.
     if not raid_reader_mode and pending:
         from .generator import generate_reply
 
-        for original_index, resolved in list(pending):
-            try:
+        recovery_semaphore = asyncio.Semaphore(max(1, GENERATION_CONCURRENCY))
+
+        async def recover_one(original_index: int, resolved: ResolvedTweet) -> None:
+            async with recovery_semaphore:
                 if (await repository.get_bot_setting("provider_generation_paused", "false")).lower() == "true":
                     logger.error(
                         "[BATCH] Manual recovery skipped because provider generation is paused user=%s tweet=%s",
                         telegram_id,
                         resolved.tweet_id,
                     )
-                    break
-                recovered = await generate_reply(
-                    telegram_id=telegram_id,
-                    tweet=resolved.as_dict(),
-                    role=role,
-                )
-                successes[original_index] = recovered
-                backend_errors.pop(original_index, None)
-                await mark_done(original_index, recovered, None)
-                logger.info(
-                    "[BATCH] Manual outer recovery succeeded user=%s tweet=%s",
-                    telegram_id,
-                    resolved.tweet_id,
-                )
-            except Exception as exc:
-                logger.exception(
-                    "[BATCH] Manual outer recovery failed user=%s tweet=%s error_type=%s",
-                    telegram_id,
-                    resolved.tweet_id,
-                    type(exc).__name__,
-                )
-                backend_errors[original_index] = f"{type(exc).__name__}: {exc}"
+                    return
+                try:
+                    recovered = await generate_reply(
+                        telegram_id=telegram_id,
+                        tweet=resolved.as_dict(),
+                        role=role,
+                    )
+                    successes[original_index] = recovered
+                    backend_errors.pop(original_index, None)
+                    await mark_done(original_index, recovered, None)
+                    logger.info(
+                        "[BATCH] Concurrent manual recovery succeeded user=%s tweet=%s",
+                        telegram_id,
+                        resolved.tweet_id,
+                    )
+                except Exception as exc:
+                    logger.exception(
+                        "[BATCH] Concurrent manual recovery failed user=%s tweet=%s error_type=%s",
+                        telegram_id,
+                        resolved.tweet_id,
+                        type(exc).__name__,
+                    )
+                    backend_errors[original_index] = f"{type(exc).__name__}: {exc}"
+
+        await asyncio.gather(*(
+            recover_one(original_index, resolved)
+            for original_index, resolved in list(pending)
+        ))
 
     for original_index, error_text in backend_errors.items():
 
