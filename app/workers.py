@@ -35,6 +35,21 @@ WORKER_START_OFFSETS = {
         "noyra-x-views-delivery": 0,
         "noyra-x-bookmarks-delivery": 60,
     },
+    "provider_notifications": {
+        "noyra-provider-balance-monitor": 0,
+        "noyra-random-notifications": 25,
+        "noyra-trial-credit-expiry": 50,
+        "noyra-subscriber-allowance-reset": 75,
+        "noyra-x-likes-delivery": 45,
+    },
+    "bookmarks_xviews2_campaigns": {
+        "noyra-x-views-delivery": 0,
+        "noyra-x-bookmarks-delivery": 60,
+        "noyra-x-repost-delivery": 90,
+        "noyra-weekend-broadcast": 100,
+        "noyra-feature-announcement": 125,
+        "noyra-engage-broadcast": 150,
+    },
 }
 
 
@@ -77,7 +92,7 @@ async def _worker_memory_telemetry() -> None:
             logger.warning("Worker pool telemetry failed", exc_info=True)
         await asyncio.sleep(300)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "provider_balance", "idle"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "provider_balance", "provider_notifications", "bookmarks_xviews2_campaigns", "idle"}
 
 
 def _worker_group() -> str:
@@ -85,7 +100,7 @@ def _worker_group() -> str:
     if group not in SUPPORTED_GROUPS:
         raise ValueError(
             "NOYRA_WORKER_GROUP must be 'a', 'b1', 'b2', 'b', "
-            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', 'bookmarks_xviews2', 'provider_balance', or 'idle'"
+            "'xviews', 'xviews0', 'xviews1', 'xviews2', 'bookmarks', 'a_xviews0', 'b2_xviews1', 'bookmarks_xviews2', 'provider_balance', 'provider_notifications', 'bookmarks_xviews2_campaigns', or 'idle'"
         )
     return group
 
@@ -126,7 +141,7 @@ async def run_workers() -> None:
 
         # Import and initialize only the modules required by this replica.
         # This keeps isolated worker processes from loading unrelated services.
-        if group in {"all", "a", "a_xviews0"}:
+        if group in {"all", "a", "a_xviews0", "provider_notifications"}:
             from . import subscriptions
             from .notifications import notification_worker, subscriber_allowance_reset_worker
             from .trial_credits import trial_expiry_worker
@@ -200,6 +215,34 @@ async def run_workers() -> None:
             workers.append(
                 ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot))
             )
+
+        if group == "provider_notifications":
+            from . import likes
+            from .provider_balance_monitor import (
+                ensure_schema as ensure_provider_balance_schema,
+                provider_balance_monitor_worker,
+            )
+
+            await likes.ensure_schema()
+            await ensure_provider_balance_schema()
+            workers.extend((
+                ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
+                ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
+            ))
+
+        if group == "bookmarks_xviews2_campaigns":
+            from . import repost
+            from .weekend_broadcast import weekend_broadcast_worker
+            from .feature_announcement import feature_announcement_worker
+            from .noyra_engage_broadcast import noyra_engage_broadcast_worker
+
+            await repost.ensure_schema()
+            workers.extend((
+                ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
+                ("noyra-weekend-broadcast", lambda: weekend_broadcast_worker(bot)),
+                ("noyra-feature-announcement", lambda: feature_announcement_worker(bot)),
+                ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
+            ))
 
         offsets = WORKER_START_OFFSETS.get(group, {})
         for name, coroutine_factory in workers:
