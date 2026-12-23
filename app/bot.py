@@ -7061,6 +7061,10 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
         )
+    except x_bookmarks.DuplicateActiveOrderError:
+        _pending_x_bookmarks.pop(telegram_id, None)
+        await call.answer("This tweet already has an active X Bookmarks order or remaining bookmarks. Wait until it finishes before ordering again.", show_alert=True)
+        return
     except Exception:
         logger.exception("[X_BOOKMARKS] Could not reserve credits for user %s", telegram_id)
         _pending_x_bookmarks.pop(telegram_id, None)
@@ -7571,6 +7575,10 @@ async def x_likes_confirm(call: CallbackQuery):
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
         )
+    except x_likes.DuplicateActiveOrderError:
+        _pending_x_likes.pop(telegram_id, None)
+        await call.answer("This tweet already has an active X Likes order or remaining likes. Wait until it finishes before ordering again.", show_alert=True)
+        return
     except Exception:
         logger.exception("[X_LIKES] Could not reserve credits for user %s", telegram_id)
         _pending_x_likes.pop(telegram_id, None)
@@ -8104,6 +8112,10 @@ async def x_repost_confirm(call: CallbackQuery):
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
         )
+    except x_repost.DuplicateActiveOrderError:
+        _pending_x_reposts.pop(telegram_id, None)
+        await call.answer("This tweet already has an active X Repost order or remaining reposts. Wait until it finishes before ordering again.", show_alert=True)
+        return
     except Exception:
         logger.exception("[X_REPOST] Could not reserve credits for user %s", telegram_id)
         _pending_x_reposts.pop(telegram_id, None)
@@ -8830,6 +8842,11 @@ async def x_views_confirm(call: CallbackQuery):
             delivery_duration_seconds=int(state.get("duration_seconds") or 0) or None,
             batch_plan=batch_plan if delivery == "slow" else None,
         )
+    except repository.DuplicateActiveOrderError:
+        _pending_x_views.pop(telegram_id, None)
+        await _delete_durable_x_views_state(telegram_id)
+        await call.answer("This tweet already has an active X Views order or remaining views. Wait until it finishes before ordering again.", show_alert=True)
+        return
     except Exception:
         logger.exception("[X_VIEWS] Could not reserve credits or create order")
         state["stage"] = "confirm"
