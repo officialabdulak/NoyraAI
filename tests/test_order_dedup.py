@@ -45,8 +45,11 @@ def test_duplicate_guard_uses_transaction_lock_and_blocks_active_order():
         )
 
     assert "pg_advisory_xact_lock" in conn.execute_calls[0][0]
-    assert "x_likes_orders" in conn.fetchrow_calls[0][0]
-    assert conn.fetchrow_calls[0][1][0] == "https://x.com/i/status/123"
+    query, args = conn.fetchrow_calls[0]
+    assert "x_likes_orders" in query
+    assert "lower(status) NOT IN" in query
+    assert "completed" in query
+    assert args[0] == "https://x.com/i/status/123"
 
 
 def test_duplicate_guard_checks_remaining_views_and_uses_views_table():
@@ -65,6 +68,8 @@ def test_duplicate_guard_checks_remaining_views_and_uses_views_table():
     assert "x_views_orders" in query
     assert "remaining_views" in query
     assert "provider_response->>'remains'" in query
+    assert "lower(status) NOT IN" in query
+    assert "completed" in query
     assert len(args) == 2
 
 
