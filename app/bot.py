@@ -1354,41 +1354,66 @@ class BatchItem:
 
 
 
-async def role_for(telegram_id: int) -> str | None:
+async def _role_for_with_verification(telegram_id: int) -> tuple[str | None, bool]:
+    """Resolve access fully once; verified accounts use one lightweight DB read."""
     settings = get_settings()
     if telegram_id in settings.super_admin_ids:
-        return "super_admin"
+        return "super_admin", True
+
+    cached = await repository.get_access_verification_state(telegram_id)
+    if cached and bool(cached["access_verified"]):
+        role = str(cached["role"] or "user").strip().lower()
+        if str(cached["account_status"] or "").lower() == "active" and role in {"user", "admin", "super_admin"}:
+            return role, True
+        return None, False
+
+    # Full checks are intentionally retained for first-time or invalidated accounts.
     if await is_blocked_user(telegram_id):
-        return None
+        return None, False
 
     account = await repository.ensure_user_account(telegram_id)
     if not account or str(account["account_status"]).lower() != "active":
-        return None
+        return None, False
 
     # Dedicated admin grants are authoritative for admins added in Noyra.
     if await repository.is_reply_admin(telegram_id):
-        return "admin"
+        role = "admin"
+    else:
+        legacy = await repository.get_access(telegram_id)
+        if legacy and not bool(legacy["active"]):
+            return None, False
 
-    legacy = await repository.get_access(telegram_id)
-    if legacy and not bool(legacy["active"]):
-        return None
+        role = str(account["role"] or "user").strip().lower()
+        if role not in {"user", "admin", "super_admin"}:
+            logger.warning("[ACCESS] Invalid stored account role for Telegram ID %s: %s", telegram_id, role)
+            return None, False
 
-    role = str(account["role"] or "user").strip().lower()
-    if role not in {"user", "admin", "super_admin"}:
-        logger.warning("[ACCESS] Invalid stored account role for Telegram ID %s: %s", telegram_id, role)
-        return None
+        # Older migrations copied admin roles into user_accounts. Clean up stale
+        # admin roles after the corresponding active admin grant has been revoked.
+        legacy_admin = bool(
+            legacy
+            and bool(legacy["active"])
+            and str(legacy["role"] or "").strip().lower() == "admin"
+        )
+        if role == "admin" and not legacy_admin:
+            await repository.demote_user_account_to_user(telegram_id)
+            role = "user"
 
-    # Older migrations copied admin roles into user_accounts. Clean up stale
-    # admin roles after the corresponding active admin grant has been revoked.
-    legacy_admin = bool(
-        legacy
-        and bool(legacy["active"])
-        and str(legacy["role"] or "").strip().lower() == "admin"
-    )
-    if role == "admin" and not legacy_admin:
-        await repository.demote_user_account_to_user(telegram_id)
-        return "user"
+    if role in {"user", "admin"}:
+        linked = await x_identity.get_linked_account(telegram_id)
+        if linked:
+            if await repository.mark_access_verified(telegram_id):
+                return role, True
+            # Authorization changed while verification was being recorded.
+            # Fail closed; the next update will re-run the full checks.
+            return None, False
+        return role, False
 
+    return role, False
+
+
+async def role_for(telegram_id: int) -> str | None:
+    role, _verified = await _role_for_with_verification(telegram_id)
     return role
 
 
@@ -3305,7 +3330,8 @@ class XIdentityGateMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
         if isinstance(event, CallbackQuery) and not str(event.data or "").startswith("xlink:"):
             telegram_id = int(event.from_user.id)
-            if await role_for(telegram_id) in {"user", "admin"} and not await x_identity.get_linked_account(telegram_id):
+            role, verified = await _role_for_with_verification(telegram_id)
+            if role in {"user", "admin"} and not verified:
                 await event.answer("Link your X account to continue.", show_alert=True)
                 if event.message:
                     await _show_x_link_setup(event.message)

@@ -757,12 +757,62 @@ async def award_x_views_bonus_campaign(*, campaign_id: str, name: str, credits: 
 
 
 async def get_user_account(telegram_id: int):
-    # Lightweight lookup used by role_for() on every incoming update.
     return await pool().fetchrow(
         "SELECT telegram_id, user_id, role, account_status, created_at "
         "FROM user_accounts WHERE telegram_id=$1",
         int(telegram_id),
     )
+
+
+async def get_access_verification_state(telegram_id: int):
+    """One-query fast path for users whose access checks have already passed."""
+    return await pool().fetchrow(
+        """SELECT access_verified,role,account_status
+           FROM user_accounts WHERE telegram_id=$1""",
+        int(telegram_id),
+    )
+
+
+async def mark_access_verified(telegram_id: int) -> bool:
+    """Mark access verified only while every authorization condition still holds."""
+    result = await pool().execute(
+        """UPDATE user_accounts ua
+           SET access_verified=TRUE,updated_at=NOW()
+           WHERE ua.telegram_id=$1
+             AND ua.account_status='active'
+             AND ua.role IN ('user','admin')
+             AND EXISTS (
+               SELECT 1 FROM x_linked_accounts xa
+               WHERE xa.telegram_id=ua.telegram_id
+             )
+             AND (
+               EXISTS (
+                 SELECT 1 FROM reply_admins ra
+                 WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+               )
+               OR NOT EXISTS (
+                 SELECT 1 FROM access_users au
+                 WHERE au.telegram_id=ua.telegram_id AND au.active=FALSE
+               )
+             )
+             AND (
+               ua.role<>'admin'
+               OR EXISTS (
+                 SELECT 1 FROM reply_admins ra
+                 WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+               )
+               OR EXISTS (
+                 SELECT 1 FROM access_users au
+                 WHERE au.telegram_id=ua.telegram_id
+                   AND au.active=TRUE AND au.role='admin'
+               )
+             )""",
+        int(telegram_id),
+    )
+    try:
+        return int(str(result).split()[-1]) > 0
+    except (TypeError, ValueError, IndexError):
+        return False
 
 
 async def get_user_profile(telegram_id: int):
