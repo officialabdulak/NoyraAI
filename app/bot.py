@@ -615,6 +615,8 @@ MAX_BATCH_LINKS = 200
 
 BATCH_RESOLVE_ATTEMPTS = 3
 
+# Each chunk performs its own mode-specific quality retries.
+# Run the batch once, then recover only unresolved links concurrently.
 BATCH_GENERATION_ATTEMPTS = 1
 
 BATCH_RETRY_DELAY_SECONDS = 1.0
@@ -17758,9 +17760,8 @@ async def _generate_batch_with_retries(
 
 
 
-    mode = await repository.get_creator_reply_mode(telegram_id, role)
-    # Basic and Custom do not use a judge, but still receive the same
-    # outer retry protection for transient generation and quality failures.
+    # Candidate retries happen inside each mode's batch-generation loop.
+    # The coordinator runs that batch once, then recovers only unresolved links.
     batch_attempts = BATCH_GENERATION_ATTEMPTS
 
     for attempt in range(
@@ -17812,36 +17813,14 @@ async def _generate_batch_with_retries(
 
 
 
-            original_index = current[
+            original_index = current[local_index][0]
 
-                local_index
-
-            ][0]
-
-
-
-            # Count successful replies immediately so Telegram shows a genuinely
-
-            # live 1/100, 2/100, 3/100... counter.
-
-            #
-
-            # A temporary failed attempt is NOT counted here because that item
-
-            # will be retried. If all retries fail, it is counted once below.
-
+            # Record success before the chunk returns. If a later item raises a
+            # chunk-level error, this link must not be generated a second time.
             if generated_reply is not None:
-
-                await mark_done(
-
-                    original_index,
-
-                    generated_reply,
-
-                    None,
-
-                )
-
+                successes[original_index] = generated_reply
+                backend_errors.pop(original_index, None)
+                await mark_done(original_index, generated_reply, None)
 
 
         try:
@@ -17907,6 +17886,9 @@ async def _generate_batch_with_retries(
             current
 
         ):
+
+            if original_index in finalized:
+                continue
 
             result = (
 
