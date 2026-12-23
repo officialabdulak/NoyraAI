@@ -92,7 +92,7 @@ async def _worker_memory_telemetry() -> None:
             logger.warning("Worker pool telemetry failed", exc_info=True)
         await asyncio.sleep(300)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "provider_balance", "provider_notifications", "bookmarks_xviews2_campaigns", "idle"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "provider_balance", "provider_notifications", "bookmarks_xviews2_campaigns", "idle"}
 
 
 def _worker_group() -> str:
@@ -171,7 +171,7 @@ async def run_workers() -> None:
                 ))
             )
 
-        if group in {"all", "b1", "b", "bookmarks", "bookmarks_xviews2"}:
+        if group in {"all", "b1", "b", "bookmarks", "bookmarks_xviews2", "bookmarks_xviews2_campaigns"}:
             from . import bookmarks
 
             await bookmarks.ensure_schema()
