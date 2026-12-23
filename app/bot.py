@@ -17054,15 +17054,24 @@ async def recovery_alert_action(call: CallbackQuery):
 async def link_batch_action(call: CallbackQuery):
     key = (int(call.message.chat.id), int(call.from_user.id))
     action = call.data.split(":", 1)[1]
+    acknowledged = False
+
+    if action == "confirm":
+        await call.answer()
+        acknowledged = True
+        initial_count = len((_pending_link_batches.get(key) or {}).get("links") or []) or 1
+        await call.message.edit_text(
+            f"<b>Noyra is typing...</b>\n<code>░░░░░░░░░░ 0/{initial_count} · 0%</code>",
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
 
     if action in {"confirm", "review"} and maintenance_blocks_generation(
         await role_for(call.from_user.id), await repository.is_maintenance_mode()
     ):
-        await call.answer("Noyra AI is under maintenance. Your submitted links are safe.", show_alert=True)
-        await call.message.edit_text(
-            MAINTENANCE_USER_NOTICE,
-            reply_markup=_maintenance_navigation_keyboard(),
-        )
+        if not acknowledged:
+            await call.answer("Noyra AI is under maintenance. Your submitted links are safe.", show_alert=True)
+        await call.message.edit_text(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
         return
 
     async with _pending_link_batches_lock:
@@ -17072,20 +17081,21 @@ async def link_batch_action(call: CallbackQuery):
             if entry is not None:
                 _pending_link_batches[key] = entry
         if not entry or int(entry["telegram_id"]) != int(call.from_user.id):
-            await call.answer("I couldn't find this saved batch. Please send the links again.", show_alert=True)
+            if not acknowledged:
+                await call.answer("I couldn't find this saved batch. Please send the links again.", show_alert=True)
+            else:
+                await call.message.edit_text("I couldn't find this saved batch. Please send the links again.")
             return
-        # Callback messages survive deployments; use the current callback
-        # Message as the transport object for subsequent processing.
         entry["message"] = call.message
         if entry.get("status") == "processing":
-            await call.answer("This batch is already being processed.", show_alert=True)
+            if not acknowledged:
+                await call.answer("This batch is already being processed.", show_alert=True)
+            else:
+                await call.message.edit_text("This batch is already being processed.")
             return
         if action == "cancel":
             _pending_link_batches.pop(key, None)
-            await pool().execute(
-                "DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2",
-                *key,
-            )
+            await pool().execute("DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2", *key)
         elif action in {"confirm", "review"}:
             entry["status"] = "processing" if action == "confirm" else "review"
             await _save_durable_link_batch(key, entry)
@@ -17093,118 +17103,66 @@ async def link_batch_action(call: CallbackQuery):
             entry["status"] = "collecting"
             await _save_durable_link_batch(key, entry)
         else:
-            await call.answer("Unknown batch action.", show_alert=True)
+            if not acknowledged:
+                await call.answer("Unknown batch action.", show_alert=True)
             return
-        await call.answer()
+        if not acknowledged:
+            await call.answer()
 
     if action == "cancel":
         promoted = await _promote_queued_link_batch(call.bot, key)
         await call.message.edit_text(
             "Saved batch cancelled. Your new links are ready below."
-            if promoted else
-            "Batch cancelled. Your submitted links were not processed."
+            if promoted else "Batch cancelled. Your submitted links were not processed."
         )
         return
-
     if action == "add":
         count = len(entry["links"])
         await call.message.edit_text(
-            f"<b>{count} link(s) collected.</b>\n"
-            "Send more X links, then press <b>Confirm</b> to start replies.",
+            f"<b>{count} link(s) collected.</b>\nSend more X links, then press <b>Confirm</b> to start replies.",
             parse_mode=ParseMode.HTML,
             reply_markup=_link_batch_collection_keyboard(),
         )
         return
-
     if action == "review":
         await _show_link_batch_review(entry, call.message)
         return
 
     try:
-        summary = await _link_batch_preflight(
-            int(entry["telegram_id"]), list(entry["links"]), str(entry["role"])
-        )
-        if not summary["affordable"]:
-            async with _pending_link_batches_lock:
-                if _pending_link_batches.get(key) is entry:
-                    entry["status"] = "collecting"
-                    await _save_durable_link_batch(key, entry)
-            await call.message.edit_text(
-                f"Not enough credits. Need {summary['required_credits']:,}; "
-                f"available {summary['available_credits']:,}. Top up, then confirm this same batch.",
-                reply_markup=_link_batch_review_keyboard(affordable=False),
-            )
-            return
-
-        balances_before = (
-            await repository.get_credit_balances(int(entry["telegram_id"]))
-            if str(entry["role"]) == "user" else None
-        )
-        link_count = len(entry["links"])
-        link_label = "link" if link_count == 1 else "links"
-        await call.message.edit_text(f"Starting replies for {link_count} {link_label}…")
-
+        # Run authoritative validation inside the batch handler; do not block
+        # the Confirm response with a separate preflight and duplicate DB reads.
         batch_completed = await _handle_link_batch(
             message=entry["message"],
             role=str(entry["role"]),
             telegram_id=int(entry["telegram_id"]),
             links=list(entry["links"]),
-            batch_balances_before=balances_before,
+            batch_balances_before=None,
+            status_message=call.message,
             resume_after_restart=bool(entry.get("resume_after_restart")),
             durable_batch_key=key,
             durable_batch_entry=entry,
         )
         if batch_completed == "paused":
-            # Keep the batch retryable and preserve every original link message.
             async with _pending_link_batches_lock:
                 if _pending_link_batches.get(key) is entry:
                     entry["status"] = "collecting"
                     await _save_durable_link_batch(key, entry)
-            # The progress message now contains the pause notice and navigation buttons.
-            # Remove only the temporary confirmation prompt; preserve all submitted links.
-            try:
-                await call.message.delete()
-            except Exception:
-                logger.debug("[BATCH] Could not remove paused confirmation prompt", exc_info=True)
+            await call.message.edit_text(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
             return
         if batch_completed is False:
             raise RuntimeError("Batch did not start because the available balance changed.")
 
-        # The batch handler has returned and delivered its completion report.
-        # Now remove the original user messages that contained the submitted
-        # links. If processing raises, this block is never reached and the
-        # original messages remain available for retry.
         for source_message_id in list(entry.get("source_message_ids", [])):
             try:
-                await call.bot.delete_message(
-                    chat_id=int(call.message.chat.id),
-                    message_id=int(source_message_id),
-                )
+                await call.bot.delete_message(chat_id=int(call.message.chat.id), message_id=int(source_message_id))
             except Exception:
-                logger.debug(
-                    "[BATCH] Could not delete submitted link message %s for user %s",
-                    source_message_id,
-                    call.from_user.id,
-                    exc_info=True,
-                )
+                logger.debug("[BATCH] Could not delete submitted link message %s for user %s", source_message_id, call.from_user.id, exc_info=True)
 
         async with _pending_link_batches_lock:
             if _pending_link_batches.get(key) is entry:
                 _pending_link_batches.pop(key, None)
-            await pool().execute(
-                "DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2",
-                *key,
-            )
-
-        # Only after the recovered batch has fully completed do queued links
-        # become the next active batch and receive their own Confirm prompt.
+            await pool().execute("DELETE FROM durable_link_batches WHERE chat_id=$1 AND telegram_id=$2", *key)
         await _promote_queued_link_batch(call.bot, key)
-
-        try:
-            await call.message.delete()
-        except Exception:
-            logger.debug("[BATCH] Could not remove completed collection prompt", exc_info=True)
-
     except Exception:
         logger.exception("[BATCH] Confirmed batch failed for user %s", call.from_user.id)
         async with _pending_link_batches_lock:
@@ -17213,14 +17171,12 @@ async def link_batch_action(call: CallbackQuery):
                 await _save_durable_link_batch(key, entry)
         try:
             await call.message.edit_text(
-                "I couldn't start this batch. Your links are still saved. "
-                "Press Confirm to try again or Cancel to discard them.",
+                "I couldn't start this batch. Your links are still saved. Press Confirm to try again or Cancel to discard them.",
                 reply_markup=_link_batch_collection_keyboard(),
             )
         except Exception:
             await call.message.answer(
-                "I couldn't start this batch. Your links are still saved. "
-                "Press Confirm to try again or Cancel to discard them.",
+                "I couldn't start this batch. Your links are still saved. Press Confirm to try again or Cancel to discard them.",
                 reply_markup=_link_batch_collection_keyboard(),
             )
 
@@ -17232,20 +17188,18 @@ async def _progress_loop(
     done: asyncio.Event,
 ) -> None:
     """Animate batch progress, then leave an explicit terminal state."""
-    frames = ("◐", "◓", "◑", "◒")
+    dots = (".", "..", "...")
     last_text: str | None = None
     frame = 0
 
     while not done.is_set():
         completed = min(total, max(0, int(state.get("completed", 0))))
-        stage = str(state.get("stage") or "Preparing your batch")
         percent = int((completed / total) * 100) if total else 100
         filled = min(10, int((completed / total) * 10)) if total else 10
         bar = "█" * filled + "░" * (10 - filled)
         text = (
-            f"{frames[frame % len(frames)]} <b>Noyra is working</b>\n"
-            f"{stage}\n"
-            f"<code>{bar}</code>  {completed}/{total} · {percent}%"
+            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\\n"
+            f"<code>{bar} {completed}/{total} · {percent}%</code>"
         )
         if text != last_text:
             try:
@@ -18104,6 +18058,7 @@ async def _handle_link_batch(
     resume_after_restart: bool = False,
     durable_batch_key: tuple[int, int] | None = None,
     durable_batch_entry: dict | None = None,
+    status_message: Message | None = None,
 
 ) -> None:
 
@@ -18308,13 +18263,10 @@ async def _handle_link_batch(
 
 
 
-        status = await message.bot.send_message(
-
+        status = status_message or await message.bot.send_message(
             chat_id=message.chat.id,
-
-            text="<b>◐ Noyra is working</b>\nPreparing your batch…",
+            text=f"<b>Noyra is typing...</b>\\n<code>{'░' * 10} 0/{process_total} · 0%</code>",
             parse_mode=ParseMode.HTML,
-
         )
 
 
