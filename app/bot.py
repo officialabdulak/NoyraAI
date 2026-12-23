@@ -9589,13 +9589,14 @@ async def gas_open(call: CallbackQuery):
 
 async def _gas_purchase_disabled_alert(call: CallbackQuery) -> bool:
     settings = get_settings()
-    role = await role_for(call.from_user.id)
-    # The UI gate is deliberately independent of the Gas worker process and
-    # native-purchase toggle. If the worker is paused, both entry points must
-    # return the Coming Soon alert instead of opening a flow that cannot finish.
+    # Keep the paused-worker response immediate. Do not perform a Neon-backed
+    # role lookup before answering: callback middleware may silently acknowledge
+    # slow callbacks, which hides the alert from regular users.
     if not bool(getattr(settings, "GAS_WORKER_ENABLED", False)):
         await call.answer("Noyra Gas Fee Purchase is Coming soon...", show_alert=True)
         return True
+
+    role = await role_for(call.from_user.id)
     if bool(settings.GAS_NATIVE_PURCHASES_ENABLED):
         return False
     if role == "super_admin" and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
@@ -9611,10 +9612,10 @@ async def _gas_purchase_disabled_alert(call: CallbackQuery) -> bool:
 
 @router.callback_query(F.data == "gas:deposit")
 async def gas_deposit_start(call: CallbackQuery):
+    if await _gas_purchase_disabled_alert(call):
+        return
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas deposits are available to user accounts.", show_alert=True)
-        return
-    if await _gas_purchase_disabled_alert(call):
         return
     telegram_id = int(call.from_user.id)
     _pending_gas_deposits.discard(telegram_id)
@@ -9982,10 +9983,10 @@ async def gas_check_crypto_payment(call: CallbackQuery):
 
 @router.callback_query(F.data == "gas:buy")
 async def gas_buy_start(call: CallbackQuery):
+    if await _gas_purchase_disabled_alert(call):
+        return
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas purchases are available to user accounts.", show_alert=True)
-        return
-    if await _gas_purchase_disabled_alert(call):
         return
     telegram_id = int(call.from_user.id)
     _pending_gas_purchase_inputs[telegram_id] = {
