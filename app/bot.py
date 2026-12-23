@@ -17206,7 +17206,7 @@ async def _typing_status_loop(status: Message, total: int, done: asyncio.Event) 
     frame = 0
     while not done.is_set():
         text = (
-            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\\n"
+            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\n"
             f"<code>{'░' * 10} 0/{total} · 0%</code>"
         )
         try:
