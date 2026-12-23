@@ -7061,12 +7061,18 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
         )
-    except x_bookmarks.DuplicateActiveOrderError:
+    except x_bookmarks.DuplicateActiveOrderError as exc:
         _pending_x_bookmarks.pop(telegram_id, None)
+        own_order = exc.owner_telegram_id == int(telegram_id)
+        owner_text = (
+            "Your existing X Bookmarks order for this post is still Processing or has bookmarks remaining."
+            if own_order else
+            "This post already has an X Bookmarks order that is still Processing or has bookmarks remaining."
+        )
         await call.message.edit_text(
-            "<code>𝕏 Bookmarks Order Already Processing</code>\n\n"
-            "Your existing X Bookmarks order for this post is still Processing or has bookmarks remaining.\n\n"
-            "Please wait until that order is completed before placing another X Bookmarks order.\n\n"
+            "<code>𝕏 Bookmarks Order Already Processing</code>\\n\\n"
+            + owner_text + "\\n\\n"
+            "Please wait until that order is completed before placing another X Bookmarks order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -7583,12 +7589,18 @@ async def x_likes_confirm(call: CallbackQuery):
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
         )
-    except x_likes.DuplicateActiveOrderError:
+    except x_likes.DuplicateActiveOrderError as exc:
         _pending_x_likes.pop(telegram_id, None)
+        own_order = exc.owner_telegram_id == int(telegram_id)
+        owner_text = (
+            "Your existing X Likes order for this post is still Processing or has likes remaining."
+            if own_order else
+            "This post already has an X Likes order that is still Processing or has likes remaining."
+        )
         await call.message.edit_text(
-            "<code>𝕏 Likes Order Already Processing</code>\n\n"
-            "Your existing X Likes order for this post is still Processing or has likes remaining.\n\n"
-            "Please wait until that order is completed before placing another X Likes order.\n\n"
+            "<code>𝕏 Likes Order Already Processing</code>\\n\\n"
+            + owner_text + "\\n\\n"
+            "Please wait until that order is completed before placing another X Likes order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -8128,12 +8140,18 @@ async def x_repost_confirm(call: CallbackQuery):
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
         )
-    except x_repost.DuplicateActiveOrderError:
+    except x_repost.DuplicateActiveOrderError as exc:
         _pending_x_reposts.pop(telegram_id, None)
+        own_order = exc.owner_telegram_id == int(telegram_id)
+        owner_text = (
+            "Your existing X Repost order for this post is still Processing or has reposts remaining."
+            if own_order else
+            "This post already has an X Repost order that is still Processing or has reposts remaining."
+        )
         await call.message.edit_text(
-            "<code>𝕏 Repost Order Already Processing</code>\n\n"
-            "Your existing X Repost order for this post is still Processing or has reposts remaining.\n\n"
-            "Please wait until that order is completed before placing another X Repost order.\n\n"
+            "<code>𝕏 Repost Order Already Processing</code>\\n\\n"
+            + owner_text + "\\n\\n"
+            "Please wait until that order is completed before placing another X Repost order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -8866,13 +8884,19 @@ async def x_views_confirm(call: CallbackQuery):
             delivery_duration_seconds=int(state.get("duration_seconds") or 0) or None,
             batch_plan=batch_plan if delivery == "slow" else None,
         )
-    except repository.DuplicateActiveOrderError:
+    except repository.DuplicateActiveOrderError as exc:
         _pending_x_views.pop(telegram_id, None)
         await _delete_durable_x_views_state(telegram_id)
+        own_order = exc.owner_telegram_id == int(telegram_id)
+        owner_text = (
+            "Your existing X Views order for this post is still Processing or has views remaining."
+            if own_order else
+            "This post already has an X Views order that is still Processing or has views remaining."
+        )
         await call.message.edit_text(
-            "<code>𝕏 Views Order Already Processing</code>\n\n"
-            "Your existing X Views order for this post is still Processing or has views remaining.\n\n"
-            "Please wait until that order is completed before placing another X Views order.\n\n"
+            "<code>𝕏 Views Order Already Processing</code>\\n\\n"
+            + owner_text + "\\n\\n"
+            "Please wait until that order is completed before placing another X Views order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
