@@ -26,10 +26,12 @@ WEEKEND_MESSAGE = (
 WEEKEND_KEYBOARD = InlineKeyboardMarkup(
     inline_keyboard=[[
         InlineKeyboardButton(
+            style="success",
             text="My Dashboard",
             callback_data="user_dashboard:open",
         ),
         InlineKeyboardButton(
+            style="success",
             text="My Persona",
             callback_data="user_persona:open",
         ),
