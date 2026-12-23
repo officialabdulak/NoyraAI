@@ -519,7 +519,9 @@ class GasService:
                RETURNING q.*""",
             max(1, min(int(limit), 50)), max(1, int(shard_count)), int(shard_id),
         )
-        return [dict(row) for row in rows](self, telegram_id: int, quote_id: str) -> None:
+        return [dict(row) for row in rows]
+
+    async def release_purchase_reconciliation_claim(self, telegram_id: int, quote_id: str) -> None:
         await pool().execute(
             """UPDATE gas_purchase_quotes SET reconcile_claimed_at=NULL,updated_at=NOW()
                WHERE id=$1 AND telegram_id=$2 AND status='broadcast'""",
