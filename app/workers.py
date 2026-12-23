@@ -208,7 +208,7 @@ async def run_workers() -> None:
             from .notifications import subscriber_allowance_reset_worker
             workers.append(("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)))
 
-        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "xviews_shard0", "xviews_shard1", "xviews_shard2", "provider_notifications", "provider_notifications_core", "xviews_shard0_trial", "xviews_shard2_notifications"}:
+        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "bookmarks_xviews2_campaigns_allowance", "xviews_shard0", "xviews_shard1", "xviews_shard2", "provider_notifications", "provider_notifications_core", "xviews_shard0_trial", "xviews_shard2_notifications"}:
             from .x_views_delivery import x_views_delivery_worker
 
             shard_count, shard_index = _xviews_shard_config(group)
