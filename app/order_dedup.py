@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 ACTIVE_STATUSES = (
@@ -22,12 +23,13 @@ def normalize_x_post_url(value: str) -> str:
     raw = str(value or "").strip()
     parsed = urlsplit(raw if "://" in raw else f"https://{raw}")
     host = (parsed.hostname or "").lower()
-    if host in {"twitter.com", "www.twitter.com", "mobile.twitter.com", "www.x.com"}:
-        host = "x.com"
-    path = parsed.path.rstrip("/")
-    if host != "x.com" or not path:
-        return raw.rstrip("/")
-    return f"https://x.com{path}"
+    if host in {"twitter.com", "www.twitter.com", "mobile.twitter.com", "x.com", "www.x.com"}:
+        match = re.search(r"/status/(\d+)(?:/|$)", parsed.path, re.IGNORECASE)
+        if match:
+            # Use the tweet ID so username casing and /i/web/status aliases
+            # cannot bypass duplicate protection.
+            return f"https://x.com/i/status/{match.group(1)}"
+    return raw.rstrip("/")
 
 
 async def reject_duplicate_active_order(conn, *, service: str, post_url: str) -> None:
@@ -47,21 +49,15 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
         lock_key,
     )
 
-    # Compare canonical tweet paths: ignore tracking query strings/fragments,
-    # trailing slashes, and the legacy twitter.com hostname.
-    url_expr = """regexp_replace(
-        regexp_replace(
-            split_part(split_part(lower(post_url), '?', 1), '#', 1),
-            '^https?://(www\\.)?(twitter\\.com|mobile\\.twitter\\.com|x\\.com)', ''
-        ),
-        '/+$', ''
+    # Compare tweet IDs (not usernames or URL variants); strip query/hash
+    # parameters for the fallback path in case a legacy URL is non-standard.
+    url_expr = """COALESCE(
+        (regexp_match(split_part(split_part(lower(post_url), '?', 1), '#', 1), '/status/([0-9]+)'))[1],
+        split_part(split_part(lower(post_url), '?', 1), '#', 1)
     )"""
-    incoming_expr = """regexp_replace(
-        regexp_replace(
-            split_part(split_part(lower($1), '?', 1), '#', 1),
-            '^https?://(www\\.)?(twitter\\.com|mobile\\.twitter\\.com|x\\.com)', ''
-        ),
-        '/+$', ''
+    incoming_expr = """COALESCE(
+        (regexp_match(split_part(split_part(lower($1), '?', 1), '#', 1), '/status/([0-9]+)'))[1],
+        split_part(split_part(lower($1), '?', 1), '#', 1)
     )"""
 
     if service == "views":
