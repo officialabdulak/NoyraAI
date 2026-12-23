@@ -6685,7 +6685,7 @@ async def x_premium_open(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     await call.message.edit_text(
-        "<code>Get 𝕏 Premium for $4</code>\n\n"
+        "<code>Get 𝕏 Premium for $5</code>\n\n"
         "Contact <a href=\"https://t.me/Oaaketh\">@Oaaketh</a> to get yours.",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
