@@ -9333,8 +9333,20 @@ async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
     return all_sent
 
 
-async def gas_reconciliation_worker(bot: Bot) -> None:
-    """Recover broadcast native Gas purchases after process restarts or RPC timeouts."""
+async def gas_reconciliation_worker(
+    bot: Bot, *, shard_id: int = 0, shard_count: int = 1
+) -> None:
+    """Recover Gas purchases using one-minute critical and five-minute cleanup passes.
+
+    Each Railway worker service owns a deterministic UUID-hash shard. Database claims
+    remain the final concurrency guard; a shard never intentionally scans another shard.
+    """
+    shard_count = max(1, int(shard_count))
+    shard_id = int(shard_id)
+    if shard_id < 0 or shard_id >= shard_count:
+        raise ValueError("Gas worker shard_id must be within shard_count")
+    iteration = 0
+    logger.info("[GAS] Reconciliation worker started shard=%s/%s", shard_id + 1, shard_count)
     while True:
         try:
             # Paystack-paid native Gas orders are fulfilled from durable DB state.
@@ -9450,31 +9462,40 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                         payment["id"],
                     )
                     logger.exception("[GAS] Paid native Gas fulfilment failed for quote %s", quote_id)
-            stale_gas_deposits = await pool().fetch(
-                """SELECT pi.id,pi.telegram_id
-                   FROM payment_intents pi
-                   JOIN payments p ON p.intent_id=pi.id
-                   WHERE pi.purpose='gas' AND pi.status='sweeping'
-                     AND p.status IN ('sweep_failed','sweeping')
-                     AND p.updated_at < NOW()-INTERVAL '10 minutes'
-                   ORDER BY p.updated_at ASC LIMIT 10"""
+            if iteration % 5 == 0:
+                stale_gas_deposits = await pool().fetch(
+                    """SELECT pi.id,pi.telegram_id
+                       FROM payment_intents pi
+                       JOIN payments p ON p.intent_id=pi.id
+                       WHERE pi.purpose='gas' AND pi.status='sweeping'
+                         AND p.status IN ('sweep_failed','sweeping')
+                         AND p.updated_at < NOW()-INTERVAL '10 minutes'
+                         AND mod((hashtext(pi.id::text)::bigint + 2147483648), $1)=$2
+                       ORDER BY p.updated_at ASC LIMIT 10""",
+                    shard_count, shard_id,
+                )
+            if iteration % 5 == 0:
+                for deposit_intent in stale_gas_deposits:
+                    try:
+                        await payment_service.check_payment(
+                            int(deposit_intent["telegram_id"]), str(deposit_intent["id"])
+                        )
+                    except PaymentError as exc:
+                        logger.info(
+                            "[GAS] Deposit sweep %s remains pending reconciliation: %s",
+                            deposit_intent["id"], exc,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "[GAS] Deposit sweep recovery failed for intent %s",
+                            deposit_intent["id"],
+                        )
+            stale = (
+                await gas_service.claim_stale_reserved_purchase_quotes(
+                    10, shard_id=shard_id, shard_count=shard_count
+                )
+                if iteration % 5 == 0 else []
             )
-            for deposit_intent in stale_gas_deposits:
-                try:
-                    await payment_service.check_payment(
-                        int(deposit_intent["telegram_id"]), str(deposit_intent["id"])
-                    )
-                except PaymentError as exc:
-                    logger.info(
-                        "[GAS] Deposit sweep %s remains pending reconciliation: %s",
-                        deposit_intent["id"], exc,
-                    )
-                except Exception:
-                    logger.exception(
-                        "[GAS] Deposit sweep recovery failed for intent %s",
-                        deposit_intent["id"],
-                    )
-            stale = await gas_service.claim_stale_reserved_purchase_quotes(10)
             for quote in stale:
                 telegram_id = int(quote["telegram_id"])
                 quote_id = str(quote["id"])
@@ -9495,7 +9516,9 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                     )
                 except Exception:
                     logger.exception("[GAS] Stale reservation refund failed for quote %s", quote_id)
-            pending = await gas_service.claim_pending_purchase_quotes(10)
+            pending = await gas_service.claim_pending_purchase_quotes(
+                10, shard_id=shard_id, shard_count=shard_count
+            )
             for quote in pending:
                 quote_id = str(quote["id"])
                 telegram_id = int(quote["telegram_id"])
@@ -9551,7 +9574,9 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                 except Exception:
                     logger.exception("[GAS] Could not reconcile pending purchase %s", quote_id)
                     await gas_service.release_purchase_reconciliation_claim(telegram_id, quote_id)
-            completed_unnotified = await gas_service.list_unnotified_completed_purchases(20)
+            completed_unnotified = await gas_service.list_unnotified_completed_purchases(
+                20, shard_id=shard_id, shard_count=shard_count
+            )
             for completed_quote in completed_unnotified:
                 await _notify_gas_purchase_buyer(bot, completed_quote)
                 await _notify_gas_purchase_admins(bot, completed_quote)
@@ -9559,7 +9584,8 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
             raise
         except Exception:
             logger.exception("[GAS] Reconciliation worker iteration failed")
-        await asyncio.sleep(30)
+        iteration += 1
+        await asyncio.sleep(60)
 
 
 @router.callback_query(F.data == "gas:open")
