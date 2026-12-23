@@ -9368,13 +9368,15 @@ async def gas_reconciliation_worker(
                          AND q.status IN ('payment_pending','paid_reserved')
                          AND (pt.fulfillment_claimed_at IS NULL
                               OR pt.fulfillment_claimed_at<NOW()-INTERVAL '5 minutes')
+                         AND mod((hashtext(pt.id::text)::bigint + 2147483648), $1)=$2
                        ORDER BY pt.paid_at ASC LIMIT 5
                        FOR UPDATE OF pt SKIP LOCKED
                    )
                    UPDATE paystack_transactions pt
                    SET fulfillment_claimed_at=NOW(),updated_at=NOW()
                    FROM candidates c WHERE pt.id=c.id
-                   RETURNING pt.*"""
+                   RETURNING pt.*""",
+                shard_count, shard_id,
             )
             for payment in paid_orders:
                 telegram_id = int(payment["telegram_id"])
