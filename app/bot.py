@@ -8876,66 +8876,39 @@ async def x_views_confirm(call: CallbackQuery):
 
     # Delivery choice selects the provider; provider identity stays internal.
     provider_quantity = int(batch_plan[0])
-    provider_name = "owlet" if delivery == "quick" else "rss"
+    # Quick Drip: RSS is primary; Owlet is the fallback. Slow Drip keeps
+    # its existing RSS-first routing below.
+    provider_name = "rss"
     provider_order_id = None
     provider_response = None
     uncertain = False
     if delivery == "quick":
-        # Check Owlet before submitting: if its API is unavailable, no order
-        # has been placed there, so RSS is a safe immediate fallback.
         try:
-            await owlet_client.balance()
-            owlet_available = True
-        except OwletError as exc:
-            owlet_available = False
-            provider_response = {
-                "message": f"Owlet unavailable during preflight: {str(exc)[:250]}",
-                "fallback_provider": "rss",
-            }
-            logger.warning("[X_VIEWS] Owlet unavailable before Quick Drip submission; falling back to RSS")
-
-        if owlet_available:
-            try:
-                result = await owlet_client.add_order(22178, post_url, provider_quantity)
-                provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
-                provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
-                if not provider_order_id:
-                    uncertain = True
-            except OwletError as exc:
-                if exc.uncertain:
-                    # The provider may have accepted the order despite the lost
-                    # response. Never submit it to RSS too, or views may duplicate.
-                    uncertain = True
-                    provider_response = {"message": str(exc)[:300], "uncertain": True}
-                else:
-                    provider_name = "rss"
-                    provider_response = {"owlet_rejected": str(exc)[:250], "fallback_provider": "rss"}
-                    logger.warning("[X_VIEWS] Owlet rejected Quick Drip clearly; retrying through RSS")
-                    try:
-                        result = await rss_client.add_order(6451, post_url, quantity)
-                        provider_response["rss_response"] = result if isinstance(result, dict) else {"response": str(result)[:500]}
-                        provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
-                        if not provider_order_id:
-                            uncertain = True
-                    except RssError as rss_exc:
-                        uncertain = bool(rss_exc.uncertain)
-                        provider_response["rss_error"] = str(rss_exc)[:300]
-                        provider_response["uncertain"] = uncertain
-        else:
-            provider_name = "rss"
-            try:
-                result = await rss_client.add_order(6451, post_url, quantity)
-                provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
-                provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
-                if not provider_order_id:
-                    uncertain = True
-            except RssError as exc:
-                uncertain = bool(exc.uncertain)
-                provider_response = {
-                    "message": str(exc)[:300],
-                    "fallback_provider": "rss",
-                    "uncertain": uncertain,
-                }
+            result = await rss_client.add_order(6451, post_url, provider_quantity)
+            provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
+            provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
+            if not provider_order_id:
+                uncertain = True
+        except RssError as exc:
+            if exc.uncertain:
+                # RSS may have accepted the order despite a lost response.
+                # Do not submit to Owlet as that could duplicate the views.
+                uncertain = True
+                provider_response = {"message": str(exc)[:300], "uncertain": True}
+            else:
+                provider_name = "owlet"
+                provider_response = {"rss_rejected": str(exc)[:250], "fallback_provider": "owlet"}
+                logger.warning("[X_VIEWS] RSS rejected Quick Drip clearly; retrying through Owlet")
+                try:
+                    result = await owlet_client.add_order(22178, post_url, provider_quantity)
+                    provider_response["owlet_response"] = result if isinstance(result, dict) else {"response": str(result)[:500]}
+                    provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
+                    if not provider_order_id:
+                        uncertain = True
+                except OwletError as owlet_exc:
+                    uncertain = bool(owlet_exc.uncertain)
+                    provider_response["owlet_error"] = str(owlet_exc)[:300]
+                    provider_response["uncertain"] = uncertain
     else:
         try:
             result = await rss_client.add_order(6451, post_url, provider_quantity)
