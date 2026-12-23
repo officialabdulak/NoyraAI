@@ -425,6 +425,7 @@ class GasService:
                          (status='reserved' AND updated_at < NOW()-INTERVAL '5 minutes')
                          OR (status='failed' AND (reconcile_claimed_at IS NULL OR reconcile_claimed_at < NOW()-INTERVAL '5 minutes'))
                      )
+                     AND mod((hashtext(id::text)::bigint + 2147483648), $2)=$3
                    ORDER BY updated_at ASC
                    FOR UPDATE SKIP LOCKED
                    LIMIT $1
@@ -433,17 +434,20 @@ class GasService:
                SET status='failed',reconcile_claimed_at=NOW(),updated_at=NOW()
                FROM candidates c WHERE q.id=c.id
                RETURNING q.*""",
-            max(1, min(int(limit), 50)),
+            max(1, min(int(limit), 50)), max(1, int(shard_count)), int(shard_id),
         )
         return [dict(row) for row in rows]
 
-    async def list_unnotified_completed_purchases(self, limit: int = 20) -> list[dict[str, Any]]:
+    async def list_unnotified_completed_purchases(
+        self, limit: int = 20, *, shard_id: int = 0, shard_count: int = 1
+    ) -> list[dict[str, Any]]:
         rows = await pool().fetch(
             """SELECT * FROM gas_purchase_quotes
                WHERE status='completed'
                  AND (buyer_notification_sent_at IS NULL OR admin_notification_sent_at IS NULL)
+                 AND mod((hashtext(id::text)::bigint + 2147483648), $2)=$3
                ORDER BY updated_at ASC LIMIT $1""",
-            max(1, min(int(limit), 50)),
+            max(1, min(int(limit), 50)), max(1, int(shard_count)), int(shard_id),
         )
         return [dict(row) for row in rows]
 
@@ -504,6 +508,7 @@ class GasService:
                    SELECT id FROM gas_purchase_quotes
                    WHERE status='broadcast' AND updated_at < NOW()-INTERVAL '30 seconds'
                      AND (reconcile_claimed_at IS NULL OR reconcile_claimed_at < NOW()-INTERVAL '5 minutes')
+                     AND mod((hashtext(id::text)::bigint + 2147483648), $2)=$3
                    ORDER BY updated_at ASC
                    FOR UPDATE SKIP LOCKED
                    LIMIT $1
@@ -512,11 +517,9 @@ class GasService:
                SET reconcile_claimed_at=NOW(),updated_at=NOW()
                FROM candidates c WHERE q.id=c.id
                RETURNING q.*""",
-            max(1, min(int(limit), 50)),
+            max(1, min(int(limit), 50)), max(1, int(shard_count)), int(shard_id),
         )
-        return [dict(row) for row in rows]
-
-    async def release_purchase_reconciliation_claim(self, telegram_id: int, quote_id: str) -> None:
+        return [dict(row) for row in rows](self, telegram_id: int, quote_id: str) -> None:
         await pool().execute(
             """UPDATE gas_purchase_quotes SET reconcile_claimed_at=NULL,updated_at=NOW()
                WHERE id=$1 AND telegram_id=$2 AND status='broadcast'""",
