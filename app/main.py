@@ -102,6 +102,8 @@ memory_guard_task: asyncio.Task | None = None
 
 # Temporarily pause Raid Reader while investigating NoyraAI memory restarts.
 RAID_READER_ENABLED = False
+# Deliberate release lock: leave False until Gas processing is explicitly approved.
+GAS_RECONCILIATION_WORKER_RELEASED = False
 gas_reconciliation_task: asyncio.Task | None = None
 
 
@@ -512,7 +514,7 @@ async def lifespan(app: FastAPI):
     gas_service_name = os.environ.get("RAILWAY_SERVICE_NAME", "").strip().lower()
     gas_shards = {"noyraai2": 0, "noyraai3": 1, "noyraai4": 2, "noyraai5": 3}
     gas_shard_id = gas_shards.get(gas_service_name)
-    if settings.GAS_WORKER_ENABLED and gas_shard_id is not None:
+    if GAS_RECONCILIATION_WORKER_RELEASED and settings.GAS_WORKER_ENABLED and gas_shard_id is not None:
         gas_reconciliation_task = asyncio.create_task(
             gas_reconciliation_worker(bot, shard_id=gas_shard_id, shard_count=4),
             name=f"noyra-gas-reconciliation-shard-{gas_shard_id}",
