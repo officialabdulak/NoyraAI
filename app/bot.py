@@ -17760,8 +17760,9 @@ async def _generate_batch_with_retries(
 
 
 
-    # Candidate retries happen inside each mode's batch-generation loop.
-    # The coordinator runs that batch once, then recovers only unresolved links.
+    # Manual candidate retries happen inside each mode's batch-generation loop;
+    # only unresolved links get one concurrent recovery. Raid Reader keeps its
+    # separate outer retry policy.
     batch_attempts = BATCH_GENERATION_ATTEMPTS if raid_reader_mode else 1
 
     for attempt in range(
