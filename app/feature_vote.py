@@ -33,15 +33,15 @@ NO_TEXT = (
 
 def _vote_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Yes", callback_data="feature_vote:yes"),
-        InlineKeyboardButton(text="No", callback_data="feature_vote:no"),
+        InlineKeyboardButton(text="Yes", style="success", callback_data="feature_vote:yes"),
+        InlineKeyboardButton(text="No", style="danger", callback_data="feature_vote:no"),
     ]])
 
 
 def _post_vote_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(text="My Dashboard", style="success", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(text="My Persona", style="success", callback_data="user_persona:open"),
     ]])
 
 async def ensure_schema() -> None:
