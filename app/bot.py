@@ -17148,7 +17148,15 @@ async def link_batch_action(call: CallbackQuery):
             await call.message.edit_text(MAINTENANCE_USER_NOTICE, reply_markup=_maintenance_navigation_keyboard())
             return
         if batch_completed is False:
-            raise RuntimeError("Batch did not start because the available balance changed.")
+            async with _pending_link_batches_lock:
+                if _pending_link_batches.get(key) is entry:
+                    entry["status"] = "collecting"
+                    await _save_durable_link_batch(key, entry)
+            await call.message.edit_text(
+                "Batch not started. Your links are still saved. Add credits, then confirm again.",
+                reply_markup=_link_batch_review_keyboard(affordable=False),
+            )
+            return
 
         for source_message_id in list(entry.get("source_message_ids", [])):
             try:
