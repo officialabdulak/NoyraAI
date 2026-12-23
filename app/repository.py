@@ -4343,9 +4343,11 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
         )
     elif order_filter == "processing":
         status_clause = (
+            "("
             "o.status IN ('submitting','pending','processing','checking','in_progress',"
             "'in progress','partial','queued','awaiting') "
-            f"OR {slow_incomplete_clause}"
+            f"OR (o.status NOT IN ('cancelled','canceled','refunded','rejected','failed') AND {slow_incomplete_clause})"
+            ")"
         )
     else:
         raise ValueError("Unsupported X Views admin order filter.")
