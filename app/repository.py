@@ -757,12 +757,38 @@ async def award_x_views_bonus_campaign(*, campaign_id: str, name: str, credits: 
 
 
 async def get_user_account(telegram_id: int):
-    # Lightweight lookup used by role_for() on every incoming update.
     return await pool().fetchrow(
         "SELECT telegram_id, user_id, role, account_status, created_at "
         "FROM user_accounts WHERE telegram_id=$1",
         int(telegram_id),
     )
+
+
+async def get_access_verification_state(telegram_id: int):
+    """One-query fast path for users whose access checks have already passed."""
+    return await pool().fetchrow(
+        """SELECT access_verified,role,account_status
+           FROM user_accounts WHERE telegram_id=$1""",
+        int(telegram_id),
+    )
+
+
+async def mark_access_verified(telegram_id: int) -> bool:
+    """Mark access verified only while the account is active and X remains linked."""
+    result = await pool().execute(
+        """UPDATE user_accounts ua
+           SET access_verified=TRUE,updated_at=NOW()
+           WHERE ua.telegram_id=$1 AND ua.account_status='active'
+             AND EXISTS (
+               SELECT 1 FROM x_linked_accounts xa
+               WHERE xa.telegram_id=ua.telegram_id
+             )""",
+        int(telegram_id),
+    )
+    try:
+        return int(str(result).split()[-1]) > 0
+    except (TypeError, ValueError, IndexError):
+        return False
 
 
 async def get_user_profile(telegram_id: int):
