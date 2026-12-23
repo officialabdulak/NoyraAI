@@ -375,9 +375,57 @@ CREATE TABLE IF NOT EXISTS user_accounts (
  telegram_id BIGINT PRIMARY KEY,
  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','admin','super_admin')),
  account_status TEXT NOT NULL DEFAULT 'active' CHECK (account_status IN ('active','suspended')),
+ access_verified BOOLEAN NOT NULL DEFAULT FALSE,
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE user_accounts
+ADD COLUMN IF NOT EXISTS access_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE OR REPLACE FUNCTION invalidate_user_access_verification()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $access_verify$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        UPDATE user_accounts SET access_verified=FALSE
+        WHERE telegram_id=OLD.telegram_id;
+        RETURN OLD;
+    END IF;
+    UPDATE user_accounts SET access_verified=FALSE
+    WHERE telegram_id=NEW.telegram_id;
+    RETURN NEW;
+END;
+$access_verify$;
+
+CREATE OR REPLACE FUNCTION invalidate_user_access_verification_on_account_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $access_verify_account$
+BEGIN
+    IF NEW.role IS DISTINCT FROM OLD.role
+       OR NEW.account_status IS DISTINCT FROM OLD.account_status THEN
+        NEW.access_verified := FALSE;
+    END IF;
+    RETURN NEW;
+END;
+$access_verify_account$;
+
+DROP TRIGGER IF EXISTS trg_user_access_verification_account ON user_accounts;
+CREATE TRIGGER trg_user_access_verification_account
+BEFORE UPDATE OF role,account_status ON user_accounts
+FOR EACH ROW EXECUTE FUNCTION invalidate_user_access_verification_on_account_change();
+
+DROP TRIGGER IF EXISTS trg_user_access_verification_reply_admins ON reply_admins;
+CREATE TRIGGER trg_user_access_verification_reply_admins
+AFTER INSERT OR UPDATE OR DELETE ON reply_admins
+FOR EACH ROW EXECUTE FUNCTION invalidate_user_access_verification();
+
+DROP TRIGGER IF EXISTS trg_user_access_verification_legacy_access ON access_users;
+CREATE TRIGGER trg_user_access_verification_legacy_access
+AFTER INSERT OR UPDATE OR DELETE ON access_users
+FOR EACH ROW EXECUTE FUNCTION invalidate_user_access_verification();
+
 INSERT INTO user_accounts(telegram_id,role,account_status,created_at,updated_at)
 SELECT telegram_id,
  CASE WHEN role IN ('admin','super_admin') THEN role ELSE 'user' END,
