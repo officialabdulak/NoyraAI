@@ -30888,15 +30888,29 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
     clean_limit = max(1, min(int(limit), 50))
     clean_offset = max(0, int(offset))
     async with pool().acquire() as conn:
-        # Reconcile every persistent wallet before calculating P•C/G•C totals.
-        # The giftable subset must never exceed the remaining paid-credit pool,
-        # even when a user has not opened their own credit page recently.
+        # Run the cohort-wide repair at most once per UTC day. The unique
+        # bot_settings key plus INSERT .. ON CONFLICT makes the daily claim
+        # atomic across all Railway workers and concurrent Super Admin visits.
+        # Normal wallet mutations keep balances current between these repairs.
         async with conn.transaction():
-            account_rows = await conn.fetch(
-                "SELECT telegram_id FROM credit_accounts ORDER BY telegram_id"
+            reconciliation_day = await conn.fetchval(
+                """INSERT INTO bot_settings(key,value,updated_at)
+                   VALUES(
+                       'super_admin_credit_overview_reconciled_utc',
+                       (NOW() AT TIME ZONE 'UTC')::date::text,
+                       NOW()
+                   )
+                   ON CONFLICT(key) DO UPDATE
+                   SET value=EXCLUDED.value,updated_at=NOW()
+                   WHERE bot_settings.value IS DISTINCT FROM EXCLUDED.value
+                   RETURNING value"""
             )
-            for account_row in account_rows:
-                await _reconcile_purchased_balance(conn, int(account_row["telegram_id"]))
+            if reconciliation_day is not None:
+                account_rows = await conn.fetch(
+                    "SELECT telegram_id FROM credit_accounts ORDER BY telegram_id"
+                )
+                for account_row in account_rows:
+                    await _reconcile_purchased_balance(conn, int(account_row["telegram_id"]))
         rows = await conn.fetch(
             """WITH account_limits AS (
                    SELECT ua.telegram_id,
