@@ -156,6 +156,29 @@ async def run_workers() -> None:
         bot = Bot(token=settings.BOT_TOKEN)
         workers = []
 
+        # Gas reconciliation runs as one deterministic shard on each assigned
+        # secondary service. Keep it independently gated from the user-facing Gas UI.
+        gas_service_name = os.environ.get("RAILWAY_SERVICE_NAME", "").strip().lower()
+        gas_shards = {"noyraai2": 0, "noyraai3": 1, "noyraai4": 2, "noyraai5": 3}
+        gas_shard_id = gas_shards.get(gas_service_name)
+        if settings.GAS_RECONCILIATION_WORKER_ENABLED and gas_shard_id is not None:
+            from .bot import gas_reconciliation_worker
+
+            workers.append((
+                f"noyra-gas-reconciliation-shard-{gas_shard_id}",
+                lambda: gas_reconciliation_worker(bot, shard_id=gas_shard_id, shard_count=4),
+            ))
+            logger.info(
+                "[GAS] Reconciliation shard scheduled: service=%s shard=%s/4",
+                gas_service_name, gas_shard_id + 1,
+            )
+        else:
+            logger.info(
+                "[GAS] Reconciliation worker remains disabled: enabled=%s service=%s",
+                settings.GAS_RECONCILIATION_WORKER_ENABLED,
+                gas_service_name or "unknown",
+            )
+
         if group == "idle":
             logger.info("Noyra secondary worker group idle; waiting without processing orders")
             await asyncio.Event().wait()
