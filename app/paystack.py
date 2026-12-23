@@ -744,11 +744,11 @@ class PaystackService:
                 )
             keyboard = InlineKeyboardMarkup(inline_keyboard=(
                 [[
-                    InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton( text="My Gas", callback_data="gas:open"),
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
                 ]] if str(claimed["purpose"]) == "gas" else [[
-                    InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton( text="My Credits", callback_data="credits:open"),
+                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
                 ]]
             ))
             await bot.send_message(telegram_id, message, parse_mode="HTML", reply_markup=keyboard)
