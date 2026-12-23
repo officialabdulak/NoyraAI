@@ -43,6 +43,9 @@ async def ensure_schema() -> None:
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    # Remove the legacy fixed regular-price CHECK. Account-specific pricing is
+    # validated transactionally in reserve_order() using the live whitelist rate.
+    await pool().execute("""ALTER TABLE x_repost_orders DROP CONSTRAINT IF EXISTS x_repost_orders_check""")
     await pool().execute("""ALTER TABLE x_repost_orders DROP CONSTRAINT IF EXISTS x_repost_orders_credits_check""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD CONSTRAINT x_repost_orders_credits_check CHECK (credits > 0)""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS customer_message_chat_id BIGINT""")
