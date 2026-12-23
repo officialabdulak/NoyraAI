@@ -74,6 +74,15 @@ class OwletClient:
     async def order_status(self, order_id: str):
         return await self.request("status", order=str(order_id))
 
+    async def cancel_orders(self, order_ids: list[str]):
+        """Request cancellation for one or more Owlet provider orders."""
+        clean_ids = [str(value).strip() for value in order_ids if str(value).strip()]
+        if not clean_ids or len(clean_ids) > 100:
+            raise OwletError("Provide between 1 and 100 valid Owlet order IDs.")
+        if any(not value.isdigit() for value in clean_ids):
+            raise OwletError("Owlet order IDs must contain digits only.")
+        return await self.request("cancel", orders=",".join(clean_ids))
+
 
 owlet_client = OwletClient()
 

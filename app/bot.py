@@ -83,7 +83,7 @@ from . import bookmarks as x_bookmarks
 from . import likes as x_likes
 from . import repost as x_repost
 from .rss import RssError, rss_client
-from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan
+from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan, _notify_failed_order
 from . import secure_config
 from .oaaketh.runtime import oaaketh_runtime
 
@@ -2258,6 +2258,138 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             analytics_page = max(0, int(action_parts[2])) if len(action_parts) > 2 else 0
         except (TypeError, ValueError):
             analytics_page = 0
+    if action in {"cancel_confirm", "cancel"} and len(action_parts) >= 3:
+        order_id = action_parts[2].strip()
+        try:
+            order = await repository.get_x_views_order(order_id)
+        except (TypeError, ValueError):
+            order = None
+        if not order:
+            await call.answer("Order not found.", show_alert=True)
+            return
+        order_status = str(order.get("status") or "").strip().lower()
+        provider = str(order.get("provider") or "").strip().lower()
+        provider_order_id = str(order.get("provider_order_id") or "").strip()
+        if order_status not in {"submitting", "pending", "processing", "checking", "in_progress", "partial"}:
+            await call.answer("This order is no longer cancellable.", show_alert=True)
+            return
+        if provider != "owlet" or not provider_order_id.isdigit():
+            await call.answer("Only active Owlet orders can be cancelled here.", show_alert=True)
+            return
+        if action == "cancel_confirm":
+            await call.message.edit_text(
+                "<b>Confirm X Views Cancellation</b>\n\n"
+                f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
+                f"Owlet ID: <code>{html.escape(provider_order_id)}</code>\n"
+                f"Quantity: <code>{int(order.get('quantity') or 0):,} views</code>\n"
+                f"Credits: <code>{int(order.get('credits') or 0):,}</code>\n\n"
+                "Noyra will request cancellation from Owlet. Credits will only be refunded after Owlet confirms cancellation.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(style="danger", text="Confirm Cancellation", callback_data=f"xviews_admin:cancel:{order_id}")],
+                    [InlineKeyboardButton(style="success", text="← Back to Processing", callback_data="xviews_admin:orders:processing:0")],
+                ]),
+            )
+            await call.answer()
+            return
+
+        await call.answer("Requesting cancellation from Owlet...")
+        try:
+            response = await owlet_client.cancel_orders([provider_order_id])
+        except OwletError as exc:
+            await call.message.edit_text(
+                "<b>Owlet cancellation request failed.</b>\n\n"
+                f"{html.escape(str(exc))}\n\n"
+                "The order remains Processing and credits remain reserved.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="← Processing Orders", callback_data="xviews_admin:orders:processing:0")
+                ]]),
+            )
+            return
+
+        result_item = None
+        if isinstance(response, list):
+            result_item = next(
+                (item for item in response if isinstance(item, dict) and str(item.get("order")) == provider_order_id),
+                response[0] if response and isinstance(response[0], dict) else None,
+            )
+        elif isinstance(response, dict):
+            result_item = response
+        cancel_result = result_item.get("cancel") if isinstance(result_item, dict) else None
+        cancel_error = (
+            cancel_result.get("error") if isinstance(cancel_result, dict)
+            else (result_item.get("error") if isinstance(result_item, dict) else None)
+        )
+        accepted = not cancel_error and str(cancel_result).strip().lower() in {"1", "true", "success", "accepted"}
+        if not accepted:
+            detail = str(cancel_error or cancel_result or response or "Owlet did not confirm the cancellation request")
+            await call.message.edit_text(
+                "<b>Owlet could not cancel this order.</b>\n\n"
+                f"{html.escape(detail)[:700]}\n\n"
+                "The order remains Processing. No credits were refunded.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="← Processing Orders", callback_data="xviews_admin:orders:processing:0")
+                ]]),
+            )
+            return
+
+        try:
+            fresh = await owlet_client.order_status(provider_order_id)
+        except OwletError:
+            fresh = None
+        fresh_status = (
+            str(fresh.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+            if isinstance(fresh, dict) else ""
+        )
+        if fresh_status in {"cancelled", "canceled"}:
+            await repository.update_x_views_order(
+                order_id, status="cancelled", provider_response=fresh,
+            )
+            order["status"] = "cancelled"
+            order["provider_response"] = fresh
+            await _notify_failed_order(
+                call.bot, order,
+                reason="Order cancelled by customer; Owlet confirmed cancellation.",
+            )
+            updated = await repository.get_x_views_order(order_id)
+            final_status = str((updated or {}).get("status") or "cancelled").lower()
+            refunded_text = (
+                "The order is cancelled and the customer's credits have been refunded. The customer notification was sent."
+                if final_status == "refunded"
+                else "The order is cancelled. The refund needs manual review; no refund confirmation was sent."
+            )
+            await call.message.edit_text(
+                "<b>Owlet Cancellation Confirmed</b>\n\n"
+                f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
+                f"{html.escape(refunded_text)}",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(style="success", text="← Processing Orders", callback_data="xviews_admin:orders:processing:0"),
+                    InlineKeyboardButton(style="success", text="Order Status", callback_data="xviews_admin:orders"),
+                ]]),
+            )
+            return
+
+        # Owlet accepted the request but still reports the order as active.
+        # Keep the credits reserved until a later provider status confirms cancel.
+        if isinstance(fresh, dict):
+            await repository.update_x_views_order(
+                order_id, status="processing", provider_response=fresh,
+            )
+        await call.message.edit_text(
+            "<b>Cancellation Request Accepted</b>\n\n"
+            f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
+            "Owlet accepted the request, but its status is still active. Noyra will keep checking.\n\n"
+            "<b>No credits have been refunded yet.</b>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="← Processing Orders", callback_data="xviews_admin:orders:processing:0")
+            ]]),
+        )
+        return
+
     if action == "open":
         stats = await repository.get_x_views_admin_analytics(limit=5, offset=0)
         summary = stats["summary"]
@@ -2324,6 +2456,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         orders = orders[:page_size]
         heading = "Completed" if order_filter == "completed" else "Processing"
         lines = [f"<b>{heading} · Page {orders_page + 1}</b>", ""]
+        order_action_rows = []
         for index, order in enumerate(orders, orders_page * page_size + 1):
             display_name = html.escape(str(order.get("display_name") or "Unknown"))
             telegram_id = int(order.get("telegram_id") or 0)
@@ -2366,6 +2499,19 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 f"<code>{date_text}</code> · <a href=\"{post_url}\">Open Tweet</a>"
             )
             lines.append("")
+            if (
+                order_filter == "processing"
+                and str(order.get("provider") or "").lower() == "owlet"
+                and str(order.get("provider_order_id") or "").isdigit()
+                and raw_status not in {"cancelled", "canceled", "refunded", "failed", "rejected"}
+            ):
+                order_action_rows.append([
+                    InlineKeyboardButton(
+                        style="danger",
+                        text=f"Cancel {str(order.get('id') or '')[:8].upper()}",
+                        callback_data=f"xviews_admin:cancel_confirm:{str(order.get('id') or '')}",
+                    )
+                ])
         if not orders:
             lines.append("No orders in this section yet.")
         nav = [
@@ -2376,6 +2522,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                *order_action_rows,
                 nav,
                 [InlineKeyboardButton(style="success",  text="← Order Status", callback_data="xviews_admin:orders")],
             ]),
