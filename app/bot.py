@@ -123,8 +123,8 @@ MAINTENANCE_USER_NOTICE = (
 
 def _maintenance_navigation_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success",  text="My Persona", callback_data="user_persona:open"),
     ]])
 
 logger = logging.getLogger(__name__)
@@ -538,50 +538,150 @@ async def _save_user_workflow_state(telegram_id: int) -> None:
     _workflow_last_saved_payload[telegram_id] = snapshot
 
 
+def _has_active_durable_workflow(telegram_id: int) -> bool:
+    """Return whether this user currently has any durable prompt awaiting input."""
+    return _workflow_snapshot_json(int(telegram_id)) != "{}"
+
+
+_WORKFLOW_CALLBACK_EXACT = {
+    "user_persona:filters", "user_persona:filters_cancel", "user_persona:filters_clear",
+    "user_persona:prompt", "feedback:drop", "feedback:send", "feedback:skip",
+    "feedback:cancel", "credits:custom", "credits:purchase_cancel",
+    "reply_admin:gas_wallet_key", "reply_admin:gas_ton_wallet_key",
+    "reply_admin:gas_ton_api_key", "reply_admin:gas_solana_wallet_key",
+    "reply_admin:paystack_setup", "revenue:buyer_search", "gas:deposit",
+    "gas:cancel_input", "gas:buy", "gas:amount_custom", "gas:buy_back",
+    "gas:buy_cancel", "gas:asset_search", "gas:asset_picker",
+    "user_support:start", "user_support:cancel", "reply_admin:users",
+    "reply_admin:user_search", "reply_admin:suspend_search",
+    "reply_admin:adj_nt", "reply_admin:adj_dd", "reply_admin:broadcast",
+    "reply_admin:broadcast_confirm", "reply_admin:broadcast_cancel",
+    "reply_admin:gift_cancel", "reply_admin:beta_limit",
+    "reply_admin:manage_admins", "reply_admin:add_admin",
+    "reply_admin:remove_admin", "reply_admin:home", "smm:key_set",
+    "theowlet:key_set", "rss:key_set", "raid_reader:source_add",
+    "raid_reader:source_topics", "raid_reader:source_remove",
+    "raid_reader:self_phone", "raid_reader:self_qr", "raid_reader:cancel",
+    "reply_admin:receipt_logo", "reply_admin:oaaketh_token",
+}
+_WORKFLOW_CALLBACK_PREFIXES = (
+    "xviews_admin:", "credit_whitelist:", "refcampaign:",
+    "reply_admin:gas_multichain_key:", "gasr:cfg:", "gasr:val:",
+    "reply_admin:gas_non_evm_key:", "reply_admin:payment_method_action:",
+    "gas:amount:", "gas:amount_preset:", "gas:asset:",
+    "support:page:", "support:view:", "support:open_prompt:",
+    "support:reply:", "support:close:", "reply_admin:adj_user:",
+    "reply_admin:adj_dd_pool:", "reply_admin:credit_mode:",
+    "reply_admin:gift_user:", "reply_admin:gift_confirm:",
+    "reply_admin:broadcast_delete_confirm:", "raid_reader:assign:",
+    "reply_admin:api_key:", "xprovider:",
+)
+
+
+def _callback_changes_durable_workflow(event: CallbackQuery) -> bool:
+    callback_data = str(event.data or "")
+    return (
+        callback_data in _WORKFLOW_CALLBACK_EXACT
+        or callback_data.startswith(_WORKFLOW_CALLBACK_PREFIXES)
+    )
+
+
+def _message_is_workflow_input(event: Message) -> bool:
+    """Commands navigate independently; /cancel is serialized with prompt input."""
+    text = str(event.text or event.caption or "").strip()
+    if text.startswith("/"):
+        command = text.split(maxsplit=1)[0].split("@", 1)[0].lower()
+        return command == "/cancel"
+    return True
+
+
 class PersistentUserWorkflowMiddleware(BaseMiddleware):
-    """Restore and checkpoint simple user prompts around every Telegram update."""
+    """Persist prompts without serializing ordinary navigation behind DB work."""
 
     async def __call__(self, handler, event, data: dict):
         user = getattr(event, "from_user", None)
-        # X-link callbacks persist their own state in x_link_pending and do
-        # not use the generic workflow snapshot. Bypass its restore/checkpoint
-        # lock so the first Send tap is handled immediately.
         if isinstance(event, CallbackQuery) and str(event.data or "").startswith("xlink:"):
             return await handler(event, data)
 
-        # A plain /start is a navigation/recovery command, not a workflow input.
-        # Let it run without waiting behind a slow callback holding this user's
-        # workflow lock. It does not alter the durable prompt snapshot.
         if isinstance(event, Message) and event.text:
             command = event.text.split(maxsplit=1)[0].split("@", 1)[0].lower()
             if command == "/start" and len(event.text.split(maxsplit=1)) == 1:
                 return await handler(event, data)
 
+        # Do not restore or checkpoint workflow sessions for ordinary navigation.
+        # These commands and read-only callbacks have no dependency on prompt state.
+        if isinstance(event, CallbackQuery) and not _callback_changes_durable_workflow(event):
+            return await handler(event, data)
+        if isinstance(event, Message) and not _message_is_workflow_input(event):
+            return await handler(event, data)
+
         telegram_id = int(user.id) if user and getattr(user, "id", None) else None
         if telegram_id is None:
             return await handler(event, data)
-        async with _workflow_lock(telegram_id):
-            # Restore once after process start, not on every message/callback.
-            # Thereafter this user's in-process state is authoritative and each
-            # workflow is checkpointed to its own database row.
-            restore_succeeded = telegram_id in _workflow_restored_users
-            if not restore_succeeded:
-                try:
-                    await _restore_user_workflow_state(telegram_id)
-                    _workflow_restored_users.add(telegram_id)
-                    restore_succeeded = True
-                except Exception:
-                    # Never checkpoint an empty/partial in-memory snapshot after
-                    # a failed restore: that could erase sessions still in Neon.
-                    logger.exception("[WORKFLOW] Could not restore state for Telegram ID %s; skipping checkpoint", telegram_id)
-            try:
-                return await handler(event, data)
-            finally:
-                if restore_succeeded:
+
+        lock = _workflow_lock(telegram_id)
+        restore_succeeded = telegram_id in _workflow_restored_users
+        if not restore_succeeded:
+            restore_started = asyncio.get_running_loop().time()
+            async with lock:
+                if telegram_id not in _workflow_restored_users:
                     try:
-                        await _save_user_workflow_state(telegram_id)
+                        await _restore_user_workflow_state(telegram_id)
+                        _workflow_restored_users.add(telegram_id)
                     except Exception:
-                        logger.exception("[WORKFLOW] Could not checkpoint active session for Telegram ID %s", telegram_id)
+                        # Never checkpoint an empty/partial snapshot after a failed restore.
+                        logger.exception(
+                            "[WORKFLOW] Could not restore state for Telegram ID %s; skipping checkpoint",
+                            telegram_id,
+                        )
+            restore_succeeded = telegram_id in _workflow_restored_users
+            restore_ms = (asyncio.get_running_loop().time() - restore_started) * 1000
+            if restore_ms >= 250:
+                logger.info("[WORKFLOW] first_restore_ms=%.1f", restore_ms)
+
+        if not restore_succeeded:
+            return await handler(event, data)
+
+        # Only prompt replies and buttons that actually change durable workflow
+        # state need same-user serialization. Dashboard/navigation callbacks and
+        # ordinary commands no longer wait behind an unrelated prompt checkpoint.
+        serialize_handler = (
+            isinstance(event, Message)
+            and _has_active_durable_workflow(telegram_id)
+            and _message_is_workflow_input(event)
+        ) or (
+            isinstance(event, CallbackQuery)
+            and _callback_changes_durable_workflow(event)
+        )
+
+        if serialize_handler:
+            wait_started = asyncio.get_running_loop().time()
+            async with lock:
+                wait_ms = (asyncio.get_running_loop().time() - wait_started) * 1000
+                if wait_ms >= 50:
+                    logger.info("[WORKFLOW] stateful_update_lock_wait_ms=%.1f", wait_ms)
+                try:
+                    return await handler(event, data)
+                finally:
+                    save_started = asyncio.get_running_loop().time()
+                    await _save_user_workflow_state(telegram_id)
+                    save_ms = (asyncio.get_running_loop().time() - save_started) * 1000
+                    if save_ms >= 250:
+                        logger.info("[WORKFLOW] checkpoint_ms=%.1f", save_ms)
+
+        # Navigation runs without the workflow lock. If a callback creates or
+        # clears a prompt, checkpoint the resulting snapshot under the lock.
+        before = _workflow_snapshot_json(telegram_id)
+        try:
+            return await handler(event, data)
+        finally:
+            if _workflow_snapshot_json(telegram_id) != before:
+                save_started = asyncio.get_running_loop().time()
+                async with lock:
+                    await _save_user_workflow_state(telegram_id)
+                save_ms = (asyncio.get_running_loop().time() - save_started) * 1000
+                if save_ms >= 250:
+                    logger.info("[WORKFLOW] checkpoint_ms=%.1f", save_ms)
 
 
 class CallbackAcknowledgementMiddleware(BaseMiddleware):
@@ -598,13 +698,38 @@ class CallbackAcknowledgementMiddleware(BaseMiddleware):
             answered = True
             return await original_answer(*args, **kwargs)
 
-        # Make handler-level call.answer() idempotent: if the fallback already
-        # acknowledged the tap, a later handler acknowledgement must not fail.
+        # Make handler-level call.answer() idempotent. Let the selected-button
+        # visual update happen first, then the handler can still show alert answers.
         try:
             object.__setattr__(event, "answer", answer_once)
         except Exception:
             logger.exception("Could not install idempotent callback acknowledgement")
             return await handler(event, data)
+
+        # Keep the original green keyboard, but turn only the tapped button blue
+        # before the handler edits/replaces the screen. Other buttons stay green.
+        message = event.message
+        markup = getattr(message, "reply_markup", None) if message else None
+        if markup and event.data and hasattr(message, "edit_reply_markup"):
+            try:
+                rows = []
+                selected = False
+                for row in markup.inline_keyboard:
+                    updated_row = []
+                    for button in row:
+                        if button.callback_data == event.data:
+                            updated_row.append(button.model_copy(update={"style": "primary"}))
+                            selected = True
+                        elif button.callback_data:
+                            updated_row.append(button.model_copy(update={"style": button.style or "success"}))
+                        else:
+                            updated_row.append(button)
+                    rows.append(updated_row)
+                if selected:
+                    updated_markup = markup.model_copy(update={"inline_keyboard": rows})
+                    await message.edit_reply_markup(reply_markup=updated_markup)
+            except Exception:
+                logger.debug("Could not update selected inline button style", exc_info=True)
 
         task = asyncio.create_task(handler(event, data))
         done, _ = await asyncio.wait({task}, timeout=0.75)
@@ -1152,8 +1277,8 @@ async def _send_referral_signup_alert(
         lines.extend(["", "The referral has been recorded successfully."])
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open"),
-        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success",  text="My Referrals", callback_data="referral:open"),
+        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
     ]])
     try:
         await bot.send_message(
@@ -1215,8 +1340,8 @@ async def _notify_referral_signup(*, bot, user, onboarding: dict) -> None:
         "Your X Views signup bonus is separate.",
     ])
     new_user_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
     ]])
     try:
         await bot.send_message(
@@ -1363,8 +1488,8 @@ async def _notify_plan_change(
         user_text = "<b>Your subscription has been removed</b>\n\nYour account is now using its standard access."
         admin_text = f"<b>Subscription removed</b>\n\nUser ID: <code>{int(target_id)}</code>\nPrevious plan: <b>{safe_plan}</b>\nRemoved by: {actor}"
     markup = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
+        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success",  text="My Plans", callback_data="user_plans:open"),
     ]])
     if notify_user:
         try:
@@ -1549,48 +1674,48 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
     if is_super_admin:
         rows = [
             [
-                InlineKeyboardButton(style="success", text="Manage Users", callback_data="reply_admin:users"),
-                InlineKeyboardButton(style="success", text="System / Bot Status", callback_data="reply_admin:status"),
+                InlineKeyboardButton(style="success",  text="Manage Users", callback_data="reply_admin:users"),
+                InlineKeyboardButton(style="success",  text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(style="success", text="My Referral", callback_data="referral:open"),
+                InlineKeyboardButton(style="success",  text="My Referral", callback_data="referral:open"),
             ],
             [
-                InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
-                InlineKeyboardButton(style="success", text="Referral Report", callback_data="super_report:referrals:0"),
+                InlineKeyboardButton(style="success",  text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(style="success",  text="Referral Report", callback_data="super_report:referrals:0"),
             ],
         ]
     else:
         rows = [
             [
-                InlineKeyboardButton(style="success", text="Manage Users", callback_data="reply_admin:users"),
-                InlineKeyboardButton(style="success", text="System / Bot Status", callback_data="reply_admin:status"),
+                InlineKeyboardButton(style="success",  text="Manage Users", callback_data="reply_admin:users"),
+                InlineKeyboardButton(style="success",  text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Plans", callback_data="user_plans:open"),
             ],
-            *([] if has_active_subscription else [[InlineKeyboardButton(style="success", text="Subscribe", callback_data="subscribe:open")]]),
+            *([] if has_active_subscription else [[InlineKeyboardButton(style="success",  text="Subscribe", callback_data="subscribe:open")]]),
             [
-                InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
-                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                InlineKeyboardButton(style="success",  text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
             ],
         ]
 
     if is_super_admin:
         rows.extend([
             [
-                InlineKeyboardButton(style="success", text="Credits", callback_data="super_report:credits:0"),
+                InlineKeyboardButton(style="success",  text="Credits", callback_data="super_report:credits:0"),
             ],
             [
-                InlineKeyboardButton(style="success", text="Send Credit", callback_data="reply_admin:gift"),
-                InlineKeyboardButton(style="success", text="Broadcast", callback_data="reply_admin:broadcast"),
+                InlineKeyboardButton(style="success",  text="Send Credit", callback_data="reply_admin:gift"),
+                InlineKeyboardButton(style="success",  text="Broadcast", callback_data="reply_admin:broadcast"),
             ],
             [
-                InlineKeyboardButton(style="success", text="𝕏 Boost Panel", callback_data="xviews_admin:open"),
+                InlineKeyboardButton(style="success",  text="𝕏 Boost Panel", callback_data="xviews_admin:open"),
             ],
             [
-                InlineKeyboardButton(style="success", text="← Main Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="← Main Dashboard", callback_data="user_dashboard:open"),
             ],
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -1603,7 +1728,7 @@ def _back_to_admin_keyboard(callback_data: str) -> InlineKeyboardMarkup:
 
             [
 
-                InlineKeyboardButton(style="success", 
+                InlineKeyboardButton(style="success",  
 
                     text="← Back",
 
@@ -1638,27 +1763,35 @@ REPLY_STYLE_META = {
 
 
 
-async def _creator_home_keyboard(telegram_id: int, *, is_super_admin: bool = False) -> InlineKeyboardMarkup:
+async def _creator_home_keyboard(
+    telegram_id: int,
+    *,
+    is_super_admin: bool = False,
+    has_active_subscription: bool | None = None,
+) -> InlineKeyboardMarkup:
     # Super Admin receives subscriber dashboard access without a paid plan.
-    has_active_subscription = is_super_admin or bool(await subscriptions.get_subscription(telegram_id))
+    if is_super_admin:
+        has_active_subscription = True
+    elif has_active_subscription is None:
+        has_active_subscription = bool(await subscriptions.get_subscription(telegram_id))
     rows = []
     if is_super_admin:
-        rows.append([InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open")])
+        rows.append([InlineKeyboardButton(style="success",  text="Revenue", callback_data="super_revenue:open")])
     rows.extend([
         [
-            InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
-            InlineKeyboardButton(style="success", text="Gas", callback_data="gas:open"),
+            InlineKeyboardButton(style="success",  text="𝕏 Boost", callback_data="xboost:open"),
+            InlineKeyboardButton(style="success",  text="Gas", callback_data="gas:open"),
         ],
-        [InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open")],
+        [InlineKeyboardButton(style="success",  text="My Persona", callback_data="user_persona:open")],
         [
-            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-            InlineKeyboardButton(style="success", text="My Plans", callback_data="user_plans:open"),
+            InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success",  text="My Plans", callback_data="user_plans:open"),
         ],
     ])
     if is_super_admin:
-        rows.append([InlineKeyboardButton(style="success", text="System", callback_data="super_admin:system")])
+        rows.append([InlineKeyboardButton(style="success",  text="System", callback_data="super_admin:system")])
     elif not has_active_subscription:
-        rows.append([InlineKeyboardButton(style="success", text="Subscribe", callback_data="subscribe:open")])
+        rows.append([InlineKeyboardButton(style="success",  text="Subscribe", callback_data="subscribe:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1686,16 +1819,30 @@ def _subscription_tier_label(active: dict | None) -> str | None:
     return "Ultra Subscriber"
 
 
-async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
-    today = await repository.get_creator_daily_delivered_count(telegram_id)
-    balances = await repository.get_credit_balances(telegram_id)
-    active_subscription = await subscriptions.get_subscription(telegram_id)
+async def _user_dashboard_data(telegram_id: int):
+    """Fetch independent dashboard values concurrently to avoid serial DB round trips."""
+    return await asyncio.gather(
+        repository.get_creator_daily_delivered_count(telegram_id),
+        repository.get_credit_balances(telegram_id),
+        subscriptions.get_subscription(telegram_id),
+        repository.is_maintenance_mode(),
+    )
+
+
+async def _user_dashboard_text(
+    telegram_id: int,
+    display_name: str,
+    *,
+    dashboard_data=None,
+) -> str:
+    if dashboard_data is None:
+        dashboard_data = await _user_dashboard_data(telegram_id)
+    today, balances, active_subscription, maintenance_mode = dashboard_data
     subscription_tier = _subscription_tier_label(active_subscription)
-    unlimited_generation = await repository.has_unlimited_generation_access(telegram_id)
     maintenance_banner = (
         "\n\n<b>UNDER MAINTENANCE</b>\n"
         "Reply generation is temporarily unavailable. Your dashboard and settings remain accessible."
-        if await repository.is_maintenance_mode() else ""
+        if maintenance_mode else ""
     )
     daily_limit = int(
         balances.get("daily_limit")
@@ -1714,10 +1861,9 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
     if balances.get("trial", 0) > 0:
         wallet_lines += f"<b>Trial credits:</b> <code>{balances['trial']:,}</code>\n"
     if subscription_tier:
-        generation_value = daily_allowance_value
         account_value = (
             f"<b>Tier:</b> <code>{html.escape(subscription_tier)}</code>\n"
-            + wallet_lines + generation_value
+            + wallet_lines + daily_allowance_value
         )
     else:
         account_value = wallet_lines + daily_allowance_value
@@ -1728,6 +1874,7 @@ async def _user_dashboard_text(telegram_id: int, display_name: str) -> str:
         + f"<b>Today's activity:</b> <code>{today}</code> <code>replies generated</code>\n\n"
         + "<code>Send 𝕏 post links, .txt files, or forward links to generate replies.</code>"
     )
+
 
 @router.callback_query(F.data == "user_persona:open")
 async def user_persona_open(call: CallbackQuery):
@@ -1766,15 +1913,15 @@ async def user_persona_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Reply Mode", callback_data="reply_mode:open"),
-                InlineKeyboardButton(style="success", text="Edit Prompt", callback_data="user_persona:prompt"),
+                InlineKeyboardButton(style="success",  text="Reply Mode", callback_data="reply_mode:open"),
+                InlineKeyboardButton(style="success",  text="Edit Prompt", callback_data="user_persona:prompt"),
             ],
-            [InlineKeyboardButton(style="success", text="My Referrals", callback_data="referral:open")],
+            [InlineKeyboardButton(style="success",  text="My Referrals", callback_data="referral:open")],
             [
-                InlineKeyboardButton(style="success", text="Reply Style", callback_data="reply_style:open"),
-                InlineKeyboardButton(style="success", text="Filter Words", callback_data="user_persona:filters"),
+                InlineKeyboardButton(style="success",  text="Reply Style", callback_data="reply_style:open"),
+                InlineKeyboardButton(style="success",  text="Filter Words", callback_data="user_persona:filters"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")],
         ]),
     )
     await call.answer()
@@ -1796,8 +1943,8 @@ async def user_persona_filters_start(call: CallbackQuery):
         + ("Current filters:\n" + html.escape("\n".join(current)) if current else "No filters saved yet."),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="user_persona:filters_cancel"),
-            InlineKeyboardButton(style="success", text="Clear", callback_data="user_persona:filters_clear"),
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data="user_persona:filters_cancel"),
+            InlineKeyboardButton(style="success",  text="Clear", callback_data="user_persona:filters_clear"),
         ]]),
     )
     await call.answer()
@@ -1842,8 +1989,8 @@ async def user_persona_prompt_start(call: CallbackQuery):
 
 def _link_review_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Regenerate Replies", callback_data="link_review:regenerate_all"),
-        InlineKeyboardButton(style="success", text="View Previous Replies", callback_data="link_review:view_previous"),
+        InlineKeyboardButton(style="success",  text="Regenerate Replies", callback_data="link_review:regenerate_all"),
+        InlineKeyboardButton(style="success",  text="View Previous Replies", callback_data="link_review:view_previous"),
     ]])
 
 
@@ -2056,11 +2203,11 @@ async def link_review_action(call: CallbackQuery):
 def _credits_purchase_keyboard(*, allow_gifting: bool = True, allow_purchase: bool = True) -> InlineKeyboardMarkup:
     actions = []
     if allow_purchase:
-        actions.append(InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:amounts"))
+        actions.append(InlineKeyboardButton(style="success",  text="Purchase Credits", callback_data="credits:amounts"))
     if allow_gifting:
-        actions.append(InlineKeyboardButton(style="success", text="Gift Credits", callback_data="usergift:start"))
+        actions.append(InlineKeyboardButton(style="success",  text="Gift Credits", callback_data="usergift:start"))
     rows = [actions] if actions else []
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -2139,25 +2286,25 @@ SUPER_ADMIN_CREDIT_PAGE_SIZE = 5
 def _super_admin_report_keyboard(report: str, offset: int, has_previous: bool, has_next: bool, *, auto_enabled: bool = False, page_size: int = SUPER_ADMIN_REPORT_PAGE_SIZE) -> InlineKeyboardMarkup:
     nav = []
     if has_previous:
-        nav.append(InlineKeyboardButton(style="success", text="← Previous", callback_data=f"super_report:{report}:{max(0, offset-page_size)}"))
+        nav.append(InlineKeyboardButton(style="success",  text="← Previous", callback_data=f"super_report:{report}:{max(0, offset-page_size)}"))
     if has_next:
-        nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"super_report:{report}:{offset+page_size}"))
+        nav.append(InlineKeyboardButton(style="success",  text="Next →", callback_data=f"super_report:{report}:{offset+page_size}"))
     rows = [nav] if nav else []
     if report == "credits":
-        rows.append([InlineKeyboardButton(style="success", text="Purchase Whitelist", callback_data="credit_whitelist:open")])
+        rows.append([InlineKeyboardButton(style="success",  text="Purchase Whitelist", callback_data="credit_whitelist:open")])
     if report == "referrals":
         rows.extend([
             [
-                InlineKeyboardButton(style="success", text="Send Now", callback_data="refcampaign:send"),
-                InlineKeyboardButton(style="success", text=f"Auto Delivery: {'ON' if auto_enabled else 'OFF'}", callback_data="refcampaign:toggle"),
+                InlineKeyboardButton(style="success",  text="Send Now", callback_data="refcampaign:send"),
+                InlineKeyboardButton(style="success",  text=f"Auto Delivery: {'ON' if auto_enabled else 'OFF'}", callback_data="refcampaign:toggle"),
             ],
             [
-                InlineKeyboardButton(style="success", text="Set Daily Time", callback_data="refcampaign:time"),
-                InlineKeyboardButton(style="success", text="Campaign Stats", callback_data="refcampaign:stats"),
+                InlineKeyboardButton(style="success",  text="Set Daily Time", callback_data="refcampaign:time"),
+                InlineKeyboardButton(style="success",  text="Campaign Stats", callback_data="refcampaign:stats"),
             ],
-            [InlineKeyboardButton(style="success", text="Set Milestone Bonus", callback_data="refcampaign:milestone")],
+            [InlineKeyboardButton(style="success",  text="Set Milestone Bonus", callback_data="refcampaign:milestone")],
         ])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="super_admin:system")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -2278,21 +2425,21 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="Likes Analytics", callback_data="xviews_admin:likes_analytics"),
-                    InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics"),
+                    InlineKeyboardButton(style="success",  text="Likes Analytics", callback_data="xviews_admin:likes_analytics"),
+                    InlineKeyboardButton(style="success",  text="Views Analytics", callback_data="xviews_admin:analytics"),
                 ],
                 [
-                    InlineKeyboardButton(style="success", text="Repost Analytics", callback_data="xviews_admin:repost_analytics"),
-                    InlineKeyboardButton(style="success", text="Bookmarks Analytics", callback_data="xviews_admin:bookmarks_analytics"),
+                    InlineKeyboardButton(style="success",  text="Repost Analytics", callback_data="xviews_admin:repost_analytics"),
+                    InlineKeyboardButton(style="success",  text="Bookmarks Analytics", callback_data="xviews_admin:bookmarks_analytics"),
                 ],
-                [InlineKeyboardButton(style="success", text="Followers Analytics · Coming Soon", callback_data="xviews_admin:followers_analytics")],
+                [InlineKeyboardButton(style="success",  text="Followers Analytics · Coming Soon", callback_data="xviews_admin:followers_analytics")],
                 [
-                    InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(style="success", text="Total Orders", callback_data="xviews_admin:orders"),
+                    InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success",  text="Total Orders", callback_data="xviews_admin:orders"),
                 ],
                 [
-                    InlineKeyboardButton(style="success", text="Regift Everyone", callback_data="xviews_admin:regift"),
-                    InlineKeyboardButton(style="success", text="Bonus Settings", callback_data="xviews_admin:settings"),
+                    InlineKeyboardButton(style="success",  text="Regift Everyone", callback_data="xviews_admin:regift"),
+                    InlineKeyboardButton(style="success",  text="Bonus Settings", callback_data="xviews_admin:settings"),
                 ],
             ]),
         )
@@ -2304,10 +2451,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="Processing", callback_data="xviews_admin:orders:processing:0"),
-                    InlineKeyboardButton(style="success", text="Completed", callback_data="xviews_admin:orders:completed:0"),
+                    InlineKeyboardButton(style="success",  text="Processing", callback_data="xviews_admin:orders:processing:0"),
+                    InlineKeyboardButton(style="success",  text="Completed", callback_data="xviews_admin:orders:completed:0"),
                 ],
-                [InlineKeyboardButton(style="success", text="← Analytics", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success",  text="← Analytics", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer()
@@ -2375,15 +2522,15 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         if not orders:
             lines.append("No orders in this section yet.")
         nav = [
-            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:{max(0, orders_page - 1)}") if orders_page > 0 else InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:0"),
-            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page + 1}") if has_next else InlineKeyboardButton(style="primary", text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page}"),
+            InlineKeyboardButton(style="primary",  text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:{max(0, orders_page - 1)}") if orders_page > 0 else InlineKeyboardButton(style="primary",  text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:0"),
+            InlineKeyboardButton(style="primary",  text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page + 1}") if has_next else InlineKeyboardButton(style="primary",  text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page}"),
         ]
         await call.message.edit_text(
             "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 nav,
-                [InlineKeyboardButton(style="success", text="← Order Status", callback_data="xviews_admin:orders")],
+                [InlineKeyboardButton(style="success",  text="← Order Status", callback_data="xviews_admin:orders")],
             ]),
             disable_web_page_preview=True,
         )
@@ -2463,18 +2610,16 @@ async def super_admin_x_views_panel(call: CallbackQuery):
 
         navigation = []
         if analytics_page > 0:
-            navigation.append(InlineKeyboardButton(
-                style="success", text="← Prev",
+            navigation.append(InlineKeyboardButton(style="success",  text="← Prev",
                 callback_data=f"xviews_admin:analytics_page:{analytics_page - 1}",
             ))
         if analytics_page < total_pages - 1:
-            navigation.append(InlineKeyboardButton(
-                style="success", text="Next →",
+            navigation.append(InlineKeyboardButton(style="success",  text="Next →",
                 callback_data=f"xviews_admin:analytics_page:{analytics_page + 1}",
             ))
         keyboard_rows = [navigation] if navigation else []
         keyboard_rows.append([
-            InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
+            InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
         ])
         await call.message.edit_text(
             "\n".join(lines).rstrip(),
@@ -2493,10 +2638,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "Changes apply to the next Regift Everyone campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
-                [InlineKeyboardButton(style="success", text="Set Expiry Days", callback_data="xviews_admin:set_days")],
-                [InlineKeyboardButton(style="success", text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
-                [InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success",  text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
+                [InlineKeyboardButton(style="success",  text="Set Expiry Days", callback_data="xviews_admin:set_days")],
+                [InlineKeyboardButton(style="success",  text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
+                [InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer()
@@ -2524,10 +2669,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "Changes apply to the next Regift Everyone campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
-                [InlineKeyboardButton(style="success", text="Set Expiry Days", callback_data="xviews_admin:set_days")],
-                [InlineKeyboardButton(style="success", text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
-                [InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success",  text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
+                [InlineKeyboardButton(style="success",  text="Set Expiry Days", callback_data="xviews_admin:set_days")],
+                [InlineKeyboardButton(style="success",  text=f"Reminders: {'ON' if settings['reminders'] else 'OFF'} · Toggle", callback_data="xviews_admin:toggle_reminders")],
+                [InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer("Bonus reminders setting updated.")
@@ -2545,8 +2690,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "Confirm to award the campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Confirm & Regift Everyone", callback_data="xviews_admin:regift_confirm")],
-                [InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success",  text="Confirm & Regift Everyone", callback_data="xviews_admin:regift_confirm")],
+                [InlineKeyboardButton(style="success",  text="Cancel", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer()
@@ -2571,8 +2716,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "Bonus notifications have been queued and will be retried automatically until delivered.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Views Analytics", callback_data="xviews_admin:analytics")],
-                [InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
+                [InlineKeyboardButton(style="success",  text="Views Analytics", callback_data="xviews_admin:analytics")],
+                [InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
             ]),
         )
         await call.answer("Bonus campaign awarded; notifications queued.")
@@ -2622,18 +2767,16 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             lines.append("No buyers yet.")
         navigation = []
         if analytics_page > 0:
-            navigation.append(InlineKeyboardButton(
-                style="success", text="← Prev",
+            navigation.append(InlineKeyboardButton(style="success",  text="← Prev",
                 callback_data=f"xviews_admin:{action}:{analytics_page - 1}",
             ))
         if analytics_page < total_pages - 1:
-            navigation.append(InlineKeyboardButton(
-                style="success", text="Next →",
+            navigation.append(InlineKeyboardButton(style="success",  text="Next →",
                 callback_data=f"xviews_admin:{action}:{analytics_page + 1}",
             ))
         keyboard_rows = [navigation] if navigation else []
         keyboard_rows.append([
-            InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
+            InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
         ])
         await call.message.edit_text(
             "\n".join(lines).rstrip(),
@@ -2674,10 +2817,10 @@ async def _show_credit_purchase_whitelist(target) -> None:
         )
     markup = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="Whitelist User", callback_data="credit_whitelist:add"),
-            InlineKeyboardButton(style="success", text="Remove User", callback_data="credit_whitelist:remove"),
+            InlineKeyboardButton(style="success",  text="Whitelist User", callback_data="credit_whitelist:add"),
+            InlineKeyboardButton(style="success",  text="Remove User", callback_data="credit_whitelist:remove"),
         ],
-        [InlineKeyboardButton(style="success", text="← Credits Overview", callback_data="super_report:credits:0")],
+        [InlineKeyboardButton(style="success",  text="← Credits Overview", callback_data="super_report:credits:0")],
     ])
     if isinstance(target, CallbackQuery):
         await target.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=markup)
@@ -2786,7 +2929,7 @@ async def referral_campaign_admin_actions(call: CallbackQuery):
             f"Daily time: <b>{html.escape(str(settings['daily_time']))} UTC</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="← Back to Referrals", callback_data="refcampaign:back")
+                InlineKeyboardButton(style="success",  text="← Back to Referrals", callback_data="refcampaign:back")
             ]]),
         )
         await call.answer()
@@ -2853,16 +2996,15 @@ async def _show_active_payment(
     keyboard_rows = []
     if not processing:
         keyboard_rows.append([
-            InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")
+            InlineKeyboardButton(style="success",  text="I Paid", callback_data=f"credits:check:{intent['id']}")
         ])
     if not processing and str(intent.get("status") or "") == "pending":
         keyboard_rows.append([
-            InlineKeyboardButton(style="success", text="Cancel", callback_data=f'credits:cancel:{intent["id"]}'),
-            InlineKeyboardButton(style="success", text="Switch method", callback_data=f'credits:switch_crypto:{int(intent["credits"])}'),
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data=f'credits:cancel:{intent["id"]}'),
+            InlineKeyboardButton(style="success",  text="Switch method", callback_data=f'credits:switch_crypto:{int(intent["credits"])}'),
         ])
     keyboard_rows.append([
-        InlineKeyboardButton(
-            style="success", text="← Back",
+        InlineKeyboardButton(style="success",  text="← Back",
             callback_data="credits:open",
         )
     ])
@@ -2923,7 +3065,7 @@ def _payment_method_keyboard_rows(
     for index in range(max(len(left), len(right))):
         pair = ([left[index]] if index < len(left) else []) + ([right[index]] if index < len(right) else [])
         rows.append([
-            InlineKeyboardButton(style="success", 
+            InlineKeyboardButton(style="success",  
                 text=_payment_method_button_label(method),
                 callback_data=(
                     f"subscribe:method:{subscription_plan_id}:{method['id']}"
@@ -2935,7 +3077,7 @@ def _payment_method_keyboard_rows(
         ])
     for index in range(0, len(remaining), 2):
         rows.append([
-            InlineKeyboardButton(style="success", 
+            InlineKeyboardButton(style="success",  
                 text=_payment_method_button_label(method),
                 callback_data=(
                     f"subscribe:method:{subscription_plan_id}:{method['id']}"
@@ -2982,7 +3124,7 @@ async def _show_crypto_payment_methods(
         await call.answer("No crypto payment networks are currently available.", show_alert=True)
         return
     rows = _payment_method_keyboard_rows(methods, credits)
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"credits:methods:{credits}")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data=f"credits:methods:{credits}")])
     bonus = await _credit_purchase_bonus_amount(credits)
     promo_text = (
         _credit_purchase_promo_text(credits, bonus)
@@ -3014,10 +3156,10 @@ async def _show_payment_methods(call: CallbackQuery, credits: int, *, resume_act
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
-                InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
+                InlineKeyboardButton(style="success",  text="Naira Pay", callback_data=f"credits:naira:{credits}"),
+                InlineKeyboardButton(style="success",  text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
             ],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
+            [InlineKeyboardButton(style="success",  text="Cancel", callback_data="credits:open")],
         ]),
     )
 
@@ -3095,8 +3237,8 @@ async def credits_choose_crypto(call: CallbackQuery):
             "Please try again. Your credits and payment records were not changed.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Try Again", callback_data=f"credits:crypto:{credits}")],
-                [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+                [InlineKeyboardButton(style="success",  text="Try Again", callback_data=f"credits:crypto:{credits}")],
+                [InlineKeyboardButton(style="success",  text="← Back to Credits", callback_data="credits:open")],
             ]),
         )
 
@@ -3145,10 +3287,10 @@ async def paystack_close_checkout(call: CallbackQuery):
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [
-                        InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"subscribe:naira:{plan_id}"),
-                        InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"subscribe:crypto:{plan_id}"),
+                        InlineKeyboardButton(style="success",  text="Naira Pay", callback_data=f"subscribe:naira:{plan_id}"),
+                        InlineKeyboardButton(style="success",  text="Crypto Pay", callback_data=f"subscribe:crypto:{plan_id}"),
                     ],
-                    [InlineKeyboardButton(style="success", text="← Back", callback_data="subscribe:open")],
+                    [InlineKeyboardButton(style="success",  text="← Back", callback_data="subscribe:open")],
                 ]),
             )
             return
@@ -3156,15 +3298,15 @@ async def paystack_close_checkout(call: CallbackQuery):
             "<b>Subscription checkout closed.</b>\n\nChoose a subscription plan to continue.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open"),
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="View Subscription Plans", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
             ]]),
         )
         return
     if str(checkout.get("purpose") or "credits") == "subscription":
         plan_id = str(checkout.get("plan_id") or "")
-        buttons = [[InlineKeyboardButton(style="success", text="Choose Subscription Plan", callback_data=f"subscribe:plan:{plan_id}")]] if plan_id else [[InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open")]]
-        buttons.append([InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")])
+        buttons = [[InlineKeyboardButton(style="success",  text="Choose Subscription Plan", callback_data=f"subscribe:plan:{plan_id}")]] if plan_id else [[InlineKeyboardButton(style="success",  text="View Subscription Plans", callback_data="subscribe:open")]]
+        buttons.append([InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open")])
         message = (
             "<b>Subscription checkout closed.</b>\n\n"
             "The unpaid checkout is no longer active in Noyra. If you already transferred, the payment can still be verified against its original subscription order."
@@ -3172,8 +3314,8 @@ async def paystack_close_checkout(call: CallbackQuery):
     else:
         credits = int(checkout.get("credits") or 0)
         buttons = [[
-            InlineKeyboardButton(style="success", text="Change Method", callback_data=f"credits:methods:{credits}"),
-            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success",  text="Change Method", callback_data=f"credits:methods:{credits}"),
+            InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
         ]]
         message = (
             "<b>Naira checkout closed.</b>\n\n"
@@ -3218,10 +3360,10 @@ async def credits_choose_naira(call: CallbackQuery):
         )
         checkout_text = f"<code>{html.escape(checkout_message)}</code>"
         checkout_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])],
+            [InlineKeyboardButton(style="success",  text="Complete Payment", url=checkout["authorization_url"])],
             [
-                InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
-                InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+                InlineKeyboardButton(style="success",  text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
+                InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
             ],
         ])
     else:
@@ -3238,8 +3380,8 @@ async def credits_choose_naira(call: CallbackQuery):
             + _credit_purchase_promo_text(credits, bonus)
         )
         checkout_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
-            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success",  text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
         ]])
     await call.message.edit_text(
         checkout_text,
@@ -3257,21 +3399,21 @@ async def credits_choose_naira(call: CallbackQuery):
 
 def _feedback_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Drop Feedback", callback_data="feedback:drop"),
-        InlineKeyboardButton(style="success", text="Not now", callback_data="feedback:skip"),
+        InlineKeyboardButton(style="success",  text="Drop Feedback", callback_data="feedback:drop"),
+        InlineKeyboardButton(style="success",  text="Not now", callback_data="feedback:skip"),
     ]])
 
 
 def _feedback_reward_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
     ]])
 
 def _feedback_review_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Send", callback_data="feedback:send"),
-        InlineKeyboardButton(style="success", text="Not now", callback_data="feedback:cancel"),
+        InlineKeyboardButton(style="success",  text="Send", callback_data="feedback:send"),
+        InlineKeyboardButton(style="success",  text="Not now", callback_data="feedback:cancel"),
     ]])
 
 
@@ -3316,8 +3458,8 @@ async def feedback_prompt_worker(bot) -> None:
 
 def _x_link_confirm_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Yes", callback_data="xlink:yes"),
-        InlineKeyboardButton(style="primary", text="Edit", callback_data="xlink:edit"),
+        InlineKeyboardButton(style="success",  text="Yes", callback_data="xlink:yes"),
+        InlineKeyboardButton(style="primary",  text="Edit", callback_data="xlink:edit"),
     ]])
 
 
@@ -3570,12 +3712,10 @@ async def start_command(message: Message, command: CommandObject):
                 "Approval only lifts the restriction; the user must create a new account."
             )
             keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(
-                    style="success", text="Approve",
+                InlineKeyboardButton(style="success",  text="Approve",
                     callback_data=f"blocked_recovery:approve:{request_id}",
                 ),
-                InlineKeyboardButton(
-                    style="danger", text="Reject",
+                InlineKeyboardButton(style="danger",  text="Reject",
                     callback_data=f"blocked_recovery:reject:{request_id}",
                 ),
             ]])
@@ -3638,10 +3778,10 @@ async def start_command(message: Message, command: CommandObject):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="Phone Number Login", callback_data="raid_reader:self_phone"),
-                    InlineKeyboardButton(style="success", text="QR Code Login", callback_data="raid_reader:self_qr"),
+                    InlineKeyboardButton(style="success",  text="Phone Number Login", callback_data="raid_reader:self_phone"),
+                    InlineKeyboardButton(style="success",  text="QR Code Login", callback_data="raid_reader:self_qr"),
                 ],
-                [InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")],
+                [InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")],
             ]),
         )
         logger.info("[RAID READER INVITE] Accepted invitation for Telegram ID %s", user.id)
@@ -3723,8 +3863,8 @@ async def feedback_drop(call: CallbackQuery):
         "Your reward will be credited after your feedback is received by our team.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="feedback:cancel"),
-            InlineKeyboardButton(style="success", text="Not now", callback_data="feedback:cancel")
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data="feedback:cancel"),
+            InlineKeyboardButton(style="success",  text="Not now", callback_data="feedback:cancel")
         ]]),
     )
     await call.answer()
@@ -3821,7 +3961,7 @@ async def feedback_skip_or_cancel(call: CallbackQuery):
         await call.message.edit_text(
             "Feedback cancelled. You can return to your dashboard.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open")
             ]]),
         )
     await call.answer("No credits were awarded.")
@@ -3860,9 +4000,9 @@ async def _feedback_archive_content(page: int = 0):
         )
     buttons = []
     if page > 0:
-        buttons.append(InlineKeyboardButton(style="success", text="Prev", callback_data=f"feedback_admin:page:{page - 1}"))
+        buttons.append(InlineKeyboardButton(style="success",  text="Prev", callback_data=f"feedback_admin:page:{page - 1}"))
     if page + 1 < total_pages:
-        buttons.append(InlineKeyboardButton(style="success", text="Next", callback_data=f"feedback_admin:page:{page + 1}"))
+        buttons.append(InlineKeyboardButton(style="success",  text="Next", callback_data=f"feedback_admin:page:{page + 1}"))
     keyboard = InlineKeyboardMarkup(inline_keyboard=[buttons]) if buttons else None
     return body, keyboard, total
 
@@ -4031,7 +4171,7 @@ async def _send_referral_details(target, telegram_id: int) -> None:
         await target.message.edit_text(
             body, parse_mode=ParseMode.HTML, disable_web_page_preview=True,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")
+                InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")
             ]]),
         )
     else:
@@ -4079,7 +4219,7 @@ async def user_plans_open(call: CallbackQuery):
             "<b>Status:</b> Active\n"
             "<b>Subscription:</b> Not required"
         )
-        rows = [[InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open")]]
+        rows = [[InlineKeyboardButton(style="success",  text="Purchase Credits", callback_data="credits:open")]]
     else:
         active = await subscriptions.get_subscription(call.from_user.id)
         if active:
@@ -4093,16 +4233,16 @@ async def user_plans_open(call: CallbackQuery):
                 f"<b>Expires:</b> {active['expires_at'].strftime('%d %b %Y, %H:%M UTC')}"
             )
             rows = [[
-                InlineKeyboardButton(style="success", text="Change Plan", callback_data="subscribe:open"),
-                InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
+                InlineKeyboardButton(style="success",  text="Change Plan", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success",  text="Purchase Credits", callback_data="credits:open"),
             ]]
         else:
             body = "<b>My Plans</b>\n\nYou don't have an active subscription right now.\nChoose a plan to unlock your subscription benefits."
             rows = [[
-                InlineKeyboardButton(style="success", text="Browse Plans", callback_data="subscribe:open"),
-                InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:open"),
+                InlineKeyboardButton(style="success",  text="Browse Plans", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success",  text="Purchase Credits", callback_data="credits:open"),
             ]]
-    rows.append([InlineKeyboardButton(style="success", text="← Back to Dashboard", callback_data="user_dashboard:open")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back to Dashboard", callback_data="user_dashboard:open")])
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await call.answer()
 
@@ -4117,11 +4257,11 @@ async def subscribe_open(call: CallbackQuery):
         if bool(plan.get("is_custom")):
             continue
         price = format(Decimal(str(plan["price_usd"])).normalize(), "f")
-        rows.append([InlineKeyboardButton(style="success",
+        rows.append([InlineKeyboardButton(style="success", 
             text=f"{plan['name']} · ${price}",
             callback_data=f"subscribe:plan:{plan['id']}",
         )])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     active = await subscriptions.get_subscription(call.from_user.id)
     role = await role_for(call.from_user.id)
     if role == "admin":
@@ -4175,10 +4315,10 @@ async def subscribe_plan(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"subscribe:naira:{plan_id}"),
-                InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"subscribe:crypto:{plan_id}"),
+                InlineKeyboardButton(style="success",  text="Naira Pay", callback_data=f"subscribe:naira:{plan_id}"),
+                InlineKeyboardButton(style="success",  text="Crypto Pay", callback_data=f"subscribe:crypto:{plan_id}"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="subscribe:open")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="subscribe:open")],
         ]),
     )
     await call.answer()
@@ -4203,10 +4343,10 @@ async def subscribe_naira(call: CallbackQuery):
             "Your secure Paystack checkout is ready. Tap below to complete your payment."
         )
         checkout_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])],
+            [InlineKeyboardButton(style="success",  text="Complete Payment", url=checkout["authorization_url"])],
             [
-                InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
-                InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+                InlineKeyboardButton(style="success",  text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
+                InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
             ],
         ])
     else:
@@ -4222,8 +4362,8 @@ async def subscribe_naira(call: CallbackQuery):
             "<code>Do not transfer after expiry.</code>"
         )
         checkout_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
-            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success",  text="Change Method", callback_data=f"paystack:switch:{checkout['reference']}"),
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"paystack:close:{checkout['reference']}"),
         ]])
     await call.message.edit_text(
         checkout_text,
@@ -4254,7 +4394,7 @@ async def subscribe_crypto(call: CallbackQuery):
         await call.answer("No crypto payment networks are currently available.", show_alert=True)
         return
     rows = _payment_method_keyboard_rows(methods, 0, subscription_plan_id=plan_id)
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data=f"subscribe:plan:{plan_id}")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data=f"subscribe:plan:{plan_id}")])
     await call.message.edit_text(
         f"<b>{html.escape(str(plan['name']))} subscription · Crypto Pay</b>\n"
         f"Price: <b>${format(Decimal(str(plan['price_usd'])).normalize(), 'f')}</b>\n\n"
@@ -4297,8 +4437,8 @@ async def subscribe_method(call: CallbackQuery):
     await call.message.edit_text(
         checkout, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
-            [InlineKeyboardButton(style="success", text="Cancel / Back", callback_data=f"subscribe:cancel:{intent['id']}")],
+            [InlineKeyboardButton(style="success",  text="I Paid", callback_data=f"credits:check:{intent['id']}")],
+            [InlineKeyboardButton(style="success",  text="Cancel / Back", callback_data=f"subscribe:cancel:{intent['id']}")],
         ]),
         disable_web_page_preview=True,
     )
@@ -4325,10 +4465,10 @@ async def subscribe_cancel_checkout(call: CallbackQuery):
         "No subscription payment was detected. You can choose a plan again whenever you're ready.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I Already Sent Funds", callback_data=f"credits:check:{intent_id}")],
+            [InlineKeyboardButton(style="success",  text="I Already Sent Funds", callback_data=f"credits:check:{intent_id}")],
             [
-                InlineKeyboardButton(style="success", text="View Subscription Plans", callback_data="subscribe:open"),
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="View Subscription Plans", callback_data="subscribe:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
             ],
         ]),
     )
@@ -4612,14 +4752,14 @@ async def credits_amounts(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="100", callback_data="credits:package:100"),
-                InlineKeyboardButton(style="success", text="500", callback_data="credits:package:500"),
+                InlineKeyboardButton(style="success",  text="100", callback_data="credits:package:100"),
+                InlineKeyboardButton(style="success",  text="500", callback_data="credits:package:500"),
             ],
             [
-                InlineKeyboardButton(style="success", text="1,000", callback_data="credits:package:1000"),
-                InlineKeyboardButton(style="success", text="Custom", callback_data="credits:custom"),
+                InlineKeyboardButton(style="success",  text="1,000", callback_data="credits:package:1000"),
+                InlineKeyboardButton(style="success",  text="Custom", callback_data="credits:custom"),
             ],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")],
+            [InlineKeyboardButton(style="success",  text="Cancel", callback_data="credits:purchase_cancel")],
         ]),
     )
     await call.answer()
@@ -4673,7 +4813,7 @@ async def credits_custom(call: CallbackQuery):
         "<b>Enter your custom credit amount</b>\n\nSend a whole number from 1 to 100,000,000.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data="credits:purchase_cancel")
         ]]),
     )
     await call.answer()
@@ -4750,12 +4890,12 @@ async def credits_method(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent['id']}")],
+                [InlineKeyboardButton(style="success",  text="I Paid", callback_data=f"credits:check:{intent['id']}")],
                 [
-                    InlineKeyboardButton(style="success", text="Cancel", callback_data=f"credits:cancel:{intent['id']}"),
-                    InlineKeyboardButton(style="success", text="Switch method", callback_data=f"credits:switch_crypto:{credits}"),
+                    InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"credits:cancel:{intent['id']}"),
+                    InlineKeyboardButton(style="success",  text="Switch method", callback_data=f"credits:switch_crypto:{credits}"),
                 ],
-                [InlineKeyboardButton(style="success", text="← Back", callback_data="credits:open")],
+                [InlineKeyboardButton(style="success",  text="← Back", callback_data="credits:open")],
             ]),
         )
     except (ValueError, PaymentError) as exc:
@@ -4769,8 +4909,8 @@ async def credits_method(call: CallbackQuery):
             "Your credits and existing payment records were not changed.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Choose Payment Method", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
-                [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+                [InlineKeyboardButton(style="success",  text="Choose Payment Method", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
+                [InlineKeyboardButton(style="success",  text="← Back to Credits", callback_data="credits:open")],
             ]),
             disable_web_page_preview=True,
         )
@@ -4785,18 +4925,18 @@ async def credits_method(call: CallbackQuery):
             "Please try again shortly or contact Support if it continues.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Try Crypto Pay Again", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
-                [InlineKeyboardButton(style="success", text="← Back to Credits", callback_data="credits:open")],
+                [InlineKeyboardButton(style="success",  text="Try Crypto Pay Again", callback_data=(f"credits:crypto:{credits}" if credits else "credits:open"))],
+                [InlineKeyboardButton(style="success",  text="← Back to Credits", callback_data="credits:open")],
             ]),
             disable_web_page_preview=True,
         )
 
 def _payment_retry_keyboard(intent_id: str, credits: int | None = None) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(style="success", text="I Paid", callback_data=f"credits:check:{intent_id}")]]
+    rows = [[InlineKeyboardButton(style="success",  text="I Paid", callback_data=f"credits:check:{intent_id}")]]
     if credits is not None:
         rows.append([
-            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"credits:cancel:{intent_id}"),
-            InlineKeyboardButton(style="success", text="Switch method", callback_data=f"credits:switch_crypto:{int(credits)}"),
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"credits:cancel:{intent_id}"),
+            InlineKeyboardButton(style="success",  text="Switch method", callback_data=f"credits:switch_crypto:{int(credits)}"),
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -4804,8 +4944,8 @@ def _payment_retry_keyboard(intent_id: str, credits: int | None = None) -> Inlin
 def _payment_success_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
         ],
     ])
 
@@ -4847,12 +4987,12 @@ async def credits_cancel_all_orders(call: CallbackQuery):
         "This order is closed. If you already paid, tap <b>I PAID</b> to verify it.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
+            [InlineKeyboardButton(style="success",  text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
             [
-                InlineKeyboardButton(style="success", text="Change Method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}'),
-                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                InlineKeyboardButton(style="success",  text="Change Method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}'),
+                InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
             ],
-            [InlineKeyboardButton(style="success", text="Home", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success",  text="Home", callback_data="user_dashboard:open")],
         ]),
         disable_web_page_preview=True,
     )
@@ -4881,12 +5021,12 @@ async def credits_cancel_order(call: CallbackQuery):
         "This order is closed. If you already paid, tap <b>I PAID</b> to verify it.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
+            [InlineKeyboardButton(style="success",  text="I PAID", callback_data=f'credits:check:{cancelled["id"]}')],
             [
-                InlineKeyboardButton(style="success", text="Change Method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}'),
-                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                InlineKeyboardButton(style="success",  text="Change Method", callback_data=f'credits:switch_crypto:{int(cancelled["credits"])}'),
+                InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
             ],
-            [InlineKeyboardButton(style="success", text="Home", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success",  text="Home", callback_data="user_dashboard:open")],
         ]),
         disable_web_page_preview=True,
     )
@@ -5172,21 +5312,21 @@ async def admin_ai_usage_report(call: CallbackQuery):
     navigation = []
     if page > 0:
         navigation.append(
-            InlineKeyboardButton(style="success", 
+            InlineKeyboardButton(style="success",  
                 text="← Previous",
                 callback_data=f"reply_admin:ai_usage:{page - 1}",
             )
         )
     if page < total_pages - 1:
         navigation.append(
-            InlineKeyboardButton(style="success", 
+            InlineKeyboardButton(style="success",  
                 text="Next →",
                 callback_data=f"reply_admin:ai_usage:{page + 1}",
             )
         )
     keyboard_rows = [navigation] if navigation else []
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")
+        InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:status")
     ])
 
     await call.message.edit_text(
@@ -5246,11 +5386,11 @@ async def _show_paystack_admin(call: CallbackQuery) -> None:
     if migration_error:
         lines.extend(["", f"<b>Notice:</b> {html.escape(migration_error)}"])
     rows = [
-        [InlineKeyboardButton(style="success", text="Configure / Update", callback_data="reply_admin:paystack_setup")],
-        [InlineKeyboardButton(style="success", text="Test Connection", callback_data="reply_admin:paystack_test")],
-        [InlineKeyboardButton(style="success", text="Enable", callback_data="reply_admin:paystack_toggle:on"),
-         InlineKeyboardButton(style="success", text="Disable", callback_data="reply_admin:paystack_toggle:off")],
-        [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
+        [InlineKeyboardButton(style="success",  text="Configure / Update", callback_data="reply_admin:paystack_setup")],
+        [InlineKeyboardButton(style="success",  text="Test Connection", callback_data="reply_admin:paystack_test")],
+        [InlineKeyboardButton(style="success",  text="Enable", callback_data="reply_admin:paystack_toggle:on"),
+         InlineKeyboardButton(style="success",  text="Disable", callback_data="reply_admin:paystack_toggle:off")],
+        [InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:status")],
     ]
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), disable_web_page_preview=True)
@@ -5390,13 +5530,11 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         ("zksync", "zkSync Era"),
     ):
         multichain_rows.append([
-            InlineKeyboardButton(
-                style="success",
+            InlineKeyboardButton(style="success", 
                 text=f"{network_display_name} Mainnet {'✓' if multichain_wallets.get(network_key + ':mainnet') else '＋'}",
                 callback_data=f"reply_admin:gas_multichain_key:{network_key}:mainnet",
             ),
-            InlineKeyboardButton(
-                style="success",
+            InlineKeyboardButton(style="success", 
                 text=f"{network_display_name} Testnet {'✓' if multichain_wallets.get(network_key + ':testnet') else '＋'}",
                 callback_data=f"reply_admin:gas_multichain_key:{network_key}:testnet",
             ),
@@ -5413,37 +5551,37 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
         ("near", "NEAR"),
     ):
         non_evm_rows.append([
-            InlineKeyboardButton(style="success", text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
-            InlineKeyboardButton(style="success", text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
+            InlineKeyboardButton(style="success",  text=f"{network_display_name} Mainnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'mainnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:mainnet"),
+            InlineKeyboardButton(style="success",  text=f"{network_display_name} Testnet {chr(10003) if non_evm_wallet_is_ready(network_key, 'testnet') else chr(65291)}", callback_data=f"reply_admin:gas_non_evm_key:{network_key}:testnet"),
         ])
     non_evm_probe_rows = [
-        [InlineKeyboardButton(style="success", text="Check TRON Mainnet (Read-only)", callback_data="reply_admin:gas_non_evm_probe:tron:mainnet")],
+        [InlineKeyboardButton(style="success",  text="Check TRON Mainnet (Read-only)", callback_data="reply_admin:gas_non_evm_probe:tron:mainnet")],
         *[
-            [InlineKeyboardButton(style="success", text=f"Check {label} Testnet RPC", callback_data=f"reply_admin:gas_non_evm_probe:{network}")]
+            [InlineKeyboardButton(style="success",  text=f"Check {label} Testnet RPC", callback_data=f"reply_admin:gas_non_evm_probe:{network}")]
             for network, label in (("tron", "TRON"), ("sui", "SUI"), ("aptos", "Aptos"), ("near", "NEAR"))
         ],
     ]
     await _gas_edit_text(call.message,
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Set / Update EVM Hot Wallet Key", callback_data="reply_admin:gas_wallet_key")],
-            [InlineKeyboardButton(style="success", text="Set / Update Solana Hot Wallet Key", callback_data="reply_admin:gas_solana_wallet_key")],
-            [InlineKeyboardButton(style="success", text="Set / Update TON Hot Wallet Phrase", callback_data="reply_admin:gas_ton_wallet_key")],
-            [InlineKeyboardButton(style="success", text="Set / Update TON Center API Key", callback_data="reply_admin:gas_ton_api_key")],
+            [InlineKeyboardButton(style="success",  text="Set / Update EVM Hot Wallet Key", callback_data="reply_admin:gas_wallet_key")],
+            [InlineKeyboardButton(style="success",  text="Set / Update Solana Hot Wallet Key", callback_data="reply_admin:gas_solana_wallet_key")],
+            [InlineKeyboardButton(style="success",  text="Set / Update TON Hot Wallet Phrase", callback_data="reply_admin:gas_ton_wallet_key")],
+            [InlineKeyboardButton(style="success",  text="Set / Update TON Center API Key", callback_data="reply_admin:gas_ton_api_key")],
             *multichain_rows,
             *non_evm_rows,
             *non_evm_probe_rows,
-            [InlineKeyboardButton(style="success", text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
-            [InlineKeyboardButton(style="success", text=("Disable zkSync Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "zksync", "mainnet") else "Enable zkSync Mainnet"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
-            [InlineKeyboardButton(style="success", text=("Disable Aptos Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "mainnet") else "Enable Aptos Mainnet"), callback_data="reply_admin:gas_aptos_mainnet_toggle")],
-            [InlineKeyboardButton(style="success", text=("Disable Aptos Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "testnet") else "Enable Aptos Testnet"), callback_data="reply_admin:gas_aptos_testnet_toggle")],
-            [InlineKeyboardButton(style="success", text=("Disable NEAR Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "near", "mainnet") else "Enable NEAR Mainnet"), callback_data="reply_admin:gas_near_mainnet_toggle")],
-            [InlineKeyboardButton(style="success", text=("Disable NEAR Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "near", "testnet") else "Enable NEAR Testnet"), callback_data="reply_admin:gas_near_testnet_toggle")],
-            [InlineKeyboardButton(style="success", text="Check All EVM Networks (Read-only)", callback_data="reply_admin:gas_evm_diagnostics")],
-            [InlineKeyboardButton(style="success", text="Coming Soon Network Readiness", callback_data="gasr:list")],
-            [InlineKeyboardButton(style="success", text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
-            [InlineKeyboardButton(style="success", text=network_label, callback_data=network_callback)],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
+            [InlineKeyboardButton(style="success",  text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
+            [InlineKeyboardButton(style="success",  text=("Disable zkSync Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "zksync", "mainnet") else "Enable zkSync Mainnet"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
+            [InlineKeyboardButton(style="success",  text=("Disable Aptos Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "mainnet") else "Enable Aptos Mainnet"), callback_data="reply_admin:gas_aptos_mainnet_toggle")],
+            [InlineKeyboardButton(style="success",  text=("Disable Aptos Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "testnet") else "Enable Aptos Testnet"), callback_data="reply_admin:gas_aptos_testnet_toggle")],
+            [InlineKeyboardButton(style="success",  text=("Disable NEAR Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "near", "mainnet") else "Enable NEAR Mainnet"), callback_data="reply_admin:gas_near_mainnet_toggle")],
+            [InlineKeyboardButton(style="success",  text=("Disable NEAR Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "near", "testnet") else "Enable NEAR Testnet"), callback_data="reply_admin:gas_near_testnet_toggle")],
+            [InlineKeyboardButton(style="success",  text="Check All EVM Networks (Read-only)", callback_data="reply_admin:gas_evm_diagnostics")],
+            [InlineKeyboardButton(style="success",  text="Coming Soon Network Readiness", callback_data="gasr:list")],
+            [InlineKeyboardButton(style="success",  text=purchase_label, callback_data="reply_admin:gas_purchases_toggle")],
+            [InlineKeyboardButton(style="success",  text=network_label, callback_data=network_callback)],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:status")],
         ]),
     )
 
@@ -5603,8 +5741,8 @@ async def admin_gas_mainnet_confirm(call: CallbackQuery):
         "Keep the broadcast lock in place until every network has passed its Mainnet checks and you explicitly approve live purchases.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Confirm Mainnet Testing Mode", callback_data="reply_admin:gas_network_mode:mainnet")],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:gas_wallets")],
+            [InlineKeyboardButton(style="success",  text="Confirm Mainnet Testing Mode", callback_data="reply_admin:gas_network_mode:mainnet")],
+            [InlineKeyboardButton(style="success",  text="Cancel", callback_data="reply_admin:gas_wallets")],
         ]),
     )
     await call.answer()
@@ -5713,14 +5851,13 @@ async def admin_gasr_list(call: CallbackQuery):
         if key in {"zksync", "aptos", "near"}:
             continue  # zkSync, Aptos and NEAR have direct ON/OFF controls in Gas Wallet Settings.
         rows.append([
-            InlineKeyboardButton(
-                style="success",
+            InlineKeyboardButton(style="success", 
                 text=f"{spec.name} {env.title()}: {'UNLOCKED' if gas_readiness.is_unlocked(state, key, env) else 'LOCKED'}"[:64],
                 callback_data=f"gasr:d:{key}:{env}",
             )
             for env in gas_readiness.ENVIRONMENTS
         ])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:gas_wallets")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:gas_wallets")])
     await _gas_edit_text(
         call.message,
         "<b>Coming Soon Network Readiness</b>\n\n"
@@ -5761,13 +5898,13 @@ async def admin_gasr_detail(call: CallbackQuery):
         f"<b>Blocker:</b> {esc(report.blocker or 'none')}"
     )
     keyboard = [
-        [InlineKeyboardButton(style="success", text="Unlock", callback_data=f"gasr:uc:{key}:{env}"),
-         InlineKeyboardButton(style="success", text="Relock", callback_data=f"gasr:rc:{key}:{env}")],
-        [InlineKeyboardButton(style="success", text="Set reserve / address", callback_data=f"gasr:cfg:{key}:{env}")],
+        [InlineKeyboardButton(style="success",  text="Unlock", callback_data=f"gasr:uc:{key}:{env}"),
+         InlineKeyboardButton(style="success",  text="Relock", callback_data=f"gasr:rc:{key}:{env}")],
+        [InlineKeyboardButton(style="success",  text="Set reserve / address", callback_data=f"gasr:cfg:{key}:{env}")],
     ]
     if env == "testnet":
-        keyboard.append([InlineKeyboardButton(style="success", text="Record testnet validation tx", callback_data=f"gasr:val:{key}:{env}")])
-    keyboard.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gasr:list")])
+        keyboard.append([InlineKeyboardButton(style="success",  text="Record testnet validation tx", callback_data=f"gasr:val:{key}:{env}")])
+    keyboard.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="gasr:list")])
     await _gas_edit_text(call.message, body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard))
 
 
@@ -5791,8 +5928,8 @@ async def admin_gasr_confirm(call: CallbackQuery):
            "New quotes and purchases stop at once. Orders already in flight keep reconciling by their saved hash."),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text=f"Confirm {'Unlock' if unlocking else 'Relock'}", callback_data=f"gasr:{'u' if unlocking else 'r'}:{key}:{env}")],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gasr:d:{key}:{env}")],
+            [InlineKeyboardButton(style="success",  text=f"Confirm {'Unlock' if unlocking else 'Relock'}", callback_data=f"gasr:{'u' if unlocking else 'r'}:{key}:{env}")],
+            [InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"gasr:d:{key}:{env}")],
         ]),
     )
     await call.answer()
@@ -6114,17 +6251,17 @@ async def admin_payments_home(call: CallbackQuery):
             f"{int(payment['credits']):,} credits · TG {payment['telegram_id']}"
         )
         if payment["status"] == "sweep_failed":
-            retry_rows.append([InlineKeyboardButton(style="success", 
+            retry_rows.append([InlineKeyboardButton(style="success",  
                 text=f"Retry sweep #{payment['id']}",
                 callback_data=f"reply_admin:sweep_retry:{payment['id']}",
             )])
     rows = retry_rows + [
-        [InlineKeyboardButton(style="success", text="Add Method", callback_data="reply_admin:payment_method_add")],
+        [InlineKeyboardButton(style="success",  text="Add Method", callback_data="reply_admin:payment_method_add")],
         [
-            InlineKeyboardButton(style="success", text="Enable", callback_data="reply_admin:payment_method_action:1"),
-            InlineKeyboardButton(style="success", text="Disable", callback_data="reply_admin:payment_method_action:0"),
+            InlineKeyboardButton(style="success",  text="Enable", callback_data="reply_admin:payment_method_action:1"),
+            InlineKeyboardButton(style="success",  text="Disable", callback_data="reply_admin:payment_method_action:0"),
         ],
-        [InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")],
+        [InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:status")],
     ]
     await call.message.edit_text(
         "\n".join(lines),
@@ -6221,7 +6358,7 @@ async def _handle_payment_method_add_input(message: Message) -> bool:
             f"Payment method #{method_id} was not found.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Open Payment Operations", callback_data="reply_admin:payments")
+                InlineKeyboardButton(style="success",  text="Open Payment Operations", callback_data="reply_admin:payments")
             ]]),
         )
         return True
@@ -6269,7 +6406,7 @@ async def _handle_payment_method_add_input(message: Message) -> bool:
         f"Payment method <b>#{method_id}</b> was validated and added enabled.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Open Payment Operations", callback_data="reply_admin:payments")
+            InlineKeyboardButton(style="success",  text="Open Payment Operations", callback_data="reply_admin:payments")
         ]]),
     )
     return True
@@ -6401,8 +6538,8 @@ def _reply_mode_keyboard(current: str, role: str) -> InlineKeyboardMarkup:
     rows = []
     for mode, (label, _price, _detail) in _REPLY_MODE_DETAILS.items():
         marker = " ✓" if mode == current else ""
-        rows.append([InlineKeyboardButton(style="success", text=f"{label}{marker}", callback_data=f"reply_mode:set:{mode}")])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_persona:open")])
+        rows.append([InlineKeyboardButton(style="success",  text=f"{label}{marker}", callback_data=f"reply_mode:set:{mode}")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_persona:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -6466,17 +6603,17 @@ def _x_views_credit_cost(quantity: int) -> int:
 def _x_views_packages_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="1K Views", callback_data="xviews:package:1000"),
-            InlineKeyboardButton(style="success", text="5K Views", callback_data="xviews:package:5000"),
+            InlineKeyboardButton(style="success",  text="1K Views", callback_data="xviews:package:1000"),
+            InlineKeyboardButton(style="success",  text="5K Views", callback_data="xviews:package:5000"),
         ],
         [
-            InlineKeyboardButton(style="success", text="10K Views", callback_data="xviews:package:10000"),
-            InlineKeyboardButton(style="success", text="20K Views", callback_data="xviews:package:20000"),
+            InlineKeyboardButton(style="success",  text="10K Views", callback_data="xviews:package:10000"),
+            InlineKeyboardButton(style="success",  text="20K Views", callback_data="xviews:package:20000"),
         ],
-        [InlineKeyboardButton(style="success", text="Custom Views", callback_data="xviews:custom")],
+        [InlineKeyboardButton(style="success",  text="Custom Views", callback_data="xviews:custom")],
         [
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xviews:orders"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open"),
         ],
     ])
 
@@ -6485,24 +6622,24 @@ def _x_views_package_keyboard(delivery: str, rate: int) -> InlineKeyboardMarkup:
     packages = {1000: rate, 5000: rate * 5, 10000: rate * 10, 20000: rate * 20}
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="1K Views", callback_data=f"xviews:package:{delivery}:1000"),
-            InlineKeyboardButton(style="success", text="5K Views", callback_data=f"xviews:package:{delivery}:5000"),
+            InlineKeyboardButton(style="success",  text="1K Views", callback_data=f"xviews:package:{delivery}:1000"),
+            InlineKeyboardButton(style="success",  text="5K Views", callback_data=f"xviews:package:{delivery}:5000"),
         ],
         [
-            InlineKeyboardButton(style="success", text="10K Views", callback_data=f"xviews:package:{delivery}:10000"),
-            InlineKeyboardButton(style="success", text="20K Views", callback_data=f"xviews:package:{delivery}:20000"),
+            InlineKeyboardButton(style="success",  text="10K Views", callback_data=f"xviews:package:{delivery}:10000"),
+            InlineKeyboardButton(style="success",  text="20K Views", callback_data=f"xviews:package:{delivery}:20000"),
         ],
-        [InlineKeyboardButton(style="success", text="Custom Views", callback_data=f"xviews:custom:{delivery}")],
+        [InlineKeyboardButton(style="success",  text="Custom Views", callback_data=f"xviews:custom:{delivery}")],
         [
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xviews:orders"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="xviews:open"),
         ],
     ])
 
 
 def _x_views_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel")
+        InlineKeyboardButton(style="success",  text="Cancel", callback_data="xviews:cancel")
     ]])
 
 
@@ -6529,7 +6666,7 @@ async def _x_views_capture_input(message: Message) -> bool:
         await edit(
             "<b>X Views checkout cancelled.</b>",
             InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")
+                InlineKeyboardButton(style="success",  text="Buy 𝕏 Views", callback_data="xviews:open")
             ]]),
         )
         try:
@@ -6652,10 +6789,10 @@ async def _x_views_capture_input(message: Message) -> bool:
             "<i>Confirm to reserve credits and place your order.</i>",
             InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="Confirm", callback_data="xviews:confirm"),
-                    InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel"),
+                    InlineKeyboardButton(style="success",  text="Confirm", callback_data="xviews:confirm"),
+                    InlineKeyboardButton(style="success",  text="Cancel", callback_data="xviews:cancel"),
                 ],
-                [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
+                [InlineKeyboardButton(style="success",  text="← Back", callback_data="xviews:open")],
             ]),
         )
         try:
@@ -6668,19 +6805,19 @@ async def _x_views_capture_input(message: Message) -> bool:
 
 def _x_boost_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="𝕏 Premium", callback_data="xboost:premium")],
+        [InlineKeyboardButton(style="success",  text="𝕏 Premium", callback_data="xboost:premium")],
         [
-            InlineKeyboardButton(style="success", text="𝕏 Views", callback_data="xviews:open"),
-            InlineKeyboardButton(style="success", text="𝕏 Likes", callback_data="xboost:likes"),
+            InlineKeyboardButton(style="success",  text="𝕏 Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success",  text="𝕏 Likes", callback_data="xboost:likes"),
         ],
         [
-            InlineKeyboardButton(style="success", text="𝕏 Repost", callback_data="xboost:repost"),
+            InlineKeyboardButton(style="success",  text="𝕏 Repost", callback_data="xboost:repost"),
         ],
         [
-            InlineKeyboardButton(style="success", text="𝕏 Followers", callback_data="xboost:followers"),
-            InlineKeyboardButton(style="success", text="𝕏 Bookmarks", callback_data="xboost:bookmarks"),
+            InlineKeyboardButton(style="success",  text="𝕏 Followers", callback_data="xboost:followers"),
+            InlineKeyboardButton(style="success",  text="𝕏 Bookmarks", callback_data="xboost:bookmarks"),
         ],
-        [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+        [InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")],
     ])
 
 
@@ -6712,8 +6849,8 @@ async def x_premium_open(call: CallbackQuery):
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="𝕏 Boost", callback_data="xboost:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
             ],
         ]),
     )
@@ -6738,24 +6875,24 @@ async def _notify_bookmarks_manual_review(bot, order_id: str, telegram_id: int, 
 def _x_bookmarks_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="10", callback_data="xbookmarks:quantity:10"),
-            InlineKeyboardButton(style="success", text="25", callback_data="xbookmarks:quantity:25"),
+            InlineKeyboardButton(style="success",  text="10", callback_data="xbookmarks:quantity:10"),
+            InlineKeyboardButton(style="success",  text="25", callback_data="xbookmarks:quantity:25"),
         ],
         [
-            InlineKeyboardButton(style="success", text="50", callback_data="xbookmarks:quantity:50"),
-            InlineKeyboardButton(style="success", text="100", callback_data="xbookmarks:quantity:100"),
+            InlineKeyboardButton(style="success",  text="50", callback_data="xbookmarks:quantity:50"),
+            InlineKeyboardButton(style="success",  text="100", callback_data="xbookmarks:quantity:100"),
         ],
-        [InlineKeyboardButton(style="success", text="Custom", callback_data="xbookmarks:custom")],
+        [InlineKeyboardButton(style="success",  text="Custom", callback_data="xbookmarks:custom")],
         [
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xbookmarks:orders"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:open"),
         ],
     ])
 
 
 def _x_bookmarks_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Cancel", callback_data="xbookmarks:cancel")
+        InlineKeyboardButton(style="success",  text="Cancel", callback_data="xbookmarks:cancel")
     ]])
 
 
@@ -6914,8 +7051,8 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             "<code>You can place another order for same link when this Completed.</code>"
         )
         order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xbookmarks:orders"),
         ]])
         try:
             await call.message.edit_text(
@@ -6960,7 +7097,7 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                         "<code>Bookmarks service is temporarily under maintenance right now. Your credits and balance were unchanged.</code>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success", text="Check Again", callback_data="xbookmarks:confirm")
+                            InlineKeyboardButton(style="success",  text="Check Again", callback_data="xbookmarks:confirm")
                         ]]),
                     )
                 except Exception:
@@ -6987,8 +7124,8 @@ async def x_bookmarks_confirm(call: CallbackQuery):
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
             failure_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Orders", callback_data="xbookmarks:orders"),
             ]])
             try:
                 await call.message.edit_text(
@@ -7077,15 +7214,15 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
     keyboard_rows = []
     if total_pages > 1:
         keyboard_rows.append([
-            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"{service_key}:orders:{order_filter}:{max(0, page - 1)}"),
-            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{service_key}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
+            InlineKeyboardButton(style="primary",  text="← Prev", callback_data=f"{service_key}:orders:{order_filter}:{max(0, page - 1)}"),
+            InlineKeyboardButton(style="primary",  text="Next →", callback_data=f"{service_key}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
         ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data=f"{service_key}:orders")
+        InlineKeyboardButton(style="success",  text="← Back to My Orders", callback_data=f"{service_key}:orders")
     ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="Buy Again", callback_data=f"xboost:{buy_again}"),
-        InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        InlineKeyboardButton(style="success",  text="Buy Again", callback_data=f"xboost:{buy_again}"),
+        InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:open"),
     ])
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows))
@@ -7102,10 +7239,10 @@ async def x_bookmarks_orders(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xbookmarks:orders:processing"),
-                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xbookmarks:orders:completed"),
+                InlineKeyboardButton(style="success",  text="Processing Orders", callback_data="xbookmarks:orders:processing"),
+                InlineKeyboardButton(style="success",  text="Completed Orders", callback_data="xbookmarks:orders:completed"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:bookmarks")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:bookmarks")],
         ]),
     )
     await call.answer()
@@ -7121,10 +7258,10 @@ async def x_repost_orders(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xrepost:orders:processing"),
-                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xrepost:orders:completed"),
+                InlineKeyboardButton(style="success",  text="Processing Orders", callback_data="xrepost:orders:processing"),
+                InlineKeyboardButton(style="success",  text="Completed Orders", callback_data="xrepost:orders:completed"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:repost")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:repost")],
         ]),
     )
     await call.answer()
@@ -7233,8 +7370,8 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
             f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
             "Confirm to reserve credits and submit your order.",
             InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Confirm", callback_data="xbookmarks:confirm"),
-                InlineKeyboardButton(style="success", text="Cancel", callback_data="xbookmarks:cancel"),
+                InlineKeyboardButton(style="success",  text="Confirm", callback_data="xbookmarks:confirm"),
+                InlineKeyboardButton(style="success",  text="Cancel", callback_data="xbookmarks:cancel"),
             ]]),
         )
         try:
@@ -7248,24 +7385,24 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
 def _x_likes_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="50", callback_data="xlikes:quantity:50"),
-            InlineKeyboardButton(style="success", text="100", callback_data="xlikes:quantity:100"),
+            InlineKeyboardButton(style="success",  text="50", callback_data="xlikes:quantity:50"),
+            InlineKeyboardButton(style="success",  text="100", callback_data="xlikes:quantity:100"),
         ],
         [
-            InlineKeyboardButton(style="success", text="250", callback_data="xlikes:quantity:250"),
-            InlineKeyboardButton(style="success", text="500", callback_data="xlikes:quantity:500"),
+            InlineKeyboardButton(style="success",  text="250", callback_data="xlikes:quantity:250"),
+            InlineKeyboardButton(style="success",  text="500", callback_data="xlikes:quantity:500"),
         ],
-        [InlineKeyboardButton(style="success", text="Custom", callback_data="xlikes:custom")],
+        [InlineKeyboardButton(style="success",  text="Custom", callback_data="xlikes:custom")],
         [
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xlikes:orders"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xlikes:orders"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:open"),
         ],
     ])
 
 
 def _x_likes_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Cancel", callback_data="xlikes:cancel")
+        InlineKeyboardButton(style="success",  text="Cancel", callback_data="xlikes:cancel")
     ]])
 
 
@@ -7424,8 +7561,8 @@ async def x_likes_confirm(call: CallbackQuery):
             "<code>You can place another order for same link when this Completed.</code>"
         )
         order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xlikes:orders"),
+            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xlikes:orders"),
         ]])
         try:
             await call.message.edit_text(
@@ -7470,7 +7607,7 @@ async def x_likes_confirm(call: CallbackQuery):
                         "<code>Likes service is temporarily under maintenance right now. Your credits and balance were unchanged.</code>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success", text="Check Again", callback_data="xlikes:confirm")
+                            InlineKeyboardButton(style="success",  text="Check Again", callback_data="xlikes:confirm")
                         ]]),
                     )
                 except Exception:
@@ -7497,8 +7634,8 @@ async def x_likes_confirm(call: CallbackQuery):
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
             failure_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xlikes:orders"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Orders", callback_data="xlikes:orders"),
             ]])
             try:
                 await call.message.edit_text(
@@ -7587,15 +7724,15 @@ async def _render_x_service_orders(call: CallbackQuery, service: str, order_filt
     keyboard_rows = []
     if total_pages > 1:
         keyboard_rows.append([
-            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"{service_key}:orders:{order_filter}:{max(0, page - 1)}"),
-            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{service_key}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
+            InlineKeyboardButton(style="primary",  text="← Prev", callback_data=f"{service_key}:orders:{order_filter}:{max(0, page - 1)}"),
+            InlineKeyboardButton(style="primary",  text="Next →", callback_data=f"{service_key}:orders:{order_filter}:{min(total_pages - 1, page + 1)}"),
         ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data=f"{service_key}:orders")
+        InlineKeyboardButton(style="success",  text="← Back to My Orders", callback_data=f"{service_key}:orders")
     ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="Buy Again", callback_data=f"xboost:{buy_again}"),
-        InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        InlineKeyboardButton(style="success",  text="Buy Again", callback_data=f"xboost:{buy_again}"),
+        InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:open"),
     ])
     await call.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows))
@@ -7612,10 +7749,10 @@ async def x_likes_orders(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xlikes:orders:processing"),
-                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xlikes:orders:completed"),
+                InlineKeyboardButton(style="success",  text="Processing Orders", callback_data="xlikes:orders:processing"),
+                InlineKeyboardButton(style="success",  text="Completed Orders", callback_data="xlikes:orders:completed"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:likes")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:likes")],
         ]),
     )
     await call.answer()
@@ -7631,10 +7768,10 @@ async def x_repost_orders(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xrepost:orders:processing"),
-                InlineKeyboardButton(style="success", text="Completed Orders", callback_data="xrepost:orders:completed"),
+                InlineKeyboardButton(style="success",  text="Processing Orders", callback_data="xrepost:orders:processing"),
+                InlineKeyboardButton(style="success",  text="Completed Orders", callback_data="xrepost:orders:completed"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:repost")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:repost")],
         ]),
     )
     await call.answer()
@@ -7743,8 +7880,8 @@ async def _x_likes_capture_input(message: Message) -> bool:
             f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
             "Confirm to reserve credits and submit your order.",
             InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Confirm", callback_data="xlikes:confirm"),
-                InlineKeyboardButton(style="success", text="Cancel", callback_data="xlikes:cancel"),
+                InlineKeyboardButton(style="success",  text="Confirm", callback_data="xlikes:confirm"),
+                InlineKeyboardButton(style="success",  text="Cancel", callback_data="xlikes:cancel"),
             ]]),
         )
         try:
@@ -7780,24 +7917,24 @@ async def x_boost_unavailable(call: CallbackQuery):
 def _x_repost_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="50", callback_data="xrepost:quantity:50"),
-            InlineKeyboardButton(style="success", text="100", callback_data="xrepost:quantity:100"),
+            InlineKeyboardButton(style="success",  text="50", callback_data="xrepost:quantity:50"),
+            InlineKeyboardButton(style="success",  text="100", callback_data="xrepost:quantity:100"),
         ],
         [
-            InlineKeyboardButton(style="success", text="200", callback_data="xrepost:quantity:200"),
-            InlineKeyboardButton(style="success", text="500", callback_data="xrepost:quantity:500"),
+            InlineKeyboardButton(style="success",  text="200", callback_data="xrepost:quantity:200"),
+            InlineKeyboardButton(style="success",  text="500", callback_data="xrepost:quantity:500"),
         ],
-        [InlineKeyboardButton(style="success", text="Custom", callback_data="xrepost:custom")],
+        [InlineKeyboardButton(style="success",  text="Custom", callback_data="xrepost:custom")],
         [
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xrepost:orders"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:open"),
         ],
     ])
 
 
 def _x_repost_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Cancel", callback_data="xrepost:cancel")
+        InlineKeyboardButton(style="success",  text="Cancel", callback_data="xrepost:cancel")
     ]])
 
 
@@ -7968,8 +8105,8 @@ async def x_repost_confirm(call: CallbackQuery):
             "<code>You can place another order for same link when this Completed.</code>"
         )
         order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xrepost:orders"),
         ]])
         try:
             await call.message.edit_text(
@@ -8024,7 +8161,7 @@ async def x_repost_confirm(call: CallbackQuery):
                         "<code>Repost service is temporarily under maintenance right now. Your credits and balance were unchanged.</code>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success", text="Check Again", callback_data="xrepost:confirm")
+                            InlineKeyboardButton(style="success",  text="Check Again", callback_data="xrepost:confirm")
                         ]]),
                     )
                 except Exception:
@@ -8051,8 +8188,8 @@ async def x_repost_confirm(call: CallbackQuery):
                     "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
                 )
             failure_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Orders", callback_data="xrepost:orders"),
             ]])
             try:
                 await call.message.edit_text(
@@ -8177,8 +8314,8 @@ async def _x_repost_capture_input(message: Message) -> bool:
             f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
             "Confirm to reserve credits and submit your order.",
             InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Confirm", callback_data="xrepost:confirm"),
-                InlineKeyboardButton(style="success", text="Cancel", callback_data="xrepost:cancel"),
+                InlineKeyboardButton(style="success",  text="Confirm", callback_data="xrepost:confirm"),
+                InlineKeyboardButton(style="success",  text="Cancel", callback_data="xrepost:cancel"),
             ]]),
         )
         try:
@@ -8204,12 +8341,12 @@ async def x_views_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Quick Drip", callback_data="xviews:delivery:quick"),
-                InlineKeyboardButton(style="success", text="Slow Drip", callback_data="xviews:delivery:slow"),
+                InlineKeyboardButton(style="success",  text="Quick Drip", callback_data="xviews:delivery:quick"),
+                InlineKeyboardButton(style="success",  text="Slow Drip", callback_data="xviews:delivery:slow"),
             ],
             [
-                InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
-                InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+                InlineKeyboardButton(style="success",  text="My Orders", callback_data="xviews:orders"),
+                InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:open"),
             ],
         ]),
     )
@@ -8238,14 +8375,14 @@ async def x_views_choose_delivery(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="6 Hours", callback_data="xviews:duration:6"),
-                    InlineKeyboardButton(style="success", text="18 Hours", callback_data="xviews:duration:18"),
+                    InlineKeyboardButton(style="success",  text="6 Hours", callback_data="xviews:duration:6"),
+                    InlineKeyboardButton(style="success",  text="18 Hours", callback_data="xviews:duration:18"),
                 ],
                 [
-                    InlineKeyboardButton(style="success", text="48 Hours", callback_data="xviews:duration:48"),
-                    InlineKeyboardButton(style="success", text="Custom", callback_data="xviews:duration:custom"),
+                    InlineKeyboardButton(style="success",  text="48 Hours", callback_data="xviews:duration:48"),
+                    InlineKeyboardButton(style="success",  text="Custom", callback_data="xviews:duration:custom"),
                 ],
-                [InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel")],
+                [InlineKeyboardButton(style="success",  text="Cancel", callback_data="xviews:cancel")],
             ]),
         )
     else:
@@ -8380,10 +8517,10 @@ async def x_views_orders(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Processing Orders", callback_data="xviews:orders:processing"),
-                InlineKeyboardButton(style="success", text="Completed Order", callback_data="xviews:orders:completed"),
+                InlineKeyboardButton(style="success",  text="Processing Orders", callback_data="xviews:orders:processing"),
+                InlineKeyboardButton(style="success",  text="Completed Order", callback_data="xviews:orders:completed"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="xviews:open")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="xviews:open")],
         ]),
     )
     await call.answer()
@@ -8534,21 +8671,19 @@ async def _render_x_views_orders(call: CallbackQuery, order_filter: str, *, page
     keyboard_rows = []
     if valid_tweet_links:
         keyboard_rows.append([
-            InlineKeyboardButton(style="success", text="View Tweet", callback_data="xviews:tweets")
+            InlineKeyboardButton(style="success",  text="View Tweet", callback_data="xviews:tweets")
         ])
     if total_pages > 1:
         keyboard_rows.append([
-            InlineKeyboardButton(
-                style="primary", text="← Prev",
+            InlineKeyboardButton(style="primary",  text="← Prev",
                 callback_data=f"xviews:orders:{order_filter}:{max(0, page - 1)}",
             ),
-            InlineKeyboardButton(
-                style="primary", text="Next →",
+            InlineKeyboardButton(style="primary",  text="Next →",
                 callback_data=f"xviews:orders:{order_filter}:{min(total_pages - 1, page + 1)}",
             ),
         ])
     keyboard_rows.append([
-        InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
+        InlineKeyboardButton(style="success",  text="← Back to My Orders", callback_data="xviews:orders")
     ])
     await call.message.edit_text(
         "\n".join(lines), parse_mode=ParseMode.HTML,
@@ -8582,7 +8717,7 @@ async def x_views_open_tweets(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back to My Orders", callback_data="xviews:orders")
+            InlineKeyboardButton(style="success",  text="← Back to My Orders", callback_data="xviews:orders")
         ]]),
     )
     await call.answer()
@@ -8595,7 +8730,7 @@ async def x_views_cancel(call: CallbackQuery):
         "<b>X Views checkout cancelled.</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open")
+            InlineKeyboardButton(style="success",  text="Buy 𝕏 Views", callback_data="xviews:open")
         ]]),
     )
     await call.answer()
@@ -8652,14 +8787,14 @@ async def x_views_confirm(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="100", callback_data="credits:package:100"),
-                    InlineKeyboardButton(style="success", text="500", callback_data="credits:package:500"),
+                    InlineKeyboardButton(style="success",  text="100", callback_data="credits:package:100"),
+                    InlineKeyboardButton(style="success",  text="500", callback_data="credits:package:500"),
                 ],
                 [
-                    InlineKeyboardButton(style="success", text="1,000", callback_data="credits:package:1000"),
-                    InlineKeyboardButton(style="success", text="Custom", callback_data="credits:custom"),
+                    InlineKeyboardButton(style="success",  text="1,000", callback_data="credits:package:1000"),
+                    InlineKeyboardButton(style="success",  text="Custom", callback_data="credits:custom"),
                 ],
-                [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")],
+                [InlineKeyboardButton(style="success",  text="Cancel", callback_data="credits:purchase_cancel")],
             ]),
         )
         return
@@ -8840,8 +8975,8 @@ async def x_views_confirm(call: CallbackQuery):
         status_text, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="Buy 𝕏 Views", callback_data="xviews:open"),
             ],
         ]),
     )
@@ -8886,10 +9021,10 @@ async def _show_super_admin_revenue(target) -> None:
         f"<b>Crypto Revenue:</b> USD {Decimal(str(crypto['total_usd'] or 0)):,.2f}",
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="Buyers", callback_data="revenue:buyers"),
-         InlineKeyboardButton(style="success", text="Pay Methods", callback_data="revenue:paymethods")],
-        [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-         InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system")],
+        [InlineKeyboardButton(style="success",  text="Buyers", callback_data="revenue:buyers"),
+         InlineKeyboardButton(style="success",  text="Pay Methods", callback_data="revenue:paymethods")],
+        [InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+         InlineKeyboardButton(style="success",  text="← Back", callback_data="super_admin:system")],
     ])
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
@@ -8899,8 +9034,8 @@ async def _show_super_admin_revenue(target) -> None:
 
 def _revenue_keyboard(*rows):
     return InlineKeyboardMarkup(inline_keyboard=[*rows, [
-        InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
-        InlineKeyboardButton(style="success", text="← Back", callback_data="super_admin:system"),
+        InlineKeyboardButton(style="success",  text="Revenue", callback_data="super_revenue:open"),
+        InlineKeyboardButton(style="success",  text="← Back", callback_data="super_admin:system"),
     ]])
 
 
@@ -8923,8 +9058,8 @@ async def super_revenue_buyers(call: CallbackQuery):
     body = ("<b>Noyra AI · Buyers</b>\n\n<i>Users who purchased credits or subscribed.</i>\n\n"
             f"<b>Credit Buyers:</b> {int(credits or 0):,}\n<b>Subscribers:</b> {int(subs or 0):,}")
     await _revenue_render(call, body, _revenue_keyboard(
-        [InlineKeyboardButton(style="success", text="Credit Buyers", callback_data="revenue:credit_buyers:0"),
-         InlineKeyboardButton(style="success", text="Subscribers", callback_data="revenue:subscribers:0")]))
+        [InlineKeyboardButton(style="success",  text="Credit Buyers", callback_data="revenue:credit_buyers:0"),
+         InlineKeyboardButton(style="success",  text="Subscribers", callback_data="revenue:subscribers:0")]))
 
 
 async def _revenue_buyer_record_content(uid: int, user, page: int = 0):
@@ -8960,12 +9095,12 @@ async def _revenue_buyer_record_content(uid: int, user, page: int = 0):
         body.append("<i>No successful credit purchases found.</i>")
     markup = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="← Previous", callback_data=f"revenue:buyer_record:{uid}:{max(0, page - 1)}"),
-            InlineKeyboardButton(style="success", text="Next →", callback_data=f"revenue:buyer_record:{uid}:{min(total_pages - 1, page + 1)}"),
+            InlineKeyboardButton(style="success",  text="← Previous", callback_data=f"revenue:buyer_record:{uid}:{max(0, page - 1)}"),
+            InlineKeyboardButton(style="success",  text="Next →", callback_data=f"revenue:buyer_record:{uid}:{min(total_pages - 1, page + 1)}"),
         ],
         [
-            InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="revenue:credit_buyers:0"),
+            InlineKeyboardButton(style="success",  text="Revenue", callback_data="super_revenue:open"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="revenue:credit_buyers:0"),
         ],
     ])
     return "\n\n".join(body), markup
@@ -9024,13 +9159,13 @@ async def super_revenue_credit_buyers(call: CallbackQuery):
     previous_page = max(0, page - 1)
     next_page = page + 1 if len(rows) == 8 else page
     buttons.append([
-        InlineKeyboardButton(style="success", text="← Previous", callback_data=f"revenue:credit_buyers:{previous_page}"),
-        InlineKeyboardButton(style="success", text="Next →", callback_data=f"revenue:credit_buyers:{next_page}"),
+        InlineKeyboardButton(style="success",  text="← Previous", callback_data=f"revenue:credit_buyers:{previous_page}"),
+        InlineKeyboardButton(style="success",  text="Next →", callback_data=f"revenue:credit_buyers:{next_page}"),
     ])
-    buttons.append([InlineKeyboardButton(style="success", text="Search Buyer", callback_data="revenue:buyer_search")])
+    buttons.append([InlineKeyboardButton(style="success",  text="Search Buyer", callback_data="revenue:buyer_search")])
     buttons.append([
-        InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
-        InlineKeyboardButton(style="success", text="← Back", callback_data="revenue:buyers"),
+        InlineKeyboardButton(style="success",  text="Revenue", callback_data="super_revenue:open"),
+        InlineKeyboardButton(style="success",  text="← Back", callback_data="revenue:buyers"),
     ])
     markup = InlineKeyboardMarkup(inline_keyboard=buttons)
     await _revenue_render(call, "\n".join(body), markup)
@@ -9050,7 +9185,7 @@ async def super_revenue_buyer_search(call: CallbackQuery):
         "<b>Search Buyer</b>\n\nSend the buyer's username, Noyra ID or Telegram ID.\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=_revenue_keyboard(
-            [InlineKeyboardButton(style="success", text="← Credit Buyers", callback_data="revenue:credit_buyers:0")]
+            [InlineKeyboardButton(style="success",  text="← Credit Buyers", callback_data="revenue:credit_buyers:0")]
         ),
     )
     await call.answer()
@@ -9108,12 +9243,12 @@ async def super_revenue_subscribers(call: CallbackQuery):
 
     markup = InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="Active", callback_data="revenue:subscribers:active"),
-            InlineKeyboardButton(style="success", text="Expired", callback_data="revenue:subscribers:expired"),
+            InlineKeyboardButton(style="success",  text="Active", callback_data="revenue:subscribers:active"),
+            InlineKeyboardButton(style="success",  text="Expired", callback_data="revenue:subscribers:expired"),
         ],
         [
-            InlineKeyboardButton(style="success", text="Revenue", callback_data="super_revenue:open"),
-            InlineKeyboardButton(style="success", text="← Back", callback_data="revenue:buyers"),
+            InlineKeyboardButton(style="success",  text="Revenue", callback_data="super_revenue:open"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="revenue:buyers"),
         ],
     ])
     await _revenue_render(call, "\n".join(body), markup)
@@ -9137,8 +9272,8 @@ async def super_revenue_subscriber_record(call: CallbackQuery):
         status="Active" if r["status"]=="active" and r["expires_at"]>datetime.now(timezone.utc) else str(r["status"]).title()
         body.append(f"<code>{html.escape(str(r['plan_name']))} · {status}\nPrice: USD {Decimal(str(r['price_usd'] or 0)):,.2f} · {int(r['daily_allowance'] or 0):,}/day\nStarted: {r['starts_at'].strftime('%d %b %Y')}\nExpires: {r['expires_at'].strftime('%d %b %Y')}</code>")
     await _revenue_render(call,"\n".join(body),_revenue_keyboard(
-      [InlineKeyboardButton(style="success",text="← Subscribers",callback_data="revenue:subscribers:0")],
-      [InlineKeyboardButton(style="success",text="Buyers",callback_data="revenue:buyers")]))
+      [InlineKeyboardButton(style="success", text="← Subscribers",callback_data="revenue:subscribers:0")],
+      [InlineKeyboardButton(style="success", text="Buyers",callback_data="revenue:buyers")]))
 
 
 @router.callback_query(F.data == "revenue:paymethods")
@@ -9155,8 +9290,8 @@ async def super_revenue_pay_methods(call: CallbackQuery):
       f"<b>Naira Pay · Volboo</b>\n<code>{int(v['n']):,} payments · ₦{Decimal(str(v['total'])):,.2f}</code>\n\n"
       f"<b>Crypto Pay</b>\n<code>{int(c['n']):,} payments · USD {Decimal(str(c['total'])):,.2f}</code>")
     await _revenue_render(call,body,_revenue_keyboard(
-      [InlineKeyboardButton(style="success",text="View Naira Payments",callback_data="revenue:paymethod:naira"),
-       InlineKeyboardButton(style="success",text="View Crypto Payments",callback_data="revenue:paymethod:crypto")]))
+      [InlineKeyboardButton(style="success", text="View Naira Payments",callback_data="revenue:paymethod:naira"),
+       InlineKeyboardButton(style="success", text="View Crypto Payments",callback_data="revenue:paymethod:crypto")]))
 
 
 @router.callback_query(F.data.startswith("revenue:paymethod:"))
@@ -9182,7 +9317,7 @@ async def super_revenue_pay_method_history(call: CallbackQuery):
         body.append(f"<code>{html.escape(str(r['method']))} · {currency}{Decimal(str(r['amount'] or 0)):,.2f}\nTelegram ID: {int(r['telegram_id'])}\nRef: {html.escape(str(r['ref']))}</code>")
     if not rows: body.append("<i>No successful payments found.</i>")
     await _revenue_render(call,"\n".join(body),_revenue_keyboard(
-      [InlineKeyboardButton(style="success",text="← Pay Methods",callback_data="revenue:paymethods")]))
+      [InlineKeyboardButton(style="success", text="← Pay Methods",callback_data="revenue:paymethods")]))
 
 
 @router.callback_query(F.data == "super_revenue:open")
@@ -9197,10 +9332,18 @@ async def super_admin_revenue_open(call: CallbackQuery):
 async def user_dashboard_open(call: CallbackQuery):
     role = await role_for(call.from_user.id)
     if role == "user":
+        dashboard_data = await _user_dashboard_data(call.from_user.id)
         await call.message.edit_text(
-            await _user_dashboard_text(call.from_user.id, _display_name_from_user(call.from_user)),
+            await _user_dashboard_text(
+                call.from_user.id,
+                _display_name_from_user(call.from_user),
+                dashboard_data=dashboard_data,
+            ),
             parse_mode=ParseMode.HTML,
-            reply_markup=await _creator_home_keyboard(call.from_user.id),
+            reply_markup=await _creator_home_keyboard(
+                call.from_user.id,
+                has_active_subscription=bool(dashboard_data[2]),
+            ),
         )
         await call.answer()
     elif role in {"admin", "super_admin"}:
@@ -9269,8 +9412,8 @@ async def _notify_gas_purchase_buyer(
         receipt_url = f"https://noyra-gas-receipt-web-production.up.railway.app/r/{receipt_token}"
         receipt_text = _gas_purchase_complete_message(quote, balance, receipt_url)
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
         ]])
 
         target_chat_id = message.chat.id if message is not None else quote.get("telegram_chat_id")
@@ -9334,8 +9477,8 @@ async def _notify_gas_purchase_admins(bot: Bot, quote: dict[str, Any]) -> bool:
             await bot.send_message(
                 int(admin_id), message, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="Gas Buyers", callback_data="gas:buyers"),
-                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success",  text="Gas Buyers", callback_data="gas:buyers"),
+                    InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
                 ]]),
                 disable_web_page_preview=True,
             )
@@ -9503,7 +9646,7 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                         f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                         ]]),
                     )
                 except Exception:
@@ -9553,7 +9696,7 @@ async def gas_reconciliation_worker(bot: Bot) -> None:
                                 + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                                 parse_mode=ParseMode.HTML,
                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                                    InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                                 ]]),
                             )
                         except Exception:
@@ -9593,10 +9736,10 @@ async def gas_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Deposit", callback_data="gas:deposit"),
-                InlineKeyboardButton(style="success", text="Buy Gas", callback_data="gas:buy"),
+                InlineKeyboardButton(style="success",  text="Deposit", callback_data="gas:deposit"),
+                InlineKeyboardButton(style="success",  text="Buy Gas", callback_data="gas:buy"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")],
         ]),
     )
     await call.answer()
@@ -9634,15 +9777,15 @@ async def gas_deposit_start(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="₦500", callback_data="gas:amount:500"),
-                InlineKeyboardButton(style="success", text="₦1,000", callback_data="gas:amount:1000"),
+                InlineKeyboardButton(style="success",  text="₦500", callback_data="gas:amount:500"),
+                InlineKeyboardButton(style="success",  text="₦1,000", callback_data="gas:amount:1000"),
             ],
-            [InlineKeyboardButton(style="success", text="Custom", callback_data="gas:amount:custom")],
+            [InlineKeyboardButton(style="success",  text="Custom", callback_data="gas:amount:custom")],
             [
-                InlineKeyboardButton(style="success", text="₦2,500", callback_data="gas:amount:2500"),
-                InlineKeyboardButton(style="success", text="₦5,000", callback_data="gas:amount:5000"),
+                InlineKeyboardButton(style="success",  text="₦2,500", callback_data="gas:amount:2500"),
+                InlineKeyboardButton(style="success",  text="₦5,000", callback_data="gas:amount:5000"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="gas:open")],
         ]),
     )
     await call.answer()
@@ -9667,7 +9810,7 @@ async def gas_deposit_amount_choice(call: CallbackQuery):
             "<b>Custom Gas Deposit</b>\n\nEnter an amount in ₦.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="← Back", callback_data="gas:deposit")
+                InlineKeyboardButton(style="success",  text="← Back", callback_data="gas:deposit")
             ]]),
         )
         await call.answer()
@@ -9685,8 +9828,8 @@ async def gas_deposit_amount_choice(call: CallbackQuery):
         "Choose how you want to pay.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Naira", callback_data=f"gas:naira:{format(usd_amount, 'f')}"),
-            InlineKeyboardButton(style="success", text="Crypto", callback_data=f"gas:crypto:{format(usd_amount, 'f')}"),
+            InlineKeyboardButton(style="success",  text="Naira", callback_data=f"gas:naira:{format(usd_amount, 'f')}"),
+            InlineKeyboardButton(style="success",  text="Crypto", callback_data=f"gas:crypto:{format(usd_amount, 'f')}"),
         ]]),
     )
     await call.answer()
@@ -9700,7 +9843,7 @@ async def gas_cancel_input(call: CallbackQuery):
         "<b>Gas deposit cancelled.</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
         ]]),
     )
     await call.answer()
@@ -9734,9 +9877,9 @@ async def gas_choose_naira(call: CallbackQuery):
             "Complete your secure Paystack checkout below."
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])],
+            [InlineKeyboardButton(style="success",  text="Complete Payment", url=checkout["authorization_url"])],
             [
-                InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
+                InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
             ],
         ])
     else:
@@ -9751,7 +9894,7 @@ async def gas_choose_naira(call: CallbackQuery):
             "<code>Gas is credited after payment verification.</code>"
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"gas:naira_close:{checkout['reference']}"),
         ]])
     await _gas_edit_text(call.message,
         checkout_text, parse_mode=ParseMode.HTML, reply_markup=keyboard,
@@ -9782,7 +9925,7 @@ async def gas_naira_close_checkout(call: CallbackQuery):
         "<b>Gas Naira checkout closed.</b>\n\nNo USD Gas was credited.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
         ]]),
     )
     await call.answer("Checkout closed.")
@@ -9810,14 +9953,13 @@ async def gas_choose_crypto(call: CallbackQuery):
     ordered = sorted(methods, key=lambda m: (str(m.get("token_symbol") or ""), str(m.get("network_name") or "")))
     for i in range(0, len(ordered), 2):
         rows.append([
-            InlineKeyboardButton(
-                style="success",
+            InlineKeyboardButton(style="success", 
                 text=_payment_method_button_label(method),
                 callback_data=f"gas:method:{format(usd_amount, 'f')}:{int(method['id'])}",
             )
             for method in ordered[i:i+2]
         ])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:open")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="gas:open")])
     await _gas_edit_text(call.message,
         "<b><code>Crypto Pay · USD Gas Deposit</code></b>\n\n"
         "<b><code>USD Gas:</code></b>\n"
@@ -9857,8 +9999,8 @@ async def gas_create_crypto_checkout(call: CallbackQuery):
         "Send the exact token amount on the selected network. Your USD Gas is credited only after the funds are swept to Treasury.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="I Paid", callback_data=f"gas:check:{intent['id']}")],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:cancel:{intent['id']}")],
+            [InlineKeyboardButton(style="success",  text="I Paid", callback_data=f"gas:check:{intent['id']}")],
+            [InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"gas:cancel:{intent['id']}")],
         ]),
         disable_web_page_preview=True,
     )
@@ -9885,7 +10027,7 @@ async def gas_cancel_crypto_checkout(call: CallbackQuery):
         "If you already sent funds, do not create another deposit. Contact Support so the payment can be checked.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
         ]]),
     )
     await call.answer("Checkout closed.")
@@ -9915,8 +10057,8 @@ async def gas_check_crypto_payment(call: CallbackQuery):
             "Your Gas balance has not been credited.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
-                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+                [InlineKeyboardButton(style="success",  text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")],
             ]),
         )
         return
@@ -9926,8 +10068,8 @@ async def gas_check_crypto_payment(call: CallbackQuery):
             "<b>Couldn't check the Gas deposit.</b>\nPlease retry shortly. Your balance remains unchanged until verification and sweep complete.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
-                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+                [InlineKeyboardButton(style="success",  text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")],
             ]),
         )
         return
@@ -9944,8 +10086,8 @@ async def gas_check_crypto_payment(call: CallbackQuery):
             + (tx_link if tx_link else ""),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
             ]]),
             disable_web_page_preview=True,
         )
@@ -9964,8 +10106,8 @@ async def gas_check_crypto_payment(call: CallbackQuery):
             "No USD Gas has been credited yet.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
-                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+                [InlineKeyboardButton(style="success",  text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")],
             ]),
         )
     elif result.get("sweeping"):
@@ -9974,8 +10116,8 @@ async def gas_check_crypto_payment(call: CallbackQuery):
             "The Treasury sweep is still being processed. No USD Gas is credited until the sweep is verified.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
-                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+                [InlineKeyboardButton(style="success",  text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")],
             ]),
         )
     else:
@@ -9983,8 +10125,8 @@ async def gas_check_crypto_payment(call: CallbackQuery):
             "<b>Gas deposit not detected yet.</b>\nWait a minute, then check again.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:check:{intent_id}")],
-                [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+                [InlineKeyboardButton(style="success",  text="Check Again", callback_data=f"gas:check:{intent_id}")],
+                [InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")],
             ]),
         )
 
@@ -10009,15 +10151,15 @@ async def gas_buy_start(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="$1", callback_data="gas:amount_preset:1"),
-                InlineKeyboardButton(style="success", text="$2", callback_data="gas:amount_preset:2"),
+                InlineKeyboardButton(style="success",  text="$1", callback_data="gas:amount_preset:1"),
+                InlineKeyboardButton(style="success",  text="$2", callback_data="gas:amount_preset:2"),
             ],
-            [InlineKeyboardButton(style="success", text="Custom", callback_data="gas:amount_custom")],
+            [InlineKeyboardButton(style="success",  text="Custom", callback_data="gas:amount_custom")],
             [
-                InlineKeyboardButton(style="success", text="$5", callback_data="gas:amount_preset:5"),
-                InlineKeyboardButton(style="success", text="$10", callback_data="gas:amount_preset:10"),
+                InlineKeyboardButton(style="success",  text="$5", callback_data="gas:amount_preset:5"),
+                InlineKeyboardButton(style="success",  text="$10", callback_data="gas:amount_preset:10"),
             ],
-            [InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy_back")],
+            [InlineKeyboardButton(style="success",  text="Back", callback_data="gas:buy_back")],
         ]),
     )
     await call.answer()
@@ -10034,7 +10176,7 @@ async def gas_buy_custom_amount(call: CallbackQuery):
         "<b>Custom Amount</b>\n\nEnter the USD amount of native gas you want to buy.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy")
+            InlineKeyboardButton(style="success",  text="Back", callback_data="gas:buy")
         ]]),
     )
     await call.answer()
@@ -10042,12 +10184,12 @@ async def gas_buy_custom_amount(call: CallbackQuery):
 
 def _native_asset_picker_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="ETH", callback_data="gas:asset:ETH"),
-         InlineKeyboardButton(style="success", text="BNB", callback_data="gas:asset:BNB")],
-        [InlineKeyboardButton(style="success", text="Search", callback_data="gas:asset_search")],
-        [InlineKeyboardButton(style="success", text="SOL", callback_data="gas:asset:SOL"),
-         InlineKeyboardButton(style="success", text="TON", callback_data="gas:asset:TON")],
-        [InlineKeyboardButton(style="success", text="Back", callback_data="gas:buy")],
+        [InlineKeyboardButton(style="success",  text="ETH", callback_data="gas:asset:ETH"),
+         InlineKeyboardButton(style="success",  text="BNB", callback_data="gas:asset:BNB")],
+        [InlineKeyboardButton(style="success",  text="Search", callback_data="gas:asset_search")],
+        [InlineKeyboardButton(style="success",  text="SOL", callback_data="gas:asset:SOL"),
+         InlineKeyboardButton(style="success",  text="TON", callback_data="gas:asset:TON")],
+        [InlineKeyboardButton(style="success",  text="Back", callback_data="gas:buy")],
     ])
 
 
@@ -10093,12 +10235,11 @@ def _native_asset_search_keyboard(network_ids: list[str]) -> InlineKeyboardMarku
         network = _NATIVE_GAS_NETWORK_CATALOG[network_id]
         status = "" if network["enabled"] else " · Coming soon"
         label = f"{network['name']} · {network['asset']}{status}"
-        rows.append([InlineKeyboardButton(
-            style="success",
+        rows.append([InlineKeyboardButton(style="success", 
             text=label[:64],
             callback_data=f"gas:asset:{network_id}",
         )])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="gas:asset_picker")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -10164,7 +10305,7 @@ async def gas_buy_cancel(call: CallbackQuery):
         "<b>Gas purchase cancelled.</b>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
         ]]),
     )
     await call.answer()
@@ -10182,8 +10323,8 @@ async def gas_native_asset_search_start(call: CallbackQuery):
         "<b>Search Network</b>\n\nSearch by network name, short name or native token, e.g. Base, BASE, Arbitrum, ETH or POL.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker"),
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel"),
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="gas:asset_picker"),
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data="gas:buy_cancel"),
         ]]),
     )
     await call.answer()
@@ -10254,7 +10395,7 @@ async def gas_buy_choose_asset(call: CallbackQuery):
         f"Enter the destination wallet address to receive your {asset}.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data="gas:buy_cancel")
         ]]),
     )
     await call.answer()
@@ -10326,12 +10467,10 @@ async def _refresh_native_gas_quote_session(
                     chat_id=chat_id, message_id=message_id,
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(
-                            style="success", text="Confirm Purchase",
+                        InlineKeyboardButton(style="success",  text="Confirm Purchase",
                             callback_data=f"gas:quote_confirm:{quote_id}",
                         ),
-                        InlineKeyboardButton(
-                            style="success", text="Cancel",
+                        InlineKeyboardButton(style="success",  text="Cancel",
                             callback_data=f"gas:quote_cancel:{quote_id}",
                         ),
                     ]]),
@@ -10357,8 +10496,8 @@ async def _refresh_native_gas_quote_session(
                         chat_id=chat_id, message_id=message_id,
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
                         ]]),
                     )
             except Exception:
@@ -10409,7 +10548,7 @@ async def gas_purchase_quote_cancel(call: CallbackQuery):
         "<b>Gas quote cancelled.</b>\n\nNo balance was reserved or deducted.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+            InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
         ]]),
     )
     await call.answer("Quote cancelled.")
@@ -10439,8 +10578,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
             ]]),
         )
         await call.answer("Quote session expired.", show_alert=True)
@@ -10466,7 +10605,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             "The quote was cancelled and any unbroadcast reservation was released.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
             ]]),
         )
         await call.answer()
@@ -10494,9 +10633,9 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     f"Pay securely with Paystack. Your {html.escape(str(current_quote['asset']))} will be sent automatically after payment is confirmed."
                 )
                 keyboard = InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(style="success", text="Complete Payment", url=checkout["authorization_url"])]
+                    [InlineKeyboardButton(style="success",  text="Complete Payment", url=checkout["authorization_url"])]
                     if checkout.get("checkout_type") == "hosted" else
-                    [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")]
+                    [InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")]
                 ])
                 if checkout.get("checkout_type") != "hosted":
                     payment_text += (
@@ -10536,8 +10675,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     "This 15-minute quote session has ended. Start a new purchase to get a fresh quote.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                        InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
                     ]]),
                 )
                 await call.answer("Quote session expired.", show_alert=True)
@@ -10565,12 +10704,10 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     await _native_gas_quote_text(refreshed),
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(
-                            style="success", text="Confirm Purchase",
+                        InlineKeyboardButton(style="success",  text="Confirm Purchase",
                             callback_data=f"gas:quote_confirm:{quote_id}",
                         ),
-                        InlineKeyboardButton(
-                            style="success", text="Cancel",
+                        InlineKeyboardButton(style="success",  text="Cancel",
                             callback_data=f"gas:quote_cancel:{quote_id}",
                         ),
                     ]]),
@@ -10595,7 +10732,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 f"<b>Gas quote unavailable.</b>\n\n{html.escape(str(exc))}",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                 ]]),
             )
             return
@@ -10605,8 +10742,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             _gas_purchase_complete_message(reserved, balance),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
             ]]),
             disable_web_page_preview=True,
         )
@@ -10621,8 +10758,8 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
             "Noyra has saved the transaction hash. Check its network status below; no second transfer will be created.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Check Transaction", callback_data=f"gas:purchase_check:{quote_id}"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                InlineKeyboardButton(style="success",  text="Check Transaction", callback_data=f"gas:purchase_check:{quote_id}"),
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
             ]]),
         )
         await call.answer()
@@ -10666,7 +10803,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 f"Your reservation was refunded. Available balance: <code>${balance:,.2f} USD</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                 ]]),
             )
             return
@@ -10704,7 +10841,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                     + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                        InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                     ]]),
                 )
             except Exception:
@@ -10721,7 +10858,7 @@ async def gas_purchase_quote_confirm(call: CallbackQuery):
                 "Your reserved balance will not be released until Noyra confirms the transaction outcome.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                 ]]),
             )
     except Exception:
@@ -10775,8 +10912,8 @@ async def gas_purchase_check(call: CallbackQuery):
             f"{tx_link}",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
             ]]),
             disable_web_page_preview=True,
         )
@@ -10790,8 +10927,8 @@ async def gas_purchase_check(call: CallbackQuery):
             "No transaction hash has been recorded yet. You can safely retry the same purchase.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Continue Purchase", callback_data=f"gas:quote_confirm:{quote_id}"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                InlineKeyboardButton(style="success",  text="Continue Purchase", callback_data=f"gas:quote_confirm:{quote_id}"),
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
             ]]),
         )
         await call.answer()
@@ -10833,8 +10970,8 @@ async def gas_purchase_check(call: CallbackQuery):
                 "The saved transaction has not received a confirmed receipt. Your reservation remains protected.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:purchase_check:{quote_id}")],
-                    [InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")],
+                    [InlineKeyboardButton(style="success",  text="Check Again", callback_data=f"gas:purchase_check:{quote_id}")],
+                    [InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")],
                 ]),
                 disable_web_page_preview=True,
             )
@@ -10853,8 +10990,8 @@ async def gas_purchase_check(call: CallbackQuery):
             f'<a href="{html.escape(tx_url, quote=True)}">Open Transaction</a>',
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
             ]]),
             disable_web_page_preview=True,
         )
@@ -10875,7 +11012,7 @@ async def gas_purchase_check(call: CallbackQuery):
                     + f"<b>Available Gas balance:</b> <code>${balance:,.2f} USD</code>",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                        InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                     ]]),
                 )
             except Exception:
@@ -10892,8 +11029,8 @@ async def gas_purchase_check(call: CallbackQuery):
                 "The reservation remains protected.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="Check Again", callback_data=f"gas:purchase_check:{quote_id}"),
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open"),
+                    InlineKeyboardButton(style="success",  text="Check Again", callback_data=f"gas:purchase_check:{quote_id}"),
+                    InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open"),
                 ]]),
             )
 
@@ -10924,8 +11061,8 @@ async def gas_admin_buyers(call: CallbackQuery):
     await _gas_edit_text(call.message,
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Refresh", callback_data="gas:buyers"),
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success",  text="Refresh", callback_data="gas:buyers"),
+            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
         ]]),
     )
     await call.answer()
@@ -10947,10 +11084,10 @@ async def user_help_command(message: Message):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Support", callback_data="user_support:start"),
-                InlineKeyboardButton(style="success", text="Help", callback_data="user_help:faq"),
+                InlineKeyboardButton(style="success",  text="Support", callback_data="user_support:start"),
+                InlineKeyboardButton(style="success",  text="Help", callback_data="user_help:faq"),
             ],
-            [InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open")],
         ]),
     )
 
@@ -10965,10 +11102,10 @@ async def user_help_open(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Support", callback_data="user_support:start"),
-                InlineKeyboardButton(style="success", text="Help", callback_data="user_help:faq"),
+                InlineKeyboardButton(style="success",  text="Support", callback_data="user_support:start"),
+                InlineKeyboardButton(style="success",  text="Help", callback_data="user_help:faq"),
             ],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")],
         ]),
     )
     await call.answer()
@@ -10987,7 +11124,7 @@ async def user_support_start(call: CallbackQuery):
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="Cancel", callback_data="user_support:cancel")
+            InlineKeyboardButton(style="success",  text="Cancel", callback_data="user_support:cancel")
         ]]),
     )
     await call.answer()
@@ -11024,12 +11161,12 @@ def _support_ticket_markup(ticket: dict) -> InlineKeyboardMarkup:
     if ticket.get("status") != "closed":
         rows.extend([
             [
-                InlineKeyboardButton(style="success", text="Reply Ticket", callback_data=f"support:reply:{code}"),
-                InlineKeyboardButton(style="success", text="Auto Fix", callback_data=f"support:autofix:{code}"),
+                InlineKeyboardButton(style="success",  text="Reply Ticket", callback_data=f"support:reply:{code}"),
+                InlineKeyboardButton(style="success",  text="Auto Fix", callback_data=f"support:autofix:{code}"),
             ],
-            [InlineKeyboardButton(style="success", text="Close Ticket", callback_data=f"support:close:{code}")],
+            [InlineKeyboardButton(style="success",  text="Close Ticket", callback_data=f"support:close:{code}")],
         ])
-    rows.append([InlineKeyboardButton(style="success", text="← Back to Inbox", callback_data="support:page:0")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back to Inbox", callback_data="support:page:0")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -11059,14 +11196,14 @@ async def _render_support_inbox(message: Message, *, page: int = 0, edit: bool =
         lines.append("No active support tickets right now.")
 
     rows = [[
-        InlineKeyboardButton(style="success", text="Open Ticket", callback_data=f"support:open_prompt:{page}"),
-        InlineKeyboardButton(style="success", text="Refresh", callback_data=f"support:page:{page}"),
+        InlineKeyboardButton(style="success",  text="Open Ticket", callback_data=f"support:open_prompt:{page}"),
+        InlineKeyboardButton(style="success",  text="Refresh", callback_data=f"support:page:{page}"),
     ]]
     navigation = []
     if page > 0:
-        navigation.append(InlineKeyboardButton(style="success", text="← Previous", callback_data=f"support:page:{page - 1}"))
+        navigation.append(InlineKeyboardButton(style="success",  text="← Previous", callback_data=f"support:page:{page - 1}"))
     if page + 1 < total_pages:
-        navigation.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"support:page:{page + 1}"))
+        navigation.append(InlineKeyboardButton(style="success",  text="Next →", callback_data=f"support:page:{page + 1}"))
     if navigation:
         rows.append(navigation)
     markup = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -11148,7 +11285,7 @@ async def support_ticket_open_prompt(call: CallbackQuery):
         "<b>Open Support Ticket</b>\n\nSend the ticket ID you copied (for example <code>NYR-000123</code>).\nSend /cancel to return to the inbox.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back to Inbox", callback_data=f"support:page:{page}")
+            InlineKeyboardButton(style="success",  text="← Back to Inbox", callback_data=f"support:page:{page}")
         ]]),
     )
     await call.answer("Send the ticket ID.")
@@ -11223,7 +11360,7 @@ async def support_ticket_close(call: CallbackQuery):
         f"<b>Close Ticket {html.escape(code)}</b>\n\nSend the reason for closing this ticket. The user will receive this reason before the ticket is closed.\n\nSend /cancel to go back.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back to Ticket", callback_data=f"support:view:{code}")
+            InlineKeyboardButton(style="success",  text="← Back to Ticket", callback_data=f"support:view:{code}")
         ]]),
     )
     await call.answer("Send the closure reason.")
@@ -11250,8 +11387,8 @@ async def user_help_faq(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(style="success", text="Support", callback_data="user_support:start"),
-                InlineKeyboardButton(style="success", text="← Back", callback_data="user_help:open"),
+                InlineKeyboardButton(style="success",  text="Support", callback_data="user_support:start"),
+                InlineKeyboardButton(style="success",  text="← Back", callback_data="user_help:open"),
             ],
         ]),
     )
@@ -11286,7 +11423,7 @@ async def review_timer_set(call: CallbackQuery):
     await call.message.edit_text(
         f"Review timer updated: {minutes} minute(s).",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="← Back", callback_data="review_timer:open")
+            InlineKeyboardButton(style="success",  text="← Back", callback_data="review_timer:open")
         ]]),
     )
     await call.answer("Timer updated.")
@@ -11496,7 +11633,7 @@ def _reply_style_keyboard(
 
         rows.append(
             [
-                InlineKeyboardButton(style="success", 
+                InlineKeyboardButton(style="success",  
                     text=(
                         f"{meta['label']} - "
                         f"{meta['range']}"
@@ -11511,7 +11648,7 @@ def _reply_style_keyboard(
 
     rows.append(
         [
-            InlineKeyboardButton(style="success", 
+            InlineKeyboardButton(style="success",  
                 text="← Back",
                 callback_data="reply_style:back",
             )
@@ -11578,27 +11715,23 @@ def _manage_admins_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(
-                    style="success",
+                InlineKeyboardButton(style="success", 
                     text="Add Admin",
                     callback_data="reply_admin:add_admin",
                 ),
-                InlineKeyboardButton(
-                    style="success",
+                InlineKeyboardButton(style="success", 
                     text="Remove Admin",
                     callback_data="reply_admin:remove_admin",
                 ),
             ],
             [
-                InlineKeyboardButton(
-                    style="success",
+                InlineKeyboardButton(style="success", 
                     text="View Admins",
                     callback_data="reply_admin:view_admins",
                 )
             ],
             [
-                InlineKeyboardButton(
-                    style="success",
+                InlineKeyboardButton(style="success", 
                     text="← Back",
                     callback_data="reply_admin:status",
                 )
@@ -11612,15 +11745,15 @@ async def _show_user_management(call: CallbackQuery) -> None:
         await call.answer("Admin access is required.", show_alert=True)
         return
     rows = [[
-        InlineKeyboardButton(style="success", text="View All Users", callback_data="reply_admin:users_all"),
-        InlineKeyboardButton(style="success", text="Search Users", callback_data="reply_admin:user_search"),
+        InlineKeyboardButton(style="success",  text="View All Users", callback_data="reply_admin:users_all"),
+        InlineKeyboardButton(style="success",  text="Search Users", callback_data="reply_admin:user_search"),
     ]]
     if role == "super_admin":
         rows.append([
-            InlineKeyboardButton(style="success", text="Suspend User", callback_data="reply_admin:suspend_search")
+            InlineKeyboardButton(style="success",  text="Suspend User", callback_data="reply_admin:suspend_search")
         ])
     rows.append([
-        InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")
+        InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")
     ])
     await call.message.edit_text(
         "<b>User Management</b>\n\n"
@@ -11697,35 +11830,35 @@ async def _render_user_profile(target, user: dict, *, viewer_role: str) -> None:
     can_manage_subscription = viewer_role in {"admin", "super_admin"} and target_role in {"user", "admin"}
     if viewer_role == "super_admin":
         white_label = "Remove Insider" if subscription_info["whitelisted"] else "Enable Insider"
-        rows.append([InlineKeyboardButton(style="success", text=white_label, callback_data=f"reply_admin:subscription:whitelist:{telegram_id}")])
+        rows.append([InlineKeyboardButton(style="success",  text=white_label, callback_data=f"reply_admin:subscription:whitelist:{telegram_id}")])
     if can_manage_subscription:
         if subscription_info["whitelisted"]:
             rows.append([
-                InlineKeyboardButton(style="success", text="3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
-                InlineKeyboardButton(style="success", text="6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
+                InlineKeyboardButton(style="success",  text="3 Months", callback_data=f"reply_admin:subscription:3m:{telegram_id}"),
+                InlineKeyboardButton(style="success",  text="6 Months", callback_data=f"reply_admin:subscription:6m:{telegram_id}"),
             ])
-            rows.append([InlineKeyboardButton(style="success", text="1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
+            rows.append([InlineKeyboardButton(style="success",  text="1 Year", callback_data=f"reply_admin:subscription:1y:{telegram_id}")])
         else:
             rows.append([
-                InlineKeyboardButton(style="success", text="1 Month · $3", callback_data=f"reply_admin:subscription:standard_1m:{telegram_id}"),
-                InlineKeyboardButton(style="success", text="3 Months · $7", callback_data=f"reply_admin:subscription:standard_3m:{telegram_id}"),
+                InlineKeyboardButton(style="success",  text="1 Month · $3", callback_data=f"reply_admin:subscription:standard_1m:{telegram_id}"),
+                InlineKeyboardButton(style="success",  text="3 Months · $7", callback_data=f"reply_admin:subscription:standard_3m:{telegram_id}"),
             ])
-            rows.append([InlineKeyboardButton(style="success", text="6 Months · $12", callback_data=f"reply_admin:subscription:standard_6m:{telegram_id}")])
+            rows.append([InlineKeyboardButton(style="success",  text="6 Months · $12", callback_data=f"reply_admin:subscription:standard_6m:{telegram_id}")])
         if current_sub and (
             viewer_role == "super_admin"
             or int(current_sub.get("activated_by") or 0) == int(target.from_user.id if isinstance(target, CallbackQuery) else 0)
         ):
-            rows.append([InlineKeyboardButton(style="success", text="Remove Granted Subscription", callback_data=f"reply_admin:subscription:remove:{telegram_id}")])
+            rows.append([InlineKeyboardButton(style="success",  text="Remove Granted Subscription", callback_data=f"reply_admin:subscription:remove:{telegram_id}")])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         rows.append([
-            InlineKeyboardButton(style="success", text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}"),
-            InlineKeyboardButton(style="success", text="ADJ Credit", callback_data=f"reply_admin:adj_user:{telegram_id}"),
+            InlineKeyboardButton(style="success",  text="Send Credit", callback_data=f"reply_admin:gift_user:{telegram_id}"),
+            InlineKeyboardButton(style="success",  text="ADJ Credit", callback_data=f"reply_admin:adj_user:{telegram_id}"),
         ])
     if viewer_role == "super_admin" and str(user.get("role", "user")).lower() == "user":
         label, action = ("Restore Account", "active") if status == "suspended" else ("Suspend Account", "suspended")
-        rows.append([InlineKeyboardButton(style="success", text=label,
+        rows.append([InlineKeyboardButton(style="success",  text=label,
             callback_data=f"reply_admin:user_status:{telegram_id}:{action}")])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:users")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:users")])
     markup = InlineKeyboardMarkup(inline_keyboard=rows)
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup)
@@ -11799,13 +11932,13 @@ async def reply_admin_users_all(call: CallbackQuery):
         lines.append("No more registered users.")
     navigation = []
     if offset > 0:
-        navigation.append(InlineKeyboardButton(style="success", 
+        navigation.append(InlineKeyboardButton(style="success",  
             text="← Previous", callback_data=f"reply_admin:users_all:{max(0, offset-page_size)}"))
     if len(users) == page_size:
-        navigation.append(InlineKeyboardButton(style="success", 
+        navigation.append(InlineKeyboardButton(style="success",  
             text="Next →", callback_data=f"reply_admin:users_all:{offset+page_size}"))
     rows = [navigation] if navigation else []
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:users")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:users")])
     await call.message.edit_text(
         "\n".join(lines),
         parse_mode=ParseMode.HTML,
@@ -11902,12 +12035,10 @@ async def reply_admin_user_status(call: CallbackQuery):
                 )
             else:
                 restore_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(
-                        style="success", text="My Dashboard",
+                    InlineKeyboardButton(style="success",  text="My Dashboard",
                         callback_data="user_dashboard:open",
                     ),
-                    InlineKeyboardButton(
-                        style="success", text="My Persona",
+                    InlineKeyboardButton(style="success",  text="My Persona",
                         callback_data="user_persona:open",
                     ),
                 ]])
@@ -11933,7 +12064,7 @@ async def reply_admin_user_status(call: CallbackQuery):
 
 def _user_gift_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Cancel", callback_data="usergift:cancel")
+        InlineKeyboardButton(style="success",  text="Cancel", callback_data="usergift:cancel")
     ]])
 
 
@@ -12024,8 +12155,8 @@ async def _handle_user_gift_input(message: Message) -> bool:
             f"Giftable balance after: <b>{available - amount:,}</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(style="success", text="Confirm Gift", callback_data="usergift:confirm")],
-                [InlineKeyboardButton(style="success", text="Cancel", callback_data="usergift:cancel")],
+                [InlineKeyboardButton(style="success",  text="Confirm Gift", callback_data="usergift:confirm")],
+                [InlineKeyboardButton(style="success",  text="Cancel", callback_data="usergift:cancel")],
             ]),
         )
         return True
@@ -12064,10 +12195,10 @@ async def user_gift_confirm(call: CallbackQuery):
         return
     _pending_user_gifts.pop(call.from_user.id, None)
     recipient_markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="Claim Gift", callback_data=f"usergift:claim:{gift_id}")]
+        [InlineKeyboardButton(style="success",  text="Claim Gift", callback_data=f"usergift:claim:{gift_id}")]
     ])
     sender_markup = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="Reverse Gift", callback_data=f"usergift:reverse:{gift_id}")]
+        [InlineKeyboardButton(style="success",  text="Reverse Gift", callback_data=f"usergift:reverse:{gift_id}")]
     ])
     sender_name = html.escape(_display_name_from_user(call.from_user))
     recipient_notified = True
@@ -12176,9 +12307,9 @@ async def reply_admin_adjust_user(call: CallbackQuery):
         "<b>Adjust Credit</b>\n\nChoose an adjustment for this user.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="NT Credit", callback_data="reply_admin:adj_nt"),
-             InlineKeyboardButton(style="success", text="DD Credit", callback_data="reply_admin:adj_dd")],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data=f"reply_admin:user:{target_id}")],
+            [InlineKeyboardButton(style="success",  text="NT Credit", callback_data="reply_admin:adj_nt"),
+             InlineKeyboardButton(style="success",  text="DD Credit", callback_data="reply_admin:adj_dd")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data=f"reply_admin:user:{target_id}")],
         ]),
     )
     await call.answer()
@@ -12200,10 +12331,10 @@ async def reply_admin_adjust_choice(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="P•C", callback_data="reply_admin:adj_dd_pool:pc"),
-                    InlineKeyboardButton(style="success", text="G•C", callback_data="reply_admin:adj_dd_pool:gc"),
+                    InlineKeyboardButton(style="success",  text="P•C", callback_data="reply_admin:adj_dd_pool:pc"),
+                    InlineKeyboardButton(style="success",  text="G•C", callback_data="reply_admin:adj_dd_pool:gc"),
                 ],
-                [InlineKeyboardButton(style="success", text="← Back", callback_data=f"reply_admin:adj_user:{pending['target_id']}")],
+                [InlineKeyboardButton(style="success",  text="← Back", callback_data=f"reply_admin:adj_user:{pending['target_id']}")],
             ]),
         )
         await call.answer()
@@ -12262,9 +12393,9 @@ async def reply_admin_gift_prompt(call: CallbackQuery):
         "<b>Send Credit</b>\n\nChoose how these credits should be issued.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="P•C", callback_data="reply_admin:credit_mode:purchase"),
-             InlineKeyboardButton(style="success", text="G•C", callback_data="reply_admin:credit_mode:gift")],
-            [InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")],
+            [InlineKeyboardButton(style="success",  text="P•C", callback_data="reply_admin:credit_mode:purchase"),
+             InlineKeyboardButton(style="success",  text="G•C", callback_data="reply_admin:credit_mode:gift")],
+            [InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")],
         ]),
     )
     await call.answer()
@@ -12405,8 +12536,8 @@ async def reply_admin_gift_confirm(call: CallbackQuery):
                 f"You received <b>{amount:,} credits</b> from the Noyra team."
             )
         notice_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-            InlineKeyboardButton(style="success", text="My persona", callback_data="user_persona:open"),
+            InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success",  text="My persona", callback_data="user_persona:open"),
         ]])
         await call.bot.send_message(
             target_id, notice, parse_mode=ParseMode.HTML, reply_markup=notice_keyboard
@@ -12548,8 +12679,8 @@ async def admin_delete_last_broadcast_command(message: Message):
         "This will attempt to delete the copied announcement from every tracked recipient chat.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="danger", text="Confirm Delete", callback_data=f"reply_admin:broadcast_delete_confirm:{int(run['id'])}")],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:broadcast_delete_cancel")],
+            [InlineKeyboardButton(style="danger",  text="Confirm Delete", callback_data=f"reply_admin:broadcast_delete_confirm:{int(run['id'])}")],
+            [InlineKeyboardButton(style="success",  text="Cancel", callback_data="reply_admin:broadcast_delete_cancel")],
         ]),
     )
 
@@ -12654,11 +12785,11 @@ async def reply_admin_broadcast_confirm(call: CallbackQuery):
                 message_id=int(pending["message_id"]),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [
-                        InlineKeyboardButton(style="success", text="𝕏 Boost", callback_data="xboost:open"),
-                        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                        InlineKeyboardButton(style="success",  text="𝕏 Boost", callback_data="xboost:open"),
+                        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
                     ] if pending.get("x_boost_announcement") else [
-                        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
+                        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                        InlineKeyboardButton(style="success",  text="My Persona", callback_data="user_persona:open"),
                     ]
                 ]),
             )
@@ -12770,12 +12901,12 @@ async def reply_admin_user_usage(call: CallbackQuery):
     keyboard = []
     nav = []
     if page > 0:
-        nav.append(InlineKeyboardButton(style="success", text="Previous", callback_data=f"reply_admin:user_usage:{page - 1}"))
+        nav.append(InlineKeyboardButton(style="success",  text="Previous", callback_data=f"reply_admin:user_usage:{page - 1}"))
     if page + 1 < total_pages:
-        nav.append(InlineKeyboardButton(style="success", text="Next", callback_data=f"reply_admin:user_usage:{page + 1}"))
+        nav.append(InlineKeyboardButton(style="success",  text="Next", callback_data=f"reply_admin:user_usage:{page + 1}"))
     if nav:
         keyboard.append(nav)
-    keyboard.append([InlineKeyboardButton(style="success", text="← Back", callback_data="reply_admin:status")])
+    keyboard.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="reply_admin:status")])
     await call.message.edit_text(
         "\n".join(lines),
         parse_mode=ParseMode.HTML,
@@ -13156,7 +13287,7 @@ async def _render_admin_home(
         else panel_text
     )
 
-    if await repository.is_maintenance_mode():
+    if role != "super_admin" and await repository.is_maintenance_mode():
         body += "\n\n<b>UNDER MAINTENANCE</b>\nReply generation is temporarily unavailable."
 
     if role == "super_admin":
@@ -13214,12 +13345,12 @@ def _is_smm_super_admin(telegram_id: int) -> bool:
 def _smm_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="smm:balance"),
-            InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="smm:services"),
+            InlineKeyboardButton(style="success",  text="Wallet Balance", callback_data="smm:balance"),
+            InlineKeyboardButton(style="success",  text="Service Catalogue", callback_data="smm:services"),
         ],
-        [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Control", callback_data="theowlet:open")],
-        [InlineKeyboardButton(style="success", text="Really Simple Social Control", callback_data="rss:open")],
-        [InlineKeyboardButton(style="success", text="← Admin Panel", callback_data="reply_admin:home")],
+        [InlineKeyboardButton(style="success",  text="The Owlet (the-owlet.com) Control", callback_data="theowlet:open")],
+        [InlineKeyboardButton(style="success",  text="Really Simple Social Control", callback_data="rss:open")],
+        [InlineKeyboardButton(style="success",  text="← Admin Panel", callback_data="reply_admin:home")],
     ])
 
 
@@ -13242,10 +13373,10 @@ async def smm_config_screen(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Set / Replace Owlet API Key", callback_data="smm:key_set")],
-            [InlineKeyboardButton(style="success", text="The Owlet (the-owlet.com) Settings", callback_data="theowlet:config")],
-            [InlineKeyboardButton(style="success", text="Really Simple Social API Settings", callback_data="rss:config")],
-            [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
+            [InlineKeyboardButton(style="success",  text="Set / Replace Owlet API Key", callback_data="smm:key_set")],
+            [InlineKeyboardButton(style="success",  text="The Owlet (the-owlet.com) Settings", callback_data="theowlet:config")],
+            [InlineKeyboardButton(style="success",  text="Really Simple Social API Settings", callback_data="rss:config")],
+            [InlineKeyboardButton(style="success",  text="← System / Bot Status", callback_data="reply_admin:status")],
         ]),
     )
     await call.answer()
@@ -13284,11 +13415,11 @@ async def the_owlet_config_screen(call: CallbackQuery):
         "This is a separate provider from the existing Owlet connection. The key is never displayed after saving."
     )
     await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success", text="Set / Replace The Owlet API Key", callback_data="theowlet:key_set")],
-        [InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="theowlet:balance")],
-        [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
-            [InlineKeyboardButton(style="success", text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
-        [InlineKeyboardButton(style="success", text="← SMM API Settings", callback_data="smm:config")],
+        [InlineKeyboardButton(style="success",  text="Set / Replace The Owlet API Key", callback_data="theowlet:key_set")],
+        [InlineKeyboardButton(style="success",  text="Wallet Balance", callback_data="theowlet:balance")],
+        [InlineKeyboardButton(style="success",  text="Fetch X / Twitter Services", callback_data="theowlet:services")],
+            [InlineKeyboardButton(style="success",  text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
+        [InlineKeyboardButton(style="success",  text="← SMM API Settings", callback_data="smm:config")],
     ]))
     await call.answer()
 
@@ -13310,8 +13441,8 @@ async def the_owlet_wallet_balance(call: CallbackQuery):
         body,
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Refresh Wallet Balance", callback_data="theowlet:balance")],
-            [InlineKeyboardButton(style="success", text="← The Owlet Settings", callback_data="theowlet:config")],
+            [InlineKeyboardButton(style="success",  text="Refresh Wallet Balance", callback_data="theowlet:balance")],
+            [InlineKeyboardButton(style="success",  text="← The Owlet Settings", callback_data="theowlet:config")],
         ]),
     )
 
@@ -13343,11 +13474,11 @@ async def the_owlet_control_open(call: CallbackQuery):
         "Browse its service catalogue. No user orders are placed from this control yet.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="theowlet:balance")],
-            [InlineKeyboardButton(style="success", text="Fetch X / Twitter Services", callback_data="theowlet:services")],
-            [InlineKeyboardButton(style="success", text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
-            [InlineKeyboardButton(style="success", text="Fetch X Likes Services", callback_data="theowlet:likes")],
-            [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
+            [InlineKeyboardButton(style="success",  text="Wallet Balance", callback_data="theowlet:balance")],
+            [InlineKeyboardButton(style="success",  text="Fetch X / Twitter Services", callback_data="theowlet:services")],
+            [InlineKeyboardButton(style="success",  text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
+            [InlineKeyboardButton(style="success",  text="Fetch X Likes Services", callback_data="theowlet:likes")],
+            [InlineKeyboardButton(style="success",  text="← SMM Control", callback_data="smm:open")],
         ]),
     )
     await call.answer()
@@ -13411,14 +13542,14 @@ async def the_owlet_services(call: CallbackQuery):
             chunks.append(current + "\nThe provider returned an empty catalogue.")
 
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="← The Owlet Control", callback_data="theowlet:open")],
+            [InlineKeyboardButton(style="success",  text="← The Owlet Control", callback_data="theowlet:open")],
         ])
         await call.message.edit_text(chunks[0], reply_markup=keyboard)
         for chunk in chunks[1:]:
             await call.message.answer(chunk)
     except TheOwletError as exc:
         await call.message.edit_text(f"<b>The Owlet API</b>\n\n{html.escape(str(exc))}", parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="← The Owlet Control", callback_data="theowlet:open")]]))
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="← The Owlet Control", callback_data="theowlet:open")]]))
 
 
 @router.callback_query(F.data == "rss:config")
@@ -13437,8 +13568,8 @@ async def rss_config_screen(call: CallbackQuery):
     await call.message.edit_text(
         body, parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Set / Replace API Key", callback_data="rss:key_set")],
-            [InlineKeyboardButton(style="success", text="← SMM API Settings", callback_data="smm:config")],
+            [InlineKeyboardButton(style="success",  text="Set / Replace API Key", callback_data="rss:key_set")],
+            [InlineKeyboardButton(style="success",  text="← SMM API Settings", callback_data="smm:config")],
         ]),
     )
     await call.answer()
@@ -13681,11 +13812,11 @@ def _rss_catalogue_diagnostic(services: list) -> str:
 def _rss_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success", text="Wallet Balance", callback_data="rss:balance"),
-            InlineKeyboardButton(style="success", text="Service Catalogue", callback_data="rss:services"),
+            InlineKeyboardButton(style="success",  text="Wallet Balance", callback_data="rss:balance"),
+            InlineKeyboardButton(style="success",  text="Service Catalogue", callback_data="rss:services"),
         ],
-        [InlineKeyboardButton(style="success", text="X Retweet Services", callback_data="rss:retweets")],
-        [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
+        [InlineKeyboardButton(style="success",  text="X Retweet Services", callback_data="rss:retweets")],
+        [InlineKeyboardButton(style="success",  text="← SMM Control", callback_data="smm:open")],
     ])
 
 
@@ -14026,8 +14157,7 @@ async def reply_admin_view_admins(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[[
-                    InlineKeyboardButton(
-                        style="success",
+                    InlineKeyboardButton(style="success", 
                         text="← Back",
                         callback_data="reply_admin:manage_admins",
                     )
@@ -14082,7 +14212,7 @@ async def raid_reader_invite_command(message: Message):
             "Open the secure invitation below and link your own Telegram account. "
             "Your reader will belong to your Telegram account, and generated replies will use your persona, role, limits, and credits.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Connect my Reader", url=link)
+                InlineKeyboardButton(style="success",  text="Connect my Reader", url=link)
             ]]),
         )
         await message.answer(f"Reader invitation sent to <code>{target_id}</code>. It expires in 24 hours.", parse_mode=ParseMode.HTML)
@@ -14127,11 +14257,11 @@ async def _reader_management_view():
         account_id = int(item["id"])
         label = str(item.get("label") or "Account")[:20]
         rows.append([
-            InlineKeyboardButton(style="success", text=f"{'Turn Off' if item.get('enabled') else 'Turn On'} · {label}", callback_data=f"raid_reader:toggle:{account_id}"),
-            InlineKeyboardButton(style="success", text="Assign Owner", callback_data=f"raid_reader:assign:{account_id}"),
-            InlineKeyboardButton(style="success", text="Remove", callback_data=f"raid_reader:remove:{account_id}"),
+            InlineKeyboardButton(style="success",  text=f"{'Turn Off' if item.get('enabled') else 'Turn On'} · {label}", callback_data=f"raid_reader:toggle:{account_id}"),
+            InlineKeyboardButton(style="success",  text="Assign Owner", callback_data=f"raid_reader:assign:{account_id}"),
+            InlineKeyboardButton(style="success",  text="Remove", callback_data=f"raid_reader:remove:{account_id}"),
         ])
-    rows.extend([[InlineKeyboardButton(style="success", text="Tracked Group Settings", callback_data="raid_reader:sources")], [InlineKeyboardButton(style="success", text="Add Group", callback_data="raid_reader:source_add"), InlineKeyboardButton(style="success", text="Set Topic Filter", callback_data="raid_reader:source_topics")], [InlineKeyboardButton(style="success", text="Remove Group", callback_data="raid_reader:source_remove")], [InlineKeyboardButton(style="success", text="← Back to System / Bot Status", callback_data="reply_admin:status")]])
+    rows.extend([[InlineKeyboardButton(style="success",  text="Tracked Group Settings", callback_data="raid_reader:sources")], [InlineKeyboardButton(style="success",  text="Add Group", callback_data="raid_reader:source_add"), InlineKeyboardButton(style="success",  text="Set Topic Filter", callback_data="raid_reader:source_topics")], [InlineKeyboardButton(style="success",  text="Remove Group", callback_data="raid_reader:source_remove")], [InlineKeyboardButton(style="success",  text="← Back to System / Bot Status", callback_data="reply_admin:status")]])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -14164,7 +14294,7 @@ async def raid_reader_source_add(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_reader_logins[int(call.from_user.id)] = {"stage": "source_add_group"}
-    await call.message.edit_text("<b>Add Tracked Group</b>\n\nSend the Telegram group/channel ID (usually starts with <code>-100</code>).\nThis monitors all topics until you set a topic filter. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
+    await call.message.edit_text("<b>Add Tracked Group</b>\n\nSend the Telegram group/channel ID (usually starts with <code>-100</code>).\nThis monitors all topics until you set a topic filter. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")]]))
     await call.answer()
 
 @router.callback_query(F.data == "raid_reader:source_topics")
@@ -14173,7 +14303,7 @@ async def raid_reader_source_topics(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_reader_logins[int(call.from_user.id)] = {"stage": "source_topics_group"}
-    await call.message.edit_text("<b>Set Topic Filter</b>\n\nSend the tracked group ID first, then comma-separated forum topic/thread IDs. Send <code>ALL</code> to monitor the whole group. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
+    await call.message.edit_text("<b>Set Topic Filter</b>\n\nSend the tracked group ID first, then comma-separated forum topic/thread IDs. Send <code>ALL</code> to monitor the whole group. Send /cancel to stop.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")]]))
     await call.answer()
 
 @router.callback_query(F.data == "raid_reader:source_remove")
@@ -14182,7 +14312,7 @@ async def raid_reader_source_remove(call: CallbackQuery):
         await call.answer("Super Admin access is required.", show_alert=True)
         return
     _pending_reader_logins[int(call.from_user.id)] = {"stage": "source_remove_group"}
-    await call.message.edit_text("<b>Remove Tracked Group</b>\n\nSend the group ID to remove it, or /cancel.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]))
+    await call.message.edit_text("<b>Remove Tracked Group</b>\n\nSend the group ID to remove it, or /cancel.", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")]]))
     await call.answer()
 
 
@@ -14211,7 +14341,7 @@ async def raid_reader_self_phone(call: CallbackQuery):
     await call.message.edit_text(
         "<b>Connect your Telegram Reader</b>\n\nSend a private label for this account, such as <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")]]),
     )
     await call.answer()
 
@@ -14226,7 +14356,7 @@ async def raid_reader_self_qr(call: CallbackQuery):
     await call.message.edit_text(
         "<b>Connect your Telegram Reader</b>\n\nSend a private label for this account, such as <code>Main</code> or <code>Alt 1</code>.\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")]]),
     )
     await call.answer()
 
@@ -14292,7 +14422,7 @@ async def raid_reader_assign_owner(call: CallbackQuery):
     await call.message.edit_text(
         "<b>Assign Reader Owner</b>\n\nReader: <b>" + html.escape(str(account.get("label") or "Telegram account")) + "</b>\nCurrent owner Telegram ID: <code>" + html.escape(str(account.get("owner_telegram_id") or "Unassigned")) + "</code>\n\nSend the Noyra User ID, Telegram ID, or username of the account that should receive future generated replies and pay any credit cost.\n\nSend /cancel to stop.",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")]]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")]]),
     )
     await call.answer()
 
@@ -14332,8 +14462,8 @@ async def raid_reader_remove_prompt(call: CallbackQuery):
         f"Remove <b>{html.escape(str(account.get('label') or 'this account'))}</b>? Its saved session will be deleted from Noyra.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Confirm Remove", callback_data=f"raid_reader:remove_confirm:{account_id}")],
-            [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:reader_manage")],
+            [InlineKeyboardButton(style="success",  text="Confirm Remove", callback_data=f"raid_reader:remove_confirm:{account_id}")],
+            [InlineKeyboardButton(style="success",  text="Cancel", callback_data="reply_admin:reader_manage")],
         ]),
     )
     await call.answer()
@@ -14540,7 +14670,7 @@ async def _handle_reader_management_message(message: Message) -> bool:
                         "It expires quickly. If it expires, cancel and generate a new one."
                     ),
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="Cancel", callback_data="raid_reader:cancel")
+                        InlineKeyboardButton(style="success",  text="Cancel", callback_data="raid_reader:cancel")
                     ]]),
                 )
             except Exception as exc:
@@ -14688,9 +14818,9 @@ async def x_provider_account_controls(call: CallbackQuery):
             "The API key is never displayed after saving."
         )
         await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Set / Update API Key", callback_data=f"xprovider:{provider_key}:key")],
-            [InlineKeyboardButton(style="success", text="Check Balance", callback_data=f"xprovider:{provider_key}:balance")],
-            [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
+            [InlineKeyboardButton(style="success",  text="Set / Update API Key", callback_data=f"xprovider:{provider_key}:key")],
+            [InlineKeyboardButton(style="success",  text="Check Balance", callback_data=f"xprovider:{provider_key}:balance")],
+            [InlineKeyboardButton(style="success",  text="← System / Bot Status", callback_data="reply_admin:status")],
         ]))
         await call.answer()
         return
@@ -14727,8 +14857,8 @@ async def x_provider_account_controls(call: CallbackQuery):
             logger.warning("[X_PROVIDER_BALANCE] %s check failed: %s", label, exc)
             body = f"<b>{label} Balance Check Failed</b>\n\n{html.escape(str(exc)[:500])}"
         await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(style="success", text="Refresh Balance", callback_data=f"xprovider:{provider_key}:balance")],
-            [InlineKeyboardButton(style="success", text="← Provider Settings", callback_data=f"xprovider:{provider_key}:open")],
+            [InlineKeyboardButton(style="success",  text="Refresh Balance", callback_data=f"xprovider:{provider_key}:balance")],
+            [InlineKeyboardButton(style="success",  text="← Provider Settings", callback_data=f"xprovider:{provider_key}:open")],
         ]))
         return
     await call.answer("Unknown provider action.", show_alert=True)
@@ -14809,37 +14939,31 @@ async def reply_admin_status(
     rows = []
     if role == "super_admin":
         rows.append([
-            InlineKeyboardButton(style="success", text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
-            InlineKeyboardButton(style="success", text="SocialData API", callback_data="xprovider:socialdata:open"),
+            InlineKeyboardButton(style="success",  text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
+            InlineKeyboardButton(style="success",  text="SocialData API", callback_data="xprovider:socialdata:open"),
         ])
         rows.append([
-            InlineKeyboardButton(style="success", text="TwitterAPIs.com API", callback_data="xprovider:twitterapis:open"),
-            InlineKeyboardButton(style="success", text="CoinGecko API", callback_data="reply_admin:api_key:coingecko"),
+            InlineKeyboardButton(style="success",  text="TwitterAPIs.com API", callback_data="xprovider:twitterapis:open"),
+            InlineKeyboardButton(style="success",  text="CoinGecko API", callback_data="reply_admin:api_key:coingecko"),
         ])
     if role == "super_admin":
-        maintenance_button = InlineKeyboardButton(
-            style="success",
+        maintenance_button = InlineKeyboardButton(style="success", 
             text="TOMM",
             callback_data="reply_admin:maintenance_toggle",
         )
-        reader_button = InlineKeyboardButton(
-            style="success", text="RM", callback_data="reply_admin:reader_manage"
+        reader_button = InlineKeyboardButton(style="success",  text="RM", callback_data="reply_admin:reader_manage"
         )
-        smm_button = InlineKeyboardButton(
-            style="success", text="SMM Control", callback_data="smm:open"
+        smm_button = InlineKeyboardButton(style="success",  text="SMM Control", callback_data="smm:open"
         )
-        smm_config_button = InlineKeyboardButton(
-            style="success", text="SMM API Settings", callback_data="smm:config"
+        smm_config_button = InlineKeyboardButton(style="success",  text="SMM API Settings", callback_data="smm:config"
         )
-        oaaketh_token_button = InlineKeyboardButton(
-            style="success", text="Oaaketh Bot Token", callback_data="reply_admin:oaaketh_token"
+        oaaketh_token_button = InlineKeyboardButton(style="success",  text="Oaaketh Bot Token", callback_data="reply_admin:oaaketh_token"
         )
         if generation_paused:
             rows.extend([
                 [
                     maintenance_button,
-                    InlineKeyboardButton(
-                        style="success",
+                    InlineKeyboardButton(style="success", 
                         text="Resume Reply Generation",
                         callback_data="reply_admin:resume_generation",
                     ),
@@ -14848,49 +14972,47 @@ async def reply_admin_status(
                 [oaaketh_token_button],
                 [smm_button, smm_config_button],
                 [
-                    InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
-                    InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
+                    InlineKeyboardButton(style="success",  text="PM ON/OFF", callback_data="reply_admin:payment_mode"),
+                    InlineKeyboardButton(style="success",  text="PM / SP", callback_data="reply_admin:payments"),
                 ],
-                [InlineKeyboardButton(style="success", text="AUA", callback_data="reply_admin:user_usage:0")],
+                [InlineKeyboardButton(style="success",  text="AUA", callback_data="reply_admin:user_usage:0")],
                 [
-                    InlineKeyboardButton(style="success", text="Analytics", callback_data="reply_admin:analytics"),
-                    InlineKeyboardButton(style="success", text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
+                    InlineKeyboardButton(style="success",  text="Analytics", callback_data="reply_admin:analytics"),
+                    InlineKeyboardButton(style="success",  text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
                 ],
-                [InlineKeyboardButton(style="success", text="Manage Admins", callback_data="reply_admin:manage_admins")],
+                [InlineKeyboardButton(style="success",  text="Manage Admins", callback_data="reply_admin:manage_admins")],
             ])
         else:
             rows.extend([
                 [maintenance_button, reader_button],
                 [oaaketh_token_button],
                 [smm_button, smm_config_button],
-                [InlineKeyboardButton(style="success", text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
+                [InlineKeyboardButton(style="success",  text="PM ON/OFF", callback_data="reply_admin:payment_mode")],
                 [
-                    InlineKeyboardButton(style="success", text="PM / SP", callback_data="reply_admin:payments"),
-                    InlineKeyboardButton(style="success", text="AUA", callback_data="reply_admin:user_usage:0"),
+                    InlineKeyboardButton(style="success",  text="PM / SP", callback_data="reply_admin:payments"),
+                    InlineKeyboardButton(style="success",  text="AUA", callback_data="reply_admin:user_usage:0"),
                 ],
-                [InlineKeyboardButton(style="success", text="Analytics", callback_data="reply_admin:analytics")],
+                [InlineKeyboardButton(style="success",  text="Analytics", callback_data="reply_admin:analytics")],
                 [
-                    InlineKeyboardButton(style="success", text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
-                    InlineKeyboardButton(style="success", text="Manage Admins", callback_data="reply_admin:manage_admins"),
+                    InlineKeyboardButton(style="success",  text="AI Usage & Costs", callback_data="reply_admin:ai_usage"),
+                    InlineKeyboardButton(style="success",  text="Manage Admins", callback_data="reply_admin:manage_admins"),
                 ],
             ])
     if role == "super_admin":
-        rows.append([InlineKeyboardButton(style="success", text="Set Receipt Logo", callback_data="reply_admin:receipt_logo")])
+        rows.append([InlineKeyboardButton(style="success",  text="Set Receipt Logo", callback_data="reply_admin:receipt_logo")])
         rows.append([
-            InlineKeyboardButton(
-                style="success",
+            InlineKeyboardButton(style="success", 
                 text=f"Gas Testnet {'ON' if gas_testnet_enabled else 'OFF'}",
                 callback_data="reply_admin:gas_testnet_toggle",
             ),
-            InlineKeyboardButton(
-                style="success",
+            InlineKeyboardButton(style="success", 
                 text=f"Test Credits {'ON' if gas_test_credits_enabled else 'OFF'}",
                 callback_data="reply_admin:gas_test_credits_toggle",
             ),
         ])
-        rows.append([InlineKeyboardButton(style="success", text="Gas Wallet Settings", callback_data="reply_admin:gas_wallets")])
-        rows.append([InlineKeyboardButton(style="success", text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
-    rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
+        rows.append([InlineKeyboardButton(style="success",  text="Gas Wallet Settings", callback_data="reply_admin:gas_wallets")])
+        rows.append([InlineKeyboardButton(style="success",  text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
+    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
         parse_mode=ParseMode.HTML,
@@ -15145,8 +15267,8 @@ async def _handle_pending_admin_action(
             await message.bot.send_message(
                 user_id, notice, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                    InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success",  text="My Credits", callback_data="credits:open"),
                 ]]),
             )
         except Exception:
@@ -15157,7 +15279,7 @@ async def _handle_pending_admin_action(
             "User added to the Credits Purchase Whitelist." if action == "credit_whitelist_add"
             else "User removed from the Credits Purchase Whitelist.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Open Whitelist", callback_data="credit_whitelist:open")
+                InlineKeyboardButton(style="success",  text="Open Whitelist", callback_data="credit_whitelist:open")
             ]]),
         )
         return True
@@ -15924,8 +16046,8 @@ async def _handle_pending_admin_action(
                 f"New balance: <b>{balance + amount:,}</b>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(style="success", text="Confirm & Send Credits", callback_data=f"reply_admin:gift_confirm:{amount}")],
-                    [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:gift_cancel")],
+                    [InlineKeyboardButton(style="success",  text="Confirm & Send Credits", callback_data=f"reply_admin:gift_confirm:{amount}")],
+                    [InlineKeyboardButton(style="success",  text="Cancel", callback_data="reply_admin:gift_cancel")],
                 ]),
             )
             return True
@@ -15951,8 +16073,8 @@ async def _handle_pending_admin_action(
                 "This will copy your announcement to every active ordinary user. Nothing is sent until you confirm.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(style="success", text="Confirm & Broadcast", callback_data="reply_admin:broadcast_confirm")],
-                    [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:broadcast_cancel")],
+                    [InlineKeyboardButton(style="success",  text="Confirm & Broadcast", callback_data="reply_admin:broadcast_confirm")],
+                    [InlineKeyboardButton(style="success",  text="Cancel", callback_data="reply_admin:broadcast_cancel")],
                 ]),
             )
             return True
@@ -16596,20 +16718,20 @@ async def _send_recovery_alert_once(bot) -> None:
     entry = await _load_durable_link_batch(key)
     if not entry or not entry.get("links"):
         return
-    await bot.send_message(chat_id=key[0], text="<b>Reply Generation Fixed</b>\n\nYour saved 50 links are ready. Continue?", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success", text="Confirm", callback_data="recovery_alert:confirm"), InlineKeyboardButton(style="success", text="Cancel", callback_data="recovery_alert:cancel")]]), disable_web_page_preview=True)
+    await bot.send_message(chat_id=key[0], text="<b>Reply Generation Fixed</b>\n\nYour saved 50 links are ready. Continue?", parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(style="success",  text="Confirm", callback_data="recovery_alert:confirm"), InlineKeyboardButton(style="success",  text="Cancel", callback_data="recovery_alert:cancel")]]), disable_web_page_preview=True)
     await pool().execute("INSERT INTO reply_generation_recovery_alerts(telegram_id,sent_at,updated_at) VALUES($1,NOW(),NOW()) ON CONFLICT(telegram_id) DO UPDATE SET sent_at=COALESCE(reply_generation_recovery_alerts.sent_at,EXCLUDED.sent_at),updated_at=NOW()", target_id)
 
 def _link_batch_collection_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="Confirm", callback_data="link_batch:confirm"),
-        InlineKeyboardButton(style="success", text="Cancel", callback_data="link_batch:cancel"),
+        InlineKeyboardButton(style="success",  text="Confirm", callback_data="link_batch:confirm"),
+        InlineKeyboardButton(style="success",  text="Cancel", callback_data="link_batch:cancel"),
     ]])
 
 
 def _link_batch_result_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success",  text="My Persona", callback_data="user_persona:open"),
     ]])
 
 
@@ -16693,18 +16815,18 @@ async def _send_link_batch_summary(
 def _link_batch_review_keyboard(*, affordable: bool) -> InlineKeyboardMarkup:
     rows = []
     if affordable:
-        rows.append([InlineKeyboardButton(style="success", 
+        rows.append([InlineKeyboardButton(style="success",  
             text="Confirm & Generate Replies",
             callback_data="link_batch:confirm",
         )])
     else:
         rows.append([
-            InlineKeyboardButton(style="success", text="Purchase Credits", callback_data="credits:custom"),
-            InlineKeyboardButton(style="success", text="Recheck Balance", callback_data="link_batch:review"),
+            InlineKeyboardButton(style="success",  text="Purchase Credits", callback_data="credits:custom"),
+            InlineKeyboardButton(style="success",  text="Recheck Balance", callback_data="link_batch:review"),
         ])
     rows.append([
-        InlineKeyboardButton(style="success", text="Add More Links", callback_data="link_batch:add"),
-        InlineKeyboardButton(style="success", text="Cancel Batch", callback_data="link_batch:cancel"),
+        InlineKeyboardButton(style="success",  text="Add More Links", callback_data="link_batch:add"),
+        InlineKeyboardButton(style="success",  text="Cancel Batch", callback_data="link_batch:cancel"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -16870,7 +16992,7 @@ async def restore_durable_x_views_sessions(bot) -> int:
                         "Noyra kept the reservation and will not submit a duplicate order.",
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders")
+                            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xviews:orders")
                         ]]),
                     )
                 except Exception:
@@ -16887,8 +17009,8 @@ async def restore_durable_x_views_sessions(bot) -> int:
                     text="<b>Your X Views checkout was kept during the update.</b>\n\nNo order was reserved. Press Confirm to continue.",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="Confirm", callback_data="xviews:confirm"),
-                        InlineKeyboardButton(style="success", text="Cancel", callback_data="xviews:cancel"),
+                        InlineKeyboardButton(style="success",  text="Confirm", callback_data="xviews:confirm"),
+                        InlineKeyboardButton(style="success",  text="Cancel", callback_data="xviews:cancel"),
                     ]]),
                 )
             except Exception:
@@ -19461,7 +19583,7 @@ async def generate_from_text(
                 "<b>Gas purchase cancelled.</b>", chat_id=chat_id, message_id=message_id,
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                    InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                 ]]),
             )
             try:
@@ -19479,7 +19601,7 @@ async def generate_from_text(
                     "<b>Invalid purchase amount.</b>\n\nEnter a positive USD amount up to $100,000,000.",
                     chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+                        InlineKeyboardButton(style="success",  text="Cancel", callback_data="gas:buy_cancel")
                     ]]),
                 )
                 return
@@ -19510,8 +19632,8 @@ async def generate_from_text(
                     "<b>Network not available yet.</b>\n\nTry ETH, BNB, SOL or TON. Other networks appear once configured and enabled.",
                     chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="Search Again", callback_data="gas:asset_search"),
-                        InlineKeyboardButton(style="success", text="← Back", callback_data="gas:asset_picker"),
+                        InlineKeyboardButton(style="success",  text="Search Again", callback_data="gas:asset_search"),
+                        InlineKeyboardButton(style="success",  text="← Back", callback_data="gas:asset_picker"),
                     ]]),
                 )
                 pending["step"] = "asset"
@@ -19537,7 +19659,7 @@ async def generate_from_text(
                     f"<b>Invalid destination address.</b>\n\n{html.escape(str(exc))}\nSend a valid address or /cancel.",
                     chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:buy_cancel")
+                        InlineKeyboardButton(style="success",  text="Cancel", callback_data="gas:buy_cancel")
                     ]]),
                 )
                 return
@@ -19572,7 +19694,7 @@ async def generate_from_text(
                     "No USD Gas was reserved. Please try again.",
                     chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                        InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                     ]]),
                 )
                 _pending_gas_purchase_inputs.pop(telegram_id, None)
@@ -19583,7 +19705,7 @@ async def generate_from_text(
                     "<b>Couldn't prepare a Gas quote.</b>\n\nNo USD Gas was reserved. Please try again.",
                     chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(style="success", text="My Gas", callback_data="gas:open")
+                        InlineKeyboardButton(style="success",  text="My Gas", callback_data="gas:open")
                     ]]),
                 )
                 _pending_gas_purchase_inputs.pop(telegram_id, None)
@@ -19604,8 +19726,8 @@ async def generate_from_text(
                 "<i>Expires in 60s. No debit until confirmed.</i>",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="Confirm Purchase", callback_data=f"gas:quote_confirm:{saved['id']}"),
-                    InlineKeyboardButton(style="success", text="Cancel", callback_data=f"gas:quote_cancel:{saved['id']}"),
+                    InlineKeyboardButton(style="success",  text="Confirm Purchase", callback_data=f"gas:quote_confirm:{saved['id']}"),
+                    InlineKeyboardButton(style="success",  text="Cancel", callback_data=f"gas:quote_cancel:{saved['id']}"),
                 ]]),
                 disable_web_page_preview=True,
             )
@@ -19642,7 +19764,7 @@ async def generate_from_text(
                 "<b>Invalid Gas deposit amount.</b>\n\nEnter a positive amount in ₦ up to ₦160,000,000,000.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="Cancel", callback_data="gas:cancel_input")
+                    InlineKeyboardButton(style="success",  text="Cancel", callback_data="gas:cancel_input")
                 ]]),
             )
             return
@@ -19660,8 +19782,8 @@ async def generate_from_text(
             "Choose how you want to pay.",
             chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="Naira", callback_data=f"gas:naira:{format(usd_amount, 'f')}"),
-                InlineKeyboardButton(style="success", text="Crypto", callback_data=f"gas:crypto:{format(usd_amount, 'f')}"),
+                InlineKeyboardButton(style="success",  text="Naira", callback_data=f"gas:naira:{format(usd_amount, 'f')}"),
+                InlineKeyboardButton(style="success",  text="Crypto", callback_data=f"gas:crypto:{format(usd_amount, 'f')}"),
             ]]),
         )
         return
@@ -19684,7 +19806,7 @@ async def generate_from_text(
                 "<b>Invalid credit amount.</b>\n\nEnter a whole number from 1 to 100,000,000.",
                 chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:purchase_cancel")
+                    InlineKeyboardButton(style="success",  text="Cancel", callback_data="credits:purchase_cancel")
                 ]]),
             )
             return
@@ -19713,10 +19835,10 @@ async def generate_from_text(
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(style="success", text="Naira Pay", callback_data=f"credits:naira:{credits}"),
-                    InlineKeyboardButton(style="success", text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
+                    InlineKeyboardButton(style="success",  text="Naira Pay", callback_data=f"credits:naira:{credits}"),
+                    InlineKeyboardButton(style="success",  text="Crypto Pay", callback_data=f"credits:crypto:{credits}"),
                 ],
-                [InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:open")],
+                [InlineKeyboardButton(style="success",  text="Cancel", callback_data="credits:open")],
             ]),
         )
         _pending_credit_purchases.discard(message.from_user.id)
