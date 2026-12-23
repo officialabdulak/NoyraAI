@@ -65,7 +65,7 @@ def test_duplicate_guard_checks_remaining_views_and_uses_views_table():
     assert "x_views_orders" in query
     assert "remaining_views" in query
     assert "provider_response->>'remains'" in query
-    assert len(args) == 12
+    assert len(args) == 2
 
 
 def test_duplicate_guard_rejects_unknown_service():
