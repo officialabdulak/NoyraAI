@@ -328,6 +328,7 @@ async def _process_quick_order(bot, order: dict) -> None:
     fresh = await _fetch_status(provider, provider_order_id)
     if not fresh:
         return
+    order["provider_response"] = fresh
     status = _normalize_provider_status(fresh)
     if status not in {"completed", "partial", "processing", "pending", "cancelled", "failed", "rejected", "in_progress"}:
         return
@@ -428,7 +429,6 @@ async def _process_slow_order(bot, order: dict) -> None:
             next_at = order.get("delivery_next_batch_at") or (submitted_at + timedelta(seconds=interval_seconds))
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=state, status="processing",
-                provider_response=order.get("provider_response") or {},
                 next_batch_at=next_at,
             )
             logger.warning("[X_VIEWS] Rebuilt missing first-batch schedule for order %s from persisted provider ID", order_id[:8])
@@ -437,7 +437,6 @@ async def _process_slow_order(bot, order: dict) -> None:
             # cannot be safely re-submitted or assigned a guessed batch size.
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=state, status="checking",
-                provider_response=order.get("provider_response") or {},
                 next_batch_at=datetime.now(timezone.utc) + timedelta(minutes=15),
             )
             logger.error(
@@ -456,6 +455,7 @@ async def _process_slow_order(bot, order: dict) -> None:
     if not fresh and str(current.get("status") or "").lower() != "completed":
         return
     if fresh:
+        order["provider_response"] = fresh
         status = _normalize_provider_status(fresh)
         current["last_response"] = fresh
         current["status"] = status
@@ -515,7 +515,7 @@ async def _process_slow_order(bot, order: dict) -> None:
         state["completed_views"] = int(state.get("total_views") or order.get("quantity") or 0)
         await repository.update_x_views_delivery_state(
             order_id, delivery_state=state, status="completed",
-            provider_response=fresh or order.get("provider_response") or {},
+            provider_response=fresh,
             clear_next_batch_at=True,
         )
         if not order.get("completion_notified_at"):
@@ -535,7 +535,7 @@ async def _process_slow_order(bot, order: dict) -> None:
     if next_batch_at and now < next_batch_at:
         await repository.update_x_views_delivery_state(
             order_id, delivery_state=state, status="processing",
-            provider_response=fresh or order.get("provider_response") or {},
+            provider_response=fresh,
             next_batch_at=next_batch_at,
         )
         return
