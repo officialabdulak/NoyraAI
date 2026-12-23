@@ -774,14 +774,38 @@ async def get_access_verification_state(telegram_id: int):
 
 
 async def mark_access_verified(telegram_id: int) -> bool:
-    """Mark access verified only while the account is active and X remains linked."""
+    """Mark access verified only while every authorization condition still holds."""
     result = await pool().execute(
         """UPDATE user_accounts ua
            SET access_verified=TRUE,updated_at=NOW()
-           WHERE ua.telegram_id=$1 AND ua.account_status='active'
+           WHERE ua.telegram_id=$1
+             AND ua.account_status='active'
+             AND ua.role IN ('user','admin')
              AND EXISTS (
                SELECT 1 FROM x_linked_accounts xa
                WHERE xa.telegram_id=ua.telegram_id
+             )
+             AND (
+               EXISTS (
+                 SELECT 1 FROM reply_admins ra
+                 WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+               )
+               OR NOT EXISTS (
+                 SELECT 1 FROM access_users au
+                 WHERE au.telegram_id=ua.telegram_id AND au.active=FALSE
+               )
+             )
+             AND (
+               ua.role<>'admin'
+               OR EXISTS (
+                 SELECT 1 FROM reply_admins ra
+                 WHERE ra.telegram_id=ua.telegram_id AND ra.active=TRUE
+               )
+               OR EXISTS (
+                 SELECT 1 FROM access_users au
+                 WHERE au.telegram_id=ua.telegram_id
+                   AND au.active=TRUE AND au.role='admin'
+               )
              )""",
         int(telegram_id),
     )
