@@ -97,12 +97,17 @@ def test_live_paid_balance_reconciliation_locks_wallet_before_ledger_snapshot():
 
 
 
-def test_super_admin_overview_reconciles_wallet_pools_before_reporting():
+def test_super_admin_overview_reconciles_wallet_pools_once_per_utc_day():
     repository_sql = Path("app/repository.py").read_text()
     start = repository_sql.rindex("async def get_super_admin_credit_overview")
     end = repository_sql.index("\n\nasync def get_referral_stats", start)
     overview_sql = repository_sql[start:end]
 
+    assert "super_admin_credit_overview_reconciled_utc" in overview_sql
+    assert "(NOW() AT TIME ZONE 'UTC')::date::text" in overview_sql
+    assert "ON CONFLICT(key) DO UPDATE" in overview_sql
+    assert "WHERE bot_settings.value IS DISTINCT FROM EXCLUDED.value" in overview_sql
+    assert "RETURNING value" in overview_sql
     assert "SELECT telegram_id FROM credit_accounts ORDER BY telegram_id" in overview_sql
     assert "await _reconcile_purchased_balance(conn, int(account_row[\"telegram_id\"]))" in overview_sql
     assert "GREATEST(w.wallet_balance-w.paid,0) AS bonus" in overview_sql
