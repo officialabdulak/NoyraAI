@@ -6,10 +6,6 @@ ACTIVE_STATUSES = (
     "submitting", "pending", "processing", "checking", "in_progress",
     "in progress", "partial", "queued", "awaiting",
 )
-TERMINAL_STATUSES = (
-    "completed", "complete", "success", "successful", "finished",
-    "failed", "rejected", "refunded", "cancelled", "canceled",
-)
 ALLOWED_TABLES = {
     "views": "x_views_orders",
     "likes": "x_likes_orders",
