@@ -4231,6 +4231,15 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             return dict(row)
 
 
+async def get_x_views_order(order_id: str) -> dict | None:
+    """Fetch one X Views order for a guarded Super Admin action."""
+    row = await pool().fetchrow(
+        "SELECT * FROM x_views_orders WHERE id=$1",
+        uuid.UUID(str(order_id)),
+    )
+    return dict(row) if row else None
+
+
 async def update_x_views_order(order_id: str, *, status: str, provider: str | None = None,
                                provider_order_id: str | None = None,
                                provider_response: dict | None = None) -> None:
