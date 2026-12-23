@@ -535,7 +535,7 @@ async def _process_slow_order(bot, order: dict) -> None:
     if next_batch_at and now < next_batch_at:
         await repository.update_x_views_delivery_state(
             order_id, delivery_state=state, status="processing",
-            provider_response=fresh or order.get("provider_response") or {},
+            provider_response=fresh,
             next_batch_at=next_batch_at,
         )
         return
