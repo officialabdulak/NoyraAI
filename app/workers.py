@@ -36,6 +36,7 @@ WORKER_START_OFFSETS = {
         "noyra-x-bookmarks-delivery": 60,
     },
     "provider_notifications": {
+        "noyra-x-views-delivery": 0,
         "noyra-provider-balance-monitor": 0,
         "noyra-random-notifications": 25,
         "noyra-trial-credit-expiry": 50,
@@ -92,7 +93,7 @@ async def _worker_memory_telemetry() -> None:
             logger.warning("Worker pool telemetry failed", exc_info=True)
         await asyncio.sleep(300)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "provider_balance", "provider_notifications", "xviews_shard0", "xviews_shard1", "idle"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "provider_balance", "provider_notifications", "xviews_shard0", "xviews_shard1", "xviews_shard2", "idle"}
 
 
 def _worker_group() -> str:
@@ -112,12 +113,14 @@ def _xviews_shard_config(group: str) -> tuple[int, int]:
         "b2_xviews1": 1,
         "xviews_shard0": 0,
         "xviews_shard1": 1,
+        "xviews_shard2": 2,
+        "provider_notifications": 1,
         "bookmarks_xviews2": 2,
-        "bookmarks_xviews2_campaigns": 2,
+        "bookmarks_xviews2_campaigns": 3,
         "xviews2": 2,
     }
     if group in three_way:
-        return 3, three_way[group]
+        return 4, three_way[group]
     if group in {"xviews0", "xviews1"}:
         return 2, 1 if group == "xviews1" else 0
     return 1, 0
@@ -178,7 +181,7 @@ async def run_workers() -> None:
                 ("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)),
             ))
 
-        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "xviews_shard0", "xviews_shard1"}:
+        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "xviews_shard0", "xviews_shard1", "xviews_shard2", "provider_notifications"}:
             from .x_views_delivery import x_views_delivery_worker
 
             shard_count, shard_index = _xviews_shard_config(group)
