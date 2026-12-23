@@ -7065,10 +7065,11 @@ async def x_bookmarks_confirm(call: CallbackQuery):
         _pending_x_bookmarks.pop(telegram_id, None)
         await call.message.edit_text(
             "<code>𝕏 Bookmarks Order Already Processing</code>\\n\\n"
-            "You already have an active Bookmarks order for this post, or the previous order still has bookmarks remaining.\\n\\n"
+            "Your existing X Bookmarks order for this post is still Processing or has bookmarks remaining.\\n\\n"
             "Please wait until that order is completed before placing another X Bookmarks order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
         await call.answer("Existing X Bookmarks order is still active.")
         return
@@ -7586,10 +7587,11 @@ async def x_likes_confirm(call: CallbackQuery):
         _pending_x_likes.pop(telegram_id, None)
         await call.message.edit_text(
             "<code>𝕏 Likes Order Already Processing</code>\\n\\n"
-            "You already have an active Likes order for this post, or the previous order still has likes remaining.\\n\\n"
+            "Your existing X Likes order for this post is still Processing or has likes remaining.\\n\\n"
             "Please wait until that order is completed before placing another X Likes order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
         await call.answer("Existing X Likes order is still active.")
         return
@@ -8130,10 +8132,11 @@ async def x_repost_confirm(call: CallbackQuery):
         _pending_x_reposts.pop(telegram_id, None)
         await call.message.edit_text(
             "<code>𝕏 Repost Order Already Processing</code>\\n\\n"
-            "You already have an active Repost order for this post, or the previous order still has reposts remaining.\\n\\n"
+            "Your existing X Repost order for this post is still Processing or has reposts remaining.\\n\\n"
             "Please wait until that order is completed before placing another X Repost order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
         await call.answer("Existing X Repost order is still active.")
         return
@@ -8868,10 +8871,11 @@ async def x_views_confirm(call: CallbackQuery):
         await _delete_durable_x_views_state(telegram_id)
         await call.message.edit_text(
             "<code>𝕏 Views Order Already Processing</code>\\n\\n"
-            "You already have an active order for this post, or the previous order still has views remaining.\\n\\n"
+            "Your existing X Views order for this post is still Processing or has views remaining.\\n\\n"
             "Please wait until that order is completed before placing another X Views order.\\n\\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
         await call.answer("Existing X Views order is still active.")
         return
