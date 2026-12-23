@@ -53,7 +53,17 @@ class OwletClient:
             raise OwletError("Owlet API request failed. Check provider availability and try again.", uncertain=True) from exc
 
         if isinstance(data, dict) and data.get("error"):
+            if action == "cancel":
+                logger.warning(
+                    "[OWLET] Cancel API rejected request: order_ids=%s error=%s",
+                    str(params.get("orders") or "")[:500], str(data["error"])[:500],
+                )
             raise OwletError(str(data["error"])[:500])
+        if action == "cancel":
+            logger.info(
+                "[OWLET] Cancel API response received: order_ids=%s response=%s",
+                str(params.get("orders") or "")[:500], repr(data)[:700],
+            )
         return data
 
     async def services(self):

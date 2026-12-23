@@ -2335,6 +2335,29 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             )
             return
 
+        # The cancel endpoint returned an accepted result. Record this explicitly
+        # and alert every configured Super Admin before checking final provider status.
+        logger.info(
+            "[X_VIEWS] Owlet received cancellation request: order=%s owlet_order_id=%s requested_by=%s",
+            order_id[:8], provider_order_id, call.from_user.id,
+        )
+        admin_alert = (
+            "<b>Owlet Received Cancellation Request</b>\n\n"
+            f"<b>Noyra Order:</b> <code>{html.escape(order_id[:8].upper())}</code>\n"
+            f"<b>Owlet Order:</b> <code>{html.escape(provider_order_id)}</code>\n"
+            f"<b>Quantity:</b> <code>{int(order.get('quantity') or 0):,} views</code>\n"
+            f"<b>Credits held:</b> <code>{int(order.get('credits') or 0):,}</code>\n\n"
+            "Owlet accepted the cancellation request. Final cancellation is still pending provider status confirmation; no refund has been issued yet."
+        )
+        for admin_id in sorted(get_settings().super_admin_ids):
+            try:
+                await call.bot.send_message(int(admin_id), admin_alert, parse_mode=ParseMode.HTML)
+            except Exception:
+                logger.exception(
+                    "[X_VIEWS] Could not send Owlet cancellation-request alert to Super Admin %s for order %s",
+                    admin_id, order_id[:8],
+                )
+
         try:
             fresh = await owlet_client.order_status(provider_order_id)
         except OwletError:
