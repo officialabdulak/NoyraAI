@@ -208,8 +208,8 @@ async def list_orders(telegram_id: int, *, limit: int = 20) -> list[dict]:
 
 def _notification_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton( text="My Orders", callback_data="xbookmarks:orders"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Orders", callback_data="xbookmarks:orders"),
     ]])
 
 
