@@ -5420,6 +5420,7 @@ async def _show_gas_wallet_admin(call: CallbackQuery) -> None:
             *non_evm_rows,
             *non_evm_probe_rows,
             [InlineKeyboardButton(style="success",  text=("Lock TRON Mainnet Broadcasts" if settings.GAS_TRON_MAINNET_BROADCAST_ENABLED else "Enable TRON Mainnet Broadcasts"), callback_data="reply_admin:gas_tron_mainnet_toggle")],
+            [InlineKeyboardButton(style="success",  text=("Lock All Mainnet Broadcasts" if settings.GAS_MAINNET_BROADCAST_ENABLED else "Enable All Mainnet Broadcasts"), callback_data="reply_admin:gas_mainnet_broadcast_toggle")],
             [InlineKeyboardButton(style="success",  text=("Disable zkSync Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "zksync", "mainnet") else "Enable zkSync Mainnet"), callback_data="reply_admin:gas_zksync_mainnet_toggle")],
             [InlineKeyboardButton(style="success",  text=("Disable Aptos Mainnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "mainnet") else "Enable Aptos Mainnet"), callback_data="reply_admin:gas_aptos_mainnet_toggle")],
             [InlineKeyboardButton(style="success",  text=("Disable Aptos Testnet" if gas_readiness.is_unlocked(gas_readiness.cached_state(), "aptos", "testnet") else "Enable Aptos Testnet"), callback_data="reply_admin:gas_aptos_testnet_toggle")],
@@ -5633,6 +5634,57 @@ async def admin_gas_multichain_wallet_key(call: CallbackQuery):
         parse_mode=ParseMode.HTML,
     )
     await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_mainnet_broadcast_toggle")
+async def admin_gas_mainnet_broadcast_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin" or not gas_readiness.is_super_admin(call.from_user.id):
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if not call.message or call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Use this control in your private Noyra chat.", show_alert=True)
+        return
+    currently_enabled = bool(get_settings().GAS_MAINNET_BROADCAST_ENABLED)
+    action = "LOCK" if currently_enabled else "UNLOCK"
+    warning = (
+        "This will permit real Mainnet transactions wherever the other purchase, wallet, "
+        "and network-readiness checks also allow them. It does not enable those separate controls."
+        if not currently_enabled else
+        "This will block the global Mainnet broadcast path again."
+    )
+    await _gas_edit_text(
+        call.message,
+        f"<b>{action} Global Mainnet Broadcasts?</b>\n\n"
+        f"{warning}\n\n"
+        "Only proceed if Mainnet wallet funding, network checks, and transaction handling have been verified.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text=f"Confirm {action} Mainnet Broadcasts", callback_data="reply_admin:gas_mainnet_broadcast_confirm")],
+            [InlineKeyboardButton(style="success", text="Cancel", callback_data="reply_admin:gas_wallets")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "reply_admin:gas_mainnet_broadcast_confirm")
+async def admin_gas_mainnet_broadcast_confirm(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin" or not gas_readiness.is_super_admin(call.from_user.id):
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if not call.message or call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Use this control in your private Noyra chat.", show_alert=True)
+        return
+    current = bool(get_settings().GAS_MAINNET_BROADCAST_ENABLED)
+    try:
+        await secure_config.set_encrypted_setting("GAS_MAINNET_BROADCAST_ENABLED", not current)
+        await _show_gas_wallet_admin(call)
+        await call.answer(
+            "Global Mainnet broadcasts unlocked." if not current else "Global Mainnet broadcasts locked.",
+            show_alert=True,
+        )
+    except Exception:
+        logger.exception("[GAS MAINNET] Global broadcast switch update failed.")
+        await call.answer("Could not update the encrypted Mainnet broadcast setting.", show_alert=True)
 
 
 @router.callback_query(F.data == "reply_admin:gas_tron_mainnet_toggle")
