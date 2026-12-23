@@ -478,8 +478,11 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
+_active_button_callbacks: set[tuple[int, int]] = set()
+
+
 class CallbackAcknowledgementMiddleware(BaseMiddleware):
-    """Acknowledge callback taps promptly, even when their handlers need DB work."""
+    """Highlight the tapped button before routing, without duplicate handler execution."""
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
         original_answer = event.answer
@@ -492,42 +495,88 @@ class CallbackAcknowledgementMiddleware(BaseMiddleware):
             answered = True
             return await original_answer(*args, **kwargs)
 
-        # Make handler-level call.answer() idempotent. Let the selected-button
-        # visual update happen first, then the handler can still show alert answers.
         try:
             object.__setattr__(event, "answer", answer_once)
         except Exception:
             logger.exception("Could not install idempotent callback acknowledgement")
             return await handler(event, data)
 
-        # Do not make an extra Telegram API edit before running the callback handler.
+        message = event.message
+        markup = getattr(message, "reply_markup", None) if message else None
+        callback_data = str(event.data or "")
+        selected = bool(
+            markup and callback_data and message
+            and any(
+                button.callback_data == callback_data
+                for row in markup.inline_keyboard
+                for button in row
+            )
+        )
+        lock_key = None
+        if selected:
+            lock_key = (int(message.chat.id), int(message.message_id))
+            # Ignore a second tap while this message is already navigating.
+            # This prevents two callbacks from editing the same screen at once.
+            if lock_key in _active_button_callbacks:
+                try:
+                    await answer_once("Please wait...")
+                except Exception:
+                    logger.debug("Could not acknowledge repeated button tap", exc_info=True)
+                return None
+            _active_button_callbacks.add(lock_key)
 
-        task = asyncio.create_task(handler(event, data))
-        done, _ = await asyncio.wait({task}, timeout=0.75)
-        if task in done:
-            try:
-                result = await task
-            except BaseException:
+        try:
+            if selected:
+                try:
+                    rows = []
+                    for row in markup.inline_keyboard:
+                        updated_row = []
+                        for button in row:
+                            if button.callback_data == callback_data:
+                                updated_row.append(button.model_copy(update={"style": "primary"}))
+                            elif button.callback_data:
+                                updated_row.append(button.model_copy(update={"style": button.style or "success"}))
+                            else:
+                                updated_row.append(button)
+                        rows.append(updated_row)
+
+                    updated_markup = markup.model_copy(update={"inline_keyboard": rows})
+                    # This markup-only edit must finish before navigation starts.
+                    await message.edit_reply_markup(reply_markup=updated_markup)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # A failed visual update must never prevent the original action.
+                    logger.debug("Could not update selected inline button style", exc_info=True)
+
+            task = asyncio.create_task(handler(event, data))
+            done, _ = await asyncio.wait({task}, timeout=0.75)
+            if task in done:
+                try:
+                    result = await task
+                except BaseException:
+                    if not answered:
+                        try:
+                            await answer_once()
+                        except Exception:
+                            logger.debug("Could not acknowledge failed callback", exc_info=True)
+                    raise
                 if not answered:
                     try:
                         await answer_once()
                     except Exception:
-                        logger.debug("Could not acknowledge failed callback", exc_info=True)
-                raise
+                        logger.debug("Could not acknowledge completed callback", exc_info=True)
+                return result
+
             if not answered:
                 try:
                     await answer_once()
                 except Exception:
-                    logger.debug("Could not acknowledge completed callback", exc_info=True)
-            return result
-
-        if not answered:
-            try:
-                await answer_once()
-            except Exception:
-                logger.debug("Could not acknowledge callback promptly", exc_info=True)
-        return await task
-
+                    logger.debug("Could not acknowledge callback promptly", exc_info=True)
+            return await task
+        finally:
+            if lock_key is not None:
+                _active_button_callbacks.discard(lock_key)
 
 
 # Keep well below Telegram's 4096-character message ceiling so HTML
