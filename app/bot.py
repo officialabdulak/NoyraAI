@@ -9357,7 +9357,9 @@ async def gas_reconciliation_worker(
                    FROM gas_purchase_quotes q
                    WHERE pt.gas_quote_id=q.id AND pt.purpose='gas_native'
                      AND pt.status='paid' AND pt.fulfilled_at IS NULL
-                     AND q.status='completed'"""
+                     AND q.status='completed'
+                     AND mod((hashtext(pt.id::text)::bigint + 2147483648), $1)=$2""",
+                shard_count, shard_id,
             )
             paid_orders = await pool().fetch(
                 """WITH candidates AS (
