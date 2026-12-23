@@ -4,6 +4,8 @@ import asyncio
 import logging
 import os
 
+from .memory_guard import memory_emergency_guard
+
 from aiogram import Bot
 
 from .config import get_settings
@@ -13,7 +15,6 @@ from .secure_config import load_encrypted_settings
 logger = logging.getLogger(__name__)
 
 WORKER_POOL_MAX_SIZE = 4
-MEMORY_LOG_INTERVAL_SECONDS = 300
 
 WORKER_START_OFFSETS = {
     "a_xviews0": {
@@ -45,28 +46,20 @@ async def _run_staggered_worker(name: str, coroutine_factory, delay_seconds: int
 
 
 async def _worker_memory_telemetry() -> None:
-    """Log process RSS and asyncpg pool occupancy without querying the database."""
+    """Log database pool occupancy without issuing database queries."""
     while True:
         try:
-            memory = {}
-            with open("/proc/self/status", encoding="utf-8") as status_file:
-                for line in status_file:
-                    if line.startswith(("VmRSS:", "VmHWM:")):
-                        key, value = line.split(":", 1)
-                        memory[key] = value.strip()
             db_pool = pool()
             logger.info(
-                "[WORKER_MEMORY] VmRSS=%s VmHWM=%s db_pool_size=%s db_pool_idle=%s",
-                memory.get("VmRSS", "unknown"),
-                memory.get("VmHWM", "unknown"),
+                "[WORKER_POOL] size=%s idle=%s",
                 db_pool.get_size(),
                 db_pool.get_idle_size(),
             )
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.warning("Worker memory telemetry failed", exc_info=True)
-        await asyncio.sleep(MEMORY_LOG_INTERVAL_SECONDS)
+            logger.warning("Worker pool telemetry failed", exc_info=True)
+        await asyncio.sleep(300)
 
 SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "provider_balance", "idle"}
 
@@ -202,8 +195,8 @@ async def run_workers() -> None:
             logger.info("Scheduled secondary worker: %s (startup offset=%ss)", name, delay)
 
         telemetry_task = asyncio.create_task(
-            _worker_memory_telemetry(),
-            name="noyra-worker-memory-telemetry",
+            memory_emergency_guard(tasks, service_name=f"worker:{group}"),
+            name="noyra-memory-emergency-guard",
         )
         logger.info("Noyra secondary worker group %s started (%s workers)", group, len(tasks))
         await asyncio.gather(*tasks)
