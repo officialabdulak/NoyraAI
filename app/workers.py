@@ -45,6 +45,22 @@ async def _run_staggered_worker(name: str, coroutine_factory, delay_seconds: int
     await coroutine_factory()
 
 
+async def _wait_for_workers(tasks: list[asyncio.Task]) -> None:
+    """Ignore deliberate task cancellations while still surfacing real worker failures."""
+    pending = set(tasks)
+    while pending:
+        done, pending = await asyncio.wait(
+            pending, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in done:
+            if task.cancelled():
+                logger.warning("Worker %s was intentionally stopped", task.get_name())
+                continue
+            error = task.exception()
+            if error is not None:
+                raise error
+
+
 async def _worker_memory_telemetry() -> None:
     """Log database pool occupancy without issuing database queries."""
     while True:
@@ -199,7 +215,7 @@ async def run_workers() -> None:
             name="noyra-memory-emergency-guard",
         )
         logger.info("Noyra secondary worker group %s started (%s workers)", group, len(tasks))
-        await asyncio.gather(*tasks)
+        await _wait_for_workers(tasks)
     finally:
         if telemetry_task is not None and not telemetry_task.done():
             telemetry_task.cancel()
