@@ -29,6 +29,7 @@ from . import likes as x_likes
 from . import repost as x_repost
 from .order_notification_replay import ensure_missed_alert_replay_jobs, missed_alert_replay_worker
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
+from .memory_guard import memory_emergency_guard
 
 
 settings = get_settings()
@@ -97,6 +98,7 @@ purchase_alert_task: asyncio.Task | None = None
 signup_alert_task: asyncio.Task | None = None
 feature_vote_task: asyncio.Task | None = None
 x_identity_task: asyncio.Task | None = None
+memory_guard_task: asyncio.Task | None = None
 
 # Temporarily pause Raid Reader while investigating NoyraAI memory restarts.
 RAID_READER_ENABLED = False
@@ -385,7 +387,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, command_registration_task, raid_reader_task, volboo_event_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, gas_reconciliation_task
+    global bot, polling_task, command_registration_task, raid_reader_task, volboo_event_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, gas_reconciliation_task, memory_guard_task
 
     logger.info("Starting Noyra AI...")
 
@@ -551,6 +553,15 @@ async def lifespan(app: FastAPI):
         feedback_prompt_worker(bot),
         name="noyra-feedback-prompts",
     )
+    memory_guard_task = asyncio.create_task(
+        memory_emergency_guard(
+            [missed_alert_replay_task, paystack_checkout_cleanup_task, gas_reconciliation_task,
+             volboo_event_task, purchase_alert_task, signup_alert_task, feature_vote_task,
+             command_registration_task, polling_task, feedback_prompt_task, raid_reader_task],
+            service_name="main-api",
+        ),
+        name="noyra-memory-emergency-guard",
+    )
 
     # X subscriber identity verification is temporarily paused to reduce paid X API usage.
     # Keep X account linking and subscriber allowance/billing workers running.
@@ -562,6 +573,16 @@ async def lifespan(app: FastAPI):
 
     finally:
         logger.info("Stopping Noyra AI...")
+
+        if memory_guard_task and not memory_guard_task.done():
+            memory_guard_task.cancel()
+            try:
+                await memory_guard_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Memory emergency guard stopped with an error")
+        memory_guard_task = None
 
         if polling_task and not polling_task.done():
             polling_task.cancel()
