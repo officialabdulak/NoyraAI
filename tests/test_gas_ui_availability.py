@@ -19,7 +19,10 @@ def test_paused_gas_worker_keeps_both_entry_points_behind_coming_soon(monkeypatc
         GAS_NATIVE_PURCHASES_ENABLED=True,
         GAS_NATIVE_PURCHASES_TESTNET_ONLY=True,
     ))
-    monkeypatch.setattr(bot_module, "role_for", lambda _telegram_id: _role("user"))
+    async def unexpected_role_lookup(_telegram_id):
+        raise AssertionError("paused Gas gate must alert before the Neon-backed role lookup")
+
+    monkeypatch.setattr(bot_module, "role_for", unexpected_role_lookup)
 
     for callback_data in ("gas:deposit", "gas:buy"):
         call = FakeCallback()
