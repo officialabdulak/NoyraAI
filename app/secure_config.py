@@ -154,6 +154,13 @@ async def load_encrypted_settings(
                 merged[setting_key] = environment_value
                 continue
 
+        # Keep the global Gas UI release switch operable from Railway.
+        # The remaining Gas purchase/network controls stay encrypted in Neon
+        # and are managed separately by Super Admin.
+        if setting_key == "GAS_WORKER_ENABLED" and environment_value in {"true", "false"}:
+            merged[setting_key] = environment_value == "true"
+            continue
+
         try:
             merged[setting_key] = _decrypt(
                 cipher,
