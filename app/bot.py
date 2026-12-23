@@ -17061,7 +17061,7 @@ async def link_batch_action(call: CallbackQuery):
         acknowledged = True
         initial_count = len((_pending_link_batches.get(key) or {}).get("links") or []) or 1
         await call.message.edit_text(
-            f"<b>Noyra is typing...</b>\n<code>░░░░░░░░░░ 0/{initial_count} · 0%</code>",
+            f"<b>Noyra is typing...</b>\n\n<code>░░░░░░░░░░ 0/{initial_count} · 0%</code>",
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
@@ -17206,7 +17206,7 @@ async def _typing_status_loop(status: Message, total: int, done: asyncio.Event) 
     frame = 0
     while not done.is_set():
         text = (
-            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\n"
+            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\n\n"
             f"<code>{'░' * 10} 0/{total} · 0%</code>"
         )
         try:
@@ -17237,7 +17237,7 @@ async def _progress_loop(
         filled = min(10, int((completed / total) * 10)) if total else 10
         bar = "█" * filled + "░" * (10 - filled)
         text = (
-            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\n"
+            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\n\n"
             f"<code>{bar} {completed}/{total} · {percent}%</code>"
         )
         if text != last_text:
@@ -18317,7 +18317,7 @@ async def _handle_link_batch(
 
         status = status_message or await message.bot.send_message(
             chat_id=message.chat.id,
-            text=f"<b>Noyra is typing...</b>\n<code>{'░' * 10} 0/{process_total} · 0%</code>",
+            text=f"<b>Noyra is typing...</b>\n\n<code>{'░' * 10} 0/{process_total} · 0%</code>",
             parse_mode=ParseMode.HTML,
         )
 
