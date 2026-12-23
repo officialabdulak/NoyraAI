@@ -54,7 +54,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
           <article className="ticket" id="gas-receipt">
         <header className="ticket-brands">
           <div className="brand-left">
-            {logoDataUrl ? <img key={logoDataUrl} className="noyra-logo" src={logoDataUrl} alt="Noyra AI logo" /> : <span className="noyra-fallback">N</span>}
+            <span className="noyra-logo-card">{logoDataUrl ? <img key={logoDataUrl} className="noyra-logo" src={logoDataUrl} alt="Noyra AI logo" /> : <span className="noyra-fallback">N</span>}</span>
             <div className="brand-copy"><strong>Noyra AI</strong><span>PAYMENTS &amp; DIGITAL SERVICES</span></div>
           </div>
           <div className="brand-right">
