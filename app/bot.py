@@ -17090,8 +17090,6 @@ async def link_batch_action(call: CallbackQuery):
         if entry.get("status") == "processing":
             if not acknowledged:
                 await call.answer("This batch is already being processed.", show_alert=True)
-            else:
-                await call.message.edit_text("This batch is already being processed.")
             return
         if action == "cancel":
             _pending_link_batches.pop(key, None)
