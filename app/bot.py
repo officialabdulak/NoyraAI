@@ -9305,7 +9305,7 @@ async def _notify_gas_purchase_buyer(
     try:
         balance = await gas_service.get_balance(telegram_id)
         receipt_token = await get_or_create_receipt_token(quote_id, balance)
-        receipt_url = f"https://noyra-gas-receipt-web-production.up.railway.app/r/{receipt_token}"
+        receipt_url = f"https://receipts.trenchalphadao.xyz/r/{receipt_token}"
         receipt_text = _gas_purchase_complete_message(quote, balance, receipt_url)
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
