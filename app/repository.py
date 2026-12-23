@@ -660,7 +660,10 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
     )"""
     completed_filter = """status IN ('completed','complete','success','successful','finished') AND NOT """ + slow_incomplete_filter
     failed_filter = """status IN ('rejected','failed','refunded','cancelled','canceled')"""
-    processing_filter = """status IN ('submitting','pending','processing','checking','in_progress','in progress','partial','queued','awaiting') OR (status NOT IN ('rejected','failed','refunded','cancelled','canceled') AND """ + slow_incomplete_filter + """)"
+    processing_filter = (
+        "status IN ('submitting','pending','processing','checking','in_progress','in progress','partial','queued','awaiting') OR "
+        "(status NOT IN ('rejected','failed','refunded','cancelled','canceled') AND " + slow_incomplete_filter + ")"
+    )
 
     summary = await pool().fetchrow(
         f"""SELECT COUNT(*) FILTER (WHERE {non_refunded_filter}) AS orders,
