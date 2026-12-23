@@ -698,18 +698,13 @@ class CallbackAcknowledgementMiddleware(BaseMiddleware):
             answered = True
             return await original_answer(*args, **kwargs)
 
-        # Make handler-level call.answer() idempotent: acknowledge immediately
-        # before the selected-button visual update and handler work.
+        # Make handler-level call.answer() idempotent. Let the selected-button
+        # visual update happen first, then the handler can still show alert answers.
         try:
             object.__setattr__(event, "answer", answer_once)
         except Exception:
             logger.exception("Could not install idempotent callback acknowledgement")
             return await handler(event, data)
-
-        try:
-            await answer_once()
-        except Exception:
-            logger.debug("Could not acknowledge callback before selection update", exc_info=True)
 
         # Keep the original green keyboard, but turn only the tapped button blue
         # before the handler edits/replaces the screen. Other buttons stay green.
