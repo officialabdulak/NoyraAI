@@ -17126,6 +17126,10 @@ async def link_batch_action(call: CallbackQuery):
         await _show_link_batch_review(entry, call.message)
         return
 
+    typing_done = asyncio.Event()
+    typing_task = asyncio.create_task(
+        _typing_status_loop(call.message, max(1, len(entry["links"])), typing_done)
+    )
     try:
         # Run authoritative validation inside the batch handler; do not block
         # the Confirm response with a separate preflight and duplicate DB reads.
@@ -17136,6 +17140,8 @@ async def link_batch_action(call: CallbackQuery):
             links=list(entry["links"]),
             batch_balances_before=None,
             status_message=call.message,
+            typing_status_task=typing_task,
+            typing_status_done=typing_done,
             resume_after_restart=bool(entry.get("resume_after_restart")),
             durable_batch_key=key,
             durable_batch_entry=entry,
@@ -17185,6 +17191,33 @@ async def link_batch_action(call: CallbackQuery):
                 "I couldn't start this batch. Your links are still saved. Press Confirm to try again or Cancel to discard them.",
                 reply_markup=_link_batch_collection_keyboard(),
             )
+    finally:
+        typing_done.set()
+        if not typing_task.done():
+            try:
+                await typing_task
+            except asyncio.CancelledError:
+                pass
+
+
+async def _typing_status_loop(status: Message, total: int, done: asyncio.Event) -> None:
+    """Animate the compact typing status while backend validation is running."""
+    dots = (".", "..", "...")
+    frame = 0
+    while not done.is_set():
+        text = (
+            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\\n"
+            f"<code>{'░' * 10} 0/{total} · 0%</code>"
+        )
+        try:
+            await status.edit_text(text, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.debug("[BATCH] Initial typing-status edit failed", exc_info=True)
+        frame += 1
+        try:
+            await asyncio.wait_for(done.wait(), timeout=1.2)
+        except asyncio.TimeoutError:
+            pass
 
 
 async def _progress_loop(
@@ -18065,6 +18098,8 @@ async def _handle_link_batch(
     durable_batch_key: tuple[int, int] | None = None,
     durable_batch_entry: dict | None = None,
     status_message: Message | None = None,
+    typing_status_task: asyncio.Task | None = None,
+    typing_status_done: asyncio.Event | None = None,
 
 ) -> None:
 
@@ -18272,7 +18307,13 @@ async def _handle_link_batch(
 
         )
 
-
+        if typing_status_done is not None:
+            typing_status_done.set()
+        if typing_status_task is not None and not typing_status_task.done():
+            try:
+                await typing_status_task
+            except asyncio.CancelledError:
+                pass
 
         status = status_message or await message.bot.send_message(
             chat_id=message.chat.id,
