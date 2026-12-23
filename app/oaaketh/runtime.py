@@ -266,6 +266,7 @@ def _done_keyboard(session_id: int, done_count: int = 0) -> InlineKeyboardMarkup
         InlineKeyboardButton(
             text=f"DONE {int(done_count)}",
             callback_data=f"oaaketh:sessiondone:{int(session_id)}",
+            style="success",
         )
     ]])
 
