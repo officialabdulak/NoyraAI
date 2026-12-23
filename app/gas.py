@@ -413,7 +413,9 @@ class GasService:
                 return dict(updated)
 
 
-    async def claim_stale_reserved_purchase_quotes(self, limit: int = 10) -> list[dict[str, Any]]:
+    async def claim_stale_reserved_purchase_quotes(
+        self, limit: int = 10, *, shard_id: int = 0, shard_count: int = 1
+    ) -> list[dict[str, Any]]:
         """Claim old reservations that provably never reached transaction broadcast."""
         rows = await pool().fetch(
             """WITH candidates AS (
@@ -494,7 +496,9 @@ class GasService:
         )
         return dict(row) if row else None
 
-    async def claim_pending_purchase_quotes(self, limit: int = 10) -> list[dict[str, Any]]:
+    async def claim_pending_purchase_quotes(
+        self, limit: int = 10, *, shard_id: int = 0, shard_count: int = 1
+    ) -> list[dict[str, Any]]:
         rows = await pool().fetch(
             """WITH candidates AS (
                    SELECT id FROM gas_purchase_quotes
