@@ -372,6 +372,17 @@ async def _process_quick_order(bot, order: dict) -> None:
 
 async def _process_slow_order(bot, order: dict) -> None:
     order_id = str(order.get("id") or "")
+    # A Super Admin may safely cancel a legacy Slow Drip order only while
+    # it has no provider order ID. Route it through the existing refund and
+    # cancellation alert so reserved credits are restored exactly once.
+    if (
+        str(order.get("status") or "").strip().lower() in {"cancelled", "canceled"}
+        and not str(order.get("provider_order_id") or "").strip()
+    ):
+        await _notify_failed_order(
+            bot, order, reason="Manually cancelled: no live provider order was found."
+        )
+        return
     state = order.get("delivery_state") or {}
     if isinstance(state, str):
         import json
