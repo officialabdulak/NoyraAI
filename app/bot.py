@@ -5654,8 +5654,8 @@ async def admin_gas_mainnet_broadcast_toggle(call: CallbackQuery):
     )
     await _gas_edit_text(
         call.message,
-        f"<b>{action} Global Mainnet Broadcasts?</b>\\n\\n"
-        f"{warning}\\n\\n"
+        f"<b>{action} Global Mainnet Broadcasts?</b>\n\n"
+        f"{warning}\n\n"
         "Only proceed if Mainnet wallet funding, network checks, and transaction handling have been verified.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
