@@ -6054,10 +6054,6 @@ async def admin_payment_method_action_start(call: CallbackQuery):
     # the numeric method ID (for example, "3") instead of this workflow.
     _pending_admin_actions.pop(user_id, None)
     await _clear_admin_user_search_session(user_id)
-    await pool().execute(
-        "DELETE FROM durable_user_workflow_sessions WHERE telegram_id=$1 AND workflow_key='_pending_admin_actions'",
-        user_id,
-    )
     _pending_payment_method_action[user_id] = enabled
     await call.message.answer(
         "Send the payment method number to " + ("enable" if enabled else "disable") +
