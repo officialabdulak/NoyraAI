@@ -18,6 +18,10 @@ ALLOWED_TABLES = {
 class DuplicateActiveOrderError(ValueError):
     """Raised when this link already has unfinished work for the same service."""
 
+    def __init__(self, message: str, *, owner_telegram_id: int | None = None):
+        super().__init__(message)
+        self.owner_telegram_id = int(owner_telegram_id) if owner_telegram_id is not None else None
+
 
 def normalize_x_post_url(value: str) -> str:
     raw = str(value or "").strip()
@@ -62,7 +66,7 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
 
     if service == "views":
         query = f"""
-            SELECT id FROM {table}
+            SELECT id, telegram_id FROM {table}
             WHERE {url_expr} = {incoming_expr}
               AND (
                     lower(status) = ANY($2::text[])
@@ -88,7 +92,7 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
         """
     else:
         query = f"""
-            SELECT id FROM {table}
+            SELECT id, telegram_id FROM {table}
             WHERE {url_expr} = {incoming_expr}
               AND (
                     lower(status) = ANY($2::text[])
@@ -107,5 +111,6 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
 
     if duplicate:
         raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
+            "An order for this link is already active or still has remaining work.",
+            owner_telegram_id=duplicate["telegram_id"],
         )
