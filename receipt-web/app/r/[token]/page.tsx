@@ -34,6 +34,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
   const receipt: Receipt | undefined = payload?.receipt;
   if (!payload?.ok || !receipt) notFound();
 
+  // The cache-buster ensures an updated admin logo is picked up even on an older receipt URL.
   const brandingResponse = await fetch(`${apiBase}/gas/receipts/branding?v=${Date.now()}`, {
     cache: "no-store", headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
   }).catch(() => null);
@@ -44,74 +45,66 @@ export default async function ReceiptPage({ params }: { params: Promise<{ token:
   const networkLogo = networkBrand.slug ? `https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/${networkBrand.slug}/info/logo.png` : "";
   const date = new Date(receipt.completed_at);
   const dateLabel = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(date) + " UTC";
-  const delivered = amount(receipt.native_amount, receipt.asset);
 
   return (
-    <main className="receipt-page">
-      <div className="page-shell">
-        <header className="page-brand">
-          <div className="brand-lockup">
-            {logoDataUrl ? <img className="brand-logo" src={logoDataUrl} alt="Noyra AI" /> : <span className="brand-logo-fallback">N</span>}
-            <div><strong>NOYRA</strong><span>PAYMENTS &amp; DIGITAL SERVICES</span></div>
+    <main className="receipt-screen">
+      <div className="printer-slot" aria-hidden="true" />
+      <div className="ticket-feed">
+        <div className="ticket-feed-inner">
+          <article className="ticket" id="gas-receipt">
+        <header className="ticket-brands">
+          <div className="brand-left">
+            {logoDataUrl ? <img key={logoDataUrl} className="noyra-logo" src={logoDataUrl} alt="Noyra AI logo" /> : <span className="noyra-fallback">N</span>}
+            <div className="brand-copy"><strong>Noyra AI</strong><span>PAYMENTS &amp; DIGITAL SERVICES</span></div>
           </div>
-          <span className="secure-label">SECURE RECEIPT</span>
+          <div className="brand-right">
+            {networkLogo ? <img src={networkLogo} alt="" /> : <span className="network-fallback">{networkBrand.name.slice(0,1)}</span>}
+            <strong>{networkBrand.name}</strong>
+          </div>
         </header>
 
-        <section className="payment-heading">
-          <div className="success-mark" aria-label="Payment complete">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.3 4.2L19 7"/></svg>
-          </div>
-          <p className="eyebrow">PAYMENT COMPLETE{receipt.test_only ? " · TESTNET" : ""}</p>
-          <h1>Gas Delivered</h1>
-          <p className="delivered-amount">{delivered}</p>
-          <p className="completed-date">{dateLabel}</p>
+        <section className="ticket-summary">
+          <div className="summary-eyebrow">YOU RECEIVED</div>
+          <div className="amount">{amount(receipt.native_amount, receipt.asset)}</div>
+          <div className="ticket-date">{dateLabel}</div>
+          <div className="ticket-type">GAS PURCHASE RECEIPT{receipt.test_only ? " · TESTNET" : ""}</div>
         </section>
 
-        <article className="receipt-card" id="gas-receipt">
-          <div className="receipt-card-head">
-            <div><span className="eyebrow">NOYRA</span><h2>Transaction Receipt</h2></div>
-            <div className="network-pill">
-              {networkLogo ? <img src={networkLogo} alt="" /> : <span className="network-letter">{networkBrand.name.slice(0,1)}</span>}
-              <strong>{networkBrand.name}</strong>
-            </div>
-          </div>
-
-          <div className="receipt-status-row">
-            <span>Transaction status</span><strong><i/> Completed</strong>
-          </div>
-
-          <section className="receipt-section">
-            <h3>TRANSACTION DETAILS</h3>
-            <div className="receipt-row"><span>Gas delivered</span><strong>{delivered}</strong></div>
-            <div className="receipt-row"><span>Network</span><strong>{networkBrand.name}</strong></div>
-            <div className="receipt-row"><span>Recipient wallet</span><strong className="mono">{receipt.destination_address}</strong></div>
-            {receipt.actual_network_fee_native ? <div className="receipt-row"><span>Actual network fee</span><strong>{amount(receipt.actual_network_fee_native, receipt.asset)}</strong></div> : null}
-          </section>
-
-          <section className="receipt-section payment-breakdown">
-            <h3>PAYMENT SUMMARY</h3>
-            <div className="receipt-row"><span>Requested Gas</span><strong>{money(receipt.requested_usd)}</strong></div>
-            <div className="receipt-row"><span>Service fee</span><strong>{money(receipt.service_fee_usd)}</strong></div>
-            <div className="receipt-row"><span>Network fee</span><strong>{money(receipt.network_fee_usd)}</strong></div>
-            <div className="receipt-row total-row"><span>Total debited</span><strong>{money(receipt.total_debited_usd)}</strong></div>
-            <div className="receipt-row"><span>Remaining Gas balance</span><strong>{money(receipt.available_balance_usd)}</strong></div>
-          </section>
-
-          {receipt.tx_hash ? <section className="receipt-section transaction-reference">
-            <h3>TRANSACTION REFERENCE</h3>
-            <div className="hash-value mono">{receipt.tx_hash}</div>
-            {receipt.tx_url ? <a className="explorer-link" href={receipt.tx_url} target="_blank" rel="noreferrer">View transaction on explorer <span>↗</span></a> : null}
-          </section> : null}
-
-          <footer className="receipt-card-footer">
-            <span>Receipt generated by Noyra AI</span>
-            <span>Keep this receipt for your records.</span>
-          </footer>
-        </article>
-
-        <PrintButton />
-        <p className="page-footnote">This is a digital confirmation of your completed Noyra Gas purchase.</p>
+        <section className="ticket-details">
+          <div className="detail-section-title">TRANSACTION DETAILS</div>
+          <div className="ticket-field"><span>Type</span><strong>Native Gas Purchase</strong></div>
+          <div className="ticket-field"><span>Status</span><strong className="status-complete">Completed</strong></div>
+          <div className="ticket-field"><span>Delivered</span><strong>{amount(receipt.native_amount, receipt.asset)}</strong></div>
+          <div className="ticket-field"><span>Network</span><strong>{networkBrand.name}</strong></div>
+          <div className="ticket-field"><span>Recipient's Wallet</span><strong className="mono">{receipt.destination_address}</strong></div>
+          {receipt.actual_network_fee_native ? <div className="ticket-field"><span>Actual Network Fee</span><strong>{amount(receipt.actual_network_fee_native, receipt.asset)}</strong></div> : null}
+          <div className="detail-section-title financial-title">PAYMENT SUMMARY</div>
+          <div className="ticket-field"><span>Requested Gas</span><strong>{money(receipt.requested_usd)}</strong></div>
+          <div className="ticket-field"><span>Service Fee</span><strong>{money(receipt.service_fee_usd)}</strong></div>
+          <div className="ticket-field"><span>Network Fee (USD)</span><strong>{money(receipt.network_fee_usd)}</strong></div>
+          <div className="ticket-field ticket-total"><span>Total Debited</span><strong>{money(receipt.total_debited_usd)} USD</strong></div>
+          <div className="ticket-field"><span>Available Gas Balance</span><strong>{money(receipt.available_balance_usd)} USD</strong></div>
+          {receipt.tx_hash ? <div className="ticket-field ticket-hash"><span>Transaction Hash</span><strong className="mono">{receipt.tx_hash}</strong></div> : null}
+          <div className="ticket-field"><span>Receipt Date</span><strong>{dateLabel}</strong></div>
+        </section>
+        <div className="ticket-bottom">
+          {receipt.tx_url ? <a href={receipt.tx_url} target="_blank" rel="noreferrer">View on block explorer</a> : <span>Verified Noyra AI transaction record</span>}
+          <p>THANK YOU FOR USING NOYRA AI</p>
+          <small>Keep this receipt for your records.</small>
+        </div>
+          </article>
+        </div>
       </div>
+      <PrintButton receipt={{
+        logo: logoDataUrl, network: networkBrand.name, asset: receipt.asset,
+        delivered: amount(receipt.native_amount, receipt.asset), date: dateLabel,
+        status: "Completed", recipient: receipt.destination_address,
+        actualFee: receipt.actual_network_fee_native ? amount(receipt.actual_network_fee_native, receipt.asset) : "",
+        requested: money(receipt.requested_usd), serviceFee: money(receipt.service_fee_usd),
+        networkFee: money(receipt.network_fee_usd), total: money(receipt.total_debited_usd),
+        balance: money(receipt.available_balance_usd), hash: receipt.tx_hash,
+        testnet: receipt.test_only,
+      }} />
     </main>
   );
 }
