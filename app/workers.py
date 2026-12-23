@@ -92,7 +92,7 @@ async def _worker_memory_telemetry() -> None:
             logger.warning("Worker pool telemetry failed", exc_info=True)
         await asyncio.sleep(300)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "provider_balance", "provider_notifications", "bookmarks_xviews2_campaigns", "idle"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "provider_balance", "provider_notifications", "idle"}
 
 
 def _worker_group() -> str:
@@ -111,6 +111,7 @@ def _xviews_shard_config(group: str) -> tuple[int, int]:
         "a_xviews0": 0,
         "b2_xviews1": 1,
         "bookmarks_xviews2": 2,
+        "bookmarks_xviews2_campaigns": 2,
         "xviews2": 2,
     }
     if group in three_way:
@@ -141,7 +142,7 @@ async def run_workers() -> None:
 
         # Import and initialize only the modules required by this replica.
         # This keeps isolated worker processes from loading unrelated services.
-        if group in {"all", "a", "a_xviews0", "provider_notifications"}:
+        if group in {"all", "a", "a_xviews0"}:
             from . import subscriptions
             from .notifications import notification_worker, subscriber_allowance_reset_worker
             from .trial_credits import trial_expiry_worker
@@ -161,7 +162,21 @@ async def run_workers() -> None:
                 ("noyra-engage-broadcast", lambda: noyra_engage_broadcast_worker(bot)),
             ))
 
-        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2"}:
+        if group == "provider_notifications":
+            from . import subscriptions
+            from .notifications import notification_worker, subscriber_allowance_reset_worker
+            from .trial_credits import trial_expiry_worker
+            from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
+
+            await subscriptions.ensure_schema()
+            await ensure_referral_campaign_schema()
+            workers.extend((
+                ("noyra-random-notifications", lambda: notification_worker(bot)),
+                ("noyra-trial-credit-expiry", lambda: trial_expiry_worker(bot)),
+                ("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)),
+            ))
+
+        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns"}:
             from .x_views_delivery import x_views_delivery_worker
 
             shard_count, shard_index = _xviews_shard_config(group)
