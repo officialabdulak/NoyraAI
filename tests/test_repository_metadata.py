@@ -109,3 +109,31 @@ def test_x_boost_service_admin_analytics_uses_only_supported_tables(monkeypatch)
 
     with pytest.raises(ValueError):
         asyncio.run(repository.get_x_boost_service_admin_analytics("followers"))
+
+
+def test_x_views_worker_order_scans_do_not_fetch_provider_response(monkeypatch):
+    import asyncio
+
+    from app import repository
+
+    class FakePool:
+        def __init__(self):
+            self.queries = []
+
+        async def fetch(self, query, *args):
+            self.queries.append(query)
+            return []
+
+    fake_pool = FakePool()
+    monkeypatch.setattr(repository, "pool", lambda: fake_pool)
+
+    async def run_scans():
+        await repository.list_owlet_quick_orders_for_rss_recovery()
+        await repository.list_x_views_orders_needing_sync()
+        await repository.list_active_slow_x_views_orders()
+
+    asyncio.run(run_scans())
+
+    assert len(fake_pool.queries) == 3
+    for query in fake_pool.queries:
+        assert "provider_response" not in query
