@@ -1,5 +1,6 @@
 from __future__ import annotations
 from .credit_pricing import x_views_credits_per_1000
+from .order_dedup import reject_duplicate_active_order, DuplicateActiveOrderError
 
 
 
@@ -4137,6 +4138,8 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
             if existing:
                 # A reservation ID is single-use. Never let a retried callback submit the same provider order again.
                 return None if int(existing["telegram_id"]) == telegram_id else None
+
+            await reject_duplicate_active_order(conn, service="views", post_url=post_url)
 
             await conn.execute(
                 """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)

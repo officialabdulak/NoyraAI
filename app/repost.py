@@ -8,6 +8,7 @@ import uuid
 from . import repository
 from .db import pool
 from .credit_pricing import x_service_credits_per_unit
+from .order_dedup import reject_duplicate_active_order, DuplicateActiveOrderError
 from .rss import RssError, rss_client
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -77,6 +78,7 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
             )
             if existing:
                 return None
+            await reject_duplicate_active_order(conn, service="reposts", post_url=post_url)
             await conn.execute(
                 """INSERT INTO credit_accounts(telegram_id,balance,purchased_balance,giftable_balance,updated_at)
                    VALUES($1,0,0,0,NOW()) ON CONFLICT(telegram_id) DO NOTHING""",
