@@ -95,8 +95,8 @@ def _is_batch_complete(status: str, payload: dict) -> bool:
 
 def _completion_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="Buy 𝕏 Views", callback_data="xviews:open"),
-        InlineKeyboardButton( text="My Orders", callback_data="xviews:orders"),
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Orders", callback_data="xviews:orders"),
     ]])
 
 
@@ -123,8 +123,8 @@ async def _edit_original_order_status(
         body, chat_id=chat_id, message_id=message_id,
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton( text="Buy 𝕏 Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
         ]]),
     )
 
@@ -312,8 +312,8 @@ async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
         await bot.send_message(
             telegram_id, body, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton( text="Buy 𝕏 Views", callback_data="xviews:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
             ]]),
         )
     except Exception:
