@@ -26,8 +26,8 @@ async def send_x_views_bonus_notice(bot, telegram_id: int, credits: int, days: i
     """Send the standard X Views bonus notification for launch grants and admin regifts."""
     bot = BlockedUserCleanupBot(bot)
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="Buy 𝕏 Views", callback_data="xviews:open"),
-        InlineKeyboardButton( text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
     ]])
     await bot.send_message(
         int(telegram_id),
@@ -57,8 +57,8 @@ async def send_generation_resumed_broadcast(bot) -> dict[str, int]:
         "Thank you for your patience."
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton( text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
     ]])
     for row in users:
         telegram_id = int(row["telegram_id"])
@@ -123,8 +123,8 @@ async def send_maintenance_broadcast(bot, *, enabled: bool) -> dict[str, int]:
             "Thank you for your patience."
         )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton( text="My Persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open"),
     ]])
     sent = failed = skipped = 0
     for row in users:
@@ -160,8 +160,8 @@ async def send_maintenance_broadcast(bot, *, enabled: bool) -> dict[str, int]:
 
 def _keyboard(*, second_label: str, second_callback: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton( text=second_label, callback_data=second_callback),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text=second_label, callback_data=second_callback),
     ]])
 
 
@@ -342,8 +342,8 @@ async def _views_recap_data(telegram_id: int, *, day=None) -> tuple[int, int]:
 
 def _views_recap_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton( text="Buy 𝕏 Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
     ]])
 
 
@@ -653,8 +653,8 @@ def _credit_bonus_campaign_message() -> str:
 
 def _credit_bonus_campaign_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="Purchase Credit", callback_data="credits:amounts"),
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="Purchase Credit", callback_data="credits:amounts"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
     ]])
 
 
@@ -880,8 +880,8 @@ async def _run_x_views_bonus_campaign(bot, now: datetime) -> None:
         now, initial_period,
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="Buy 𝕏 Views", callback_data="xviews:open"),
-        InlineKeyboardButton( text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
     ]])
     for row in initial_users:
         telegram_id = int(row["telegram_id"])
@@ -1076,8 +1076,8 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
             deadline,
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton( text="Buy 𝕏 Views", callback_data="xviews:open"),
-            InlineKeyboardButton( text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
         ]])
         bot = BlockedUserCleanupBot(bot)
         sent = failed = skipped = 0
@@ -1147,8 +1147,8 @@ async def _run_x_views_bonus_expiry_notice(bot, now: datetime) -> None:
         now,
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton( text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
     ]])
     bot = BlockedUserCleanupBot(bot)
     sent = failed = skipped = 0
@@ -1399,8 +1399,8 @@ async def _send_subscriber_allowance_catchup(bot) -> dict[str, int]:
         today,
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-        InlineKeyboardButton( text="My persona", callback_data="user_persona:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My persona", callback_data="user_persona:open"),
     ]])
     sent = failed = skipped = 0
     for row in subscribers:
@@ -1508,8 +1508,8 @@ async def subscriber_allowance_reset_worker(bot) -> None:
             )
             sent = failed = skipped = 0
             keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton( text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton( text="My persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My persona", callback_data="user_persona:open"),
             ]])
             for row in subscribers:
                 telegram_id = int(row["telegram_id"])
