@@ -2278,11 +2278,11 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             return
         if action == "cancel_confirm":
             await call.message.edit_text(
-                "<b>Confirm X Views Cancellation</b>\\n\\n"
-                f"Order: <code>{html.escape(order_id[:8].upper())}</code>\\n"
-                f"Owlet ID: <code>{html.escape(provider_order_id)}</code>\\n"
-                f"Quantity: <code>{int(order.get('quantity') or 0):,} views</code>\\n"
-                f"Credits: <code>{int(order.get('credits') or 0):,}</code>\\n\\n"
+                "<b>Confirm X Views Cancellation</b>\n\n"
+                f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
+                f"Owlet ID: <code>{html.escape(provider_order_id)}</code>\n"
+                f"Quantity: <code>{int(order.get('quantity') or 0):,} views</code>\n"
+                f"Credits: <code>{int(order.get('credits') or 0):,}</code>\n\n"
                 "Noyra will request cancellation from Owlet. Credits will only be refunded after Owlet confirms cancellation.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -2298,8 +2298,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             response = await owlet_client.cancel_orders([provider_order_id])
         except OwletError as exc:
             await call.message.edit_text(
-                "<b>Owlet cancellation request failed.</b>\\n\\n"
-                f"{html.escape(str(exc))}\\n\\n"
+                "<b>Owlet cancellation request failed.</b>\n\n"
+                f"{html.escape(str(exc))}\n\n"
                 "The order remains Processing and credits remain reserved.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -2325,8 +2325,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         if not accepted:
             detail = str(cancel_error or cancel_result or response or "Owlet did not confirm the cancellation request")
             await call.message.edit_text(
-                "<b>Owlet could not cancel this order.</b>\\n\\n"
-                f"{html.escape(detail)[:700]}\\n\\n"
+                "<b>Owlet could not cancel this order.</b>\n\n"
+                f"{html.escape(detail)[:700]}\n\n"
                 "The order remains Processing. No credits were refunded.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -2361,8 +2361,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 else "The order is cancelled. The refund needs manual review; no refund confirmation was sent."
             )
             await call.message.edit_text(
-                "<b>Owlet Cancellation Confirmed</b>\\n\\n"
-                f"Order: <code>{html.escape(order_id[:8].upper())}</code>\\n"
+                "<b>Owlet Cancellation Confirmed</b>\n\n"
+                f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
                 f"{html.escape(refunded_text)}",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -2379,9 +2379,9 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 order_id, status="processing", provider_response=fresh,
             )
         await call.message.edit_text(
-            "<b>Cancellation Request Accepted</b>\\n\\n"
-            f"Order: <code>{html.escape(order_id[:8].upper())}</code>\\n"
-            "Owlet accepted the request, but its status is still active. Noyra will keep checking.\\n\\n"
+            "<b>Cancellation Request Accepted</b>\n\n"
+            f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
+            "Owlet accepted the request, but its status is still active. Noyra will keep checking.\n\n"
             "<b>No credits have been refunded yet.</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
