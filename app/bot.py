@@ -7063,7 +7063,14 @@ async def x_bookmarks_confirm(call: CallbackQuery):
         )
     except x_bookmarks.DuplicateActiveOrderError:
         _pending_x_bookmarks.pop(telegram_id, None)
-        await call.answer("This tweet already has an active X Bookmarks order or remaining bookmarks. Wait until it finishes before ordering again.", show_alert=True)
+        await call.message.edit_text(
+            "<code>𝕏 Bookmarks Order Already Processing</code>\\n\\n"
+            "You already have an active Bookmarks order for this post, or the previous order still has bookmarks remaining.\\n\\n"
+            "Please wait until that order is completed before placing another X Bookmarks order.\\n\\n"
+            "Your credits were not deducted for this attempt.",
+            parse_mode=ParseMode.HTML,
+        )
+        await call.answer("Existing X Bookmarks order is still active.")
         return
     except Exception:
         logger.exception("[X_BOOKMARKS] Could not reserve credits for user %s", telegram_id)
@@ -7577,7 +7584,14 @@ async def x_likes_confirm(call: CallbackQuery):
         )
     except x_likes.DuplicateActiveOrderError:
         _pending_x_likes.pop(telegram_id, None)
-        await call.answer("This tweet already has an active X Likes order or remaining likes. Wait until it finishes before ordering again.", show_alert=True)
+        await call.message.edit_text(
+            "<code>𝕏 Likes Order Already Processing</code>\\n\\n"
+            "You already have an active Likes order for this post, or the previous order still has likes remaining.\\n\\n"
+            "Please wait until that order is completed before placing another X Likes order.\\n\\n"
+            "Your credits were not deducted for this attempt.",
+            parse_mode=ParseMode.HTML,
+        )
+        await call.answer("Existing X Likes order is still active.")
         return
     except Exception:
         logger.exception("[X_LIKES] Could not reserve credits for user %s", telegram_id)
@@ -8114,7 +8128,14 @@ async def x_repost_confirm(call: CallbackQuery):
         )
     except x_repost.DuplicateActiveOrderError:
         _pending_x_reposts.pop(telegram_id, None)
-        await call.answer("This tweet already has an active X Repost order or remaining reposts. Wait until it finishes before ordering again.", show_alert=True)
+        await call.message.edit_text(
+            "<code>𝕏 Repost Order Already Processing</code>\\n\\n"
+            "You already have an active Repost order for this post, or the previous order still has reposts remaining.\\n\\n"
+            "Please wait until that order is completed before placing another X Repost order.\\n\\n"
+            "Your credits were not deducted for this attempt.",
+            parse_mode=ParseMode.HTML,
+        )
+        await call.answer("Existing X Repost order is still active.")
         return
     except Exception:
         logger.exception("[X_REPOST] Could not reserve credits for user %s", telegram_id)
@@ -8845,7 +8866,14 @@ async def x_views_confirm(call: CallbackQuery):
     except repository.DuplicateActiveOrderError:
         _pending_x_views.pop(telegram_id, None)
         await _delete_durable_x_views_state(telegram_id)
-        await call.answer("This tweet already has an active X Views order or remaining views. Wait until it finishes before ordering again.", show_alert=True)
+        await call.message.edit_text(
+            "<code>𝕏 Views Order Already Processing</code>\\n\\n"
+            "You already have an active order for this post, or the previous order still has views remaining.\\n\\n"
+            "Please wait until that order is completed before placing another X Views order.\\n\\n"
+            "Your credits were not deducted for this attempt.",
+            parse_mode=ParseMode.HTML,
+        )
+        await call.answer("Existing X Views order is still active.")
         return
     except Exception:
         logger.exception("[X_VIEWS] Could not reserve credits or create order")
