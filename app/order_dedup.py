@@ -75,7 +75,7 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
               AND (
                     lower(status) = ANY($2::text[])
                     OR (
-                        lower(status) NOT IN ($3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                        lower(status) NOT IN ('failed','rejected','refunded','cancelled','canceled')
                         AND (
                             CASE WHEN COALESCE(delivery_state->>'remaining_views','') ~ '^[0-9]+$'
                                  THEN (delivery_state->>'remaining_views')::bigint ELSE 0 END > 0
@@ -95,7 +95,7 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
             LIMIT 1
         """
         duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
+            query, normalized_url, list(ACTIVE_STATUSES)
         )
     else:
         query = f"""
