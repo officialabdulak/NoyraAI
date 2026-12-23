@@ -5865,14 +5865,14 @@ async def admin_gas_non_evm_probe(call: CallbackQuery):
             account_state = "Activated" if result["account_activated"] else "Not activated"
             await _gas_edit_text(
                 call.message,
-                "<b>TRON Mainnet diagnostics passed.</b>\\n\\n"
-                f"<b>Wallet:</b> <code>{address}</code>\\n"
-                f"<b>Account:</b> {account_state}\\n"
-                f"<b>Balance:</b> <code>{balance} TRX</code>\\n"
-                f"<b>Latest block:</b> <code>{height}</code>\\n"
-                f"<b>Free bandwidth:</b> <code>{free_bandwidth}</code>\\n"
-                f"<b>Staked bandwidth:</b> <code>{staked_bandwidth}</code>\\n"
-                f"<b>Bandwidth fee:</b> <code>{fee_text} SUN/byte</code>\\n\\n"
+                "<b>TRON Mainnet diagnostics passed.</b>\n\n"
+                f"<b>Wallet:</b> <code>{address}</code>\n"
+                f"<b>Account:</b> {account_state}\n"
+                f"<b>Balance:</b> <code>{balance} TRX</code>\n"
+                f"<b>Latest block:</b> <code>{height}</code>\n"
+                f"<b>Free bandwidth:</b> <code>{free_bandwidth}</code>\n"
+                f"<b>Staked bandwidth:</b> <code>{staked_bandwidth}</code>\n"
+                f"<b>Bandwidth fee:</b> <code>{fee_text} SUN/byte</code>\n\n"
                 "<b>Read-only test only.</b> No signing, broadcast, or user purchases.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
@@ -5881,7 +5881,7 @@ async def admin_gas_non_evm_probe(call: CallbackQuery):
             logger.warning("[GAS NETWORK] TRON mainnet wallet diagnostic failed (%s).", type(exc).__name__)
             await _gas_edit_text(
                 call.message,
-                "<b>TRON Mainnet diagnostic failed.</b>\\n\\nCheck the saved Mainnet wallet key or try again later. No transaction was signed or broadcast.",
+                "<b>TRON Mainnet diagnostic failed.</b>\n\nCheck the saved Mainnet wallet key or try again later. No transaction was signed or broadcast.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
             )
@@ -5893,7 +5893,7 @@ async def admin_gas_non_evm_probe(call: CallbackQuery):
         label = html.escape(str(result.get("network") or network.upper()))
         await _gas_edit_text(
             call.message,
-            f"<b>{label} RPC reachable.</b>\\n\\nLatest network height: <code>{height}</code>\\nRead-only check completed. No wallet key or funds were used.",
+            f"<b>{label} RPC reachable.</b>\n\nLatest network height: <code>{height}</code>\nRead-only check completed. No wallet key or funds were used.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
@@ -5901,7 +5901,7 @@ async def admin_gas_non_evm_probe(call: CallbackQuery):
         logger.warning("[GAS NETWORK] %s testnet RPC probe failed (%s).", network.upper(), type(exc).__name__)
         await _gas_edit_text(
             call.message,
-            f"<b>{network.upper()} Testnet RPC unavailable.</b>\\n\\nTry again later or configure a dedicated RPC provider.",
+            f"<b>{network.upper()} Testnet RPC unavailable.</b>\n\nTry again later or configure a dedicated RPC provider.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
         )
@@ -15376,7 +15376,7 @@ async def _handle_pending_admin_action(
         await _gas_answer(
             message,
             f"<b>{network.upper()} {environment.upper()} wallet saved encrypted.</b>\n\n"
-            f"{'Signer account ID' if network == 'near' else 'Public address'}: <code>{html.escape(account_id if network == 'near' else address)}</code>\\n"
+            f"{'Signer account ID' if network == 'near' else 'Public address'}: <code>{html.escape(account_id if network == 'near' else address)}</code>\n"
             "The private key is never displayed or logged. Mainnet broadcasts remain locked until explicitly approved.",
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("reply_admin:gas_wallets"),
@@ -17196,7 +17196,7 @@ async def _progress_loop(
         filled = min(10, int((completed / total) * 10)) if total else 10
         bar = "█" * filled + "░" * (10 - filled)
         text = (
-            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\\n"
+            f"<b>Noyra is typing{dots[frame % len(dots)]}</b>\n"
             f"<code>{bar} {completed}/{total} · {percent}%</code>"
         )
         if text != last_text:
@@ -18268,7 +18268,7 @@ async def _handle_link_batch(
 
         status = status_message or await message.bot.send_message(
             chat_id=message.chat.id,
-            text=f"<b>Noyra is typing...</b>\\n<code>{'░' * 10} 0/{process_total} · 0%</code>",
+            text=f"<b>Noyra is typing...</b>\n<code>{'░' * 10} 0/{process_total} · 0%</code>",
             parse_mode=ParseMode.HTML,
         )
 
