@@ -29,7 +29,7 @@ def normalize_x_post_url(value: str) -> str:
     if host in {"twitter.com", "www.twitter.com", "mobile.twitter.com", "www.x.com"}:
         host = "x.com"
     path = parsed.path.rstrip("/")
-    if host not in {"x.com"} or not path:
+    if host != "x.com" or not path:
         return raw.rstrip("/")
     return f"https://x.com{path}"
 
@@ -46,7 +46,10 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
     # Serialize simultaneous checkouts for this service/link, including orders
     # placed by different Telegram accounts and across all bot replicas.
     lock_key = f"noyra-x-order:{service}:{normalized_url}"
-    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", lock_key)
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        lock_key,
+    )
 
     # Compare canonical tweet paths: ignore tracking query strings/fragments,
     # trailing slashes, and the legacy twitter.com hostname.
@@ -55,41 +58,16 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
             split_part(split_part(lower(post_url), '?', 1), '#', 1),
             '^https?://(www\\.)?(twitter\\.com|mobile\\.twitter\\.com|x\\.com)', ''
         ),
-        '/+
-
-    if service == "views":
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
-        )
-    else:
-        duplicate = await conn.fetchrow(query, normalized_url, list(ACTIVE_STATUSES))
-
-    if duplicate:
-        raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
-        )
-, ''
+        '/+$', ''
     )"""
     incoming_expr = """regexp_replace(
         regexp_replace(
             split_part(split_part(lower($1), '?', 1), '#', 1),
             '^https?://(www\\.)?(twitter\\.com|mobile\\.twitter\\.com|x\\.com)', ''
         ),
-        '/+
-
-    if service == "views":
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
-        )
-    else:
-        duplicate = await conn.fetchrow(query, normalized_url, list(ACTIVE_STATUSES))
-
-    if duplicate:
-        raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
-        )
-, ''
+        '/+$', ''
     )"""
+
     if service == "views":
         query = f"""
             SELECT id FROM {table}
@@ -99,53 +77,14 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
                     OR (
                         lower(status) NOT IN ($3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                         AND (
-                            CASE WHEN COALESCE(delivery_state->>'remaining_views','') ~ '^[0-9]+
-
-    if service == "views":
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
-        )
-    else:
-        duplicate = await conn.fetchrow(query, normalized_url, list(ACTIVE_STATUSES))
-
-    if duplicate:
-        raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
-        )
-
+                            CASE WHEN COALESCE(delivery_state->>'remaining_views','') ~ '^[0-9]+$'
                                  THEN (delivery_state->>'remaining_views')::bigint ELSE 0 END > 0
-                            OR CASE WHEN COALESCE(provider_response->>'remains','') ~ '^[0-9]+
-
-    if service == "views":
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
-        )
-    else:
-        duplicate = await conn.fetchrow(query, normalized_url, list(ACTIVE_STATUSES))
-
-    if duplicate:
-        raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
-        )
-
+                            OR CASE WHEN COALESCE(provider_response->>'remains','') ~ '^[0-9]+$'
                                     THEN (provider_response->>'remains')::bigint ELSE 0 END > 0
                             OR (
                                 lower(COALESCE(delivery_type, 'quick')) = 'slow'
                                 AND GREATEST(
-                                    quantity - CASE WHEN COALESCE(delivery_state->>'completed_views','') ~ '^[0-9]+
-
-    if service == "views":
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
-        )
-    else:
-        duplicate = await conn.fetchrow(query, normalized_url, list(ACTIVE_STATUSES))
-
-    if duplicate:
-        raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
-        )
-
+                                    quantity - CASE WHEN COALESCE(delivery_state->>'completed_views','') ~ '^[0-9]+$'
                                                     THEN (delivery_state->>'completed_views')::bigint ELSE 0 END,
                                     0
                                 ) > 0
@@ -155,39 +94,23 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
               )
             LIMIT 1
         """
+        duplicate = await conn.fetchrow(
+            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
+        )
     else:
         query = f"""
             SELECT id FROM {table}
             WHERE {url_expr} = {incoming_expr}
               AND (
                     lower(status) = ANY($2::text[])
-                    OR (
-                        CASE WHEN COALESCE(provider_response->>'remains','') ~ '^[0-9]+
-
-    if service == "views":
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
-        )
-    else:
-        duplicate = await conn.fetchrow(query, normalized_url, list(ACTIVE_STATUSES))
-
-    if duplicate:
-        raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
-        )
-
-                             THEN (provider_response->>'remains')::bigint ELSE 0 END > 0
-                    )
+                    OR CASE WHEN COALESCE(provider_response->>'remains','') ~ '^[0-9]+$'
+                            THEN (provider_response->>'remains')::bigint ELSE 0 END > 0
               )
             LIMIT 1
         """
-
-    if service == "views":
         duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES), *TERMINAL_STATUSES
+            query, normalized_url, list(ACTIVE_STATUSES)
         )
-    else:
-        duplicate = await conn.fetchrow(query, normalized_url, list(ACTIVE_STATUSES))
 
     if duplicate:
         raise DuplicateActiveOrderError(
