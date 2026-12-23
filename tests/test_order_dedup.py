@@ -33,9 +33,9 @@ class FakeConnection:
 
 
 def test_duplicate_guard_uses_transaction_lock_and_blocks_active_order():
-    conn = FakeConnection(duplicate={"id": "existing-order"})
+    conn = FakeConnection(duplicate={"id": "existing-order", "telegram_id": 456})
 
-    with pytest.raises(DuplicateActiveOrderError):
+    with pytest.raises(DuplicateActiveOrderError) as error:
         asyncio.run(
             reject_duplicate_active_order(
                 conn,
@@ -43,6 +43,8 @@ def test_duplicate_guard_uses_transaction_lock_and_blocks_active_order():
                 post_url="https://x.com/user/status/123",
             )
         )
+
+    assert error.value.owner_telegram_id == 456
 
     assert "pg_advisory_xact_lock" in conn.execute_calls[0][0]
     query, args = conn.fetchrow_calls[0]
@@ -53,9 +55,9 @@ def test_duplicate_guard_uses_transaction_lock_and_blocks_active_order():
 
 
 def test_duplicate_guard_checks_remaining_views_and_uses_views_table():
-    conn = FakeConnection(duplicate={"id": "existing-order"})
+    conn = FakeConnection(duplicate={"id": "existing-order", "telegram_id": 456})
 
-    with pytest.raises(DuplicateActiveOrderError):
+    with pytest.raises(DuplicateActiveOrderError) as error:
         asyncio.run(
             reject_duplicate_active_order(
                 conn,
@@ -63,6 +65,8 @@ def test_duplicate_guard_checks_remaining_views_and_uses_views_table():
                 post_url="https://twitter.com/user/status/123",
             )
         )
+
+    assert error.value.owner_telegram_id == 456
 
     query, args = conn.fetchrow_calls[0]
     assert "x_views_orders" in query
