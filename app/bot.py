@@ -376,124 +376,24 @@ def _decode_workflow_session_state(raw):
 
 
 async def _restore_user_workflow_state(telegram_id: int) -> None:
-    """Restore isolated workflow rows, migrating the old combined snapshot once."""
-    telegram_id = int(telegram_id)
-    async with pool().acquire() as conn:
-        async with conn.transaction():
-            rows = await conn.fetch(
-                """SELECT workflow_key,state FROM durable_user_workflow_sessions
-                   WHERE telegram_id=$1""",
-                telegram_id,
-            )
-            stored = {
-                str(row["workflow_key"]): _decode_workflow_session_state(row["state"])
-                for row in rows
-            }
-
-            # The old combined row is a one-time migration source only. A
-            # permanent marker prevents deleted sessions being resurrected
-            # from that stale snapshot on later restarts.
-            if "__migration_complete__" not in stored:
-                legacy = _decode_workflow_payload(await conn.fetchval(
-                    "SELECT state FROM durable_user_workflows WHERE telegram_id=$1",
-                    telegram_id,
-                ))
-                for name in (*_DURABLE_WORKFLOW_DICTS, *_DURABLE_WORKFLOW_SETS):
-                    if name not in legacy:
-                        continue
-                    value = legacy[name]
-                    active = (
-                        value is not None and value != {} and value != []
-                        if name in _DURABLE_WORKFLOW_DICTS
-                        else bool(value)
-                    )
-                    if active:
-                        await conn.execute(
-                            """INSERT INTO durable_user_workflow_sessions
-                                 (telegram_id,workflow_key,state,updated_at)
-                               VALUES($1,$2,$3::jsonb,NOW())
-                               ON CONFLICT(telegram_id,workflow_key) DO NOTHING""",
-                            telegram_id, name, json.dumps(value, default=str),
-                        )
-                await conn.execute(
-                    """INSERT INTO durable_user_workflow_sessions
-                         (telegram_id,workflow_key,state,updated_at)
-                       VALUES($1,'__migration_complete__','true'::jsonb,NOW())
-                       ON CONFLICT(telegram_id,workflow_key) DO NOTHING""",
-                    telegram_id,
-                )
-                rows = await conn.fetch(
-                    """SELECT workflow_key,state FROM durable_user_workflow_sessions
-                       WHERE telegram_id=$1""",
-                    telegram_id,
-                )
-                stored = {
-                    str(row["workflow_key"]): _decode_workflow_session_state(row["state"])
-                    for row in rows
-                }
-
-    for name in _DURABLE_WORKFLOW_DICTS:
-        target = globals()[name]
-        value = stored.get(name)
-        if value is not None and value != {} and value != []:
-            target[telegram_id] = value
-        else:
-            target.pop(telegram_id, None)
-
-    for name in _DURABLE_WORKFLOW_SETS:
-        target = globals()[name]
-        if bool(stored.get(name)):
-            target.add(telegram_id)
-        else:
-            target.discard(telegram_id)
-
-    # The restored snapshot is already persisted; unchanged updates need no write.
-    _workflow_last_saved_payload[telegram_id] = _workflow_snapshot_json(telegram_id)
+    """Durable workflow restoration is disabled; prompts are process-local."""
+    return
 
 
 async def _restore_pending_admin_action(telegram_id: int) -> str | None:
-    """Restore a dedicated user-search prompt before consulting legacy workflow state."""
-    telegram_id = int(telegram_id)
-    dedicated = await pool().fetchval(
-        "SELECT action FROM admin_user_search_sessions WHERE telegram_id=$1",
-        telegram_id,
-    )
-    if dedicated in {"user_search", "user_suspend_search"}:
-        _pending_admin_actions[telegram_id] = str(dedicated)
-        return str(dedicated)
-    action = _pending_admin_actions.get(telegram_id)
-    if action:
-        return str(action)
-    raw = await pool().fetchval(
-        """SELECT state #>> '{}' FROM durable_user_workflow_sessions
-           WHERE telegram_id=$1 AND workflow_key='_pending_admin_actions'""",
-        telegram_id,
-    )
-    if raw:
-        action = str(raw)
-        _pending_admin_actions[telegram_id] = action
-        logger.info("[WORKFLOW] Restored pending admin action %s for user %s from its session row", action, telegram_id)
-        return action
-    return None
+    """Use only the in-memory prompt; never read a saved session from Postgres."""
+    action = _pending_admin_actions.get(int(telegram_id))
+    return str(action) if action else None
 
 
 async def _save_admin_user_search_session(telegram_id: int, action: str, prompt_message_id: int | None = None) -> None:
-    if action not in {"user_search", "user_suspend_search"}:
-        raise ValueError("Invalid admin user-search action.")
-    await pool().execute(
-        """INSERT INTO admin_user_search_sessions(telegram_id,action,prompt_message_id,updated_at)
-           VALUES($1,$2,$3,NOW())
-           ON CONFLICT(telegram_id) DO UPDATE
-           SET action=EXCLUDED.action,prompt_message_id=EXCLUDED.prompt_message_id,updated_at=NOW()""",
-        int(telegram_id), action, int(prompt_message_id) if prompt_message_id else None,
-    )
+    """Admin search prompts are process-local while durable sessions are disabled."""
+    return
 
 
 async def _clear_admin_user_search_session(telegram_id: int) -> None:
-    await pool().execute(
-        "DELETE FROM admin_user_search_sessions WHERE telegram_id=$1",
-        int(telegram_id),
-    )
+    """No persisted admin search session exists while session saving is disabled."""
+    return
 
 
 def _workflow_snapshot_json(telegram_id: int) -> str:
@@ -510,32 +410,8 @@ def _workflow_snapshot_json(telegram_id: int) -> str:
 
 
 async def _save_user_workflow_state(telegram_id: int) -> None:
-    """Checkpoint only when durable prompt state actually changed."""
-    telegram_id = int(telegram_id)
-    snapshot = _workflow_snapshot_json(telegram_id)
-    if _workflow_last_saved_payload.get(telegram_id) == snapshot:
-        return
-    payload = json.loads(snapshot)
-    workflow_names = [*_DURABLE_WORKFLOW_DICTS, *_DURABLE_WORKFLOW_SETS]
-    await pool().execute(
-        """WITH incoming AS (
-               SELECT key, value FROM jsonb_each($2::jsonb)
-           ), upserted AS (
-               INSERT INTO durable_user_workflow_sessions
-                   (telegram_id,workflow_key,state,updated_at)
-               SELECT $1,key,value,NOW() FROM incoming
-               ON CONFLICT(telegram_id,workflow_key) DO UPDATE
-               SET state=EXCLUDED.state,updated_at=NOW()
-               RETURNING workflow_key
-           )
-           DELETE FROM durable_user_workflow_sessions
-           WHERE telegram_id=$1
-             AND workflow_key=ANY($3::text[])
-             AND workflow_key NOT IN (SELECT workflow_key FROM upserted)""",
-        telegram_id, json.dumps(payload, default=str), workflow_names,
-    )
-    # Update the cache only after Neon confirms the checkpoint.
-    _workflow_last_saved_payload[telegram_id] = snapshot
+    """Durable workflow checkpointing is intentionally disabled."""
+    return
 
 
 def _has_active_durable_workflow(telegram_id: int) -> bool:
@@ -596,92 +472,10 @@ def _message_is_workflow_input(event: Message) -> bool:
 
 
 class PersistentUserWorkflowMiddleware(BaseMiddleware):
-    """Persist prompts without serializing ordinary navigation behind DB work."""
+    """Compatibility no-op: Telegram updates run without workflow DB sessions."""
 
     async def __call__(self, handler, event, data: dict):
-        user = getattr(event, "from_user", None)
-        if isinstance(event, CallbackQuery) and str(event.data or "").startswith("xlink:"):
-            return await handler(event, data)
-
-        if isinstance(event, Message) and event.text:
-            command = event.text.split(maxsplit=1)[0].split("@", 1)[0].lower()
-            if command == "/start" and len(event.text.split(maxsplit=1)) == 1:
-                return await handler(event, data)
-
-        # Do not restore or checkpoint workflow sessions for ordinary navigation.
-        # These commands and read-only callbacks have no dependency on prompt state.
-        if isinstance(event, CallbackQuery) and not _callback_changes_durable_workflow(event):
-            return await handler(event, data)
-        if isinstance(event, Message) and not _message_is_workflow_input(event):
-            return await handler(event, data)
-
-        telegram_id = int(user.id) if user and getattr(user, "id", None) else None
-        if telegram_id is None:
-            return await handler(event, data)
-
-        lock = _workflow_lock(telegram_id)
-        restore_succeeded = telegram_id in _workflow_restored_users
-        if not restore_succeeded:
-            restore_started = asyncio.get_running_loop().time()
-            async with lock:
-                if telegram_id not in _workflow_restored_users:
-                    try:
-                        await _restore_user_workflow_state(telegram_id)
-                        _workflow_restored_users.add(telegram_id)
-                    except Exception:
-                        # Never checkpoint an empty/partial snapshot after a failed restore.
-                        logger.exception(
-                            "[WORKFLOW] Could not restore state for Telegram ID %s; skipping checkpoint",
-                            telegram_id,
-                        )
-            restore_succeeded = telegram_id in _workflow_restored_users
-            restore_ms = (asyncio.get_running_loop().time() - restore_started) * 1000
-            if restore_ms >= 250:
-                logger.info("[WORKFLOW] first_restore_ms=%.1f", restore_ms)
-
-        if not restore_succeeded:
-            return await handler(event, data)
-
-        # Only prompt replies and buttons that actually change durable workflow
-        # state need same-user serialization. Dashboard/navigation callbacks and
-        # ordinary commands no longer wait behind an unrelated prompt checkpoint.
-        serialize_handler = (
-            isinstance(event, Message)
-            and _has_active_durable_workflow(telegram_id)
-            and _message_is_workflow_input(event)
-        ) or (
-            isinstance(event, CallbackQuery)
-            and _callback_changes_durable_workflow(event)
-        )
-
-        if serialize_handler:
-            wait_started = asyncio.get_running_loop().time()
-            async with lock:
-                wait_ms = (asyncio.get_running_loop().time() - wait_started) * 1000
-                if wait_ms >= 50:
-                    logger.info("[WORKFLOW] stateful_update_lock_wait_ms=%.1f", wait_ms)
-                try:
-                    return await handler(event, data)
-                finally:
-                    save_started = asyncio.get_running_loop().time()
-                    await _save_user_workflow_state(telegram_id)
-                    save_ms = (asyncio.get_running_loop().time() - save_started) * 1000
-                    if save_ms >= 250:
-                        logger.info("[WORKFLOW] checkpoint_ms=%.1f", save_ms)
-
-        # Navigation runs without the workflow lock. If a callback creates or
-        # clears a prompt, checkpoint the resulting snapshot under the lock.
-        before = _workflow_snapshot_json(telegram_id)
-        try:
-            return await handler(event, data)
-        finally:
-            if _workflow_snapshot_json(telegram_id) != before:
-                save_started = asyncio.get_running_loop().time()
-                async with lock:
-                    await _save_user_workflow_state(telegram_id)
-                save_ms = (asyncio.get_running_loop().time() - save_started) * 1000
-                if save_ms >= 250:
-                    logger.info("[WORKFLOW] checkpoint_ms=%.1f", save_ms)
+        return await handler(event, data)
 
 
 class CallbackAcknowledgementMiddleware(BaseMiddleware):
@@ -706,30 +500,7 @@ class CallbackAcknowledgementMiddleware(BaseMiddleware):
             logger.exception("Could not install idempotent callback acknowledgement")
             return await handler(event, data)
 
-        # Keep the original green keyboard, but turn only the tapped button blue
-        # before the handler edits/replaces the screen. Other buttons stay green.
-        message = event.message
-        markup = getattr(message, "reply_markup", None) if message else None
-        if markup and event.data and hasattr(message, "edit_reply_markup"):
-            try:
-                rows = []
-                selected = False
-                for row in markup.inline_keyboard:
-                    updated_row = []
-                    for button in row:
-                        if button.callback_data == event.data:
-                            updated_row.append(button.model_copy(update={"style": "primary"}))
-                            selected = True
-                        elif button.callback_data:
-                            updated_row.append(button.model_copy(update={"style": button.style or "success"}))
-                        else:
-                            updated_row.append(button)
-                    rows.append(updated_row)
-                if selected:
-                    updated_markup = markup.model_copy(update={"inline_keyboard": rows})
-                    await message.edit_reply_markup(reply_markup=updated_markup)
-            except Exception:
-                logger.debug("Could not update selected inline button style", exc_info=True)
+        # Do not make an extra Telegram API edit before running the callback handler.
 
         task = asyncio.create_task(handler(event, data))
         done, _ = await asyncio.wait({task}, timeout=0.75)
@@ -6283,10 +6054,6 @@ async def admin_payment_method_action_start(call: CallbackQuery):
     # the numeric method ID (for example, "3") instead of this workflow.
     _pending_admin_actions.pop(user_id, None)
     await _clear_admin_user_search_session(user_id)
-    await pool().execute(
-        "DELETE FROM durable_user_workflow_sessions WHERE telegram_id=$1 AND workflow_key='_pending_admin_actions'",
-        user_id,
-    )
     _pending_payment_method_action[user_id] = enabled
     await call.message.answer(
         "Send the payment method number to " + ("enable" if enabled else "disable") +
@@ -15924,21 +15691,11 @@ async def _handle_pending_admin_action(
         if action == "adj_input":
             pending = _pending_credit_gifts.get(message.from_user.id)
             if not pending:
-                # Rebuild this adjustment session from the persisted profile ID
-                # if a legacy/partial snapshot lost its payload.
-                durable = await pool().fetchval(
-                    """SELECT state FROM durable_user_workflow_sessions
-                       WHERE telegram_id=$1 AND workflow_key='_pending_credit_gifts'""",
-                    int(message.from_user.id),
+                _pending_admin_actions.pop(message.from_user.id, None)
+                await message.answer(
+                    "This adjustment prompt is no longer active. Open the user profile and try again."
                 )
-                pending = _decode_workflow_session_state(durable)
-                if isinstance(pending, dict) and pending.get("target_id"):
-                    _pending_credit_gifts[int(message.from_user.id)] = pending
-                else:
-                    _pending_admin_actions.pop(message.from_user.id, None)
-                    await _save_user_workflow_state(int(message.from_user.id))
-                    await message.answer("This adjustment session could not be restored. Open the user profile and try again.")
-                    return True
+                return True
             mode = pending.get("adjust_mode")
             target_id = int(pending["target_id"])
             command = raw.strip().lower()
@@ -20050,12 +19807,8 @@ async def generate_from_text(
 def build_dispatcher() -> Dispatcher:
 
     dispatcher = Dispatcher()
-    workflow_middleware = PersistentUserWorkflowMiddleware()
-    # Acknowledge callback queries before workflow restoration, identity checks,
-    # or handlers can perform slow database work.
+    # Callback acknowledgement remains lightweight; workflow persistence middleware is disabled.
     dispatcher.callback_query.outer_middleware(CallbackAcknowledgementMiddleware())
-    dispatcher.message.outer_middleware(workflow_middleware)
-    dispatcher.callback_query.outer_middleware(workflow_middleware)
     dispatcher.callback_query.outer_middleware(XIdentityGateMiddleware())
     # Feature-vote handlers must precede the general message/callback handlers.
     dispatcher.include_router(feature_vote_router)
