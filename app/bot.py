@@ -608,6 +608,13 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
             if command == "/start" and len(event.text.split(maxsplit=1)) == 1:
                 return await handler(event, data)
 
+        # Do not restore or checkpoint workflow sessions for ordinary navigation.
+        # These commands and read-only callbacks have no dependency on prompt state.
+        if isinstance(event, CallbackQuery) and not _callback_changes_durable_workflow(event):
+            return await handler(event, data)
+        if isinstance(event, Message) and not _message_is_workflow_input(event):
+            return await handler(event, data)
+
         telegram_id = int(user.id) if user and getattr(user, "id", None) else None
         if telegram_id is None:
             return await handler(event, data)
