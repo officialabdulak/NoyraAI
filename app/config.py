@@ -132,8 +132,10 @@ class Settings(BaseSettings):
     TONCENTER_API_KEY: str = ""
     SOLANA_DEVNET_RPC_URL: str = "https://api.devnet.solana.com"
     SOLANA_MAINNET_RPC_URL: str = "https://api.mainnet-beta.solana.com"
-    # Independent kill switch for user-facing Gas flows; worker downtime must never leave dead buttons.
+    # User-facing Gas purchase/deposit callback switch. Keep False while the feature is closed.
     GAS_WORKER_ENABLED: bool = False
+    # Independent background reconciliation switch; can be enabled for RAM testing without opening Gas UI.
+    GAS_RECONCILIATION_WORKER_ENABLED: bool = False
     GAS_NATIVE_PURCHASES_ENABLED: bool = False
     GAS_NATIVE_PURCHASES_TESTNET_ONLY: bool = False
     GAS_TEST_CREDITS_ENABLED: bool = False
