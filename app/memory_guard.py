@@ -76,7 +76,7 @@ async def memory_emergency_guard(
     after the memory incident is investigated. Durable payment/order workers remain
     untouched. This is containment, not a substitute for fixing a memory leak.
     """
-    task_list = list(tasks)
+    task_list = [task for task in tasks if task is not None]
     emergency_triggered = False
     critical_logged = False
     recovery_logged = False
