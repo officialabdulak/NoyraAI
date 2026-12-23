@@ -2342,11 +2342,11 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             order_id[:8], provider_order_id, call.from_user.id,
         )
         admin_alert = (
-            "<b>Owlet Received Cancellation Request</b>\\n\\n"
-            f"<b>Noyra Order:</b> <code>{html.escape(order_id[:8].upper())}</code>\\n"
-            f"<b>Owlet Order:</b> <code>{html.escape(provider_order_id)}</code>\\n"
-            f"<b>Quantity:</b> <code>{int(order.get('quantity') or 0):,} views</code>\\n"
-            f"<b>Credits held:</b> <code>{int(order.get('credits') or 0):,}</code>\\n\\n"
+            "<b>Owlet Received Cancellation Request</b>\n\n"
+            f"<b>Noyra Order:</b> <code>{html.escape(order_id[:8].upper())}</code>\n"
+            f"<b>Owlet Order:</b> <code>{html.escape(provider_order_id)}</code>\n"
+            f"<b>Quantity:</b> <code>{int(order.get('quantity') or 0):,} views</code>\n"
+            f"<b>Credits held:</b> <code>{int(order.get('credits') or 0):,}</code>\n\n"
             "Owlet accepted the cancellation request. Final cancellation is still pending provider status confirmation; no refund has been issued yet."
         )
         for admin_id in sorted(get_settings().super_admin_ids):
