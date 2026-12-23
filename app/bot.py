@@ -479,7 +479,7 @@ class PersistentUserWorkflowMiddleware(BaseMiddleware):
 
 
 class CallbackAcknowledgementMiddleware(BaseMiddleware):
-    """Acknowledge callback taps promptly, even when their handlers need DB work."""
+    """Highlight the tapped button before routing, without duplicate handler execution."""
 
     async def __call__(self, handler, event: CallbackQuery, data: dict):
         original_answer = event.answer
@@ -492,16 +492,45 @@ class CallbackAcknowledgementMiddleware(BaseMiddleware):
             answered = True
             return await original_answer(*args, **kwargs)
 
-        # Make handler-level call.answer() idempotent. Let the selected-button
-        # visual update happen first, then the handler can still show alert answers.
         try:
             object.__setattr__(event, "answer", answer_once)
         except Exception:
             logger.exception("Could not install idempotent callback acknowledgement")
             return await handler(event, data)
 
-        # Do not make an extra Telegram API edit before running the callback handler.
+        # Telegram has no client-side pressed state for inline keyboards: the
+        # selected style must be sent as a reply-markup edit. Keep that edit
+        # strictly before the handler so it can never overwrite a new page.
+        message = event.message
+        markup = getattr(message, "reply_markup", None) if message else None
+        callback_data = str(event.data or "")
+        if markup and callback_data and message and hasattr(message, "edit_reply_markup"):
+            try:
+                rows = []
+                selected = False
+                for row in markup.inline_keyboard:
+                    updated_row = []
+                    for button in row:
+                        if button.callback_data == callback_data:
+                            updated_row.append(button.model_copy(update={"style": "primary"}))
+                            selected = True
+                        elif button.callback_data:
+                            updated_row.append(button.model_copy(update={"style": button.style or "success"}))
+                        else:
+                            updated_row.append(button)
+                    rows.append(updated_row)
 
+                if selected:
+                    updated_markup = markup.model_copy(update={"inline_keyboard": rows})
+                    await message.edit_reply_markup(reply_markup=updated_markup)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # A failed visual update must never prevent the original action.
+                logger.debug("Could not update selected inline button style", exc_info=True)
+
+        # Execute the original callback exactly once. Acknowledge after the
+        # visual edit so the blue state is applied before page navigation.
         task = asyncio.create_task(handler(event, data))
         done, _ = await asyncio.wait({task}, timeout=0.75)
         if task in done:
@@ -527,7 +556,6 @@ class CallbackAcknowledgementMiddleware(BaseMiddleware):
             except Exception:
                 logger.debug("Could not acknowledge callback promptly", exc_info=True)
         return await task
-
 
 
 # Keep well below Telegram's 4096-character message ceiling so HTML
