@@ -9612,10 +9612,10 @@ async def _gas_purchase_disabled_alert(call: CallbackQuery) -> bool:
 
 @router.callback_query(F.data == "gas:deposit")
 async def gas_deposit_start(call: CallbackQuery):
+    if await _gas_purchase_disabled_alert(call):
+        return
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas deposits are available to user accounts.", show_alert=True)
-        return
-    if await _gas_purchase_disabled_alert(call):
         return
     telegram_id = int(call.from_user.id)
     _pending_gas_deposits.discard(telegram_id)
@@ -9983,10 +9983,10 @@ async def gas_check_crypto_payment(call: CallbackQuery):
 
 @router.callback_query(F.data == "gas:buy")
 async def gas_buy_start(call: CallbackQuery):
+    if await _gas_purchase_disabled_alert(call):
+        return
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Gas purchases are available to user accounts.", show_alert=True)
-        return
-    if await _gas_purchase_disabled_alert(call):
         return
     telegram_id = int(call.from_user.id)
     _pending_gas_purchase_inputs[telegram_id] = {
