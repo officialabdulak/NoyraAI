@@ -9590,6 +9590,12 @@ async def gas_open(call: CallbackQuery):
 async def _gas_purchase_disabled_alert(call: CallbackQuery) -> bool:
     settings = get_settings()
     role = await role_for(call.from_user.id)
+    # The UI gate is deliberately independent of the Gas worker process and
+    # native-purchase toggle. If the worker is paused, both entry points must
+    # return the Coming Soon alert instead of opening a flow that cannot finish.
+    if not bool(getattr(settings, "GAS_WORKER_ENABLED", False)):
+        await call.answer("Noyra Gas Fee Purchase is Coming soon...", show_alert=True)
+        return True
     if bool(settings.GAS_NATIVE_PURCHASES_ENABLED):
         return False
     if role == "super_admin" and settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY:
