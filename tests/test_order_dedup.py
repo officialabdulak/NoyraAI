@@ -9,13 +9,13 @@ from app.order_dedup import (
 )
 
 
-def test_normalize_x_post_url_ignores_tracking_and_legacy_host():
+def test_normalize_x_post_url_uses_tweet_id_across_url_aliases():
     assert normalize_x_post_url(
         "https://twitter.com/SomeUser/status/123?s=20#reply"
-    ) == "https://x.com/SomeUser/status/123"
+    ) == "https://x.com/i/status/123"
     assert normalize_x_post_url(
-        "https://x.com/SomeUser/status/123/"
-    ) == "https://x.com/SomeUser/status/123"
+        "https://x.com/i/web/status/123/"
+    ) == "https://x.com/i/status/123"
 
 
 class FakeConnection:
@@ -46,7 +46,7 @@ def test_duplicate_guard_uses_transaction_lock_and_blocks_active_order():
 
     assert "pg_advisory_xact_lock" in conn.execute_calls[0][0]
     assert "x_likes_orders" in conn.fetchrow_calls[0][0]
-    assert conn.fetchrow_calls[0][1][0] == "https://x.com/user/status/123"
+    assert conn.fetchrow_calls[0][1][0] == "https://x.com/i/status/123"
 
 
 def test_duplicate_guard_checks_remaining_views_and_uses_views_table():
