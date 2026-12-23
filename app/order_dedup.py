@@ -86,9 +86,6 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
               )
             LIMIT 1
         """
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES)
-        )
     else:
         query = f"""
             SELECT id FROM {table}
@@ -97,27 +94,16 @@ async def reject_duplicate_active_order(conn, *, service: str, post_url: str) ->
                     lower(status) = ANY($2::text[])
                     OR (
                         lower(status) NOT IN ('completed','complete','success','successful','finished','failed','rejected','refunded','cancelled','canceled')
-                        AND CASE WHEN COALESCE(provider_response->>'remains','') ~ '^[0-9]+
-              )
-            LIMIT 1
-        """
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES)
-        )
-
-    if duplicate:
-        raise DuplicateActiveOrderError(
-            "An order for this link is already active or still has remaining work."
-        )
-
+                        AND CASE WHEN COALESCE(provider_response->>'remains','') ~ '^[0-9]+$'
                                  THEN (provider_response->>'remains')::bigint ELSE 0 END > 0
                     )
               )
             LIMIT 1
         """
-        duplicate = await conn.fetchrow(
-            query, normalized_url, list(ACTIVE_STATUSES)
-        )
+
+    duplicate = await conn.fetchrow(
+        query, normalized_url, list(ACTIVE_STATUSES)
+    )
 
     if duplicate:
         raise DuplicateActiveOrderError(
