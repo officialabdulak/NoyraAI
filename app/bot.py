@@ -18253,6 +18253,11 @@ async def _handle_link_batch(
                     else "ℹ️ No new eligible links were found. Repeated and previously used links were excluded."
                 ),
             )
+            if status_message is not None:
+                try:
+                    await status_message.delete()
+                except Exception:
+                    logger.debug("[BATCH] Could not remove completed empty-batch status", exc_info=True)
             return
 
         process_total = len(
