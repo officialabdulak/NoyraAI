@@ -88,17 +88,17 @@ _VIP_PENDING_ACTION: dict[int, str] = {}
 
 def _vip_home_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton( text="Manage VIPs", callback_data="oaakethvip:manage"),
+        InlineKeyboardButton(style="success", text="Manage VIPs", callback_data="oaakethvip:manage"),
     ]])
 
 
 def _vip_members_keyboard(vips: list[dict]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton( text="Add VIP", callback_data="oaakethvip:add"),
-            InlineKeyboardButton( text="Remove VIP", callback_data="oaakethvip:remove"),
+            InlineKeyboardButton(style="success", text="Add VIP", callback_data="oaakethvip:add"),
+            InlineKeyboardButton(style="danger", text="Remove VIP", callback_data="oaakethvip:remove"),
         ],
-        [InlineKeyboardButton( text="Back", callback_data="oaakethvip:home")],
+        [InlineKeyboardButton(style="success", text="Back", callback_data="oaakethvip:home")],
     ])
 
 
@@ -159,7 +159,7 @@ async def _vip_admin_callbacks(call: CallbackQuery) -> None:
             prompt,
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton( text="Back", callback_data="oaakethvip:manage"),
+                InlineKeyboardButton(style="success", text="Back", callback_data="oaakethvip:manage"),
             ]]),
         )
     await call.answer()
