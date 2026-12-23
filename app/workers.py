@@ -51,6 +51,17 @@ WORKER_START_OFFSETS = {
         "noyra-feature-announcement": 125,
         "noyra-engage-broadcast": 150,
     },
+    "xviews_shard0_trial": {"noyra-x-views-delivery": 0, "noyra-trial-credit-expiry": 50},
+    "xviews_shard2_notifications": {"noyra-x-views-delivery": 0, "noyra-random-notifications": 25},
+    "bookmarks_xviews2_campaigns_allowance": {
+        "noyra-x-views-delivery": 0,
+        "noyra-x-bookmarks-delivery": 60,
+        "noyra-x-repost-delivery": 90,
+        "noyra-weekend-broadcast": 100,
+        "noyra-feature-announcement": 125,
+        "noyra-engage-broadcast": 150,
+        "noyra-subscriber-allowance-reset": 75,
+    },
 }
 
 
@@ -93,7 +104,7 @@ async def _worker_memory_telemetry() -> None:
             logger.warning("Worker pool telemetry failed", exc_info=True)
         await asyncio.sleep(300)
 
-SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "provider_balance", "provider_notifications", "xviews_shard0", "xviews_shard1", "xviews_shard2", "idle"}
+SUPPORTED_GROUPS = {"all", "a", "b1", "b2", "b", "xviews", "xviews0", "xviews1", "xviews2", "bookmarks", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "provider_balance", "provider_notifications", "provider_notifications_core", "xviews_shard0", "xviews_shard1", "xviews_shard2", "xviews_shard0_trial", "xviews_shard2_notifications", "bookmarks_xviews2_campaigns_allowance", "idle"}
 
 
 def _worker_group() -> str:
@@ -117,6 +128,10 @@ def _xviews_shard_config(group: str) -> tuple[int, int]:
         "provider_notifications": 1,
         "bookmarks_xviews2": 2,
         "bookmarks_xviews2_campaigns": 3,
+        "provider_notifications_core": 1,
+        "xviews_shard0_trial": 0,
+        "xviews_shard2_notifications": 2,
+        "bookmarks_xviews2_campaigns_allowance": 3,
         "xviews2": 2,
     }
     if group in three_way:
@@ -181,7 +196,19 @@ async def run_workers() -> None:
                 ("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)),
             ))
 
-        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "xviews_shard0", "xviews_shard1", "xviews_shard2", "provider_notifications"}:
+        if group == "xviews_shard0_trial":
+            from .trial_credits import trial_expiry_worker
+            workers.append(("noyra-trial-credit-expiry", lambda: trial_expiry_worker(bot)))
+
+        if group == "xviews_shard2_notifications":
+            from .notifications import notification_worker
+            workers.append(("noyra-random-notifications", lambda: notification_worker(bot)))
+
+        if group == "bookmarks_xviews2_campaigns_allowance":
+            from .notifications import subscriber_allowance_reset_worker
+            workers.append(("noyra-subscriber-allowance-reset", lambda: subscriber_allowance_reset_worker(bot)))
+
+        if group in {"all", "b1", "b", "xviews", "xviews0", "xviews1", "xviews2", "a_xviews0", "b2_xviews1", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "xviews_shard0", "xviews_shard1", "xviews_shard2", "provider_notifications", "provider_notifications_core", "xviews_shard0_trial", "xviews_shard2_notifications"}:
             from .x_views_delivery import x_views_delivery_worker
 
             shard_count, shard_index = _xviews_shard_config(group)
@@ -191,7 +218,7 @@ async def run_workers() -> None:
                 ))
             )
 
-        if group in {"all", "b1", "b", "bookmarks", "bookmarks_xviews2", "bookmarks_xviews2_campaigns"}:
+        if group in {"all", "b1", "b", "bookmarks", "bookmarks_xviews2", "bookmarks_xviews2_campaigns", "bookmarks_xviews2_campaigns_allowance"}:
             from . import bookmarks
 
             await bookmarks.ensure_schema()
@@ -236,7 +263,7 @@ async def run_workers() -> None:
                 ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot))
             )
 
-        if group == "provider_notifications":
+        if group in {"provider_notifications", "provider_notifications_core"}:
             from . import likes
             from .provider_balance_monitor import (
                 ensure_schema as ensure_provider_balance_schema,
@@ -250,7 +277,7 @@ async def run_workers() -> None:
                 ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
             ))
 
-        if group == "bookmarks_xviews2_campaigns":
+        if group in {"bookmarks_xviews2_campaigns", "bookmarks_xviews2_campaigns_allowance"}:
             from . import repost
             from .weekend_broadcast import weekend_broadcast_worker
             from .feature_announcement import feature_announcement_worker
