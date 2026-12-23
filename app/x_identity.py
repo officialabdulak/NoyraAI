@@ -37,6 +37,32 @@ CREATE INDEX IF NOT EXISTS ix_x_linked_accounts_due
 ON x_linked_accounts(next_check_at)
 WHERE next_check_at IS NOT NULL;
 
+CREATE OR REPLACE FUNCTION invalidate_access_verification_for_x_link()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $x_access_verify$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        UPDATE user_accounts SET access_verified=FALSE
+        WHERE telegram_id=OLD.telegram_id;
+        RETURN OLD;
+    END IF;
+    UPDATE user_accounts SET access_verified=FALSE
+    WHERE telegram_id=NEW.telegram_id;
+    RETURN NEW;
+END;
+$x_access_verify$;
+
+DROP TRIGGER IF EXISTS trg_x_link_access_verification_insert_delete ON x_linked_accounts;
+CREATE TRIGGER trg_x_link_access_verification_insert_delete
+AFTER INSERT OR DELETE ON x_linked_accounts
+FOR EACH ROW EXECUTE FUNCTION invalidate_access_verification_for_x_link();
+
+DROP TRIGGER IF EXISTS trg_x_link_access_verification_change ON x_linked_accounts;
+CREATE TRIGGER trg_x_link_access_verification_change
+AFTER UPDATE OF x_user_id ON x_linked_accounts
+FOR EACH ROW EXECUTE FUNCTION invalidate_access_verification_for_x_link();
+
 CREATE TABLE IF NOT EXISTS x_link_pending (
     telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
     x_username TEXT NOT NULL DEFAULT '',
