@@ -7070,9 +7070,9 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             "This post already has an X Bookmarks order that is still Processing or has bookmarks remaining."
         )
         await call.message.edit_text(
-            "<code>𝕏 Bookmarks Order Already Processing</code>\\n\\n"
-            + owner_text + "\\n\\n"
-            "Please wait until that order is completed before placing another X Bookmarks order.\\n\\n"
+            "<code>𝕏 Bookmarks Order Already Processing</code>\n\n"
+            + owner_text + "\n\n"
+            "Please wait until that order is completed before placing another X Bookmarks order.\n\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -7598,9 +7598,9 @@ async def x_likes_confirm(call: CallbackQuery):
             "This post already has an X Likes order that is still Processing or has likes remaining."
         )
         await call.message.edit_text(
-            "<code>𝕏 Likes Order Already Processing</code>\\n\\n"
-            + owner_text + "\\n\\n"
-            "Please wait until that order is completed before placing another X Likes order.\\n\\n"
+            "<code>𝕏 Likes Order Already Processing</code>\n\n"
+            + owner_text + "\n\n"
+            "Please wait until that order is completed before placing another X Likes order.\n\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -8149,9 +8149,9 @@ async def x_repost_confirm(call: CallbackQuery):
             "This post already has an X Repost order that is still Processing or has reposts remaining."
         )
         await call.message.edit_text(
-            "<code>𝕏 Repost Order Already Processing</code>\\n\\n"
-            + owner_text + "\\n\\n"
-            "Please wait until that order is completed before placing another X Repost order.\\n\\n"
+            "<code>𝕏 Repost Order Already Processing</code>\n\n"
+            + owner_text + "\n\n"
+            "Please wait until that order is completed before placing another X Repost order.\n\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
@@ -8894,9 +8894,9 @@ async def x_views_confirm(call: CallbackQuery):
             "This post already has an X Views order that is still Processing or has views remaining."
         )
         await call.message.edit_text(
-            "<code>𝕏 Views Order Already Processing</code>\\n\\n"
-            + owner_text + "\\n\\n"
-            "Please wait until that order is completed before placing another X Views order.\\n\\n"
+            "<code>𝕏 Views Order Already Processing</code>\n\n"
+            + owner_text + "\n\n"
+            "Please wait until that order is completed before placing another X Views order.\n\n"
             "Your credits were not deducted for this attempt.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
