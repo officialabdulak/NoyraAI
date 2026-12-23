@@ -1402,8 +1402,11 @@ async def _role_for_with_verification(telegram_id: int) -> tuple[str | None, boo
     if role in {"user", "admin"}:
         linked = await x_identity.get_linked_account(telegram_id)
         if linked:
-            await repository.mark_access_verified(telegram_id)
-            return role, True
+            if await repository.mark_access_verified(telegram_id):
+                return role, True
+            # Authorization changed while verification was being recorded.
+            # Fail closed; the next update will re-run the full checks.
+            return None, False
         return role, False
 
     return role, False
