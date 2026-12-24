@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import uuid
@@ -243,11 +244,16 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     order_id = str(order["id"])
     short_id = order_id[:8].upper()
     status = str(order.get("status") or "").lower()
+    post_url = str(order.get("post_url") or "").strip()
+    linked_service = (
+        f'<a href="{html.escape(post_url, quote=True)}">𝕏 Bookmarks</a>'
+        if post_url else "𝕏 Bookmarks"
+    )
 
     if completed:
         body = (
             "<code>𝕏 Bookmarks Order Completed</code>\n\n"
-            "Your 𝕏 Bookmarks order has been successfully completed!\n\n"
+            "Your {linked_service} order has been successfully completed!\n\n"
             f"Order ID: <code>{short_id}</code>\n"
             f"Quantity: <code>{quantity:,} bookmarks</code>\n"
             f"Credits used: <code>{credits:,} credits</code>\n\n"
