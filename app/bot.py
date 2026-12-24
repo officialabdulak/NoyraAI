@@ -15015,6 +15015,24 @@ async def x_provider_account_controls(call: CallbackQuery):
     await call.answer("Unknown provider action.", show_alert=True)
 
 
+@router.callback_query(F.data == "reply_admin:neon_migration_toggle")
+async def reply_admin_neon_migration_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Manage Neon configuration only in your private Noyra chat.", show_alert=True)
+        return
+    current = bool(get_settings().NEON_CONFIG_MIGRATION_ENABLED)
+    try:
+        await secure_config.set_encrypted_setting("NEON_CONFIG_MIGRATION_ENABLED", not current)
+    except Exception:
+        logger.exception("Could not update Neon configuration migration switch.")
+        await call.answer("Could not update the Neon import switch.", show_alert=True)
+        return
+    await reply_admin_status(call)
+
+
 @router.callback_query(F.data == "reply_admin:status")
 async def reply_admin_status(
 
@@ -15069,6 +15087,7 @@ async def reply_admin_status(
         "<b>System / Bot Status</b>\n\n"
         f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
         f"<b>Reply Generation:</b> {'○ OFF' if generation_paused else '● ON'}\n"
+        f"<b>Neon Config Import:</b> {'● ON' if get_settings().NEON_CONFIG_MIGRATION_ENABLED else '○ OFF'}\n"
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
@@ -15089,6 +15108,13 @@ async def reply_admin_status(
     )
     rows = []
     if role == "super_admin":
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=f"Neon Import {'ON' if get_settings().NEON_CONFIG_MIGRATION_ENABLED else 'OFF'}",
+                callback_data="reply_admin:neon_migration_toggle",
+            )
+        ])
         rows.append([
             InlineKeyboardButton(style="success",  text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
             InlineKeyboardButton(style="success",  text="SocialData API", callback_data="xprovider:socialdata:open"),
