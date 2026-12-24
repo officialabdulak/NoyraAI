@@ -12,15 +12,15 @@ Noyra AI is a Telegram-based AI reply assistant. It helps users draft natural re
 
 ## Setup
 
-Noyra AI core startup requires these three Railway environment variables:
+Noyra AI core startup keeps only three user-managed Railway environment variables:
 
-- `BOT_TOKEN`: the current Telegram bot token. This is read directly from the environment at every startup and is never overridden by encrypted database configuration.
-- `NOYRA_MASTER_KEY`: the stable encryption key used to decrypt the remaining application settings stored in PostgreSQL. Keep it backed up securely and do not rotate it casually.
-- `DATABASE_URL`: the PostgreSQL connection URL.
+- `BOT_TOKEN`: keep this as the harmless placeholder `0`. The active Telegram bot token is read from encrypted Neon runtime configuration first. A real Railway token is used only as a recovery fallback if the Neon token cannot be validated.
+- `NOYRA_MASTER_KEY`: the stable encryption key used to decrypt runtime settings stored in Neon. Keep the exact same value across all five Noyra services and back it up securely.
+- `DATABASE_URL`: the connection URL used to connect to Neon before encrypted settings can be loaded.
 
-Copy `.env.example` as a template, replace all three `0` placeholders with the real values, and configure the same three variables in Railway. Never commit real values.
+Other application settings are imported from each service's existing Railway environment into encrypted Neon rows when **Neon Config Import** is ON in System / Bot Status. Replica-specific worker assignments and Gas worker flags are stored under each Railway service identity so their assignments remain isolated. Once every service has been verified, turn the import switch OFF; the app will continue reading the saved Neon values.
 
-If the Telegram bot token is revoked or replaced, obtain a new token from BotFather, update only `BOT_TOKEN` in Railway, and restart/redeploy the service. A real environment token always takes priority over the encrypted database value. For a safe rollout, if `BOT_TOKEN` is temporarily unset or set to `0`, Noyra can continue using the legacy encrypted token; once a real environment token is supplied, the old encrypted `BOT_TOKEN` row is deleted. All other encrypted settings remain untouched. Do not change `NOYRA_MASTER_KEY` or `DATABASE_URL` when rotating the Telegram token.
+Railway-provided `RAILWAY_*` metadata is not part of the user-managed secret migration. Never remove `NOYRA_MASTER_KEY` or `DATABASE_URL`. Do not store real secrets in GitHub.
 
 Install dependencies:
 
