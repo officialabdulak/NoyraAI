@@ -383,7 +383,7 @@ async def cast_service_feedback(call: CallbackQuery) -> None:
                 UPDATE noyra_service_feedback_sessions
                 SET current_step=$2, prompt_sent_at=NULL, prompt_claimed_at=NULL,
                     updated_at=NOW(),
-                    completed_at=CASE WHEN $2=4 THEN NOW() ELSE NULL END,
+                    completed_at=CASE WHEN $2::SMALLINT=4::SMALLINT THEN NOW() ELSE NULL END,
                     thank_you_sent_at=NULL, thank_you_claimed_at=NULL
                 WHERE telegram_id=$1 AND current_step=$3 AND completed_at IS NULL
                 RETURNING telegram_id
