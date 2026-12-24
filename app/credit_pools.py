@@ -6,7 +6,7 @@ PURCHASED_CREDIT_SOURCES = frozenset({
 })
 
 
-def is_purchased_credit(reference: str, source: str) -> bool:
+def is_purchased_credit_source(reference: str, source: str) -> bool:
     """Return whether a wallet credit must increase the P•C pool."""
     return str(reference or "").startswith(("payment:", "gift-claim:", "gift-reverse:")) or str(source or "").strip().lower() in PURCHASED_CREDIT_SOURCES
 
