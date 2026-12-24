@@ -8,16 +8,19 @@ from typing import Any
 
 from .config import get_settings
 from .db import pool
-from . import gas_readiness
+from . import gas_readiness, secure_config
 
 
 NGN_PER_USD = Decimal("1600")  # Backward-compatible default; runtime conversion uses GAS_NGN_PER_USD.
 USD_QUANTUM = Decimal("0.00000001")
 
 
-def gas_naira_per_usd() -> Decimal:
-    """Return the current Super Admin-managed Gas NGN/USD rate."""
-    raw = str(get_settings().GAS_NGN_PER_USD or "1600").strip()
+async def gas_naira_per_usd() -> Decimal:
+    """Read the latest Super Admin-managed Gas NGN/USD rate from Neon."""
+    raw_value = await secure_config.get_encrypted_setting(
+        "GAS_NGN_PER_USD", get_settings().GAS_NGN_PER_USD or "1600"
+    )
+    raw = str(raw_value or "1600").strip()
     try:
         rate = Decimal(raw)
     except (InvalidOperation, ValueError, TypeError) as exc:
