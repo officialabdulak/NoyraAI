@@ -3911,14 +3911,14 @@ async def reward_feedback_submission(submission_id: int) -> bool:
 
 
 async def reconcile_credit_pools_daily(batch_size: int = 25) -> dict[str, int | str]:
-    """Reconcile all paid-credit pools once per UTC day outside user-facing requests.
+    """Repair paid-credit classifications every 10 minutes in the background.
 
     A session advisory lock makes the worker safe across all Railway replicas.
     Each wallet is reconciled in its own short transaction so normal purchases
     and spends are never held behind one cohort-wide transaction.
     """
     lock_id = 642913580214
-    setting_key = "credit_pool_reconciled_utc"
+    setting_key = "credit_pool_reconciled_at_utc"
     clean_batch_size = max(1, min(int(batch_size), 200))
     async with pool().acquire() as conn:
         acquired = await conn.fetchval(
@@ -3928,15 +3928,17 @@ async def reconcile_credit_pools_daily(batch_size: int = 25) -> dict[str, int | 
         if not acquired:
             return {"status": "busy", "processed": 0}
         try:
-            today = str(await conn.fetchval(
-                "SELECT (NOW() AT TIME ZONE 'UTC')::date::text"
-            ))
-            completed_day = await conn.fetchval(
+            last_completed_at = await conn.fetchval(
                 "SELECT value FROM bot_settings WHERE key=$1",
                 setting_key,
             )
-            if str(completed_day or "") == today:
-                return {"status": "already_done", "processed": 0, "date": today}
+            if last_completed_at:
+                recently_completed = await conn.fetchval(
+                    "SELECT NOW() < $1::timestamptz + INTERVAL '10 minutes'",
+                    str(last_completed_at),
+                )
+                if recently_completed:
+                    return {"status": "already_recent", "processed": 0}
 
             processed = 0
             last_telegram_id = 0
@@ -3958,14 +3960,15 @@ async def reconcile_credit_pools_daily(batch_size: int = 25) -> dict[str, int | 
                     processed += 1
                     last_telegram_id = telegram_id
 
+            completed_at = str(await conn.fetchval("SELECT NOW()::text"))
             await conn.execute(
                 """INSERT INTO bot_settings(key,value,updated_at)
                    VALUES($1,$2,NOW())
                    ON CONFLICT(key) DO UPDATE
                    SET value=EXCLUDED.value,updated_at=NOW()""",
-                setting_key, today,
+                setting_key, completed_at,
             )
-            return {"status": "completed", "processed": processed, "date": today}
+            return {"status": "completed", "processed": processed, "date": completed_at}
         finally:
             await conn.fetchval(
                 "SELECT pg_advisory_unlock($1::bigint)",

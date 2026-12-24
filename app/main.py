@@ -363,21 +363,21 @@ async def signup_alert_recovery_worker(active_bot) -> None:
 
 
 async def credit_pool_reconciliation_worker() -> None:
-    """Keep paid-credit classifications repaired daily without blocking bot requests."""
-    logger.info("Credit-pool background reconciliation worker started")
+    """Keep paid-credit classifications repaired every 10 minutes in the background."""
+    logger.info("Credit-pool background reconciliation worker started (10-minute interval)")
     while True:
         try:
             result = await repository.reconcile_credit_pools_daily(batch_size=25)
             if result.get("status") == "completed":
                 logger.info(
-                    "Daily credit-pool reconciliation completed: %s account(s), UTC date=%s",
+                    "10-minute credit-pool reconciliation completed: %s account(s), completed_at=%s",
                     result.get("processed", 0), result.get("date"),
                 )
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Daily credit-pool reconciliation failed; it will retry")
-        await asyncio.sleep(60)
+            logger.exception("10-minute credit-pool reconciliation failed; it will retry")
+        await asyncio.sleep(600)
 
 
 async def purchase_alert_worker(active_bot) -> None:
