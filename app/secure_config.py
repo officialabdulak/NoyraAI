@@ -160,7 +160,11 @@ async def load_encrypted_settings(
                 ).strip()
             except Exception:
                 database_token = ""
-            if database_token and database_token != "0":
+            if migration_enabled and has_environment_bot_token:
+                # During the import phase, validate the current Railway token
+                # and refresh Neon with it after successful Telegram validation.
+                merged["BOT_TOKEN"] = environment_bot_token
+            elif database_token and database_token != "0":
                 merged["BOT_TOKEN"] = database_token
             elif has_environment_bot_token:
                 merged["BOT_TOKEN"] = environment_bot_token
