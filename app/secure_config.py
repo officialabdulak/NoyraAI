@@ -289,10 +289,69 @@ async def set_encrypted_setting(setting_key: str, value: Any) -> None:
 
 _SERVICE_SETTING_KEYS = {
     "NOYRA_WORKER_GROUP",
+    "NOYRA_WORKERS_ENABLED",
     "GAS_WORKER_ENABLED",
     "GAS_RECONCILIATION_WORKER_ENABLED",
     "PAYSTACK_CUSTOMER_EMAIL",
 }
+
+_SERVICE_NAMES = {
+    "noyraai", "noyraai2", "noyraai3", "noyraai4", "noyraai5",
+}
+_WORKER_CONTROL_KEYS = {
+    "NOYRA_WORKER_GROUP",
+    "NOYRA_WORKERS_ENABLED",
+    "GAS_WORKER_ENABLED",
+    "GAS_RECONCILIATION_WORKER_ENABLED",
+}
+
+
+async def get_service_runtime_setting(service_name: str, setting_key: str, default: Any = None) -> Any:
+    """Read one replica-scoped setting from encrypted Neon configuration."""
+    service = str(service_name or "").strip().lower()
+    key = str(setting_key or "").strip().upper()
+    if service not in _SERVICE_NAMES or key not in _WORKER_CONTROL_KEYS:
+        raise ValueError("Unknown service worker setting.")
+    scoped_key = f"SERVICE:{service}:{key}"
+    row = await pool().fetchrow(
+        "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+        scoped_key,
+    )
+    if not row:
+        return default
+    try:
+        return _decrypt(_cipher(), scoped_key, str(row["encrypted_value"]))
+    except Exception:
+        raise RuntimeError(f"Could not authenticate service configuration setting: {key}") from None
+
+
+async def set_service_runtime_setting(service_name: str, setting_key: str, value: Any) -> None:
+    """Encrypt and update one allow-listed replica worker control in Neon."""
+    service = str(service_name or "").strip().lower()
+    key = str(setting_key or "").strip().upper()
+    if service not in _SERVICE_NAMES or key not in _WORKER_CONTROL_KEYS:
+        raise ValueError("Unknown service worker setting.")
+    if key in {"NOYRA_WORKERS_ENABLED", "GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"}:
+        normalized: Any = bool(value)
+    elif key == "NOYRA_WORKER_GROUP":
+        normalized = str(value or "").strip().lower()
+        from .workers import SUPPORTED_GROUPS
+        if normalized not in SUPPORTED_GROUPS:
+            raise ValueError("Unsupported worker group.")
+    else:
+        raise ValueError("Unsupported worker setting.")
+    scoped_key = f"SERVICE:{service}:{key}"
+    encrypted_value = _encrypt(_cipher(), scoped_key, normalized)
+    await pool().execute(
+        """
+        INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+        VALUES($1, $2, NOW())
+        ON CONFLICT(setting_key) DO UPDATE
+        SET encrypted_value=EXCLUDED.encrypted_value, updated_at=NOW()
+        """,
+        scoped_key,
+        encrypted_value,
+    )
 
 
 async def load_service_runtime_settings() -> dict[str, Any]:
