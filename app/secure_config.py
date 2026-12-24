@@ -165,6 +165,11 @@ async def load_encrypted_settings(
             elif has_environment_bot_token:
                 merged["BOT_TOKEN"] = environment_bot_token
             continue
+        if selective and setting_key in {"OAAKETH_BOT_TOKEN", "OAAKETH_VIP_BOT_TOKEN"}:
+            environment_value = os.environ.get(setting_key, "").strip()
+            if environment_value and environment_value != "0":
+                merged[setting_key] = environment_value
+                continue
 
         try:
             merged[setting_key] = _decrypt(
