@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from .api import router as api_router
 from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, restore_native_gas_quote_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once, gas_reconciliation_worker
 from .config import get_settings
-from .secure_config import load_encrypted_settings, set_encrypted_setting
+from .secure_config import load_encrypted_settings, load_service_runtime_settings, set_encrypted_setting
 from .db import close, connect, pool
 from .payments import payment_service
 from .paystack import paystack_service
@@ -419,6 +419,10 @@ async def lifespan(app: FastAPI):
     await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
+    service_runtime = await load_service_runtime_settings()
+    for setting_key in ("GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"):
+        if setting_key in service_runtime:
+            setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
     # Seed the standard Credits rate only when no rate was configured; preserve any existing admin value.
     if not str(settings.PAYSTACK_NGN_PER_USD or "").strip():
         await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
