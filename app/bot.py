@@ -15033,7 +15033,7 @@ async def _show_worker_controls(call: CallbackQuery) -> None:
     lines = [
         "<b>Worker Controls · Neon</b>",
         "",
-        "Switches and replica assignments are saved encrypted in Neon.",
+        "Worker switches are saved encrypted in Neon; current replica assignments are shown below.",
         "Changes to secondary worker processes apply after that service restarts.",
         "",
     ]
