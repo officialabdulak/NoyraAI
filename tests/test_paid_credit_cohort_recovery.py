@@ -138,3 +138,31 @@ def test_x_boost_likes_and_bookmarks_do_not_double_deduct_purchased_balance():
         assert "purchased_balance=GREATEST(0,purchased_balance-$2)" not in reserve_sql
         assert "balance=balance-$2" in reserve_sql
         assert "giftable_balance=GREATEST(0,giftable_balance-$3)" in reserve_sql
+
+
+
+def test_credit_pool_background_reconciliation_runs_every_ten_minutes():
+    repository_sql = Path("app/repository.py").read_text()
+    main_sql = Path("app/main.py").read_text()
+    start = repository_sql.index("async def reconcile_credit_pools_daily")
+    end = repository_sql.index("async def get_credit_balances", start)
+    worker_sql = repository_sql[start:end]
+
+    # Reconciliation is throttled by a completion timestamp, not once per day.
+    assert "credit_pool_reconciled_at_utc" in worker_sql
+    assert "INTERVAL '10 minutes'" in worker_sql
+    assert "NOW()::text" in worker_sql
+    assert "credit_pool_reconciled_utc" not in worker_sql
+
+    # Cross-replica locking and per-wallet transactions remain in place.
+    assert "pg_try_advisory_lock" in worker_sql
+    assert "async with conn.transaction()" in worker_sql
+    assert "LIMIT $2" in worker_sql
+
+    # The worker sleeps ten minutes between passes and never runs in page requests.
+    assert "await repository.reconcile_credit_pools_daily(batch_size=25)" in main_sql
+    assert "await asyncio.sleep(600)" in main_sql
+    assert "await asyncio.sleep(60)" not in main_sql[
+        main_sql.index("async def credit_pool_reconciliation_worker"):
+        main_sql.index("async def purchase_alert_worker")
+    ]
