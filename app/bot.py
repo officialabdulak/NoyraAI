@@ -15045,11 +15045,11 @@ async def _show_worker_controls(call: CallbackQuery) -> None:
             )
             lines.append(
                 f"<b>{labels[service]}</b>\n"
-                f"Gas purchase/deposit worker: {'● ON' if _worker_control_bool(gas_enabled) else '○ OFF'}"
+                f"Gas purchase/deposit access: {'● ON' if _worker_control_bool(gas_enabled) else '○ OFF'}"
             )
             rows.append([InlineKeyboardButton(
                 style="success",
-                text=f"Gas Worker {'ON' if _worker_control_bool(gas_enabled) else 'OFF'}",
+                text=f"Gas Access {'ON' if _worker_control_bool(gas_enabled) else 'OFF'}",
                 callback_data=f"reply_admin:worker_toggle:{service}:gw",
             )])
             continue
