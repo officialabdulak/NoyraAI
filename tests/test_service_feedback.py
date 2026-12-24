@@ -34,3 +34,10 @@ def test_feedback_flow_deletes_answered_question_and_notifies_admins_per_service
     assert "noyra_service_feedback_answers" in source
     assert "await _send_pending_prompt(call.bot, int(user.id))" in source
     assert "await _deliver_admin_feedback_alerts(call.bot)" in source
+
+
+def test_feedback_answers_are_not_blocked_by_x_identity_gate():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "app" / "bot.py").read_text()
+    assert 'startswith(("xlink:", "service_feedback:"))' in source
