@@ -10,7 +10,7 @@ from aiogram import Bot
 
 from .config import get_settings
 from .db import close, connect, pool
-from .secure_config import load_encrypted_settings, load_service_runtime_settings
+from .secure_config import load_encrypted_settings, load_service_runtime_settings, persist_bot_token
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +160,26 @@ async def run_workers() -> None:
                 setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
         group = _worker_group()
         bot = Bot(token=settings.BOT_TOKEN)
+        try:
+            await bot.get_me()
+        except Exception:
+            environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
+            if environment_bot_token and environment_bot_token != "0" and environment_bot_token != settings.BOT_TOKEN:
+                await bot.session.close()
+                bot = Bot(token=environment_bot_token)
+                try:
+                    await bot.get_me()
+                except Exception:
+                    await bot.session.close()
+                    logger.exception("Neither Neon nor Railway fallback BOT_TOKEN could be validated on worker service")
+                    raise RuntimeError("Worker Telegram bot token validation failed.") from None
+                settings.BOT_TOKEN = environment_bot_token
+                await persist_bot_token(environment_bot_token)
+                logger.warning("Worker is using validated Railway BOT_TOKEN fallback; Neon token backup was refreshed.")
+            else:
+                await bot.session.close()
+                logger.exception("Neon BOT_TOKEN could not be validated on worker service")
+                raise RuntimeError("Worker Neon Telegram bot token is invalid or Telegram is unavailable.") from None
         workers = []
 
         # Gas reconciliation runs as one deterministic shard on each assigned
