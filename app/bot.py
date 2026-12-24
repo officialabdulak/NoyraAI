@@ -15015,6 +15015,128 @@ async def x_provider_account_controls(call: CallbackQuery):
     await call.answer("Unknown provider action.", show_alert=True)
 
 
+async def _show_worker_controls(call: CallbackQuery) -> None:
+    services = ["noyraai", "noyraai2", "noyraai3", "noyraai4", "noyraai5"]
+    labels = {
+        "noyraai": "NoyraAI · Main bot",
+        "noyraai2": "NoyraAI2",
+        "noyraai3": "NoyraAI3",
+        "noyraai4": "NoyraAI4",
+        "noyraai5": "NoyraAI5",
+    }
+    lines = [
+        "<b>Worker Controls · Neon</b>",
+        "",
+        "Switches and replica assignments are saved encrypted in Neon.",
+        "Changes to secondary worker processes apply after that service restarts.",
+        "",
+    ]
+    rows = []
+    for service in services:
+        if service == "noyraai":
+            gas_enabled = bool(await secure_config.get_service_runtime_setting(
+                service, "GAS_WORKER_ENABLED", False
+            ))
+            lines.append(
+                f"<b>{labels[service]}</b>\n"
+                f"Gas purchase/deposit worker: {'● ON' if gas_enabled else '○ OFF'}"
+            )
+            rows.append([InlineKeyboardButton(
+                style="success",
+                text=f"Gas Worker {'ON' if gas_enabled else 'OFF'}",
+                callback_data=f"reply_admin:worker_toggle:{service}:GAS_WORKER_ENABLED",
+            )])
+            continue
+
+        workers_enabled = bool(await secure_config.get_service_runtime_setting(
+            service, "NOYRA_WORKERS_ENABLED", True
+        ))
+        gas_reconciliation = bool(await secure_config.get_service_runtime_setting(
+            service, "GAS_RECONCILIATION_WORKER_ENABLED", False
+        ))
+        group = str(await secure_config.get_service_runtime_setting(
+            service, "NOYRA_WORKER_GROUP", "not set"
+        ) or "not set")
+        lines.append(
+            f"<b>{labels[service]}</b> · Group <code>{html.escape(group)}</code>\n"
+            f"Background workers: {'● ON' if workers_enabled else '○ OFF'} · "
+            f"Gas reconciliation: {'● ON' if gas_reconciliation else '○ OFF'}"
+        )
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=f"{service.upper()} Workers {'ON' if workers_enabled else 'OFF'}",
+                callback_data=f"reply_admin:worker_toggle:{service}:NOYRA_WORKERS_ENABLED",
+            ),
+            InlineKeyboardButton(
+                style="success",
+                text=f"Gas Recon {'ON' if gas_reconciliation else 'OFF'}",
+                callback_data=f"reply_admin:worker_toggle:{service}:GAS_RECONCILIATION_WORKER_ENABLED",
+            ),
+        ])
+    rows.append([InlineKeyboardButton(
+        style="success", text="← System / Bot Status", callback_data="reply_admin:status"
+    )])
+    await call.message.edit_text(
+        "\\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+@router.callback_query(F.data == "reply_admin:worker_controls")
+async def reply_admin_worker_controls(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Manage workers only in your private Noyra chat.", show_alert=True)
+        return
+    await _show_worker_controls(call)
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:worker_toggle:"))
+async def reply_admin_worker_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Manage workers only in your private Noyra chat.", show_alert=True)
+        return
+    parts = str(call.data or "").split(":")
+    if len(parts) != 5:
+        await call.answer("Invalid worker control.", show_alert=True)
+        return
+    service, setting_key = parts[3], parts[4]
+    allowed = {
+        "noyraai": {"GAS_WORKER_ENABLED"},
+        "noyraai2": {"NOYRA_WORKERS_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"},
+        "noyraai3": {"NOYRA_WORKERS_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"},
+        "noyraai4": {"NOYRA_WORKERS_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"},
+        "noyraai5": {"NOYRA_WORKERS_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"},
+    }
+    if setting_key not in allowed.get(service, set()):
+        await call.answer("Unknown worker control.", show_alert=True)
+        return
+    try:
+        current = bool(await secure_config.get_service_runtime_setting(
+            service, setting_key, setting_key == "NOYRA_WORKERS_ENABLED"
+        ))
+        await secure_config.set_service_runtime_setting(service, setting_key, not current)
+        if service == "noyraai" and setting_key == "GAS_WORKER_ENABLED":
+            get_settings().__dict__["GAS_WORKER_ENABLED"] = not current
+    except Exception:
+        logger.exception("Could not update Neon worker control for %s/%s", service, setting_key)
+        await call.answer("Could not save this worker setting in Neon.", show_alert=True)
+        return
+    await _show_worker_controls(call)
+    if service == "noyraai":
+        await call.answer("Saved in Neon. Main bot switch updated.")
+    else:
+        await call.answer("Saved in Neon. Restart this replica to apply.")
+
+
 @router.callback_query(F.data == "reply_admin:neon_migration_toggle")
 async def reply_admin_neon_migration_toggle(call: CallbackQuery):
     if await role_for(call.from_user.id) != "super_admin":
@@ -15161,6 +15283,13 @@ async def reply_admin_status(
     )
     rows = []
     if role == "super_admin":
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text="Worker Controls",
+                callback_data="reply_admin:worker_controls",
+            )
+        ])
         rows.append([
             InlineKeyboardButton(
                 style="success",
