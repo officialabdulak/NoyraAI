@@ -15015,6 +15015,12 @@ async def x_provider_account_controls(call: CallbackQuery):
     await call.answer("Unknown provider action.", show_alert=True)
 
 
+def _worker_control_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 async def _show_worker_controls(call: CallbackQuery) -> None:
     services = ["noyraai", "noyraai2", "noyraai3", "noyraai4", "noyraai5"]
     labels = {
@@ -15034,43 +15040,43 @@ async def _show_worker_controls(call: CallbackQuery) -> None:
     rows = []
     for service in services:
         if service == "noyraai":
-            gas_enabled = bool(await secure_config.get_service_runtime_setting(
+            gas_enabled = await secure_config.get_service_runtime_setting(
                 service, "GAS_WORKER_ENABLED", False
-            ))
+            )
             lines.append(
                 f"<b>{labels[service]}</b>\n"
-                f"Gas purchase/deposit worker: {'● ON' if gas_enabled else '○ OFF'}"
+                f"Gas purchase/deposit worker: {'● ON' if _worker_control_bool(gas_enabled) else '○ OFF'}"
             )
             rows.append([InlineKeyboardButton(
                 style="success",
-                text=f"Gas Worker {'ON' if gas_enabled else 'OFF'}",
+                text=f"Gas Worker {'ON' if _worker_control_bool(gas_enabled) else 'OFF'}",
                 callback_data=f"reply_admin:worker_toggle:{service}:GAS_WORKER_ENABLED",
             )])
             continue
 
-        workers_enabled = bool(await secure_config.get_service_runtime_setting(
+        workers_enabled = await secure_config.get_service_runtime_setting(
             service, "NOYRA_WORKERS_ENABLED", True
-        ))
-        gas_reconciliation = bool(await secure_config.get_service_runtime_setting(
+        )
+        gas_reconciliation = await secure_config.get_service_runtime_setting(
             service, "GAS_RECONCILIATION_WORKER_ENABLED", False
-        ))
+        )
         group = str(await secure_config.get_service_runtime_setting(
             service, "NOYRA_WORKER_GROUP", "not set"
         ) or "not set")
         lines.append(
             f"<b>{labels[service]}</b> · Group <code>{html.escape(group)}</code>\n"
-            f"Background workers: {'● ON' if workers_enabled else '○ OFF'} · "
-            f"Gas reconciliation: {'● ON' if gas_reconciliation else '○ OFF'}"
+            f"Background workers: {'● ON' if _worker_control_bool(workers_enabled) else '○ OFF'} · "
+            f"Gas reconciliation: {'● ON' if _worker_control_bool(gas_reconciliation) else '○ OFF'}"
         )
         rows.append([
             InlineKeyboardButton(
                 style="success",
-                text=f"{service.upper()} Workers {'ON' if workers_enabled else 'OFF'}",
+                text=f"{service.upper()} Workers {'ON' if _worker_control_bool(workers_enabled) else 'OFF'}",
                 callback_data=f"reply_admin:worker_toggle:{service}:NOYRA_WORKERS_ENABLED",
             ),
             InlineKeyboardButton(
                 style="success",
-                text=f"Gas Recon {'ON' if gas_reconciliation else 'OFF'}",
+                text=f"Gas Recon {'ON' if _worker_control_bool(gas_reconciliation) else 'OFF'}",
                 callback_data=f"reply_admin:worker_toggle:{service}:GAS_RECONCILIATION_WORKER_ENABLED",
             ),
         ])
@@ -15105,10 +15111,10 @@ async def reply_admin_worker_toggle(call: CallbackQuery):
         await call.answer("Manage workers only in your private Noyra chat.", show_alert=True)
         return
     parts = str(call.data or "").split(":")
-    if len(parts) != 5:
+    if len(parts) != 4:
         await call.answer("Invalid worker control.", show_alert=True)
         return
-    service, setting_key = parts[3], parts[4]
+    service, setting_key = parts[2], parts[3]
     allowed = {
         "noyraai": {"GAS_WORKER_ENABLED"},
         "noyraai2": {"NOYRA_WORKERS_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"},
@@ -15120,7 +15126,7 @@ async def reply_admin_worker_toggle(call: CallbackQuery):
         await call.answer("Unknown worker control.", show_alert=True)
         return
     try:
-        current = bool(await secure_config.get_service_runtime_setting(
+        current = _worker_control_bool(await secure_config.get_service_runtime_setting(
             service, setting_key, setting_key == "NOYRA_WORKERS_ENABLED"
         ))
         await secure_config.set_service_runtime_setting(service, setting_key, not current)
