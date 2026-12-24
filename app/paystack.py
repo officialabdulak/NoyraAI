@@ -19,7 +19,7 @@ from .db import pool
 from .gas import gas_naira_per_usd, gas_service, naira_to_usd
 from .credit_pricing import credit_purchase_ngn_per_credit
 from .payments import payment_service
-from . import subscriptions
+from . import subscriptions, secure_config
 
 logger = logging.getLogger(__name__)
 PAYSTACK_API = "https://api.paystack.co"
@@ -179,8 +179,21 @@ class PaystackService:
             rate = Decimal(raw)
         except Exception as exc:
             raise PaystackError("The NGN-per-USD rate has not been migrated from the previous Naira settings.") from exc
-        if rate <= 0 or rate > Decimal("10000000"):
+        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000000"):
             raise PaystackError("The saved NGN-per-USD rate is invalid.")
+        return rate
+
+    async def _current_rate(self) -> Decimal:
+        """Read the latest encrypted Credits rate so every Railway instance stays in sync."""
+        raw = await secure_config.get_encrypted_setting(
+            "PAYSTACK_NGN_PER_USD", self._settings().PAYSTACK_NGN_PER_USD or "1500"
+        )
+        try:
+            rate = Decimal(str(raw))
+        except Exception as exc:
+            raise PaystackError("The saved Credits NGN-per-USD rate is invalid.") from exc
+        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000000"):
+            raise PaystackError("The saved Credits NGN-per-USD rate is invalid.")
         return rate
 
     def is_enabled(self) -> bool:
@@ -458,6 +471,7 @@ class PaystackService:
 
     async def create_credit_checkout(self, telegram_id: int, credits: int) -> dict[str, Any]:
         self._require_ready()
+        credits_rate = await self._current_rate()
         credits = int(credits)
         if credits < 1 or credits > 100_000_000:
             raise PaystackError("The credit amount is invalid.")
@@ -466,13 +480,14 @@ class PaystackService:
         amount = (
             Decimal(credits) * special_price
             if special_price is not None
-            else Decimal(credits) / Decimal(credits_per_usd) * self._rate()
+            else Decimal(credits) / Decimal(credits_per_usd) * credits_rate
         )
         amount_ngn = int(amount.to_integral_value(rounding=ROUND_CEILING))
         return await self._initialize(
             telegram_id=int(telegram_id), purpose="credits",
             amount_ngn=amount_ngn, credits=credits,
             credit_purchase_whitelisted=special_price is not None,
+            fixed_ngn_per_usd=credits_rate,
         )
 
     async def create_gas_checkout(self, telegram_id: int, amount_ngn: int) -> dict[str, Any]:
@@ -509,8 +524,9 @@ class PaystackService:
         plan = await subscriptions.get_plan(str(plan_id), active_only=True)
         if not plan or bool(plan.get("is_custom")):
             raise PaystackError("That subscription plan is no longer available.")
+        credits_rate = await self._current_rate()
         amount_ngn = int(
-            (Decimal(str(plan["price_usd"])) * self._rate()).to_integral_value(rounding=ROUND_CEILING)
+            (Decimal(str(plan["price_usd"])) * credits_rate).to_integral_value(rounding=ROUND_CEILING)
         )
         intent = await subscriptions.create_naira_subscription_intent(
             int(telegram_id), str(plan_id), amount_ngn
@@ -520,6 +536,7 @@ class PaystackService:
                 telegram_id=int(telegram_id), purpose="subscription",
                 amount_ngn=amount_ngn, plan_id=str(plan_id),
                 subscription_intent_id=uuid.UUID(str(intent["id"])),
+                fixed_ngn_per_usd=credits_rate,
             )
         except Exception:
             await pool().execute(
