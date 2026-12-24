@@ -272,3 +272,38 @@ def test_selective_encrypted_settings_allows_explicit_railway_bot_token_override
     )
 
     assert settings.OAAKETH_BOT_TOKEN == "railway-override-token"
+
+
+
+def test_service_settings_are_imported_and_loaded_per_railway_service(monkeypatch):
+    import app.secure_config as secure_config
+
+    monkeypatch.setenv("NOYRA_MASTER_KEY", "test-master-key-" + "x" * 40)
+    monkeypatch.setenv("RAILWAY_SERVICE_NAME", "NoyraAI3")
+    monkeypatch.setenv("NOYRA_WORKER_GROUP", "bookmarks_xviews2")
+    monkeypatch.setenv("GAS_WORKER_ENABLED", "false")
+    monkeypatch.setenv("GAS_RECONCILIATION_WORKER_ENABLED", "false")
+
+    class FakeDatabase:
+        rows = {}
+
+        async def execute(self, query, *args):
+            if "INSERT INTO noyra_runtime_config" in query:
+                self.rows.setdefault(args[0], args[1])
+
+        async def fetchrow(self, query, *args):
+            key = args[0]
+            value = self.rows.get(key)
+            return {"encrypted_value": value} if value is not None else None
+
+    database = FakeDatabase()
+    monkeypatch.setattr(secure_config, "pool", lambda: database)
+
+    result = asyncio.run(secure_config.load_service_runtime_settings())
+
+    assert result == {
+        "GAS_RECONCILIATION_WORKER_ENABLED": "false",
+        "GAS_WORKER_ENABLED": "false",
+        "NOYRA_WORKER_GROUP": "bookmarks_xviews2",
+    }
+    assert "SERVICE:noyraai3:NOYRA_WORKER_GROUP" in database.rows
