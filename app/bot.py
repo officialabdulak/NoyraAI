@@ -15024,6 +15024,37 @@ async def reply_admin_neon_migration_toggle(call: CallbackQuery):
         await call.answer("Manage Neon configuration only in your private Noyra chat.", show_alert=True)
         return
     current = bool(get_settings().NEON_CONFIG_MIGRATION_ENABLED)
+    if current:
+        rows = await pool().fetch(
+            """
+            SELECT split_part(setting_key, ':', 2) AS service_name, COUNT(*) AS setting_count
+            FROM noyra_runtime_config
+            WHERE setting_key LIKE 'SERVICE:%'
+            GROUP BY split_part(setting_key, ':', 2)
+            """
+        )
+        imported_counts = {
+            str(row["service_name"]): int(row["setting_count"])
+            for row in rows
+        }
+        required_counts = {
+            "noyraai": 2,
+            "noyraai2": 3,
+            "noyraai3": 3,
+            "noyraai4": 3,
+            "noyraai5": 3,
+        }
+        waiting = [
+            service_name
+            for service_name, required in required_counts.items()
+            if imported_counts.get(service_name, 0) < required
+        ]
+        if waiting:
+            await call.answer(
+                "Keep Neon Import ON. Still waiting for: " + ", ".join(waiting),
+                show_alert=True,
+            )
+            return
     try:
         await secure_config.set_encrypted_setting("NEON_CONFIG_MIGRATION_ENABLED", not current)
     except Exception:
