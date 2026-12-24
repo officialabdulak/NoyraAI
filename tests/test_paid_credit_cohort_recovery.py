@@ -54,7 +54,8 @@ def test_super_admin_credit_overview_uses_reconciled_wallet_paid_balance():
     # Python uses the last definition when the repository module contains
     # historical duplicate definitions. Assert against the active one.
     start = repository_sql.rindex("async def get_super_admin_credit_overview")
-    overview_sql = repository_sql[start:]
+    end = repository_sql.index("\n\nasync def get_referral_stats", start)
+    overview_sql = repository_sql[start:end]
 
     # purchased_balance is reconciled from payment records and the full ledger
     # during DB initialization. Rebuilding it from only post-migration ledger
