@@ -297,11 +297,9 @@ async def load_service_runtime_settings() -> dict[str, Any]:
     imported: dict[str, Any] = {}
     for setting_key in sorted(_SERVICE_SETTING_KEYS):
         environment_value = os.environ.get(setting_key)
-        if environment_value is None or not str(environment_value).strip():
-            continue
-        normalized = str(environment_value).strip()
+        normalized = str(environment_value).strip() if environment_value is not None else ""
         scoped_key = f"SERVICE:{service_name}:{setting_key}"
-        if migration_enabled:
+        if migration_enabled and normalized:
             encrypted_value = _encrypt(cipher, scoped_key, normalized)
             await pool().execute(
                 """
@@ -317,7 +315,9 @@ async def load_service_runtime_settings() -> dict[str, Any]:
             scoped_key,
         )
         if not row:
-            raise RuntimeError(f"Service configuration import failed for {setting_key}.")
+            if normalized:
+                imported[setting_key] = normalized
+            continue
         try:
             imported[setting_key] = _decrypt(
                 cipher, scoped_key, str(row["encrypted_value"])
