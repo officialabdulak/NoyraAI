@@ -53,6 +53,7 @@ def test_environment_bot_token_wins_over_legacy_encrypted_value(monkeypatch) -> 
     settings = Settings(BOT_TOKEN="replacement-token", DATABASE_URL="postgresql://test")
     cipher = secure_config._cipher()
     legacy_token = secure_config._encrypt(cipher, "BOT_TOKEN", "revoked-old-token")
+    migration_flag = secure_config._encrypt(cipher, "NEON_CONFIG_MIGRATION_ENABLED", False)
 
     class FakeConnection:
         statements = []
@@ -61,6 +62,8 @@ def test_environment_bot_token_wins_over_legacy_encrypted_value(monkeypatch) -> 
             self.statements.append(query)
 
         async def fetchrow(self, query, *args):
+            if args and args[0] == "NEON_CONFIG_MIGRATION_ENABLED":
+                return {"encrypted_value": migration_flag}
             return None
 
         async def fetch(self, query):
@@ -307,3 +310,44 @@ def test_service_settings_are_imported_and_loaded_per_railway_service(monkeypatc
         "NOYRA_WORKER_GROUP": "bookmarks_xviews2",
     }
     assert "SERVICE:noyraai3:NOYRA_WORKER_GROUP" in database.rows
+
+
+
+def test_current_railway_bot_token_is_selected_during_migration(monkeypatch):
+    import app.secure_config as secure_config
+    from app.config import Settings
+
+    monkeypatch.setenv("NOYRA_MASTER_KEY", "test-master-key-" + "x" * 40)
+    settings = Settings(BOT_TOKEN="current-railway-token", DATABASE_URL="postgresql://test")
+    cipher = secure_config._cipher()
+    saved_token = secure_config._encrypt(cipher, "BOT_TOKEN", "older-neon-token")
+
+    class FakeConnection:
+        async def execute(self, query, *args):
+            return None
+
+        async def fetchrow(self, query, *args):
+            return None
+
+        async def fetch(self, query):
+            return [{"setting_key": "BOT_TOKEN", "encrypted_value": saved_token}]
+
+    connection = FakeConnection()
+
+    class AcquireContext:
+        async def __aenter__(self):
+            return connection
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeDatabase:
+        def acquire(self):
+            return AcquireContext()
+
+    monkeypatch.setattr(secure_config, "get_settings", lambda: settings)
+    monkeypatch.setattr(secure_config, "pool", lambda: FakeDatabase())
+
+    asyncio.run(secure_config.load_encrypted_settings())
+
+    assert settings.BOT_TOKEN == "current-railway-token"
