@@ -190,6 +190,9 @@ def test_selective_encrypted_settings_loads_only_allowlisted_bot_settings(monkey
         async def execute(self, query, *args):
             return None
 
+        async def fetchrow(self, query, *args):
+            return None
+
         async def fetch(self, query, *args):
             self.query = query
             self.args = args
@@ -237,6 +240,9 @@ def test_selective_encrypted_settings_allows_explicit_railway_bot_token_override
 
     class FakeConnection:
         async def execute(self, query, *args):
+            return None
+
+        async def fetchrow(self, query, *args):
             return None
 
         async def fetch(self, query, *args):
