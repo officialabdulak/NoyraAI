@@ -11,8 +11,20 @@ from .db import pool
 from . import gas_readiness
 
 
-NGN_PER_USD = Decimal("1600")
+NGN_PER_USD = Decimal("1600")  # Backward-compatible default; runtime conversion uses GAS_NGN_PER_USD.
 USD_QUANTUM = Decimal("0.00000001")
+
+
+def gas_naira_per_usd() -> Decimal:
+    """Return the current Super Admin-managed Gas NGN/USD rate."""
+    raw = str(get_settings().GAS_NGN_PER_USD or "1600").strip()
+    try:
+        rate = Decimal(raw)
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise GasError("The saved Gas NGN-per-USD rate is invalid.") from exc
+    if not rate.is_finite() or rate <= 0 or rate > Decimal("10000000"):
+        raise GasError("The saved Gas NGN-per-USD rate is invalid.")
+    return rate
 
 
 class GasError(ValueError):
@@ -45,14 +57,17 @@ def normalize_usd(value: Decimal | int | str) -> Decimal:
     return amount
 
 
-def naira_to_usd(amount_ngn: Decimal | int | str) -> Decimal:
+def naira_to_usd(amount_ngn: Decimal | int | str, *, rate: Decimal | int | str | None = None) -> Decimal:
     try:
         naira = Decimal(str(amount_ngn))
     except (InvalidOperation, ValueError, TypeError) as exc:
         raise GasError("Enter a valid Naira amount.") from exc
     if not naira.is_finite() or naira <= 0:
         raise GasError("The Naira amount must be greater than zero.")
-    return (naira / NGN_PER_USD).quantize(USD_QUANTUM, rounding=ROUND_DOWN)
+    effective_rate = gas_naira_per_usd() if rate is None else Decimal(str(rate))
+    if not effective_rate.is_finite() or effective_rate <= 0 or effective_rate > Decimal("10000000"):
+        raise GasError("The saved Gas NGN-per-USD rate is invalid.")
+    return (naira / effective_rate).quantize(USD_QUANTUM, rounding=ROUND_DOWN)
 
 
 class GasService:
