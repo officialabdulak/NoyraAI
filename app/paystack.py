@@ -16,10 +16,10 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from .config import get_settings
 from .db import pool
-from .gas import NGN_PER_USD, gas_service, naira_to_usd
+from .gas import gas_naira_per_usd, gas_service, naira_to_usd
 from .credit_pricing import credit_purchase_ngn_per_credit
 from .payments import payment_service
-from . import subscriptions
+from . import subscriptions, secure_config
 
 logger = logging.getLogger(__name__)
 PAYSTACK_API = "https://api.paystack.co"
@@ -179,8 +179,21 @@ class PaystackService:
             rate = Decimal(raw)
         except Exception as exc:
             raise PaystackError("The NGN-per-USD rate has not been migrated from the previous Naira settings.") from exc
-        if rate <= 0 or rate > Decimal("10000000"):
+        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000000"):
             raise PaystackError("The saved NGN-per-USD rate is invalid.")
+        return rate
+
+    async def _current_rate(self) -> Decimal:
+        """Read the latest encrypted Credits rate so every Railway instance stays in sync."""
+        raw = await secure_config.get_encrypted_setting(
+            "PAYSTACK_NGN_PER_USD", self._settings().PAYSTACK_NGN_PER_USD or "1500"
+        )
+        try:
+            rate = Decimal(str(raw))
+        except Exception as exc:
+            raise PaystackError("The saved Credits NGN-per-USD rate is invalid.") from exc
+        if not rate.is_finite() or rate <= 0 or rate > Decimal("10000000"):
+            raise PaystackError("The saved Credits NGN-per-USD rate is invalid.")
         return rate
 
     def is_enabled(self) -> bool:
@@ -458,6 +471,7 @@ class PaystackService:
 
     async def create_credit_checkout(self, telegram_id: int, credits: int) -> dict[str, Any]:
         self._require_ready()
+        credits_rate = await self._current_rate()
         credits = int(credits)
         if credits < 1 or credits > 100_000_000:
             raise PaystackError("The credit amount is invalid.")
@@ -466,18 +480,24 @@ class PaystackService:
         amount = (
             Decimal(credits) * special_price
             if special_price is not None
-            else Decimal(credits) / Decimal(credits_per_usd) * self._rate()
+            else Decimal(credits) / Decimal(credits_per_usd) * credits_rate
         )
         amount_ngn = int(amount.to_integral_value(rounding=ROUND_CEILING))
         return await self._initialize(
             telegram_id=int(telegram_id), purpose="credits",
             amount_ngn=amount_ngn, credits=credits,
             credit_purchase_whitelisted=special_price is not None,
+            fixed_ngn_per_usd=credits_rate,
         )
 
-    async def create_gas_checkout(self, telegram_id: int, amount_ngn: int) -> dict[str, Any]:
-        """Create a Naira Gas deposit at the fixed ₦1,600/USD rate."""
+    async def create_gas_checkout(
+        self, telegram_id: int, amount_ngn: int, *, rate: Decimal | None = None
+    ) -> dict[str, Any]:
+        """Create a Naira Gas deposit using and snapshotting the selected Gas rate."""
         self._require_ready(require_rate=False)
+        gas_rate = Decimal(str(rate)) if rate is not None else await gas_naira_per_usd()
+        if not gas_rate.is_finite() or gas_rate <= 0 or gas_rate > Decimal("10000000"):
+            raise PaystackError("The saved Gas NGN-per-USD rate is invalid.")
         amount_ngn = int(amount_ngn)
         if amount_ngn < 1 or amount_ngn > 100_000_000:
             raise PaystackError("Enter a Naira amount between ₦1 and ₦100,000,000.")
@@ -485,18 +505,19 @@ class PaystackService:
             telegram_id=int(telegram_id),
             purpose="gas",
             amount_ngn=amount_ngn,
-            fixed_ngn_per_usd=NGN_PER_USD,
+            fixed_ngn_per_usd=gas_rate,
         )
 
     async def create_native_gas_checkout(self, telegram_id: int, quote_id: str, total_usd: Decimal) -> dict[str, Any]:
         """Create a Paystack checkout linked to one immutable native Gas quote."""
-        self._require_ready()
-        amount_ngn = int((Decimal(str(total_usd)) * self._rate()).to_integral_value(rounding=ROUND_CEILING))
+        self._require_ready(require_rate=False)
+        gas_rate = await gas_naira_per_usd()
+        amount_ngn = int((Decimal(str(total_usd)) * gas_rate).to_integral_value(rounding=ROUND_CEILING))
         if amount_ngn < 1 or amount_ngn > 100_000_000:
             raise PaystackError("The native Gas checkout amount is outside Paystack limits.")
         return await self._initialize(
             telegram_id=int(telegram_id), purpose="gas_native", amount_ngn=amount_ngn,
-            gas_quote_id=uuid.UUID(str(quote_id)),
+            gas_quote_id=uuid.UUID(str(quote_id)), fixed_ngn_per_usd=gas_rate,
         )
 
     async def create_subscription_checkout(self, telegram_id: int, plan_id: str) -> dict[str, Any]:
@@ -507,8 +528,9 @@ class PaystackService:
         plan = await subscriptions.get_plan(str(plan_id), active_only=True)
         if not plan or bool(plan.get("is_custom")):
             raise PaystackError("That subscription plan is no longer available.")
+        credits_rate = await self._current_rate()
         amount_ngn = int(
-            (Decimal(str(plan["price_usd"])) * self._rate()).to_integral_value(rounding=ROUND_CEILING)
+            (Decimal(str(plan["price_usd"])) * credits_rate).to_integral_value(rounding=ROUND_CEILING)
         )
         intent = await subscriptions.create_naira_subscription_intent(
             int(telegram_id), str(plan_id), amount_ngn
@@ -518,6 +540,7 @@ class PaystackService:
                 telegram_id=int(telegram_id), purpose="subscription",
                 amount_ngn=amount_ngn, plan_id=str(plan_id),
                 subscription_intent_id=uuid.UUID(str(intent["id"])),
+                fixed_ngn_per_usd=credits_rate,
             )
         except Exception:
             await pool().execute(
@@ -728,7 +751,7 @@ class PaystackService:
                     "Thank you for purchasing Noyra Credits!"
                 )
             elif str(claimed["purpose"]) == "gas":
-                amount_usd = naira_to_usd(Decimal(str(claimed["amount_ngn"])))
+                amount_usd = naira_to_usd(Decimal(str(claimed["amount_ngn"])), rate=Decimal(str(claimed["ngn_per_usd"])))
                 balance = await gas_service.get_balance(telegram_id)
                 message = (
                     "<b>✓ Gas Deposit Confirmed</b>\n\n"

@@ -213,6 +213,24 @@ async def persist_bot_token(token: str) -> None:
     logger.info("Verified Telegram bot token encrypted backup updated; token was not logged.")
 
 
+async def get_encrypted_setting(setting_key: str, default: Any = None) -> Any:
+    """Read and authenticate one encrypted runtime setting from Neon."""
+    if setting_key not in Settings.model_fields or setting_key in _EXCLUDED_KEYS:
+        raise ValueError("Unknown or reserved Noyra configuration setting.")
+    row = await pool().fetchrow(
+        "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+        setting_key,
+    )
+    if not row:
+        return default
+    try:
+        return _decrypt(_cipher(), setting_key, str(row["encrypted_value"]))
+    except Exception as exc:
+        raise RuntimeError(
+            f"Could not authenticate encrypted configuration setting: {setting_key}"
+        ) from exc
+
+
 async def set_encrypted_settings(values: dict[str, Any]) -> None:
     """Validate and atomically persist multiple registered settings using AES-GCM."""
     if not values:

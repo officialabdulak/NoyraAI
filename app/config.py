@@ -48,7 +48,8 @@ class Settings(BaseSettings):
     PAYSTACK_SECRET_KEY: str = ""
     PAYSTACK_WEBHOOK_SECRET: str = ""
     PAYSTACK_CUSTOMER_EMAIL: str = ""
-    PAYSTACK_NGN_PER_USD: str = ""
+    PAYSTACK_NGN_PER_USD: str = ""  # Credits/subscriptions Naira conversion rate
+    GAS_NGN_PER_USD: str = "1600"  # USD Gas deposit and native Gas checkout rate
     PAYSTACK_ENABLED: bool = False
 
     # AI routing

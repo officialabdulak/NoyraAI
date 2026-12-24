@@ -8,11 +8,26 @@ from typing import Any
 
 from .config import get_settings
 from .db import pool
-from . import gas_readiness
+from . import gas_readiness, secure_config
 
 
-NGN_PER_USD = Decimal("1600")
+NGN_PER_USD = Decimal("1600")  # Backward-compatible default; runtime conversion uses GAS_NGN_PER_USD.
 USD_QUANTUM = Decimal("0.00000001")
+
+
+async def gas_naira_per_usd() -> Decimal:
+    """Read the latest Super Admin-managed Gas NGN/USD rate from Neon."""
+    raw_value = await secure_config.get_encrypted_setting(
+        "GAS_NGN_PER_USD", get_settings().GAS_NGN_PER_USD or "1600"
+    )
+    raw = str(raw_value or "1600").strip()
+    try:
+        rate = Decimal(raw)
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise GasError("The saved Gas NGN-per-USD rate is invalid.") from exc
+    if not rate.is_finite() or rate <= 0 or rate > Decimal("10000000"):
+        raise GasError("The saved Gas NGN-per-USD rate is invalid.")
+    return rate
 
 
 class GasError(ValueError):
@@ -45,14 +60,17 @@ def normalize_usd(value: Decimal | int | str) -> Decimal:
     return amount
 
 
-def naira_to_usd(amount_ngn: Decimal | int | str) -> Decimal:
+def naira_to_usd(amount_ngn: Decimal | int | str, *, rate: Decimal | int | str | None = None) -> Decimal:
     try:
         naira = Decimal(str(amount_ngn))
     except (InvalidOperation, ValueError, TypeError) as exc:
         raise GasError("Enter a valid Naira amount.") from exc
     if not naira.is_finite() or naira <= 0:
         raise GasError("The Naira amount must be greater than zero.")
-    return (naira / NGN_PER_USD).quantize(USD_QUANTUM, rounding=ROUND_DOWN)
+    effective_rate = gas_naira_per_usd() if rate is None else Decimal(str(rate))
+    if not effective_rate.is_finite() or effective_rate <= 0 or effective_rate > Decimal("10000000"):
+        raise GasError("The saved Gas NGN-per-USD rate is invalid.")
+    return (naira / effective_rate).quantize(USD_QUANTUM, rounding=ROUND_DOWN)
 
 
 class GasService:
@@ -854,10 +872,10 @@ class GasService:
     async def credit_naira_after_verification(
         self, conn: Any, reference: str, telegram_id: int, amount_ngn: Decimal | int | str
     ) -> Decimal:
-        """Credit a verified Naira Gas payment at the fixed ₦1,600 per USD rate."""
+        """Credit a verified Naira Gas payment using its original checkout rate snapshot."""
         naira = Decimal(str(amount_ngn))
         payment = await conn.fetchrow(
-            """SELECT reference,telegram_id,purpose,amount_kobo,status
+            """SELECT reference,telegram_id,purpose,amount_kobo,ngn_per_usd,status
                FROM paystack_transactions WHERE reference=$1 FOR UPDATE""",
             str(reference),
         )
@@ -869,7 +887,8 @@ class GasService:
             raise GasError("This Naira Gas payment is no longer pending.")
         if naira != Decimal(int(payment["amount_kobo"])) / Decimal(100):
             raise GasError("The verified Naira amount does not match the checkout.")
-        amount_usd = naira_to_usd(naira)
+        checkout_rate = Decimal(str(payment["ngn_per_usd"]))
+        amount_usd = naira_to_usd(naira, rate=checkout_rate)
         await conn.execute(
             """INSERT INTO gas_accounts(telegram_id) VALUES($1)
                ON CONFLICT(telegram_id) DO NOTHING""",
@@ -900,7 +919,7 @@ class GasService:
             json.dumps({
                 "paystack_reference": str(reference),
                 "amount_ngn": str(naira),
-                "ngn_per_usd": str(NGN_PER_USD),
+                "ngn_per_usd": str(checkout_rate),
                 "credited_usd": str(amount_usd),
             }),
         )

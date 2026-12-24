@@ -6,8 +6,11 @@ from app.gas import GasError, GasService, naira_to_usd, normalize_usd
 
 
 class GasUsdConversionTests(unittest.TestCase):
-    def test_naira_deposit_uses_fixed_sixteen_hundred_rate(self):
+    def test_naira_deposit_uses_default_gas_rate(self):
         self.assertEqual(naira_to_usd("16000"), Decimal("10.00000000"))
+
+    def test_naira_conversion_accepts_rate_snapshot(self):
+        self.assertEqual(naira_to_usd("17000", rate="1700"), Decimal("10.00000000"))
 
     def test_naira_conversion_preserves_eight_decimal_places(self):
         self.assertEqual(naira_to_usd("1600.50"), Decimal("1.00031250"))
@@ -91,6 +94,7 @@ class FakeGasNairaConnection:
             "telegram_id": 123,
             "purpose": "gas",
             "amount_kobo": 1600000,
+            "ngn_per_usd": Decimal("1600"),
             "status": "pending",
         }
         self.balance = Decimal("0")
@@ -114,6 +118,18 @@ class FakeGasNairaConnection:
 
 
 class GasNairaCreditTests(unittest.TestCase):
+    def test_verified_naira_payment_uses_checkout_rate_snapshot(self):
+        connection = FakeGasNairaConnection()
+        connection.payment["amount_kobo"] = 1700000
+        connection.payment["ngn_per_usd"] = Decimal("1700")
+        balance = asyncio.run(
+            GasService().credit_naira_after_verification(
+                connection, "gas-test-ref", 123, Decimal("17000")
+            )
+        )
+        self.assertEqual(balance, Decimal("10.00000000"))
+        self.assertEqual(connection.balance, Decimal("10.00000000"))
+
     def test_verified_naira_payment_credits_usd_at_fixed_rate(self):
         connection = FakeGasNairaConnection()
         first = asyncio.run(
