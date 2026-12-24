@@ -440,27 +440,37 @@ async def lifespan(app: FastAPI):
     _configure_logging()
     if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
         raise RuntimeError(
-            "BOT_TOKEN is missing or still set to placeholder 0. "
-            "Set the current Telegram bot token in Railway variables."
+            "BOT_TOKEN is missing from Neon runtime configuration and Railway fallback is empty. "
+            "Restore a valid token through Super Admin configuration before startup."
         )
     bot = Bot(token=settings.BOT_TOKEN)
+    try:
+        await bot.get_me()
+    except Exception:
+        # Neon is authoritative, but a valid Railway token remains a safe
+        # migration fallback if the encrypted token is stale or was revoked.
+        if environment_bot_token and environment_bot_token != "0" and environment_bot_token != settings.BOT_TOKEN:
+            await bot.session.close()
+            bot = Bot(token=environment_bot_token)
+            try:
+                await bot.get_me()
+            except Exception:
+                await bot.session.close()
+                logger.exception("Neither Neon nor Railway fallback BOT_TOKEN could be validated")
+                raise RuntimeError("Telegram bot token validation failed; encrypted configuration was preserved.") from None
+            settings.BOT_TOKEN = environment_bot_token
+            from .secure_config import persist_bot_token
+            await persist_bot_token(environment_bot_token)
+            logger.warning("Using validated Railway BOT_TOKEN fallback; Neon token backup was refreshed.")
+        else:
+            await bot.session.close()
+            logger.exception("Neon BOT_TOKEN could not be validated and no distinct Railway fallback is available")
+            raise RuntimeError("Neon Telegram bot token is invalid or Telegram is unavailable.") from None
     try:
         restored_gas_quotes = await restore_native_gas_quote_sessions(bot)
         logger.info("Restored %s active native Gas quote refresh session(s)", restored_gas_quotes)
     except Exception:
         logger.exception("Could not restore active native Gas quote refresh sessions")
-    # Only promote a Railway-supplied token to the encrypted recovery copy
-    # after Telegram validates it. If validation fails, the prior DB backup
-    # remains untouched and startup fails safely rather than replacing it.
-    if environment_bot_token and environment_bot_token != "0":
-        try:
-            await bot.get_me()
-        except Exception:
-            await bot.session.close()
-            logger.exception("Railway BOT_TOKEN could not be validated; encrypted backup was not changed")
-            raise RuntimeError("Railway BOT_TOKEN is invalid or Telegram is unavailable; encrypted backup was preserved.") from None
-        from .secure_config import persist_bot_token
-        await persist_bot_token(environment_bot_token)
     app.state.bot = bot
     missed_alert_replay_task = asyncio.create_task(
         missed_alert_replay_worker(bot),
