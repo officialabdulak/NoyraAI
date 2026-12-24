@@ -15084,7 +15084,7 @@ async def _show_worker_controls(call: CallbackQuery) -> None:
         style="success", text="← System / Bot Status", callback_data="reply_admin:status"
     )])
     await call.message.edit_text(
-        "\\n".join(lines),
+        "\n".join(lines),
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
