@@ -88,6 +88,7 @@ async def ensure_schema() -> None:
             service TEXT NOT NULL,
             admin_id BIGINT NOT NULL,
             sent_at TIMESTAMPTZ,
+            claimed_at TIMESTAMPTZ,
             attempts INTEGER NOT NULL DEFAULT 0,
             last_error TEXT,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -95,6 +96,10 @@ async def ensure_schema() -> None:
             FOREIGN KEY (telegram_id, service)
                 REFERENCES noyra_service_feedback_answers(telegram_id, service) ON DELETE CASCADE
         )
+    """)
+    await pool().execute("""
+        ALTER TABLE noyra_service_feedback_admin_alerts
+        ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ
     """)
     await pool().execute("""
         CREATE INDEX IF NOT EXISTS ix_noyra_service_feedback_pending_prompts
@@ -282,13 +287,25 @@ async def _deliver_admin_feedback_alerts(active_bot) -> int:
           ON v.telegram_id=a.telegram_id AND v.service=a.service
         JOIN noyra_service_feedback_sessions s ON s.telegram_id=a.telegram_id
         WHERE a.sent_at IS NULL
-          AND (a.attempts=0 OR a.updated_at<=NOW()-INTERVAL '1 minute')
+          AND (a.claimed_at IS NULL OR a.claimed_at<=NOW()-INTERVAL '1 minute')
         ORDER BY a.updated_at LIMIT 100
         """
     )
     delivered = 0
     for row in pending:
         telegram_id = int(row["telegram_id"])
+        claimed = await pool().fetchrow(
+            """
+            UPDATE noyra_service_feedback_admin_alerts
+            SET claimed_at=NOW(),attempts=attempts+1,updated_at=NOW()
+            WHERE telegram_id=$1 AND service=$2 AND admin_id=$3 AND sent_at IS NULL
+              AND (claimed_at IS NULL OR claimed_at<=NOW()-INTERVAL '1 minute')
+            RETURNING telegram_id
+            """,
+            telegram_id, str(row["service"]), int(row["admin_id"]),
+        )
+        if not claimed:
+            continue
         username = str(row["username"] or "").strip().lstrip("@")
         display_name = str(row["display_name"] or "Telegram user").strip()
         user_label = (
@@ -310,7 +327,7 @@ async def _deliver_admin_feedback_alerts(active_bot) -> int:
             await pool().execute(
                 """
                 UPDATE noyra_service_feedback_admin_alerts
-                SET attempts=attempts+1,last_error=$3,updated_at=NOW()
+                SET claimed_at=NULL,last_error=$3,updated_at=NOW()
                 WHERE telegram_id=$1 AND service=$2 AND admin_id=$4 AND sent_at IS NULL
                 """,
                 telegram_id, str(row["service"]), str(exc)[:500], int(row["admin_id"]),
@@ -319,7 +336,7 @@ async def _deliver_admin_feedback_alerts(active_bot) -> int:
             await pool().execute(
                 """
                 UPDATE noyra_service_feedback_admin_alerts
-                SET sent_at=NOW(),last_error=NULL,updated_at=NOW()
+                SET sent_at=NOW(),claimed_at=NULL,last_error=NULL,updated_at=NOW()
                 WHERE telegram_id=$1 AND service=$2 AND admin_id=$3 AND sent_at IS NULL
                 """,
                 telegram_id, str(row["service"]), int(row["admin_id"]),
