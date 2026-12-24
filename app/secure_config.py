@@ -254,3 +254,58 @@ async def set_encrypted_settings(values: dict[str, Any]) -> None:
 async def set_encrypted_setting(setting_key: str, value: Any) -> None:
     """Persist one registered application setting using authenticated encryption."""
     await set_encrypted_settings({setting_key: value})
+
+
+_SERVICE_SETTING_KEYS = {
+    "NOYRA_WORKER_GROUP",
+    "GAS_WORKER_ENABLED",
+    "GAS_RECONCILIATION_WORKER_ENABLED",
+}
+
+
+async def load_service_runtime_settings() -> dict[str, Any]:
+    """Import and load replica-specific Railway settings from encrypted Neon rows."""
+    service_name = os.environ.get("RAILWAY_SERVICE_NAME", "").strip().lower()
+    if not service_name:
+        # Local development keeps using the process environment.
+        return {}
+
+    cipher = _cipher()
+    imported: dict[str, Any] = {}
+    for setting_key in sorted(_SERVICE_SETTING_KEYS):
+        environment_value = os.environ.get(setting_key)
+        if environment_value is None or not str(environment_value).strip():
+            continue
+        normalized = str(environment_value).strip()
+        scoped_key = f"SERVICE:{service_name}:{setting_key}"
+        encrypted_value = _encrypt(cipher, scoped_key, normalized)
+        await pool().execute(
+            """
+            INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+            VALUES($1, $2, NOW())
+            ON CONFLICT(setting_key) DO NOTHING
+            """,
+            scoped_key,
+            encrypted_value,
+        )
+        row = await pool().fetchrow(
+            "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+            scoped_key,
+        )
+        if not row:
+            raise RuntimeError(f"Service configuration import failed for {setting_key}.")
+        try:
+            imported[setting_key] = _decrypt(
+                cipher, scoped_key, str(row["encrypted_value"])
+            )
+        except Exception:
+            raise RuntimeError(
+                f"Could not authenticate service configuration setting: {setting_key}"
+            ) from None
+
+    logger.info(
+        "Encrypted service configuration loaded for %s (%s settings); values were not logged.",
+        service_name,
+        len(imported),
+    )
+    return imported
