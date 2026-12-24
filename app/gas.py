@@ -872,10 +872,10 @@ class GasService:
     async def credit_naira_after_verification(
         self, conn: Any, reference: str, telegram_id: int, amount_ngn: Decimal | int | str
     ) -> Decimal:
-        """Credit a verified Naira Gas payment at the fixed ₦1,600 per USD rate."""
+        """Credit a verified Naira Gas payment using its original checkout rate snapshot."""
         naira = Decimal(str(amount_ngn))
         payment = await conn.fetchrow(
-            """SELECT reference,telegram_id,purpose,amount_kobo,status
+            """SELECT reference,telegram_id,purpose,amount_kobo,ngn_per_usd,status
                FROM paystack_transactions WHERE reference=$1 FOR UPDATE""",
             str(reference),
         )
@@ -887,7 +887,8 @@ class GasService:
             raise GasError("This Naira Gas payment is no longer pending.")
         if naira != Decimal(int(payment["amount_kobo"])) / Decimal(100):
             raise GasError("The verified Naira amount does not match the checkout.")
-        amount_usd = naira_to_usd(naira)
+        checkout_rate = Decimal(str(payment["ngn_per_usd"]))
+        amount_usd = naira_to_usd(naira, rate=checkout_rate)
         await conn.execute(
             """INSERT INTO gas_accounts(telegram_id) VALUES($1)
                ON CONFLICT(telegram_id) DO NOTHING""",
@@ -918,7 +919,7 @@ class GasService:
             json.dumps({
                 "paystack_reference": str(reference),
                 "amount_ngn": str(naira),
-                "ngn_per_usd": str(NGN_PER_USD),
+                "ngn_per_usd": str(checkout_rate),
                 "credited_usd": str(amount_usd),
             }),
         )
