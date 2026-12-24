@@ -478,7 +478,7 @@ class PaystackService:
     async def create_gas_checkout(self, telegram_id: int, amount_ngn: int) -> dict[str, Any]:
         """Create a Naira Gas deposit using the current admin-managed Gas rate."""
         self._require_ready(require_rate=False)
-        gas_rate = gas_naira_per_usd()
+        gas_rate = await gas_naira_per_usd()
         amount_ngn = int(amount_ngn)
         if amount_ngn < 1 or amount_ngn > 100_000_000:
             raise PaystackError("Enter a Naira amount between ₦1 and ₦100,000,000.")
