@@ -15050,6 +15050,12 @@ async def reply_admin_neon_migration_toggle(call: CallbackQuery):
             for service_name, required in required_settings.items()
             if not required.issubset(imported_settings.get(service_name, set()))
         ]
+        try:
+            neon_bot_token = str(await secure_config.get_encrypted_setting("BOT_TOKEN", "") or "").strip()
+        except Exception:
+            neon_bot_token = ""
+        if not neon_bot_token or neon_bot_token == "0":
+            waiting.append("Neon BOT_TOKEN")
         if waiting:
             await call.answer(
                 "Keep Neon Import ON. Still waiting for: " + ", ".join(waiting),
