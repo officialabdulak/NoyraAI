@@ -10,7 +10,7 @@ from aiogram import Bot
 
 from .config import get_settings
 from .db import close, connect, pool
-from .secure_config import load_encrypted_settings
+from .secure_config import load_encrypted_settings, load_service_runtime_settings
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,6 @@ def _xviews_shard_config(group: str) -> tuple[int, int]:
 
 async def run_workers() -> None:
     """Run one isolated secondary worker group without Telegram polling."""
-    group = _worker_group()
     settings = get_settings()
     await connect(settings.DATABASE_URL, initialize_schema=False, max_size=WORKER_POOL_MAX_SIZE)
     bot: Bot | None = None
@@ -153,6 +152,13 @@ async def run_workers() -> None:
     try:
         await load_encrypted_settings()
         settings = get_settings()
+        service_runtime = await load_service_runtime_settings()
+        if "NOYRA_WORKER_GROUP" in service_runtime:
+            os.environ["NOYRA_WORKER_GROUP"] = str(service_runtime["NOYRA_WORKER_GROUP"])
+        for setting_key in ("GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"):
+            if setting_key in service_runtime:
+                setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
+        group = _worker_group()
         bot = Bot(token=settings.BOT_TOKEN)
         workers = []
 
