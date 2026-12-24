@@ -3500,7 +3500,7 @@ async def _show_x_link_setup(message: Message, telegram_id: int | None = None) -
 
 class XIdentityGateMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
-        if isinstance(event, CallbackQuery) and not str(event.data or "").startswith("xlink:"):
+        if isinstance(event, CallbackQuery) and not str(event.data or "").startswith(("xlink:", "service_feedback:")):
             telegram_id = int(event.from_user.id)
             role, verified = await _role_for_with_verification(telegram_id)
             if role in {"user", "admin"} and not verified:
