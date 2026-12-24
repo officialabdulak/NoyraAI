@@ -400,6 +400,10 @@ async def lifespan(app: FastAPI):
     await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
+    # Seed the standard Credits rate only when no rate was configured; preserve any existing admin value.
+    if not str(settings.PAYSTACK_NGN_PER_USD or "").strip():
+        await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
+        logger.info("Seeded default Credits NGN/USD rate at 1500")
     # One-time pricing migration: move new Naira checkouts from the legacy
     # ₦1,450/USD rate to ₦1,500/USD. Existing checkout rows retain their
     # stored rate snapshot and are not changed.
