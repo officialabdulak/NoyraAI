@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from .api import router as api_router
 from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, restore_native_gas_quote_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once, gas_reconciliation_worker
 from .config import get_settings
-from .secure_config import load_encrypted_settings, load_service_runtime_settings, set_encrypted_setting
+from .secure_config import get_encrypted_setting, load_encrypted_settings, load_service_runtime_settings, set_encrypted_setting
 from .db import close, connect, pool
 from .payments import payment_service
 from .paystack import paystack_service
@@ -472,6 +472,14 @@ async def lifespan(app: FastAPI):
             await bot.session.close()
             logger.exception("Neon BOT_TOKEN could not be validated and no distinct Railway fallback is available")
             raise RuntimeError("Neon Telegram bot token is invalid or Telegram is unavailable.") from None
+    if environment_bot_token and environment_bot_token != "0" and settings.BOT_TOKEN == environment_bot_token:
+        try:
+            saved_bot_token = await get_encrypted_setting("BOT_TOKEN")
+        except Exception:
+            saved_bot_token = None
+        if saved_bot_token != environment_bot_token:
+            from .secure_config import persist_bot_token
+            await persist_bot_token(environment_bot_token)
     try:
         restored_gas_quotes = await restore_native_gas_quote_sessions(bot)
         logger.info("Restored %s active native Gas quote refresh session(s)", restored_gas_quotes)
