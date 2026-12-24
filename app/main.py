@@ -21,7 +21,7 @@ from .paystack import paystack_service
 from .referral_campaigns import ensure_schema as ensure_referral_campaign_schema
 from .trial_credits import expire_legacy_signup_trials, expire_legacy_referral_admin_gifts
 from .blocked_users import cleanup_historical_blocked_users
-from . import subscriptions, x_identity
+from . import subscriptions, x_identity, repository
 from .raid_reader import raid_reader_worker
 from .volboo import volboo_event_worker, volboo_service
 from . import bookmarks as x_bookmarks
@@ -99,6 +99,7 @@ signup_alert_task: asyncio.Task | None = None
 feature_vote_task: asyncio.Task | None = None
 x_identity_task: asyncio.Task | None = None
 memory_guard_task: asyncio.Task | None = None
+credit_pool_reconciliation_task: asyncio.Task | None = None
 
 # Temporarily pause Raid Reader while investigating NoyraAI memory restarts.
 RAID_READER_ENABLED = False
@@ -361,6 +362,24 @@ async def signup_alert_recovery_worker(active_bot) -> None:
         await asyncio.sleep(30)
 
 
+async def credit_pool_reconciliation_worker() -> None:
+    """Keep paid-credit classifications repaired daily without blocking bot requests."""
+    logger.info("Credit-pool background reconciliation worker started")
+    while True:
+        try:
+            result = await repository.reconcile_credit_pools_daily(batch_size=25)
+            if result.get("status") == "completed":
+                logger.info(
+                    "Daily credit-pool reconciliation completed: %s account(s), UTC date=%s",
+                    result.get("processed", 0), result.get("date"),
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Daily credit-pool reconciliation failed; it will retry")
+        await asyncio.sleep(60)
+
+
 async def purchase_alert_worker(active_bot) -> None:
     """Deliver purchase alerts and user receipts promptly, with DB-backed deduplication."""
     logger.info("Purchase notification worker started")
@@ -389,7 +408,7 @@ async def purchase_alert_worker(active_bot) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global bot, polling_task, command_registration_task, raid_reader_task, volboo_event_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, gas_reconciliation_task, memory_guard_task
+    global bot, polling_task, command_registration_task, raid_reader_task, volboo_event_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, gas_reconciliation_task, memory_guard_task, credit_pool_reconciliation_task
 
     logger.info("Starting Noyra AI...")
 
@@ -513,6 +532,10 @@ async def lifespan(app: FastAPI):
         _paystack_checkout_cleanup_worker(),
         name="noyra-paystack-checkout-cleanup",
     )
+    credit_pool_reconciliation_task = asyncio.create_task(
+        credit_pool_reconciliation_worker(),
+        name="noyra-credit-pool-reconciliation",
+    )
     # Gas reconciliation is opt-in and runs only on the four assigned worker services.
     # GAS_WORKER_ENABLED remains False to keep user-facing Gas flows closed.
     gas_service_name = os.environ.get("RAILWAY_SERVICE_NAME", "").strip().lower()
@@ -578,7 +601,8 @@ async def lifespan(app: FastAPI):
         memory_emergency_guard(
             [missed_alert_replay_task, paystack_checkout_cleanup_task, gas_reconciliation_task,
              volboo_event_task, purchase_alert_task, signup_alert_task, feature_vote_task,
-             command_registration_task, polling_task, feedback_prompt_task, raid_reader_task],
+             command_registration_task, polling_task, feedback_prompt_task, raid_reader_task,
+             credit_pool_reconciliation_task],
             service_name="main-api",
         ),
         name="noyra-memory-emergency-guard",
@@ -698,6 +722,16 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Gas purchase reconciliation worker stopped with an error")
         gas_reconciliation_task = None
+
+        if credit_pool_reconciliation_task and not credit_pool_reconciliation_task.done():
+            credit_pool_reconciliation_task.cancel()
+            try:
+                await credit_pool_reconciliation_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.exception("Credit-pool reconciliation task stopped with an error")
+        credit_pool_reconciliation_task = None
 
         if purchase_alert_task and not purchase_alert_task.done():
             purchase_alert_task.cancel()
