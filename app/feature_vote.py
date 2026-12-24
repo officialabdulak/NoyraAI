@@ -39,8 +39,8 @@ def _question_text(service_key: str) -> str:
 def _feedback_keyboard(step: int) -> InlineKeyboardMarkup:
     service_key = SERVICES[step][0]
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Yes", style="success", callback_data=f"service_feedback:{service_key}:yes"),
-        InlineKeyboardButton(text="No", style="danger", callback_data=f"service_feedback:{service_key}:no"),
+        InlineKeyboardButton(text="Yes", style="danger", callback_data=f"service_feedback:{service_key}:yes"),
+        InlineKeyboardButton(text="No", style="success", callback_data=f"service_feedback:{service_key}:no"),
     ]])
 
 
