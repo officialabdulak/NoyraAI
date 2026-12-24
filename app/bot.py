@@ -15074,6 +15074,19 @@ async def reply_admin_status(
     maintenance_mode = await repository.is_maintenance_mode()
     raid_reader_accounts = await repository.list_raid_reader_accounts()
     raid_reader_credentials = reader_credentials_ready()
+    replica_config_rows = await pool().fetch(
+        """
+        SELECT split_part(setting_key, ':', 2) AS service_name, COUNT(*) AS setting_count
+        FROM noyra_runtime_config
+        WHERE setting_key LIKE 'SERVICE:%'
+        GROUP BY split_part(setting_key, ':', 2)
+        ORDER BY split_part(setting_key, ':', 2)
+        """
+    )
+    replica_config_text = ", ".join(
+        f"{str(row['service_name'])} ({int(row['setting_count'])})"
+        for row in replica_config_rows
+    ) or "Waiting for service startup"
     oaaketh_settings = get_settings()
     oaaketh_token_saved = bool(str(oaaketh_settings.OAAKETH_BOT_TOKEN or "").strip())
     gas_testnet_enabled = bool(oaaketh_settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY)
@@ -15088,6 +15101,7 @@ async def reply_admin_status(
         f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
         f"<b>Reply Generation:</b> {'○ OFF' if generation_paused else '● ON'}\n"
         f"<b>Neon Config Import:</b> {'● ON' if get_settings().NEON_CONFIG_MIGRATION_ENABLED else '○ OFF'}\n"
+        f"<b>Replica Config:</b> {html.escape(replica_config_text)}\n"
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
@@ -15104,7 +15118,8 @@ async def reply_admin_status(
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
-        f"<b>Admins:</b> {counts['reply_admins']}"
+        f"<b>Admins:</b> {counts['reply_admins']}\n\n"
+        "<i>Import ON saves missing Railway values into Neon. OFF stops new imports; saved Neon values remain active.</i>"
     )
     rows = []
     if role == "super_admin":
