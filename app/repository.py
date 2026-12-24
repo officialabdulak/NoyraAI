@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from .config import get_settings
-from .credit_pools import allocate_reply_spend
+from .credit_pools import allocate_reply_spend, is_purchased_credit
 
 
 
@@ -3908,6 +3908,69 @@ async def reward_feedback_submission(submission_id: int) -> bool:
                 telegram_id,
             )
     return True
+
+
+async def reconcile_credit_pools_daily(batch_size: int = 25) -> dict[str, int | str]:
+    """Reconcile all paid-credit pools once per UTC day outside user-facing requests.
+
+    A session advisory lock makes the worker safe across all Railway replicas.
+    Each wallet is reconciled in its own short transaction so normal purchases
+    and spends are never held behind one cohort-wide transaction.
+    """
+    lock_id = 642913580214
+    setting_key = "credit_pool_reconciled_utc"
+    clean_batch_size = max(1, min(int(batch_size), 200))
+    async with pool().acquire() as conn:
+        acquired = await conn.fetchval(
+            "SELECT pg_try_advisory_lock($1::bigint)",
+            lock_id,
+        )
+        if not acquired:
+            return {"status": "busy", "processed": 0}
+        try:
+            today = str(await conn.fetchval(
+                "SELECT (NOW() AT TIME ZONE 'UTC')::date::text"
+            ))
+            completed_day = await conn.fetchval(
+                "SELECT value FROM bot_settings WHERE key=$1",
+                setting_key,
+            )
+            if str(completed_day or "") == today:
+                return {"status": "already_done", "processed": 0, "date": today}
+
+            processed = 0
+            last_telegram_id = 0
+            while True:
+                rows = await conn.fetch(
+                    """SELECT telegram_id
+                       FROM credit_accounts
+                       WHERE telegram_id > $1
+                       ORDER BY telegram_id
+                       LIMIT $2""",
+                    last_telegram_id, clean_batch_size,
+                )
+                if not rows:
+                    break
+                for account_row in rows:
+                    telegram_id = int(account_row["telegram_id"])
+                    async with conn.transaction():
+                        await _reconcile_purchased_balance(conn, telegram_id)
+                    processed += 1
+                    last_telegram_id = telegram_id
+
+            await conn.execute(
+                """INSERT INTO bot_settings(key,value,updated_at)
+                   VALUES($1,$2,NOW())
+                   ON CONFLICT(key) DO UPDATE
+                   SET value=EXCLUDED.value,updated_at=NOW()""",
+                setting_key, today,
+            )
+            return {"status": "completed", "processed": processed, "date": today}
+        finally:
+            await conn.fetchval(
+                "SELECT pg_advisory_unlock($1::bigint)",
+                lock_id,
+            )
 
 
 async def get_credit_balances(telegram_id: int) -> dict[str, int]:
@@ -30498,10 +30561,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                 str(reference).startswith(("payment:", "gift-claim:", "gift-reverse:"))
                 or source in {"admin_purchase", "x_views_refund"}
             )
-            is_purchased_credit = (
-                str(reference).startswith(("payment:", "gift-claim:", "gift-reverse:"))
-                or source in {"admin_purchase", "x_views_refund"}
-            )
+            is_purchased_credit = is_purchased_credit(reference, source)
             await conn.execute(
                 """INSERT INTO credit_accounts(
                        telegram_id,balance,purchased_balance,giftable_balance,updated_at
@@ -30900,29 +30960,6 @@ async def get_super_admin_credit_overview(limit: int = 5, offset: int = 0) -> di
     clean_limit = max(1, min(int(limit), 50))
     clean_offset = max(0, int(offset))
     async with pool().acquire() as conn:
-        # Run the cohort-wide repair at most once per UTC day. The unique
-        # bot_settings key plus INSERT .. ON CONFLICT makes the daily claim
-        # atomic across all Railway workers and concurrent Super Admin visits.
-        # Normal wallet mutations keep balances current between these repairs.
-        async with conn.transaction():
-            reconciliation_day = await conn.fetchval(
-                """INSERT INTO bot_settings(key,value,updated_at)
-                   VALUES(
-                       'super_admin_credit_overview_reconciled_utc',
-                       (NOW() AT TIME ZONE 'UTC')::date::text,
-                       NOW()
-                   )
-                   ON CONFLICT(key) DO UPDATE
-                   SET value=EXCLUDED.value,updated_at=NOW()
-                   WHERE bot_settings.value IS DISTINCT FROM EXCLUDED.value
-                   RETURNING value"""
-            )
-            if reconciliation_day is not None:
-                account_rows = await conn.fetch(
-                    "SELECT telegram_id FROM credit_accounts ORDER BY telegram_id"
-                )
-                for account_row in account_rows:
-                    await _reconcile_purchased_balance(conn, int(account_row["telegram_id"]))
         rows = await conn.fetch(
             """WITH account_limits AS (
                    SELECT ua.telegram_id,
