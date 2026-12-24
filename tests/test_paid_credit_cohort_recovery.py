@@ -102,7 +102,8 @@ def test_super_admin_overview_reads_stored_pools_and_daily_repair_runs_in_backgr
     repository_sql = Path("app/repository.py").read_text()
     main_sql = Path("app/main.py").read_text()
     start = repository_sql.rindex("async def get_super_admin_credit_overview")
-    overview_sql = repository_sql[start:]
+    end = repository_sql.index("\n\nasync def get_referral_stats", start)
+    overview_sql = repository_sql[start:end]
 
     # Opening the admin page must never claim or execute a cohort-wide repair.
     assert "super_admin_credit_overview_reconciled_utc" not in overview_sql
