@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS noyra_runtime_config (
 )
 """
 
-_EXCLUDED_KEYS = {"DATABASE_URL", "BOT_TOKEN", "WALLET_ENCRYPTION_KEY_PREVIOUS"}
+_EXCLUDED_KEYS = {"DATABASE_URL", "WALLET_ENCRYPTION_KEY_PREVIOUS"}
 _AAD_PREFIX = b"noyra-runtime-config:v1:"
 
 
@@ -126,39 +126,22 @@ async def load_encrypted_settings(
     merged = settings.model_dump()
     for row in rows:
         setting_key = str(row["setting_key"])
-        if setting_key == "BOT_TOKEN":
-            if require_bot_token and not has_environment_bot_token:
-                try:
-                    merged["BOT_TOKEN"] = _decrypt(
-                        cipher, setting_key, str(row["encrypted_value"])
-                    )
-                except Exception as exc:
-                    raise RuntimeError(
-                        "Could not authenticate the legacy encrypted Telegram bot token."
-                    ) from exc
-            continue
         if setting_key not in selected_keys:
             continue
 
-        # Explicit non-placeholder Railway bot tokens can override the
-        # encrypted recovery copy in isolated services. A value of 0 means
-        # use the shared encrypted database value instead.
-        environment_value = os.environ.get(setting_key, "").strip()
-        # Allow the public-facing Paystack customer email to be managed as a
-        # Railway variable without exposing or changing encrypted payment keys.
-        if setting_key == "PAYSTACK_CUSTOMER_EMAIL" and environment_value and environment_value != "0":
-            merged[setting_key] = environment_value
-            continue
-        if selective and setting_key in {"OAAKETH_BOT_TOKEN", "OAAKETH_VIP_BOT_TOKEN"}:
-            if environment_value and environment_value != "0":
-                merged[setting_key] = environment_value
-                continue
-
-        # Keep the global Gas UI release switch operable from Railway.
-        # The remaining Gas purchase/network controls stay encrypted in Neon
-        # and are managed separately by Super Admin.
-        if setting_key in {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"} and environment_value in {"true", "false"}:
-            merged[setting_key] = environment_value == "true"
+        # Neon is the source of truth. Railway values are used only to seed
+        # missing rows above or as a recovery fallback for a missing token.
+        if setting_key == "BOT_TOKEN":
+            try:
+                database_token = str(
+                    _decrypt(cipher, setting_key, str(row["encrypted_value"])) or ""
+                ).strip()
+            except Exception:
+                database_token = ""
+            if database_token and database_token != "0":
+                merged["BOT_TOKEN"] = database_token
+            elif has_environment_bot_token:
+                merged["BOT_TOKEN"] = environment_bot_token
             continue
 
         try:
