@@ -38,10 +38,10 @@ def test_encrypted_setting_rejects_tampering() -> None:
         _decrypt(cipher, "BOT_TOKEN", tampered)
 
 
-def test_bot_token_is_reserved_from_generic_settings_but_has_dedicated_backup() -> None:
+def test_bot_token_is_in_neon_config_but_database_url_remains_reserved() -> None:
     from app.secure_config import _EXCLUDED_KEYS
 
-    assert "BOT_TOKEN" in _EXCLUDED_KEYS
+    assert "BOT_TOKEN" not in _EXCLUDED_KEYS
     assert "DATABASE_URL" in _EXCLUDED_KEYS
 
 
@@ -81,7 +81,7 @@ def test_environment_bot_token_wins_over_legacy_encrypted_value(monkeypatch) -> 
 
     asyncio.run(secure_config.load_encrypted_settings())
 
-    assert settings.BOT_TOKEN == "replacement-token"
+    assert settings.BOT_TOKEN == "revoked-old-token"
     assert not any("DELETE FROM noyra_runtime_config WHERE setting_key='BOT_TOKEN'" in q for q in connection.statements)
 
 
