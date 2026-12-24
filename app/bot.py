@@ -15027,27 +15027,28 @@ async def reply_admin_neon_migration_toggle(call: CallbackQuery):
     if current:
         rows = await pool().fetch(
             """
-            SELECT split_part(setting_key, ':', 2) AS service_name, COUNT(*) AS setting_count
+            SELECT split_part(setting_key, ':', 2) AS service_name,
+                   split_part(setting_key, ':', 3) AS setting_name
             FROM noyra_runtime_config
             WHERE setting_key LIKE 'SERVICE:%'
-            GROUP BY split_part(setting_key, ':', 2)
             """
         )
-        imported_counts = {
-            str(row["service_name"]): int(row["setting_count"])
-            for row in rows
-        }
-        required_counts = {
-            "noyraai": 2,
-            "noyraai2": 3,
-            "noyraai3": 3,
-            "noyraai4": 3,
-            "noyraai5": 3,
+        imported_settings: dict[str, set[str]] = {}
+        for row in rows:
+            imported_settings.setdefault(str(row["service_name"]), set()).add(
+                str(row["setting_name"])
+            )
+        required_settings = {
+            "noyraai": {"GAS_WORKER_ENABLED", "PAYSTACK_CUSTOMER_EMAIL"},
+            "noyraai2": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
+            "noyraai3": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
+            "noyraai4": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
+            "noyraai5": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
         }
         waiting = [
             service_name
-            for service_name, required in required_counts.items()
-            if imported_counts.get(service_name, 0) < required
+            for service_name, required in required_settings.items()
+            if not required.issubset(imported_settings.get(service_name, set()))
         ]
         if waiting:
             await call.answer(
