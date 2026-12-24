@@ -1,4 +1,4 @@
-from app.credit_pools import allocate_reply_spend
+from app.credit_pools import allocate_reply_spend, is_purchased_credit_source
 
 
 def test_reply_spend_uses_daily_then_bonus_then_paid():
@@ -81,3 +81,22 @@ def test_purchase_credit_bonus_supports_explicit_percentage():
 
     assert calculate_purchase_bonus(1000, 50) == 500
     assert calculate_purchase_bonus(1000, 25) == 250
+
+
+
+def test_service_refunds_restore_the_purchased_credit_pool():
+    for source in (
+        "x_views_refund",
+        "x_likes_refund",
+        "x_repost_refund",
+        "x_bookmarks_refund",
+        "admin_purchase",
+    ):
+        assert is_purchased_credit_source("refund:example", source)
+
+
+def test_admin_gifts_remain_bonus_credits_and_payments_remain_purchased():
+    assert not is_purchased_credit_source("admin-gift:example", "admin_gift")
+    assert is_purchased_credit_source("payment:example", "")
+    assert is_purchased_credit_source("gift-claim:example", "")
+    assert is_purchased_credit_source("gift-reverse:example", "")
