@@ -3391,7 +3391,6 @@ async def credits_choose_naira(call: CallbackQuery):
             f"<b>Bank:</b> <code>{html.escape(checkout['bank_name'])}</code>\n"
             f"<b>Account name:</b> <code>{html.escape(checkout['account_name'])}</code>\n"
             f"<b>Account number:</b> <code>{html.escape(checkout['account_number'])}</code>\n\n"
-            f"<b>Amount:</b> <code>₦{int(checkout['amount_ngn']):,}</code>\n\n"
             f"<b>Expires:</b> <code>{checkout['account_expires_at'].strftime('%d %b %Y, %H:%M UTC')}</code>\n"
             "<code>Do not transfer after expiry.</code>"
             + _credit_purchase_promo_text(credits, bonus)
