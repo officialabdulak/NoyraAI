@@ -15185,9 +15185,8 @@ async def reply_admin_usd_rates(call: CallbackQuery):
     if call.message.chat.type != ChatType.PRIVATE:
         await call.answer("Manage exchange rates only in your private Noyra chat.", show_alert=True)
         return
-    settings = get_settings()
-    gas_rate = Decimal(str(settings.GAS_NGN_PER_USD or "1600"))
-    credits_rate = Decimal(str(settings.PAYSTACK_NGN_PER_USD or "1500"))
+    gas_rate = Decimal(str(await secure_config.get_encrypted_setting("GAS_NGN_PER_USD", "1600")))
+    credits_rate = Decimal(str(await secure_config.get_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")))
     body = (
         "<b>USD / NGN Exchange Rates</b>\n\n"
         f"<b>Gas USD Rate:</b> <code>₦{gas_rate:,.4f}</code> per $1\n"
@@ -15217,8 +15216,9 @@ async def reply_admin_usd_rate_edit(call: CallbackQuery):
         return
     _pending_admin_actions[int(call.from_user.id)] = f"usd_rate_{rate_kind}"
     label = "Gas USD rate" if rate_kind == "gas" else "Credits USD rate"
-    current = get_settings().GAS_NGN_PER_USD if rate_kind == "gas" else get_settings().PAYSTACK_NGN_PER_USD
+    setting_key = "GAS_NGN_PER_USD" if rate_kind == "gas" else "PAYSTACK_NGN_PER_USD"
     fallback = "1600" if rate_kind == "gas" else "1500"
+    current = await secure_config.get_encrypted_setting(setting_key, fallback)
     await call.message.edit_text(
         f"<b>Update {label}</b>\n\n"
         f"Current rate: <code>₦{html.escape(str(current or fallback))}</code> per $1\n\n"
