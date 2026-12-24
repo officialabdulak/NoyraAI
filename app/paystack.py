@@ -511,7 +511,7 @@ class PaystackService:
     async def create_native_gas_checkout(self, telegram_id: int, quote_id: str, total_usd: Decimal) -> dict[str, Any]:
         """Create a Paystack checkout linked to one immutable native Gas quote."""
         self._require_ready(require_rate=False)
-        gas_rate = gas_naira_per_usd()
+        gas_rate = await gas_naira_per_usd()
         amount_ngn = int((Decimal(str(total_usd)) * gas_rate).to_integral_value(rounding=ROUND_CEILING))
         if amount_ngn < 1 or amount_ngn > 100_000_000:
             raise PaystackError("The native Gas checkout amount is outside Paystack limits.")
