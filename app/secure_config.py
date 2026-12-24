@@ -297,7 +297,18 @@ _SERVICE_SETTING_KEYS = {
 
 async def load_service_runtime_settings() -> dict[str, Any]:
     """Import and load replica-specific Railway settings from encrypted Neon rows."""
-    service_name = os.environ.get("RAILWAY_SERVICE_NAME", "").strip().lower()
+    service_id = os.environ.get("RAILWAY_SERVICE_ID", "").strip()
+    service_names = {
+        "af860cbe-2b02-45d2-8338-f920f90c4ee3": "noyraai",
+        "e51b78bf-d4d8-4109-94fc-9f1776b349e5": "noyraai2",
+        "144c2383-8ae8-4acc-9821-e3e729c18f44": "noyraai3",
+        "02872a47-cadc-4639-9f2b-49c7e540f85d": "noyraai4",
+        "33790082-0552-405e-8420-003e4e36b935": "noyraai5",
+    }
+    raw_service_name = os.environ.get("RAILWAY_SERVICE_NAME", "").strip().lower()
+    service_name = service_names.get(service_id) or "".join(
+        character for character in raw_service_name if character.isalnum()
+    )
     if not service_name:
         # Local development keeps using the process environment.
         return {}
