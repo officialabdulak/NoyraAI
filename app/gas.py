@@ -67,7 +67,10 @@ def naira_to_usd(amount_ngn: Decimal | int | str, *, rate: Decimal | int | str |
         raise GasError("Enter a valid Naira amount.") from exc
     if not naira.is_finite() or naira <= 0:
         raise GasError("The Naira amount must be greater than zero.")
-    effective_rate = gas_naira_per_usd() if rate is None else Decimal(str(rate))
+    # Keep this pure/synchronous: checkout creation resolves the encrypted live rate
+    # asynchronously and passes its immutable snapshot explicitly. The constant is
+    # only the backwards-compatible fallback for legacy callers and unit tests.
+    effective_rate = NGN_PER_USD if rate is None else Decimal(str(rate))
     if not effective_rate.is_finite() or effective_rate <= 0 or effective_rate > Decimal("10000000"):
         raise GasError("The saved Gas NGN-per-USD rate is invalid.")
     return (naira / effective_rate).quantize(USD_QUANTUM, rounding=ROUND_DOWN)
