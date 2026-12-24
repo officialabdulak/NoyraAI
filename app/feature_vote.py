@@ -204,7 +204,7 @@ async def broadcast_feedback(active_bot, *, resend: bool = False) -> dict[str, i
     async with _broadcast_lock:
         rows = await pool().fetch(
             """
-            SELECT ua.telegram_id, ua.display_name, ua.username
+            SELECT ua.telegram_id
             FROM user_accounts ua
             LEFT JOIN noyra_service_feedback_sessions s ON s.telegram_id=ua.telegram_id
             WHERE LOWER(COALESCE(ua.account_status,'active'))='active'
@@ -217,10 +217,10 @@ async def broadcast_feedback(active_bot, *, resend: bool = False) -> dict[str, i
             telegram_id = int(row["telegram_id"])
             await pool().execute(
                 """
-                INSERT INTO noyra_service_feedback_sessions(telegram_id,display_name,username)
-                VALUES($1,$2,$3) ON CONFLICT(telegram_id) DO NOTHING
+                INSERT INTO noyra_service_feedback_sessions(telegram_id)
+                VALUES($1) ON CONFLICT(telegram_id) DO NOTHING
                 """,
-                telegram_id, row.get("display_name"), row.get("username"),
+                telegram_id,
             )
             if await _send_pending_prompt(active_bot, telegram_id):
                 started += 1
