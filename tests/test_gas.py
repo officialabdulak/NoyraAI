@@ -94,6 +94,7 @@ class FakeGasNairaConnection:
             "telegram_id": 123,
             "purpose": "gas",
             "amount_kobo": 1600000,
+            "ngn_per_usd": Decimal("1600"),
             "status": "pending",
         }
         self.balance = Decimal("0")
