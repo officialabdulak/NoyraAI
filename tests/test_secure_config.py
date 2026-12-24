@@ -60,6 +60,9 @@ def test_environment_bot_token_wins_over_legacy_encrypted_value(monkeypatch) -> 
         async def execute(self, query, *args):
             self.statements.append(query)
 
+        async def fetchrow(self, query, *args):
+            return None
+
         async def fetch(self, query):
             return [{"setting_key": "BOT_TOKEN", "encrypted_value": legacy_token}]
 
@@ -99,6 +102,9 @@ def test_placeholder_bot_token_uses_legacy_value_during_migration(monkeypatch) -
 
         async def execute(self, query, *args):
             self.statements.append(query)
+
+        async def fetchrow(self, query, *args):
+            return None
 
         async def fetch(self, query):
             return [{"setting_key": "BOT_TOKEN", "encrypted_value": legacy_token}]
