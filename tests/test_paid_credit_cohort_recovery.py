@@ -54,7 +54,8 @@ def test_super_admin_credit_overview_uses_reconciled_wallet_paid_balance():
     # Python uses the last definition when the repository module contains
     # historical duplicate definitions. Assert against the active one.
     start = repository_sql.rindex("async def get_super_admin_credit_overview")
-    overview_sql = repository_sql[start:]
+    end = repository_sql.index("\n\nasync def get_referral_stats", start)
+    overview_sql = repository_sql[start:end]
 
     # purchased_balance is reconciled from payment records and the full ledger
     # during DB initialization. Rebuilding it from only post-migration ledger
@@ -97,20 +98,31 @@ def test_live_paid_balance_reconciliation_locks_wallet_before_ledger_snapshot():
 
 
 
-def test_super_admin_overview_reconciles_wallet_pools_once_per_utc_day():
+def test_super_admin_overview_reads_stored_pools_and_daily_repair_runs_in_background():
     repository_sql = Path("app/repository.py").read_text()
+    main_sql = Path("app/main.py").read_text()
     start = repository_sql.rindex("async def get_super_admin_credit_overview")
     end = repository_sql.index("\n\nasync def get_referral_stats", start)
     overview_sql = repository_sql[start:end]
 
-    assert "super_admin_credit_overview_reconciled_utc" in overview_sql
-    assert "(NOW() AT TIME ZONE 'UTC')::date::text" in overview_sql
-    assert "ON CONFLICT(key) DO UPDATE" in overview_sql
-    assert "WHERE bot_settings.value IS DISTINCT FROM EXCLUDED.value" in overview_sql
-    assert "RETURNING value" in overview_sql
-    assert "SELECT telegram_id FROM credit_accounts ORDER BY telegram_id" in overview_sql
-    assert "await _reconcile_purchased_balance(conn, int(account_row[\"telegram_id\"]))" in overview_sql
+    # Opening the admin page must never claim or execute a cohort-wide repair.
+    assert "super_admin_credit_overview_reconciled_utc" not in overview_sql
+    assert "await _reconcile_purchased_balance" not in overview_sql
+    assert "COALESCE(c.purchased_balance,0)" in overview_sql
     assert "GREATEST(w.wallet_balance-w.paid,0) AS bonus" in overview_sql
+
+    # The once-daily repair runs separately, with a cross-replica lock and
+    # short per-wallet transactions; it only marks the day complete at the end.
+    worker_start = repository_sql.index("async def reconcile_credit_pools_daily")
+    worker_end = repository_sql.index("async def get_credit_balances", worker_start)
+    worker_sql = repository_sql[worker_start:worker_end]
+    assert "credit_pool_reconciled_utc" in worker_sql
+    assert "pg_try_advisory_lock" in worker_sql
+    assert "async with conn.transaction()" in worker_sql
+    assert "LIMIT $2" in worker_sql
+    assert "credit_pool_reconciled_utc" in worker_sql
+    assert "credit_pool_reconciliation_worker" in main_sql
+    assert "await repository.reconcile_credit_pools_daily(batch_size=25)" in main_sql
 
 
 def test_x_boost_likes_and_bookmarks_do_not_double_deduct_purchased_balance():

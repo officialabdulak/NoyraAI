@@ -1,5 +1,16 @@
 from __future__ import annotations
 
+PURCHASED_CREDIT_SOURCES = frozenset({
+    "admin_purchase", "x_views_refund", "x_bookmarks_refund",
+    "x_repost_refund", "x_likes_refund",
+})
+
+
+def is_purchased_credit_source(reference: str, source: str) -> bool:
+    """Return whether a wallet credit must increase the P•C pool."""
+    return str(reference or "").startswith(("payment:", "gift-claim:", "gift-reverse:")) or str(source or "").strip().lower() in PURCHASED_CREDIT_SOURCES
+
+
 
 def calculate_purchase_bonus(purchased_credits: int, percent: int = 50) -> int:
     """Return whole reply-only bonus credits, rounding down."""
