@@ -96,17 +96,39 @@ async def load_encrypted_settings(
     async with db.acquire() as conn:
         await conn.execute(_TABLE_SQL)
         current_values = settings.model_dump(mode="json")
-        for setting_key in selected_keys:
-            encrypted_value = _encrypt(cipher, setting_key, current_values.get(setting_key))
+        migration_row = await conn.fetchrow(
+            "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+            "NEON_CONFIG_MIGRATION_ENABLED",
+        )
+        if migration_row:
+            migration_enabled = bool(_decrypt(
+                cipher,
+                "NEON_CONFIG_MIGRATION_ENABLED",
+                str(migration_row["encrypted_value"]),
+            ))
+        else:
+            migration_enabled = bool(current_values.get("NEON_CONFIG_MIGRATION_ENABLED", True))
             await conn.execute(
                 """
                 INSERT INTO noyra_runtime_config(setting_key, encrypted_value)
                 VALUES($1, $2)
                 ON CONFLICT(setting_key) DO NOTHING
                 """,
-                setting_key,
-                encrypted_value,
+                "NEON_CONFIG_MIGRATION_ENABLED",
+                _encrypt(cipher, "NEON_CONFIG_MIGRATION_ENABLED", migration_enabled),
             )
+        if migration_enabled:
+            for setting_key in selected_keys:
+                encrypted_value = _encrypt(cipher, setting_key, current_values.get(setting_key))
+                await conn.execute(
+                    """
+                    INSERT INTO noyra_runtime_config(setting_key, encrypted_value)
+                    VALUES($1, $2)
+                    ON CONFLICT(setting_key) DO NOTHING
+                    """,
+                    setting_key,
+                    encrypted_value,
+                )
 
         if selective:
             rows = await conn.fetch(
@@ -271,6 +293,7 @@ async def load_service_runtime_settings() -> dict[str, Any]:
         return {}
 
     cipher = _cipher()
+    migration_enabled = await get_encrypted_setting("NEON_CONFIG_MIGRATION_ENABLED", True)
     imported: dict[str, Any] = {}
     for setting_key in sorted(_SERVICE_SETTING_KEYS):
         environment_value = os.environ.get(setting_key)
@@ -278,16 +301,17 @@ async def load_service_runtime_settings() -> dict[str, Any]:
             continue
         normalized = str(environment_value).strip()
         scoped_key = f"SERVICE:{service_name}:{setting_key}"
-        encrypted_value = _encrypt(cipher, scoped_key, normalized)
-        await pool().execute(
-            """
-            INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
-            VALUES($1, $2, NOW())
-            ON CONFLICT(setting_key) DO NOTHING
-            """,
-            scoped_key,
-            encrypted_value,
-        )
+        if migration_enabled:
+            encrypted_value = _encrypt(cipher, scoped_key, normalized)
+            await pool().execute(
+                """
+                INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+                VALUES($1, $2, NOW())
+                ON CONFLICT(setting_key) DO NOTHING
+                """,
+                scoped_key,
+                encrypted_value,
+            )
         row = await pool().fetchrow(
             "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
             scoped_key,
