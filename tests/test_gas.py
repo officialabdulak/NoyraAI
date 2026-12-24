@@ -6,8 +6,11 @@ from app.gas import GasError, GasService, naira_to_usd, normalize_usd
 
 
 class GasUsdConversionTests(unittest.TestCase):
-    def test_naira_deposit_uses_fixed_sixteen_hundred_rate(self):
+    def test_naira_deposit_uses_default_gas_rate(self):
         self.assertEqual(naira_to_usd("16000"), Decimal("10.00000000"))
+
+    def test_naira_conversion_accepts_rate_snapshot(self):
+        self.assertEqual(naira_to_usd("17000", rate="1700"), Decimal("10.00000000"))
 
     def test_naira_conversion_preserves_eight_decimal_places(self):
         self.assertEqual(naira_to_usd("1600.50"), Decimal("1.00031250"))
