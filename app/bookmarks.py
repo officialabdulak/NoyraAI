@@ -253,7 +253,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     if completed:
         body = (
             "<code>𝕏 Bookmarks Order Completed</code>\n\n"
-            "Your {linked_service} order has been successfully completed!\n\n"
+            f"Your {linked_service} order has been successfully completed!\n\n"
             f"Order ID: <code>{short_id}</code>\n"
             f"Quantity: <code>{quantity:,} bookmarks</code>\n"
             f"Credits used: <code>{credits:,} credits</code>\n\n"
