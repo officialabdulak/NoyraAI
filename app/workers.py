@@ -155,9 +155,14 @@ async def run_workers() -> None:
         service_runtime = await load_service_runtime_settings()
         if "NOYRA_WORKER_GROUP" in service_runtime:
             os.environ["NOYRA_WORKER_GROUP"] = str(service_runtime["NOYRA_WORKER_GROUP"])
+        workers_enabled = str(service_runtime.get("NOYRA_WORKERS_ENABLED", "true")).strip().lower() == "true"
         for setting_key in ("GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"):
             if setting_key in service_runtime:
                 setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
+        if not workers_enabled:
+            # A disabled replica keeps its configured worker group in Neon but runs idle.
+            settings.GAS_RECONCILIATION_WORKER_ENABLED = False
+            os.environ["NOYRA_WORKER_GROUP"] = "idle"
         group = _worker_group()
         bot = Bot(token=settings.BOT_TOKEN)
         try:
