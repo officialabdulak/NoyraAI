@@ -453,25 +453,40 @@ async def lifespan(app: FastAPI):
     try:
         await bot.get_me()
     except Exception:
-        # Neon is authoritative, but a valid Railway token remains a safe
-        # migration fallback if the encrypted token is stale or was revoked.
+        # During migration the Railway token is tested first; if it is stale,
+        # fall back to the previously saved Neon token without losing either.
+        fallback_token = ""
+        fallback_source = ""
         if environment_bot_token and environment_bot_token != "0" and environment_bot_token != settings.BOT_TOKEN:
-            await bot.session.close()
-            bot = Bot(token=environment_bot_token)
+            fallback_token = environment_bot_token
+            fallback_source = "Railway"
+        else:
             try:
-                await bot.get_me()
+                saved_token = str(await get_encrypted_setting("BOT_TOKEN", "") or "").strip()
             except Exception:
-                await bot.session.close()
-                logger.exception("Neither Neon nor Railway fallback BOT_TOKEN could be validated")
-                raise RuntimeError("Telegram bot token validation failed; encrypted configuration was preserved.") from None
-            settings.BOT_TOKEN = environment_bot_token
+                saved_token = ""
+            if saved_token and saved_token != "0" and saved_token != settings.BOT_TOKEN:
+                fallback_token = saved_token
+                fallback_source = "Neon"
+        if not fallback_token:
+            await bot.session.close()
+            logger.exception("Neon/Railway BOT_TOKEN validation failed and no distinct fallback is available")
+            raise RuntimeError("Telegram bot token validation failed; encrypted configuration was preserved.") from None
+        await bot.session.close()
+        bot = Bot(token=fallback_token)
+        try:
+            await bot.get_me()
+        except Exception:
+            await bot.session.close()
+            logger.exception("Fallback Telegram bot token could not be validated")
+            raise RuntimeError("Telegram bot token validation failed; encrypted configuration was preserved.") from None
+        settings.BOT_TOKEN = fallback_token
+        if fallback_source == "Railway":
             from .secure_config import persist_bot_token
-            await persist_bot_token(environment_bot_token)
+            await persist_bot_token(fallback_token)
             logger.warning("Using validated Railway BOT_TOKEN fallback; Neon token backup was refreshed.")
         else:
-            await bot.session.close()
-            logger.exception("Neon BOT_TOKEN could not be validated and no distinct Railway fallback is available")
-            raise RuntimeError("Neon Telegram bot token is invalid or Telegram is unavailable.") from None
+            logger.warning("Using previously saved Neon BOT_TOKEN after Railway token validation failed.")
     if environment_bot_token and environment_bot_token != "0" and settings.BOT_TOKEN == environment_bot_token:
         try:
             saved_bot_token = await get_encrypted_setting("BOT_TOKEN")
