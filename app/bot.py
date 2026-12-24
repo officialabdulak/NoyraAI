@@ -15050,7 +15050,7 @@ async def _show_worker_controls(call: CallbackQuery) -> None:
             rows.append([InlineKeyboardButton(
                 style="success",
                 text=f"Gas Worker {'ON' if _worker_control_bool(gas_enabled) else 'OFF'}",
-                callback_data=f"reply_admin:worker_toggle:{service}:GAS_WORKER_ENABLED",
+                callback_data=f"reply_admin:worker_toggle:{service}:gw",
             )])
             continue
 
@@ -15072,12 +15072,12 @@ async def _show_worker_controls(call: CallbackQuery) -> None:
             InlineKeyboardButton(
                 style="success",
                 text=f"{service.upper()} Workers {'ON' if _worker_control_bool(workers_enabled) else 'OFF'}",
-                callback_data=f"reply_admin:worker_toggle:{service}:NOYRA_WORKERS_ENABLED",
+                callback_data=f"reply_admin:worker_toggle:{service}:we",
             ),
             InlineKeyboardButton(
                 style="success",
                 text=f"Gas Recon {'ON' if _worker_control_bool(gas_reconciliation) else 'OFF'}",
-                callback_data=f"reply_admin:worker_toggle:{service}:GAS_RECONCILIATION_WORKER_ENABLED",
+                callback_data=f"reply_admin:worker_toggle:{service}:gr",
             ),
         ])
     rows.append([InlineKeyboardButton(
@@ -15114,7 +15114,8 @@ async def reply_admin_worker_toggle(call: CallbackQuery):
     if len(parts) != 4:
         await call.answer("Invalid worker control.", show_alert=True)
         return
-    service, setting_key = parts[2], parts[3]
+    service, control = parts[2], parts[3]
+    setting_key = {"gw": "GAS_WORKER_ENABLED", "we": "NOYRA_WORKERS_ENABLED", "gr": "GAS_RECONCILIATION_WORKER_ENABLED"}.get(control, "")
     allowed = {
         "noyraai": {"GAS_WORKER_ENABLED"},
         "noyraai2": {"NOYRA_WORKERS_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"},
