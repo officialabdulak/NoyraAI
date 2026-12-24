@@ -67,7 +67,7 @@ from .twitter import extract_tweet_links, parse_tweet_url, SocialDataProvider, T
 from .style import creator_style
 from .filter_words import parse_filter_words
 from .payments import PaymentError, payment_service
-from .gas import GasError, NGN_PER_USD, gas_service, naira_to_usd, normalize_usd, format_native_amount
+from .gas import GasError, gas_naira_per_usd, gas_service, naira_to_usd, normalize_usd, format_native_amount
 from .gas_receipts import get_or_create_receipt_token
 from .gas_pricing import GasPricingError, calculate_gas_quote, gas_price_service
 from .gas_networks import GasNetworkError, NativeTransferEstimate, native_gas_adapter, supported_native_assets, evm_native_gas_adapter
@@ -9920,9 +9920,10 @@ async def gas_deposit_start(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
     _pending_gas_deposits.discard(telegram_id)
     _pending_gas_deposit_messages.pop(telegram_id, None)
+    current_gas_rate = await gas_naira_per_usd()
     await _gas_edit_text(call.message,
         "<b>Deposit USD Gas</b>\n\n"
-        "Choose an amount. 1,600 = $1",
+        f"Choose an amount. ₦{current_gas_rate:,.4f} = $1",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [
@@ -9968,7 +9969,8 @@ async def gas_deposit_amount_choice(call: CallbackQuery):
         await call.answer("Invalid deposit amount.", show_alert=True)
         return
     naira_amount = Decimal(choice)
-    usd_amount = naira_to_usd(naira_amount)
+    current_gas_rate = await gas_naira_per_usd()
+    usd_amount = naira_to_usd(naira_amount, rate=current_gas_rate)
     naira_credit_usd = usd_amount
     await _gas_edit_text(call.message,
         "<b>Choose Gas Deposit Method</b>\n\n"
@@ -10009,11 +10011,12 @@ async def gas_choose_naira(call: CallbackQuery):
         usd_amount = normalize_usd(call.data.rsplit(":", 1)[-1])
         if usd_amount > Decimal("100000000"):
             raise GasError("The maximum Gas deposit is $100,000,000.")
-        amount_ngn = int((usd_amount * NGN_PER_USD).to_integral_value(rounding="ROUND_DOWN"))
+        current_gas_rate = await gas_naira_per_usd()
+        amount_ngn = int((usd_amount * current_gas_rate).to_integral_value(rounding="ROUND_DOWN"))
         if amount_ngn < 1:
             raise GasError("The Naira equivalent is below ₦1. Choose a larger amount or use Crypto.")
-        credited_usd = naira_to_usd(amount_ngn)
-        checkout = await paystack_service.create_gas_checkout(call.from_user.id, amount_ngn)
+        credited_usd = naira_to_usd(amount_ngn, rate=current_gas_rate)
+        checkout = await paystack_service.create_gas_checkout(call.from_user.id, amount_ngn, rate=current_gas_rate)
     except (GasError, PaystackError, ValueError) as exc:
         await call.answer(str(exc)[:180], show_alert=True)
         return
@@ -10022,7 +10025,7 @@ async def gas_choose_naira(call: CallbackQuery):
             "<code>Naira Pay · USD Gas Deposit</code>\n\n"
             f"<b>USD Gas credit:</b> <code>${credited_usd:,.2f}</code>\n"
             f"<b>Pay:</b> <code>₦{amount_ngn:,}</code>\n"
-            "<code>Conversion rate: ₦1,600 = $1 USD</code>\n\n"
+            f"<code>Conversion rate: ₦{current_gas_rate:,.4f} = $1 USD</code>\n\n"
             "Complete your secure Paystack checkout below."
         )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -19986,7 +19989,8 @@ async def generate_from_text(
             naira_amount = Decimal(raw.replace(",", "").replace("₦", "").strip())
             if not naira_amount.is_finite() or naira_amount <= 0 or naira_amount > Decimal("160000000000"):
                 raise GasError("Enter a valid amount up to ₦160,000,000,000.")
-            usd_amount = naira_to_usd(naira_amount)
+            current_gas_rate = await gas_naira_per_usd()
+            usd_amount = naira_to_usd(naira_amount, rate=current_gas_rate)
         except (GasError, InvalidOperation, ValueError):
             await _gas_bot_edit_message_text(message.bot,
                 "<b>Invalid Gas deposit amount.</b>\n\nEnter a positive amount in ₦ up to ₦160,000,000,000.",
