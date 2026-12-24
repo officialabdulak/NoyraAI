@@ -111,18 +111,19 @@ def test_super_admin_overview_reads_stored_pools_and_daily_repair_runs_in_backgr
     assert "COALESCE(c.purchased_balance,0)" in overview_sql
     assert "GREATEST(w.wallet_balance-w.paid,0) AS bonus" in overview_sql
 
-    # The once-daily repair runs separately, with a cross-replica lock and
-    # short per-wallet transactions; it only marks the day complete at the end.
+    # The ten-minute repair runs separately, with a cross-replica lock and
+    # short per-wallet transactions; completion time is stored only after a full pass.
     worker_start = repository_sql.index("async def reconcile_credit_pools_daily")
     worker_end = repository_sql.index("async def get_credit_balances", worker_start)
     worker_sql = repository_sql[worker_start:worker_end]
-    assert "credit_pool_reconciled_utc" in worker_sql
+    assert "credit_pool_reconciled_at_utc" in worker_sql
+    assert "INTERVAL '10 minutes'" in worker_sql
     assert "pg_try_advisory_lock" in worker_sql
     assert "async with conn.transaction()" in worker_sql
     assert "LIMIT $2" in worker_sql
-    assert "credit_pool_reconciled_utc" in worker_sql
     assert "credit_pool_reconciliation_worker" in main_sql
     assert "await repository.reconcile_credit_pools_daily(batch_size=25)" in main_sql
+    assert "await asyncio.sleep(600)" in main_sql
 
 
 def test_x_boost_likes_and_bookmarks_do_not_double_deduct_purchased_balance():
