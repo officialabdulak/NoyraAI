@@ -490,10 +490,14 @@ class PaystackService:
             fixed_ngn_per_usd=credits_rate,
         )
 
-    async def create_gas_checkout(self, telegram_id: int, amount_ngn: int) -> dict[str, Any]:
-        """Create a Naira Gas deposit using the current admin-managed Gas rate."""
+    async def create_gas_checkout(
+        self, telegram_id: int, amount_ngn: int, *, rate: Decimal | None = None
+    ) -> dict[str, Any]:
+        """Create a Naira Gas deposit using and snapshotting the selected Gas rate."""
         self._require_ready(require_rate=False)
-        gas_rate = await gas_naira_per_usd()
+        gas_rate = Decimal(str(rate)) if rate is not None else await gas_naira_per_usd()
+        if not gas_rate.is_finite() or gas_rate <= 0 or gas_rate > Decimal("10000000"):
+            raise PaystackError("The saved Gas NGN-per-USD rate is invalid.")
         amount_ngn = int(amount_ngn)
         if amount_ngn < 1 or amount_ngn > 100_000_000:
             raise PaystackError("Enter a Naira amount between ₦1 and ₦100,000,000.")
