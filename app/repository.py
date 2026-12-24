@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from .config import get_settings
-from .credit_pools import allocate_reply_spend, is_purchased_credit
+from .credit_pools import allocate_reply_spend, is_purchased_credit_source
 
 
 
@@ -30561,7 +30561,7 @@ async def add_credits(telegram_id: int, amount: int, *, reference: str,
                 str(reference).startswith(("payment:", "gift-claim:", "gift-reverse:"))
                 or source in {"admin_purchase", "x_views_refund"}
             )
-            is_purchased_credit = is_purchased_credit(reference, source)
+            is_purchased_credit = is_purchased_credit_source(reference, source)
             await conn.execute(
                 """INSERT INTO credit_accounts(
                        telegram_id,balance,purchased_balance,giftable_balance,updated_at
