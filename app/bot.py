@@ -15015,6 +15015,62 @@ async def x_provider_account_controls(call: CallbackQuery):
     await call.answer("Unknown provider action.", show_alert=True)
 
 
+@router.callback_query(F.data == "reply_admin:neon_migration_toggle")
+async def reply_admin_neon_migration_toggle(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Manage Neon configuration only in your private Noyra chat.", show_alert=True)
+        return
+    current = bool(get_settings().NEON_CONFIG_MIGRATION_ENABLED)
+    if current:
+        rows = await pool().fetch(
+            """
+            SELECT split_part(setting_key, ':', 2) AS service_name,
+                   split_part(setting_key, ':', 3) AS setting_name
+            FROM noyra_runtime_config
+            WHERE setting_key LIKE 'SERVICE:%'
+            """
+        )
+        imported_settings: dict[str, set[str]] = {}
+        for row in rows:
+            imported_settings.setdefault(str(row["service_name"]), set()).add(
+                str(row["setting_name"])
+            )
+        required_settings = {
+            "noyraai": {"GAS_WORKER_ENABLED", "PAYSTACK_CUSTOMER_EMAIL"},
+            "noyraai2": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
+            "noyraai3": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
+            "noyraai4": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
+            "noyraai5": {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED", "NOYRA_WORKER_GROUP"},
+        }
+        waiting = [
+            service_name
+            for service_name, required in required_settings.items()
+            if not required.issubset(imported_settings.get(service_name, set()))
+        ]
+        try:
+            neon_bot_token = str(await secure_config.get_encrypted_setting("BOT_TOKEN", "") or "").strip()
+        except Exception:
+            neon_bot_token = ""
+        if not neon_bot_token or neon_bot_token == "0":
+            waiting.append("Neon BOT_TOKEN")
+        if waiting:
+            await call.answer(
+                "Keep Neon Import ON. Still waiting for: " + ", ".join(waiting),
+                show_alert=True,
+            )
+            return
+    try:
+        await secure_config.set_encrypted_setting("NEON_CONFIG_MIGRATION_ENABLED", not current)
+    except Exception:
+        logger.exception("Could not update Neon configuration migration switch.")
+        await call.answer("Could not update the Neon import switch.", show_alert=True)
+        return
+    await reply_admin_status(call)
+
+
 @router.callback_query(F.data == "reply_admin:status")
 async def reply_admin_status(
 
@@ -15056,6 +15112,19 @@ async def reply_admin_status(
     maintenance_mode = await repository.is_maintenance_mode()
     raid_reader_accounts = await repository.list_raid_reader_accounts()
     raid_reader_credentials = reader_credentials_ready()
+    replica_config_rows = await pool().fetch(
+        """
+        SELECT split_part(setting_key, ':', 2) AS service_name, COUNT(*) AS setting_count
+        FROM noyra_runtime_config
+        WHERE setting_key LIKE 'SERVICE:%'
+        GROUP BY split_part(setting_key, ':', 2)
+        ORDER BY split_part(setting_key, ':', 2)
+        """
+    )
+    replica_config_text = ", ".join(
+        f"{str(row['service_name'])} ({int(row['setting_count'])})"
+        for row in replica_config_rows
+    ) or "Waiting for service startup"
     oaaketh_settings = get_settings()
     oaaketh_token_saved = bool(str(oaaketh_settings.OAAKETH_BOT_TOKEN or "").strip())
     gas_testnet_enabled = bool(oaaketh_settings.GAS_NATIVE_PURCHASES_TESTNET_ONLY)
@@ -15069,6 +15138,8 @@ async def reply_admin_status(
         "<b>System / Bot Status</b>\n\n"
         f"<b>Maintenance Mode:</b> {'● ON' if maintenance_mode else '○ OFF'}\n"
         f"<b>Reply Generation:</b> {'○ OFF' if generation_paused else '● ON'}\n"
+        f"<b>Neon Config Import:</b> {'● ON' if get_settings().NEON_CONFIG_MIGRATION_ENABLED else '○ OFF'}\n"
+        f"<b>Replica Config:</b> {html.escape(replica_config_text)}\n"
         f"<b>Payment Mode:</b> {'● ON' if payment_mode else '○ OFF'}\n"
         f"<b>Raid Reader:</b> {sum(1 for item in raid_reader_accounts if item.get('enabled'))} enabled / {len(raid_reader_accounts)} connected\n"
         f"<b>Reader Encryption:</b> {'Ready' if raid_reader_credentials else 'Not configured'}\n"
@@ -15085,10 +15156,18 @@ async def reply_admin_status(
         "<b>User Daily Free:</b> 10 credits (00:00 UTC reset)\n"
         "<b>Admin Daily Allowance:</b> 200 credits (00:00 UTC reset)\n\n"
         f"<b>Active Users:</b> {counts['active_users']}\n"
-        f"<b>Admins:</b> {counts['reply_admins']}"
+        f"<b>Admins:</b> {counts['reply_admins']}\n\n"
+        "<i>Import ON saves missing Railway values into Neon. OFF stops new imports; saved Neon values remain active.</i>"
     )
     rows = []
     if role == "super_admin":
+        rows.append([
+            InlineKeyboardButton(
+                style="success",
+                text=f"Neon Import {'ON' if get_settings().NEON_CONFIG_MIGRATION_ENABLED else 'OFF'}",
+                callback_data="reply_admin:neon_migration_toggle",
+            )
+        ])
         rows.append([
             InlineKeyboardButton(style="success",  text="DeepSeek API", callback_data="reply_admin:api_key:deepseek"),
             InlineKeyboardButton(style="success",  text="SocialData API", callback_data="xprovider:socialdata:open"),

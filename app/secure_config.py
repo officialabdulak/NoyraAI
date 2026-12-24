@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS noyra_runtime_config (
 )
 """
 
-_EXCLUDED_KEYS = {"DATABASE_URL", "BOT_TOKEN", "WALLET_ENCRYPTION_KEY_PREVIOUS"}
+_EXCLUDED_KEYS = {"DATABASE_URL", "WALLET_ENCRYPTION_KEY_PREVIOUS"}
 _AAD_PREFIX = b"noyra-runtime-config:v1:"
 
 
@@ -96,17 +96,39 @@ async def load_encrypted_settings(
     async with db.acquire() as conn:
         await conn.execute(_TABLE_SQL)
         current_values = settings.model_dump(mode="json")
-        for setting_key in selected_keys:
-            encrypted_value = _encrypt(cipher, setting_key, current_values.get(setting_key))
+        migration_row = await conn.fetchrow(
+            "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+            "NEON_CONFIG_MIGRATION_ENABLED",
+        )
+        if migration_row:
+            migration_enabled = bool(_decrypt(
+                cipher,
+                "NEON_CONFIG_MIGRATION_ENABLED",
+                str(migration_row["encrypted_value"]),
+            ))
+        else:
+            migration_enabled = bool(current_values.get("NEON_CONFIG_MIGRATION_ENABLED", True))
             await conn.execute(
                 """
                 INSERT INTO noyra_runtime_config(setting_key, encrypted_value)
                 VALUES($1, $2)
                 ON CONFLICT(setting_key) DO NOTHING
                 """,
-                setting_key,
-                encrypted_value,
+                "NEON_CONFIG_MIGRATION_ENABLED",
+                _encrypt(cipher, "NEON_CONFIG_MIGRATION_ENABLED", migration_enabled),
             )
+        if migration_enabled:
+            for setting_key in selected_keys:
+                encrypted_value = _encrypt(cipher, setting_key, current_values.get(setting_key))
+                await conn.execute(
+                    """
+                    INSERT INTO noyra_runtime_config(setting_key, encrypted_value)
+                    VALUES($1, $2)
+                    ON CONFLICT(setting_key) DO NOTHING
+                    """,
+                    setting_key,
+                    encrypted_value,
+                )
 
         if selective:
             rows = await conn.fetch(
@@ -126,40 +148,32 @@ async def load_encrypted_settings(
     merged = settings.model_dump()
     for row in rows:
         setting_key = str(row["setting_key"])
-        if setting_key == "BOT_TOKEN":
-            if require_bot_token and not has_environment_bot_token:
-                try:
-                    merged["BOT_TOKEN"] = _decrypt(
-                        cipher, setting_key, str(row["encrypted_value"])
-                    )
-                except Exception as exc:
-                    raise RuntimeError(
-                        "Could not authenticate the legacy encrypted Telegram bot token."
-                    ) from exc
-            continue
         if setting_key not in selected_keys:
             continue
 
-        # Explicit non-placeholder Railway bot tokens can override the
-        # encrypted recovery copy in isolated services. A value of 0 means
-        # use the shared encrypted database value instead.
-        environment_value = os.environ.get(setting_key, "").strip()
-        # Allow the public-facing Paystack customer email to be managed as a
-        # Railway variable without exposing or changing encrypted payment keys.
-        if setting_key == "PAYSTACK_CUSTOMER_EMAIL" and environment_value and environment_value != "0":
-            merged[setting_key] = environment_value
+        # Neon is the source of truth. Railway values are used only to seed
+        # missing rows above or as a recovery fallback for a missing token.
+        if setting_key == "BOT_TOKEN":
+            try:
+                database_token = str(
+                    _decrypt(cipher, setting_key, str(row["encrypted_value"])) or ""
+                ).strip()
+            except Exception:
+                database_token = ""
+            if migration_enabled and has_environment_bot_token:
+                # During the import phase, validate the current Railway token
+                # and refresh Neon with it after successful Telegram validation.
+                merged["BOT_TOKEN"] = environment_bot_token
+            elif database_token and database_token != "0":
+                merged["BOT_TOKEN"] = database_token
+            elif has_environment_bot_token:
+                merged["BOT_TOKEN"] = environment_bot_token
             continue
         if selective and setting_key in {"OAAKETH_BOT_TOKEN", "OAAKETH_VIP_BOT_TOKEN"}:
+            environment_value = os.environ.get(setting_key, "").strip()
             if environment_value and environment_value != "0":
                 merged[setting_key] = environment_value
                 continue
-
-        # Keep the global Gas UI release switch operable from Railway.
-        # The remaining Gas purchase/network controls stay encrypted in Neon
-        # and are managed separately by Super Admin.
-        if setting_key in {"GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"} and environment_value in {"true", "false"}:
-            merged[setting_key] = environment_value == "true"
-            continue
 
         try:
             merged[setting_key] = _decrypt(
@@ -271,3 +285,61 @@ async def set_encrypted_settings(values: dict[str, Any]) -> None:
 async def set_encrypted_setting(setting_key: str, value: Any) -> None:
     """Persist one registered application setting using authenticated encryption."""
     await set_encrypted_settings({setting_key: value})
+
+
+_SERVICE_SETTING_KEYS = {
+    "NOYRA_WORKER_GROUP",
+    "GAS_WORKER_ENABLED",
+    "GAS_RECONCILIATION_WORKER_ENABLED",
+    "PAYSTACK_CUSTOMER_EMAIL",
+}
+
+
+async def load_service_runtime_settings() -> dict[str, Any]:
+    """Import and load replica-specific Railway settings from encrypted Neon rows."""
+    service_name = os.environ.get("RAILWAY_SERVICE_NAME", "").strip().lower()
+    if not service_name:
+        # Local development keeps using the process environment.
+        return {}
+
+    cipher = _cipher()
+    migration_enabled = await get_encrypted_setting("NEON_CONFIG_MIGRATION_ENABLED", True)
+    imported: dict[str, Any] = {}
+    for setting_key in sorted(_SERVICE_SETTING_KEYS):
+        environment_value = os.environ.get(setting_key)
+        normalized = str(environment_value).strip() if environment_value is not None else ""
+        scoped_key = f"SERVICE:{service_name}:{setting_key}"
+        if migration_enabled and normalized:
+            encrypted_value = _encrypt(cipher, scoped_key, normalized)
+            await pool().execute(
+                """
+                INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+                VALUES($1, $2, NOW())
+                ON CONFLICT(setting_key) DO NOTHING
+                """,
+                scoped_key,
+                encrypted_value,
+            )
+        row = await pool().fetchrow(
+            "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+            scoped_key,
+        )
+        if not row:
+            if normalized:
+                imported[setting_key] = normalized
+            continue
+        try:
+            imported[setting_key] = _decrypt(
+                cipher, scoped_key, str(row["encrypted_value"])
+            )
+        except Exception:
+            raise RuntimeError(
+                f"Could not authenticate service configuration setting: {setting_key}"
+            ) from None
+
+    logger.info(
+        "Encrypted service configuration loaded for %s (%s settings); values were not logged.",
+        service_name,
+        len(imported),
+    )
+    return imported

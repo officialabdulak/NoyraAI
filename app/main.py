@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from .api import router as api_router
 from .bot import build_dispatcher, feedback_prompt_worker, ensure_durable_batch_schema, restore_durable_link_batches, restore_durable_x_views_sessions, restore_native_gas_quote_sessions, recover_recent_signup_admin_alerts, recover_today_referral_signup_notifications, _send_recovery_alert_once, gas_reconciliation_worker
 from .config import get_settings
-from .secure_config import load_encrypted_settings, set_encrypted_setting
+from .secure_config import get_encrypted_setting, load_encrypted_settings, load_service_runtime_settings, set_encrypted_setting
 from .db import close, connect, pool
 from .payments import payment_service
 from .paystack import paystack_service
@@ -419,6 +419,12 @@ async def lifespan(app: FastAPI):
     await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
+    service_runtime = await load_service_runtime_settings()
+    for setting_key in ("GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"):
+        if setting_key in service_runtime:
+            setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
+    if "PAYSTACK_CUSTOMER_EMAIL" in service_runtime:
+        settings.PAYSTACK_CUSTOMER_EMAIL = str(service_runtime["PAYSTACK_CUSTOMER_EMAIL"])
     # Seed the standard Credits rate only when no rate was configured; preserve any existing admin value.
     if not str(settings.PAYSTACK_NGN_PER_USD or "").strip():
         await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
@@ -440,27 +446,60 @@ async def lifespan(app: FastAPI):
     _configure_logging()
     if not settings.BOT_TOKEN.strip() or settings.BOT_TOKEN.strip() == "0":
         raise RuntimeError(
-            "BOT_TOKEN is missing or still set to placeholder 0. "
-            "Set the current Telegram bot token in Railway variables."
+            "BOT_TOKEN is missing from Neon runtime configuration and Railway fallback is empty. "
+            "Restore a valid token through Super Admin configuration before startup."
         )
     bot = Bot(token=settings.BOT_TOKEN)
+    try:
+        await bot.get_me()
+    except Exception:
+        # During migration the Railway token is tested first; if it is stale,
+        # fall back to the previously saved Neon token without losing either.
+        fallback_token = ""
+        fallback_source = ""
+        if environment_bot_token and environment_bot_token != "0" and environment_bot_token != settings.BOT_TOKEN:
+            fallback_token = environment_bot_token
+            fallback_source = "Railway"
+        else:
+            try:
+                saved_token = str(await get_encrypted_setting("BOT_TOKEN", "") or "").strip()
+            except Exception:
+                saved_token = ""
+            if saved_token and saved_token != "0" and saved_token != settings.BOT_TOKEN:
+                fallback_token = saved_token
+                fallback_source = "Neon"
+        if not fallback_token:
+            await bot.session.close()
+            logger.exception("Neon/Railway BOT_TOKEN validation failed and no distinct fallback is available")
+            raise RuntimeError("Telegram bot token validation failed; encrypted configuration was preserved.") from None
+        await bot.session.close()
+        bot = Bot(token=fallback_token)
+        try:
+            await bot.get_me()
+        except Exception:
+            await bot.session.close()
+            logger.exception("Fallback Telegram bot token could not be validated")
+            raise RuntimeError("Telegram bot token validation failed; encrypted configuration was preserved.") from None
+        settings.BOT_TOKEN = fallback_token
+        if fallback_source == "Railway":
+            from .secure_config import persist_bot_token
+            await persist_bot_token(fallback_token)
+            logger.warning("Using validated Railway BOT_TOKEN fallback; Neon token backup was refreshed.")
+        else:
+            logger.warning("Using previously saved Neon BOT_TOKEN after Railway token validation failed.")
+    if environment_bot_token and environment_bot_token != "0" and settings.BOT_TOKEN == environment_bot_token:
+        try:
+            saved_bot_token = await get_encrypted_setting("BOT_TOKEN")
+        except Exception:
+            saved_bot_token = None
+        if saved_bot_token != environment_bot_token:
+            from .secure_config import persist_bot_token
+            await persist_bot_token(environment_bot_token)
     try:
         restored_gas_quotes = await restore_native_gas_quote_sessions(bot)
         logger.info("Restored %s active native Gas quote refresh session(s)", restored_gas_quotes)
     except Exception:
         logger.exception("Could not restore active native Gas quote refresh sessions")
-    # Only promote a Railway-supplied token to the encrypted recovery copy
-    # after Telegram validates it. If validation fails, the prior DB backup
-    # remains untouched and startup fails safely rather than replacing it.
-    if environment_bot_token and environment_bot_token != "0":
-        try:
-            await bot.get_me()
-        except Exception:
-            await bot.session.close()
-            logger.exception("Railway BOT_TOKEN could not be validated; encrypted backup was not changed")
-            raise RuntimeError("Railway BOT_TOKEN is invalid or Telegram is unavailable; encrypted backup was preserved.") from None
-        from .secure_config import persist_bot_token
-        await persist_bot_token(environment_bot_token)
     app.state.bot = bot
     missed_alert_replay_task = asyncio.create_task(
         missed_alert_replay_worker(bot),

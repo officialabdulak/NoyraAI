@@ -10,7 +10,7 @@ from aiogram import Bot
 
 from .config import get_settings
 from .db import close, connect, pool
-from .secure_config import load_encrypted_settings
+from .secure_config import get_encrypted_setting, load_encrypted_settings, load_service_runtime_settings, persist_bot_token
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,6 @@ def _xviews_shard_config(group: str) -> tuple[int, int]:
 
 async def run_workers() -> None:
     """Run one isolated secondary worker group without Telegram polling."""
-    group = _worker_group()
     settings = get_settings()
     await connect(settings.DATABASE_URL, initialize_schema=False, max_size=WORKER_POOL_MAX_SIZE)
     bot: Bot | None = None
@@ -153,7 +152,57 @@ async def run_workers() -> None:
     try:
         await load_encrypted_settings()
         settings = get_settings()
+        service_runtime = await load_service_runtime_settings()
+        if "NOYRA_WORKER_GROUP" in service_runtime:
+            os.environ["NOYRA_WORKER_GROUP"] = str(service_runtime["NOYRA_WORKER_GROUP"])
+        for setting_key in ("GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"):
+            if setting_key in service_runtime:
+                setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
+        group = _worker_group()
         bot = Bot(token=settings.BOT_TOKEN)
+        try:
+            await bot.get_me()
+        except Exception:
+            environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
+            fallback_token = ""
+            fallback_source = ""
+            if environment_bot_token and environment_bot_token != "0" and environment_bot_token != settings.BOT_TOKEN:
+                fallback_token = environment_bot_token
+                fallback_source = "Railway"
+            else:
+                try:
+                    saved_token = str(await get_encrypted_setting("BOT_TOKEN", "") or "").strip()
+                except Exception:
+                    saved_token = ""
+                if saved_token and saved_token != "0" and saved_token != settings.BOT_TOKEN:
+                    fallback_token = saved_token
+                    fallback_source = "Neon"
+            if not fallback_token:
+                await bot.session.close()
+                logger.exception("Neon/Railway BOT_TOKEN validation failed on worker service")
+                raise RuntimeError("Worker Telegram bot token validation failed.") from None
+            await bot.session.close()
+            bot = Bot(token=fallback_token)
+            try:
+                await bot.get_me()
+            except Exception:
+                await bot.session.close()
+                logger.exception("Fallback Telegram bot token could not be validated on worker service")
+                raise RuntimeError("Worker Telegram bot token validation failed.") from None
+            settings.BOT_TOKEN = fallback_token
+            if fallback_source == "Railway":
+                await persist_bot_token(fallback_token)
+                logger.warning("Worker is using validated Railway BOT_TOKEN fallback; Neon token backup was refreshed.")
+            else:
+                logger.warning("Worker is using previously saved Neon BOT_TOKEN after Railway token validation failed.")
+        environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
+        if environment_bot_token and environment_bot_token != "0" and settings.BOT_TOKEN == environment_bot_token:
+            try:
+                saved_token = await get_encrypted_setting("BOT_TOKEN")
+            except Exception:
+                saved_token = None
+            if saved_token != environment_bot_token:
+                await persist_bot_token(environment_bot_token)
         workers = []
 
         # Gas reconciliation runs as one deterministic shard on each assigned
