@@ -16,6 +16,8 @@ class Settings(BaseSettings):
 
     # Core service
     BOT_TOKEN: str = ""
+    # Controls one-time import of missing Railway settings into encrypted Neon config.
+    NEON_CONFIG_MIGRATION_ENABLED: bool = True
     # Independent Oaaketh engagement-group bot. Its token is stored only in encrypted Neon runtime config.
     OAAKETH_BOT_TOKEN: str = ""
     OAAKETH_BOT_ENABLED: bool = False
