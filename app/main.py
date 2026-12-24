@@ -423,6 +423,8 @@ async def lifespan(app: FastAPI):
     for setting_key in ("GAS_WORKER_ENABLED", "GAS_RECONCILIATION_WORKER_ENABLED"):
         if setting_key in service_runtime:
             setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
+    if "PAYSTACK_CUSTOMER_EMAIL" in service_runtime:
+        settings.PAYSTACK_CUSTOMER_EMAIL = str(service_runtime["PAYSTACK_CUSTOMER_EMAIL"])
     # Seed the standard Credits rate only when no rate was configured; preserve any existing admin value.
     if not str(settings.PAYSTACK_NGN_PER_USD or "").strip():
         await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
