@@ -100,3 +100,20 @@ def test_admin_gifts_remain_bonus_credits_and_payments_remain_purchased():
     assert is_purchased_credit_source("payment:example", "")
     assert is_purchased_credit_source("gift-claim:example", "")
     assert is_purchased_credit_source("gift-reverse:example", "")
+
+
+
+def test_credit_reconciliation_timestamp_parser_accepts_utc_text():
+    from datetime import datetime, timezone
+    from app.repository import _parse_credit_reconciliation_timestamp
+
+    parsed = _parse_credit_reconciliation_timestamp("2026-12-24 23:07:54.123456+00")
+    assert parsed == datetime(2026, 12, 24, 23, 7, 54, 123456, tzinfo=timezone.utc)
+
+
+def test_credit_reconciliation_timestamp_parser_normalizes_z_suffix():
+    from datetime import datetime, timezone
+    from app.repository import _parse_credit_reconciliation_timestamp
+
+    parsed = _parse_credit_reconciliation_timestamp("2026-12-24T23:07:54Z")
+    assert parsed == datetime(2026, 12, 24, 23, 7, 54, tzinfo=timezone.utc)
