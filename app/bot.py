@@ -7475,10 +7475,6 @@ def _x_likes_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success",  text="50", callback_data="xlikes:quantity:50"),
             InlineKeyboardButton(style="success",  text="100", callback_data="xlikes:quantity:100"),
         ],
-        [
-            InlineKeyboardButton(style="success",  text="250", callback_data="xlikes:quantity:250"),
-            InlineKeyboardButton(style="success",  text="500", callback_data="xlikes:quantity:500"),
-        ],
         [InlineKeyboardButton(style="success",  text="Custom", callback_data="xlikes:custom")],
         [
             InlineKeyboardButton(style="success",  text="My Orders", callback_data="xlikes:orders"),
