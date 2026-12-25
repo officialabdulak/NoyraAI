@@ -36,7 +36,7 @@ from .config import get_settings
 from .maintenance import maintenance_blocks_generation
 from .telegram_formatting import normalize_telegram_newlines
 from .db import pool
-from .credit_pricing import is_credit_purchase_whitelisted, x_service_credits_per_unit, x_views_credits_per_1000
+from .credit_pricing import is_credit_purchase_whitelisted, x_service_credits_per_unit, x_service_rate, x_service_total_credits, x_views_credits_per_1000
 from .credit_pools import calculate_purchase_bonus
 from .feature_vote import router as feature_vote_router
 
@@ -7468,6 +7468,10 @@ async def _x_bookmarks_capture_input(message: Message) -> bool:
 def _x_likes_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
+            InlineKeyboardButton(style="success",  text="15", callback_data="xlikes:quantity:15"),
+            InlineKeyboardButton(style="success",  text="25", callback_data="xlikes:quantity:25"),
+        ],
+        [
             InlineKeyboardButton(style="success",  text="50", callback_data="xlikes:quantity:50"),
             InlineKeyboardButton(style="success",  text="100", callback_data="xlikes:quantity:100"),
         ],
@@ -7499,10 +7503,10 @@ async def x_likes_open(call: CallbackQuery):
     _pending_x_likes.pop(int(call.from_user.id), None)
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
-    likes_rate = await x_service_credits_per_unit(int(call.from_user.id), "likes")
+    likes_rate = await x_service_rate(int(call.from_user.id), "likes")
     await call.message.edit_text(
         "<code>𝕏 Likes</code>\n\nChoose how many likes you want.\n"
-        f"<code>Price: {likes_rate} credits per like · Minimum: 50 · Maximum: 1,500</code>",
+        f"<code>Price: {likes_rate.normalize()} credits per like · Minimum: 15 · Maximum: 1,500</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_likes_keyboard(),
     )
@@ -7520,15 +7524,15 @@ async def x_likes_quantity(call: CallbackQuery):
         await call.answer("Invalid quantity.", show_alert=True)
         return
     if not x_likes.LIKES_MIN <= quantity <= x_likes.LIKES_MAX:
-        await call.answer("Choose between 50 and 1,500 likes.", show_alert=True)
+        await call.answer("Choose between 15 and 1,500 likes.", show_alert=True)
         return
     _pending_x_likes[int(call.from_user.id)] = {
-        "stage": "link", "quantity": quantity, "credits": quantity * await x_service_credits_per_unit(int(call.from_user.id), "likes"),
+        "stage": "link", "quantity": quantity, "credits": await x_service_total_credits(int(call.from_user.id), "likes", quantity),
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
         f"<code>{quantity:,} 𝕏 Likes</code>\n\n"
-        f"<code>Price: {int(_pending_x_likes[int(call.from_user.id)]['credits']) // quantity} credits per like · Total: 💳 {int(_pending_x_likes[int(call.from_user.id)]['credits']):,} credits</code>\n\n"
+        f"<code>Price: {(await x_service_rate(int(call.from_user.id), 'likes')).normalize()} credits per like · Total: 💳 {int(_pending_x_likes[int(call.from_user.id)]['credits']):,} credits</code>\n\n"
         "Send the public 𝕏 post link you want to receive likes.",
         parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
     )
@@ -7546,7 +7550,7 @@ async def x_likes_custom(call: CallbackQuery):
     }
     await call.message.edit_text(
         "<code>Custom 𝕏 Likes</code>\n\nEnter a whole-number quantity.\n"
-        "<code>Minimum: 50 · Maximum: 1,500</code>\n"
+        "<code>Minimum: 15 · Maximum: 1,500</code>\n"
         f"<code>Price: {await x_service_credits_per_unit(int(call.from_user.id), 'likes')} credits per like</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_likes_cancel_keyboard(),
     )
@@ -7580,7 +7584,7 @@ async def x_likes_confirm(call: CallbackQuery):
     state["stage"] = "submitting"
     order_id = str(uuid.uuid4())
     quantity = int(state["quantity"])
-    credits = quantity * await x_service_credits_per_unit(telegram_id, "likes")
+    credits = await x_service_total_credits(telegram_id, "likes", quantity)
     try:
         reserved = await x_likes.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
@@ -7935,7 +7939,7 @@ async def _x_likes_capture_input(message: Message) -> bool:
     if state.get("stage") == "quantity":
         if not raw.isdigit() or not x_likes.LIKES_MIN <= int(raw) <= x_likes.LIKES_MAX:
             await edit(
-                "<b>Invalid quantity.</b>\n\nEnter a whole number from 50 to 1,500.",
+                "<b>Invalid quantity.</b>\n\nEnter a whole number from 15 to 1,500.",
                 _x_likes_cancel_keyboard(),
             )
             try:
@@ -7944,8 +7948,7 @@ async def _x_likes_capture_input(message: Message) -> bool:
                 pass
             return True
         quantity = int(raw)
-        likes_rate = await x_service_credits_per_unit(telegram_id, "likes")
-        state.update({"quantity":quantity,"credits":quantity*likes_rate,"stage":"link"})
+        state.update({"quantity":quantity,"credits":await x_service_total_credits(telegram_id, "likes", quantity),"stage":"link"})
         await edit(
             f"<b>{quantity:,} 𝕏 Likes</b>\n\nCost: <b>💳 {int(state['credits']):,} credits</b>\n\n"
             "Send the public 𝕏 post link you want to receive likes.",
