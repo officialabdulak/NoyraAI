@@ -61,7 +61,8 @@ async def x_service_credits_per_unit(telegram_id: int, service: str, *, conn=Non
     if key not in _X_SERVICE_CREDITS:
         raise ValueError("Unknown X service.")
     special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
-    return int(_X_SERVICE_CREDITS[key]["special" if special else "regular"])
+    rate = _X_SERVICE_CREDITS[key]["special" if special else "regular"]
+    return rate if isinstance(rate, Decimal) else int(rate)
 
 
 async def x_service_rate(telegram_id: int, service: str, *, conn=None) -> Decimal:
