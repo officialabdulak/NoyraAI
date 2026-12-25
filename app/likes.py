@@ -5,6 +5,7 @@ import html
 import json
 import logging
 import uuid
+from decimal import Decimal
 
 from . import repository
 from .db import pool
@@ -21,7 +22,7 @@ IDLE_POLL_INTERVAL_SECONDS = 300
 LIKES_SERVICE_ID = 28742
 LIKES_MIN = 15
 LIKES_MAX = 1500
-LIKES_CREDITS_PER_UNIT = 2
+LIKES_CREDITS_PER_UNIT = Decimal("2.5")
 
 
 async def ensure_schema() -> None:
