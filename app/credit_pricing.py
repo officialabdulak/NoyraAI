@@ -56,7 +56,7 @@ _X_VIEWS_CREDITS_PER_1000 = {
 }
 
 
-async def x_service_credits_per_unit(telegram_id: int, service: str, *, conn=None) -> int:
+async def x_service_credits_per_unit(telegram_id: int, service: str, *, conn=None) -> int | Decimal:
     key = str(service or "").strip().lower()
     if key not in _X_SERVICE_CREDITS:
         raise ValueError("Unknown X service.")
