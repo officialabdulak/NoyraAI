@@ -7570,18 +7570,39 @@ async def x_likes_confirm(call: CallbackQuery):
     if state.get("stage") == "maintenance":
         await call.answer(state.get("maintenance_message") or "Likes service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
         return
+    if state.get("stage") == "submitting":
+        await call.answer("Your likes order is already being processed. Please wait.")
+        return
     if state.get("stage") != "confirm":
         await call.answer("Please start a new likes order.", show_alert=True)
         return
-    if await role_for(telegram_id) not in {"user", "admin", "super_admin"}:
-        await call.answer("Your account cannot use this option.", show_alert=True)
-        return
 
+    # Claim this checkout before the first await so rapid taps cannot reserve twice.
     state["stage"] = "submitting"
+    await call.answer("Checking credits and placing your order…")
+    try:
+        await call.message.edit_text(
+            "<code>Checking credits and reserving your 𝕏 Likes order…</code>\n\n"
+            f"<code>Quantity: {int(state['quantity']):,} likes</code>\n"
+            "<code>Please wait; don't press Confirm again.</code>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+    except Exception:
+        logger.info("[LIKES] Could not show reservation progress for user %s", telegram_id, exc_info=True)
+
     order_id = str(uuid.uuid4())
     quantity = int(state["quantity"])
-    credits = await x_service_total_credits(telegram_id, "likes", quantity)
     try:
+        role = await role_for(telegram_id)
+        if role not in {"user", "admin", "super_admin"}:
+            _pending_x_likes.pop(telegram_id, None)
+            await call.message.edit_text(
+                "<b>Your account cannot use this option.</b>", parse_mode=ParseMode.HTML,
+                reply_markup=_x_likes_keyboard(),
+            )
+            return
+        credits = await x_service_total_credits(telegram_id, "likes", quantity)
         reserved = await x_likes.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
             quantity=quantity, credits=credits,
@@ -7604,16 +7625,22 @@ async def x_likes_confirm(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
-        await call.answer("Existing X Likes order is still active.")
         return
     except Exception:
         logger.exception("[X_LIKES] Could not reserve credits for user %s", telegram_id)
         _pending_x_likes.pop(telegram_id, None)
-        await call.answer("Could not place the order. Your credits were not changed.", show_alert=True)
+        await call.message.edit_text(
+            "<b>We couldn't verify or reserve this order.</b>\n\n"
+            "No request was sent to the provider. Please contact support before retrying so we can verify your balance.",
+            parse_mode=ParseMode.HTML, reply_markup=_x_likes_keyboard(),
+        )
         return
     if not reserved:
         _pending_x_likes.pop(telegram_id, None)
-        await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
+        await call.message.edit_text(
+            "<b>Insufficient purchased credits.</b>\n\nTop up your balance and try again.",
+            parse_mode=ParseMode.HTML, reply_markup=_x_likes_keyboard(),
+        )
         return
 
     _pending_x_likes.pop(telegram_id, None)
@@ -7622,7 +7649,6 @@ async def x_likes_confirm(call: CallbackQuery):
         f"<code>Quantity: {quantity:,}</code>\n<code>Credits reserved: {credits:,}</code>",
         parse_mode=ParseMode.HTML,
     )
-    await call.answer("Submitting order…")
     try:
         response = await the_owlet_client.add_order(
             x_likes.LIKES_SERVICE_ID, str(state["url"]), quantity,
