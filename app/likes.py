@@ -209,7 +209,22 @@ async def list_orders(telegram_id: int, *, limit: int = 20) -> list[dict]:
            ORDER BY created_at DESC LIMIT $2""",
         int(telegram_id), max(1, min(10000, int(limit))),
     )
-    return [dict(row) for row in rows]
+    orders = []
+    for row in rows:
+        order = dict(row)
+        response = order.get("provider_response") or {}
+        if isinstance(response, str):
+            try:
+                response = json.loads(response)
+            except (TypeError, ValueError):
+                response = {}
+        if (
+            str(response.get("admin_marked_completed", "")).lower() == "true"
+            or str(response.get("completion_source", "")).lower() == "user_confirmed_external_order"
+        ):
+            order["status"] = "completed"
+        orders.append(order)
+    return orders
 
 
 def _notification_keyboard() -> InlineKeyboardMarkup:

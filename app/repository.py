@@ -723,10 +723,18 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
     if not table:
         raise ValueError("Unsupported X Boost analytics service.")
 
-    non_refunded = "status NOT IN ('rejected','failed','refunded','cancelled','canceled')"
-    completed = "status IN ('completed','complete','success','successful','finished')"
-    failed = "status IN ('rejected','failed','refunded','cancelled','canceled')"
-    processing = """status IN ('submitting','pending','processing','checking','in_progress',
+    # A manually confirmed external completion is authoritative even if an
+    # older provider/failure status was retained on the order row.
+    effective_status = """CASE
+        WHEN LOWER(COALESCE(provider_response->>'admin_marked_completed','false'))='true'
+          OR LOWER(COALESCE(provider_response->>'completion_source',''))='user_confirmed_external_order'
+        THEN 'completed'
+        ELSE LOWER(BTRIM(COALESCE(status,'')))
+    END"""
+    non_refunded = f"{effective_status} NOT IN ('rejected','failed','refunded','cancelled','canceled')"
+    completed = f"{effective_status} IN ('completed','complete','success','successful','finished')"
+    failed = f"{effective_status} IN ('rejected','failed','refunded','cancelled','canceled')"
+    processing = f"""{effective_status} IN ('submitting','pending','processing','checking','in_progress',
                                'in progress','partial','queued','awaiting')"""
     summary = await pool().fetchrow(
         f"""SELECT COUNT(*) FILTER (WHERE {non_refunded}) AS orders,
