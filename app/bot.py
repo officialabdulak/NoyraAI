@@ -603,7 +603,7 @@ GENERATION_CONCURRENCY = 8
 
 # Collect consecutive link messages briefly and process them as one batch.
 
-MAX_BATCH_LINKS = 200
+MAX_BATCH_LINKS = 300
 
 
 
