@@ -7591,17 +7591,17 @@ async def x_likes_confirm(call: CallbackQuery):
     except Exception:
         logger.info("[LIKES] Could not show reservation progress for user %s", telegram_id, exc_info=True)
 
-    if await role_for(telegram_id) not in {"user", "admin", "super_admin"}:
-        _pending_x_likes.pop(telegram_id, None)
-        await call.message.edit_text(
-            "<b>Your account cannot use this option.</b>", parse_mode=ParseMode.HTML,
-            reply_markup=_x_likes_keyboard(),
-        )
-        return
-
     order_id = str(uuid.uuid4())
     quantity = int(state["quantity"])
     try:
+        role = await role_for(telegram_id)
+        if role not in {"user", "admin", "super_admin"}:
+            _pending_x_likes.pop(telegram_id, None)
+            await call.message.edit_text(
+                "<b>Your account cannot use this option.</b>", parse_mode=ParseMode.HTML,
+                reply_markup=_x_likes_keyboard(),
+            )
+            return
         credits = await x_service_total_credits(telegram_id, "likes", quantity)
         reserved = await x_likes.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
@@ -7630,9 +7630,8 @@ async def x_likes_confirm(call: CallbackQuery):
         logger.exception("[X_LIKES] Could not reserve credits for user %s", telegram_id)
         _pending_x_likes.pop(telegram_id, None)
         await call.message.edit_text(
-            "<b>We couldn't reserve credits for this order.</b>\n\n"
-            "No request was sent to the provider. Please reopen 𝕏 Likes and try again. "
-            "If your balance changed, contact support before retrying.",
+            "<b>We couldn't verify or reserve this order.</b>\n\n"
+            "No request was sent to the provider. Please contact support before retrying so we can verify your balance.",
             parse_mode=ParseMode.HTML, reply_markup=_x_likes_keyboard(),
         )
         return
