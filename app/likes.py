@@ -5,10 +5,11 @@ import html
 import json
 import logging
 import uuid
+from decimal import Decimal
 
 from . import repository
 from .db import pool
-from .credit_pricing import x_service_credits_per_unit
+from .credit_pricing import x_service_total_credits
 from .order_dedup import reject_duplicate_active_order, DuplicateActiveOrderError
 from .the_owlet import TheOwletError, the_owlet_client
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -19,9 +20,9 @@ POLL_INTERVAL_SECONDS = 300
 IDLE_POLL_INTERVAL_SECONDS = 300
 
 LIKES_SERVICE_ID = 28742
-LIKES_MIN = 50
+LIKES_MIN = 15
 LIKES_MAX = 1500
-LIKES_CREDITS_PER_UNIT = 2
+LIKES_CREDITS_PER_UNIT = Decimal("2.5")
 
 
 async def ensure_schema() -> None:
@@ -30,7 +31,7 @@ async def ensure_schema() -> None:
             id UUID PRIMARY KEY,
             telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
             post_url TEXT NOT NULL,
-            quantity BIGINT NOT NULL CHECK (quantity BETWEEN 50 AND 1500),
+            quantity BIGINT NOT NULL CHECK (quantity BETWEEN 15 AND 1500),
             credits BIGINT NOT NULL CHECK (credits > 0),
             provider TEXT NOT NULL DEFAULT 'the_owlet',
             provider_order_id TEXT,
@@ -48,6 +49,8 @@ async def ensure_schema() -> None:
     # Remove the legacy fixed regular-price CHECK. Account-specific pricing is
     # validated transactionally in reserve_order() using the live whitelist rate.
     await pool().execute("""ALTER TABLE x_likes_orders DROP CONSTRAINT IF EXISTS x_likes_orders_check""")
+    await pool().execute("""ALTER TABLE x_likes_orders DROP CONSTRAINT IF EXISTS x_likes_orders_quantity_check""")
+    await pool().execute("""ALTER TABLE x_likes_orders ADD CONSTRAINT x_likes_orders_quantity_check CHECK (quantity BETWEEN 15 AND 1500)""")
     await pool().execute("""ALTER TABLE x_likes_orders DROP CONSTRAINT IF EXISTS x_likes_orders_credits_check""")
     await pool().execute("""ALTER TABLE x_likes_orders ADD CONSTRAINT x_likes_orders_credits_check CHECK (credits > 0)""")
     await pool().execute("""ALTER TABLE x_likes_orders ADD COLUMN IF NOT EXISTS failure_notified_at TIMESTAMPTZ""")
@@ -72,8 +75,8 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
     order_uuid = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
-            unit_price = await x_service_credits_per_unit(telegram_id, "likes", conn=conn)
-            if credits != quantity * unit_price:
+            expected_credits = await x_service_total_credits(telegram_id, "likes", quantity, conn=conn)
+            if credits != expected_credits:
                 raise ValueError("Invalid likes price for this account.")
             existing = await conn.fetchrow(
                 "SELECT id FROM x_likes_orders WHERE id=$1 FOR UPDATE", order_uuid

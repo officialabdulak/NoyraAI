@@ -8,6 +8,8 @@ from app.credit_pricing import (
     credit_purchase_ngn_per_credit,
     credit_purchase_usd_per_credit,
     x_service_credits_per_unit,
+    x_service_rate,
+    x_service_total_credits,
     x_views_credits_per_1000,
 )
 
@@ -35,7 +37,12 @@ class CreditPurchaseWhitelistPricingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_regular_x_service_rates_remain_unchanged(self):
         with patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=False)):
-            self.assertEqual(await x_service_credits_per_unit(123, "likes"), 2)
+            self.assertEqual(await x_service_rate(123, "likes"), Decimal("2.5"))
+            self.assertEqual(await x_service_credits_per_unit(123, "likes"), Decimal("2.5"))
+            self.assertEqual(await x_service_total_credits(123, "likes", 15), 38)
+            self.assertEqual(await x_service_total_credits(123, "likes", 25), 63)
+            self.assertEqual(await x_service_total_credits(123, "likes", 50), 125)
+            self.assertEqual(await x_service_total_credits(123, "likes", 100), 250)
             self.assertEqual(await x_service_credits_per_unit(123, "reposts"), 12)
             self.assertEqual(await x_service_credits_per_unit(123, "bookmarks"), 4)
             self.assertEqual(await x_views_credits_per_1000(123, "slow"), 10)
@@ -43,7 +50,9 @@ class CreditPurchaseWhitelistPricingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_whitelisted_x_service_rates_use_special_prices(self):
         with patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=True)):
-            self.assertEqual(await x_service_credits_per_unit(123, "likes"), 3)
+            self.assertEqual(await x_service_rate(123, "likes"), Decimal("3"))
+            self.assertEqual(await x_service_total_credits(123, "likes", 15), 45)
+            self.assertEqual(await x_service_total_credits(123, "likes", 25), 75)
             self.assertEqual(await x_service_credits_per_unit(123, "reposts"), 15)
             self.assertEqual(await x_service_credits_per_unit(123, "bookmarks"), 5)
             self.assertEqual(await x_views_credits_per_1000(123, "slow"), 15)

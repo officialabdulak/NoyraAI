@@ -46,7 +46,7 @@ async def credit_purchase_ngn_per_credit(telegram_id: int) -> Decimal | None:
 # Special service pricing applies only to users on the Credits Purchase Whitelist.
 # Regular-user prices remain the module defaults.
 _X_SERVICE_CREDITS = {
-    "likes": {"regular": 2, "special": 3},
+    "likes": {"regular": Decimal("2.5"), "special": Decimal("3")},
     "reposts": {"regular": 12, "special": 15},
     "bookmarks": {"regular": 4, "special": 5},
 }
@@ -56,12 +56,28 @@ _X_VIEWS_CREDITS_PER_1000 = {
 }
 
 
-async def x_service_credits_per_unit(telegram_id: int, service: str, *, conn=None) -> int:
+async def x_service_credits_per_unit(telegram_id: int, service: str, *, conn=None) -> int | Decimal:
     key = str(service or "").strip().lower()
     if key not in _X_SERVICE_CREDITS:
         raise ValueError("Unknown X service.")
     special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
-    return int(_X_SERVICE_CREDITS[key]["special" if special else "regular"])
+    rate = _X_SERVICE_CREDITS[key]["special" if special else "regular"]
+    return rate if isinstance(rate, Decimal) else int(rate)
+
+
+async def x_service_rate(telegram_id: int, service: str, *, conn=None) -> Decimal:
+    key = str(service or "").strip().lower()
+    if key not in _X_SERVICE_CREDITS:
+        raise ValueError("Unknown X service.")
+    special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
+    return Decimal(_X_SERVICE_CREDITS[key]["special" if special else "regular"])
+
+
+async def x_service_total_credits(telegram_id: int, service: str, quantity: int, *, conn=None) -> int:
+    from decimal import ROUND_CEILING
+
+    amount = Decimal(int(quantity)) * await x_service_rate(telegram_id, service, conn=conn)
+    return int(amount.to_integral_value(rounding=ROUND_CEILING))
 
 
 async def x_views_credits_per_1000(telegram_id: int, delivery: str, *, conn=None) -> int:
