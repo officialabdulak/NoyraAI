@@ -3910,6 +3910,17 @@ async def reward_feedback_submission(submission_id: int) -> bool:
     return True
 
 
+def _parse_credit_reconciliation_timestamp(value: str | datetime) -> datetime:
+    """Convert the persisted UTC timestamp setting to an asyncpg datetime value."""
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 async def reconcile_credit_pools_daily(batch_size: int = 25) -> dict[str, int | str]:
     """Repair paid-credit classifications every 10 minutes in the background.
 
@@ -3935,7 +3946,7 @@ async def reconcile_credit_pools_daily(batch_size: int = 25) -> dict[str, int | 
             if last_completed_at:
                 recently_completed = await conn.fetchval(
                     "SELECT NOW() < $1::timestamptz + INTERVAL '10 minutes'",
-                    str(last_completed_at),
+                    _parse_credit_reconciliation_timestamp(last_completed_at),
                 )
                 if recently_completed:
                     return {"status": "already_recent", "processed": 0}
