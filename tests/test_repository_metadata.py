@@ -103,6 +103,8 @@ def test_x_boost_service_admin_analytics_uses_only_supported_tables(monkeypatch)
     ):
         result = asyncio.run(repository.get_x_boost_service_admin_analytics(service, limit=5, offset=0))
         assert f"FROM {table}" in fake_pool.fetchrow_queries[-1]
+        assert "provider_response->>'admin_marked_completed'" in fake_pool.fetchrow_queries[-1]
+        assert "user_confirmed_external_order" in fake_pool.fetchrow_queries[-1]
         assert f"FROM {table} o" in fake_pool.fetch_queries[-1][0]
         assert result["summary"]["orders"] == 3
         assert result["buyers"][0]["telegram_id"] == 123
