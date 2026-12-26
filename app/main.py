@@ -27,6 +27,7 @@ from .volboo import volboo_event_worker, volboo_service
 from . import bookmarks as x_bookmarks
 from . import likes as x_likes
 from . import repost as x_repost
+from . import x_comments
 from .order_notification_replay import ensure_missed_alert_replay_jobs, missed_alert_replay_worker
 from .feature_vote import ensure_schema as ensure_feature_vote_schema, vote_broadcast_worker
 from .memory_guard import memory_emergency_guard
@@ -416,6 +417,7 @@ async def lifespan(app: FastAPI):
     await x_bookmarks.ensure_schema()
     await x_likes.ensure_schema()
     await x_repost.ensure_schema()
+    await x_comments.ensure_schema()
     await ensure_missed_alert_replay_jobs()
     environment_bot_token = os.environ.get("BOT_TOKEN", "").strip()
     await load_encrypted_settings()
