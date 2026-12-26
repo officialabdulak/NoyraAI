@@ -16,8 +16,8 @@ CUSTOM_SERVICE_ID = 6881
 RANDOM_MIN = 20
 CUSTOM_MIN = 10
 COMMENTS_MAX = 1000
-RANDOM_CREDITS_PER_COMMENT = 25
-CUSTOM_CREDITS_PER_COMMENT = 30
+RANDOM_CREDITS_PER_COMMENT = 20
+CUSTOM_CREDITS_PER_COMMENT = 25
 
 
 async def ensure_schema() -> None:
@@ -56,8 +56,10 @@ def minimum(comment_type: str) -> int:
     return CUSTOM_MIN if comment_type == "custom" else RANDOM_MIN
 
 
-def unit_price(comment_type: str) -> int:
-    return CUSTOM_CREDITS_PER_COMMENT if comment_type == "custom" else RANDOM_CREDITS_PER_COMMENT
+async def unit_price(comment_type: str) -> int:
+    from . import secure_config
+    key = "comments_custom" if str(comment_type).lower() == "custom" else "comments_random"
+    return int(await secure_config.get_x_boost_rate(key))
 
 
 def service_id(comment_type: str) -> int:
@@ -77,7 +79,7 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
         raise ValueError("Custom comment count does not match the requested quantity.")
     if kind == "random":
         clean_comments = []
-    credits = quantity * unit_price(kind)
+    credits = quantity * await unit_price(kind)
     order_uuid = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():

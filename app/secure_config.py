@@ -413,3 +413,108 @@ async def load_service_runtime_settings() -> dict[str, Any]:
         len(imported),
     )
     return imported
+
+
+# X Boost rates are dynamic commercial values encrypted in the shared Neon
+# runtime configuration table and read by every replica at order time.
+_X_BOOST_RATE_DEFAULTS = {
+    "likes_regular": "2.5", "likes_special": "3",
+    "reposts_regular": "12", "reposts_special": "15",
+    "bookmarks_regular": "4", "bookmarks_special": "5",
+    "views_quick_regular": "15", "views_quick_special": "20",
+    "views_slow_regular": "10", "views_slow_special": "15",
+    "comments_random": "20", "comments_custom": "25",
+}
+_X_BOOST_RATE_KEYS = frozenset(_X_BOOST_RATE_DEFAULTS)
+
+
+def _x_boost_rate_key(key: str) -> str:
+    normalized = str(key or "").strip().lower()
+    if normalized not in _X_BOOST_RATE_KEYS:
+        raise ValueError("Unknown X Boost rate.")
+    return f"X_BOOST_RATE:{normalized}"
+
+
+def _normalize_x_boost_rate(key: str, value: Any) -> str:
+    from decimal import Decimal, InvalidOperation
+    try:
+        rate = Decimal(str(value).replace(",", "").strip())
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError("Enter a valid numeric credit rate.") from None
+    if not rate.is_finite() or rate <= 0 or rate > Decimal("100000"):
+        raise ValueError("Rate must be greater than zero and no more than 100,000 credits.")
+    fractional_allowed = key in {"likes_regular", "likes_special"}
+    if not fractional_allowed and rate != rate.to_integral_value():
+        raise ValueError("This service rate must be a whole number of credits.")
+    if fractional_allowed and max(0, -rate.as_tuple().exponent) > 2:
+        raise ValueError("Like rates support up to 2 decimal places.")
+    return format(rate.normalize(), "f")
+
+
+async def get_x_boost_rates() -> dict[str, str]:
+    """Seed missing encrypted defaults once, then return Neon as source of truth."""
+    cipher = _cipher()
+    encrypted_rows: dict[str, str] = {}
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            for key, default in _X_BOOST_RATE_DEFAULTS.items():
+                scoped_key = _x_boost_rate_key(key)
+                await conn.execute(
+                    """INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+                       VALUES($1, $2, NOW()) ON CONFLICT(setting_key) DO NOTHING""",
+                    scoped_key, _encrypt(cipher, scoped_key, default),
+                )
+            rows = await conn.fetch(
+                "SELECT setting_key, encrypted_value FROM noyra_runtime_config WHERE setting_key LIKE 'X_BOOST_RATE:%'"
+            )
+            for row in rows:
+                encrypted_rows[str(row["setting_key"])] = str(row["encrypted_value"])
+    result: dict[str, str] = {}
+    for key, default in _X_BOOST_RATE_DEFAULTS.items():
+        scoped_key = _x_boost_rate_key(key)
+        encrypted = encrypted_rows.get(scoped_key)
+        if not encrypted:
+            result[key] = default
+            continue
+        try:
+            result[key] = _normalize_x_boost_rate(key, _decrypt(cipher, scoped_key, encrypted))
+        except Exception as exc:
+            raise RuntimeError(f"Could not authenticate X Boost rate: {key}") from exc
+    return result
+
+
+async def get_x_boost_rate(key: str) -> str:
+    normalized = str(key or "").strip().lower()
+    scoped_key = _x_boost_rate_key(normalized)
+    cipher = _cipher()
+    default = _X_BOOST_RATE_DEFAULTS[normalized]
+    await pool().execute(
+        """INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+           VALUES($1, $2, NOW()) ON CONFLICT(setting_key) DO NOTHING""",
+        scoped_key, _encrypt(cipher, scoped_key, default),
+    )
+    row = await pool().fetchrow(
+        "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+        scoped_key,
+    )
+    if not row:
+        return default
+    try:
+        return _normalize_x_boost_rate(normalized, _decrypt(cipher, scoped_key, str(row["encrypted_value"])))
+    except Exception as exc:
+        raise RuntimeError(f"Could not authenticate X Boost rate: {normalized}") from exc
+
+
+async def set_x_boost_rate(key: str, value: Any) -> str:
+    normalized = str(key or "").strip().lower()
+    scoped_key = _x_boost_rate_key(normalized)
+    rate = _normalize_x_boost_rate(normalized, value)
+    encrypted_value = _encrypt(_cipher(), scoped_key, rate)
+    await pool().execute(
+        """INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+           VALUES($1, $2, NOW())
+           ON CONFLICT(setting_key) DO UPDATE
+           SET encrypted_value=EXCLUDED.encrypted_value, updated_at=NOW()""",
+        scoped_key, encrypted_value,
+    )
+    return rate

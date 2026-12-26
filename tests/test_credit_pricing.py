@@ -36,7 +36,11 @@ class CreditPurchaseWhitelistPricingTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_regular_x_service_rates_remain_unchanged(self):
-        with patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=False)):
+        rates = {"likes_regular":"2.5","reposts_regular":"12","bookmarks_regular":"4","views_slow_regular":"10","views_quick_regular":"15"}
+        with (
+            patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=False)),
+            patch("app.secure_config.get_x_boost_rate", new=AsyncMock(side_effect=lambda key: rates[key])),
+        ):
             self.assertEqual(await x_service_rate(123, "likes"), Decimal("2.5"))
             self.assertEqual(await x_service_credits_per_unit(123, "likes"), Decimal("2.5"))
             self.assertEqual(await x_service_total_credits(123, "likes", 15), 38)
@@ -49,7 +53,11 @@ class CreditPurchaseWhitelistPricingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await x_views_credits_per_1000(123, "quick"), 15)
 
     async def test_whitelisted_x_service_rates_use_special_prices(self):
-        with patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=True)):
+        rates = {"likes_special":"3","reposts_special":"15","bookmarks_special":"5","views_slow_special":"15","views_quick_special":"20"}
+        with (
+            patch("app.credit_pricing.is_credit_purchase_whitelisted", new=AsyncMock(return_value=True)),
+            patch("app.secure_config.get_x_boost_rate", new=AsyncMock(side_effect=lambda key: rates[key])),
+        ):
             self.assertEqual(await x_service_rate(123, "likes"), Decimal("3"))
             self.assertEqual(await x_service_total_credits(123, "likes", 15), 45)
             self.assertEqual(await x_service_total_credits(123, "likes", 25), 75)

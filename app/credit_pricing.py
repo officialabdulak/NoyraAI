@@ -61,8 +61,10 @@ async def x_service_credits_per_unit(telegram_id: int, service: str, *, conn=Non
     if key not in _X_SERVICE_CREDITS:
         raise ValueError("Unknown X service.")
     special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
-    rate = _X_SERVICE_CREDITS[key]["special" if special else "regular"]
-    return rate if isinstance(rate, Decimal) else int(rate)
+    from . import secure_config
+    tier = "special" if special else "regular"
+    rate = Decimal(await secure_config.get_x_boost_rate(f"{key}_{tier}"))
+    return rate if rate % 1 else int(rate)
 
 
 async def x_service_rate(telegram_id: int, service: str, *, conn=None) -> Decimal:
@@ -70,7 +72,9 @@ async def x_service_rate(telegram_id: int, service: str, *, conn=None) -> Decima
     if key not in _X_SERVICE_CREDITS:
         raise ValueError("Unknown X service.")
     special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
-    return Decimal(_X_SERVICE_CREDITS[key]["special" if special else "regular"])
+    from . import secure_config
+    tier = "special" if special else "regular"
+    return Decimal(await secure_config.get_x_boost_rate(f"{key}_{tier}"))
 
 
 async def x_service_total_credits(telegram_id: int, service: str, quantity: int, *, conn=None) -> int:
@@ -85,4 +89,6 @@ async def x_views_credits_per_1000(telegram_id: int, delivery: str, *, conn=None
     if key not in _X_VIEWS_CREDITS_PER_1000:
         raise ValueError("Unknown X Views delivery type.")
     special = await is_credit_purchase_whitelisted(int(telegram_id), conn=conn)
-    return int(_X_VIEWS_CREDITS_PER_1000[key]["special" if special else "regular"])
+    from . import secure_config
+    tier = "special" if special else "regular"
+    return int(Decimal(await secure_config.get_x_boost_rate(f"views_{key}_{tier}")))
