@@ -110,7 +110,7 @@ def test_rss_x_comment_service_lookup_is_available_in_super_admin_control():
 def test_x_boost_premium_replaces_followers_and_bookmarks():
     source = (ROOT / "app" / "bot.py").read_text()
     keyboard_start = source.index("def _x_boost_keyboard()")
-    keyboard_end = source.index("\\n\\n@router.callback_query(F.data == \\"xboost:open\\") if False else source.index("\\n\\n@router.callback_query", keyboard_start)
+    keyboard_end = source.index("\\n\\n@router.callback_query(F.data == \\"xboost:open\\")", keyboard_start)
     keyboard = source[keyboard_start:keyboard_end]
 
     assert 'text="𝕏 Premium", callback_data="xboost:premium"' in keyboard
