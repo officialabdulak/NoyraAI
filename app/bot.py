@@ -6995,12 +6995,14 @@ async def x_comment_custom(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_comments[int(call.from_user.id)] = {
-        "stage": "method", "kind": "custom",
+        "stage": "quantity", "kind": "custom",
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<code>Custom 𝕏 Comments</code>\n\nHow would you like to prepare your comments?",
-        parse_mode=ParseMode.HTML, reply_markup=_x_comment_method_keyboard(),
+        "<code>Custom 𝕏 Comments</code>\n\nChoose a quantity or select Custom.\n"
+        "<code>Minimum: 10 · Maximum: 1,000</code>\n"
+        "<code>Price: 30 credits per comment</code>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_quantity_keyboard("custom"),
     )
     await call.answer()
 
@@ -7011,13 +7013,12 @@ async def x_comment_method_noyra(call: CallbackQuery):
     if state.get("stage") != "method" or state.get("kind") != "custom":
         await call.answer("Please start a new custom comment order.", show_alert=True)
         return
-    state.update({"method": "noyra", "stage": "quantity"})
+    state.update({"method": "noyra", "stage": "link"})
     await call.message.edit_text(
         "<code>Custom Comments · With Noyra</code>\n\n"
-        "Choose how many comments Noyra should create.\n"
-        "<code>Minimum: 10 · Maximum: 1,000</code>\n"
-        "<code>Price: 30 credits per comment</code>",
-        parse_mode=ParseMode.HTML, reply_markup=_x_comment_quantity_keyboard("custom"),
+        f"<code>Quantity: {int(state.get('quantity') or 0):,} · Cost: {int(state.get('quantity') or 0) * x_comments.CUSTOM_CREDITS_PER_COMMENT:,} credits</code>\n\n"
+        "Send the public 𝕏 post link. Noyra will create your comments.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
     )
     await call.answer()
 
@@ -7061,15 +7062,23 @@ async def x_comment_quantity(call: CallbackQuery):
     if state.get("kind") != kind or state.get("stage") != "quantity":
         await call.answer("Please choose the quantity from the current order menu.", show_alert=True)
         return
-    state.update({"quantity": quantity, "stage": "link"})
+    state["quantity"] = quantity
     label = "Random" if kind == "random" else "Custom"
-    hint = " Noyra will create your comments." if kind == "custom" and state.get("method") == "noyra" else ""
-    await call.message.edit_text(
-        f"<code>{quantity:,} {label} Comments</code>\n\n"
-        f"<code>Cost: {quantity * x_comments.unit_price(kind):,} credits</code>\n\n"
-        f"Send the public 𝕏 post link.{hint}",
-        parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
-    )
+    cost = quantity * x_comments.unit_price(kind)
+    if kind == "custom":
+        state["stage"] = "method"
+        await call.message.edit_text(
+            f"<code>{quantity:,} {label} Comments</code>\n\n"
+            f"<code>Cost: {cost:,} credits</code>\n\nHow would you like to prepare your comments?",
+            parse_mode=ParseMode.HTML, reply_markup=_x_comment_method_keyboard(),
+        )
+    else:
+        state["stage"] = "link"
+        await call.message.edit_text(
+            f"<code>{quantity:,} {label} Comments</code>\n\n"
+            f"<code>Cost: {cost:,} credits</code>\n\nSend the public 𝕏 post link.",
+            parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
+        )
     await call.answer()
 
 
@@ -7295,15 +7304,22 @@ async def _x_comment_capture_input(message: Message) -> bool:
             return True
         quantity = int(raw)
         state["quantity"] = quantity
-        state["stage"] = "link"
         label = "Random" if kind == "random" else "Custom"
-        hint = " Noyra will create your comments." if kind == "custom" and state.get("method") == "noyra" else ""
-        await edit(
-            f"<b>{quantity:,} {label} Comments</b>\n\n"
-            f"Cost: <b>{quantity * x_comments.unit_price(kind):,} credits</b>\n\n"
-            f"Send the public 𝕏 post link.{hint}",
-            _x_comment_cancel_keyboard(),
-        )
+        cost = quantity * x_comments.unit_price(kind)
+        if kind == "custom":
+            state["stage"] = "method"
+            await edit(
+                f"<b>{quantity:,} {label} Comments</b>\n\n"
+                f"Cost: <b>{cost:,} credits</b>\n\nHow would you like to prepare your comments?",
+                _x_comment_method_keyboard(),
+            )
+        else:
+            state["stage"] = "link"
+            await edit(
+                f"<b>{quantity:,} {label} Comments</b>\n\n"
+                f"Cost: <b>{cost:,} credits</b>\n\nSend the public 𝕏 post link.",
+                _x_comment_cancel_keyboard(),
+            )
         try:
             await message.delete()
         except Exception:
