@@ -66,10 +66,10 @@ def test_x_comment_menu_shows_random_custom_orders_and_back():
     assert "_x_comment_keyboard()" in handler
     assert "edit_text(" in handler
 
-    options_start = source.index('F.data.in_({"xcomment:random", "xcomment:custom", "xcomment:orders"})')
-    options_end = source.index("\n\nasync def _notify_bookmarks_manual_review", options_start)
-    options_handler = source[options_start:options_end]
-    assert 'await call.answer("Coming soon...", show_alert=True)' in options_handler
+    for callback in ("xcomment:random", "xcomment:custom", "xcomment:orders", "xcomment:confirm", "xcomment:cancel"):
+        assert f'F.data == "{callback}"' in source
+    assert "async def _x_comment_capture_input" in source
+    assert "await rss_client.add_comment_order(" in source
 
 
 def test_rss_x_comment_service_lookup_is_available_in_super_admin_control():

@@ -80,6 +80,16 @@ class RssClient:
             "add", service=int(service_id), link=link, quantity=int(quantity)
         )
 
+    async def add_comment_order(self, service_id: int, link: str, quantity: int,
+                                comments: list[str] | None = None):
+        params = {"service": int(service_id), "link": link, "quantity": int(quantity)}
+        if comments is not None:
+            clean = [str(line).strip() for line in comments if str(line).strip()]
+            if len(clean) != int(quantity):
+                raise ValueError("Custom comment count must match quantity.")
+            params["comments"] = "\\n".join(clean)
+        return await self.request("add", **params)
+
     async def order_status(self, order_id: str):
         return await self.request("status", order=str(order_id))
 

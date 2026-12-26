@@ -81,6 +81,7 @@ from .owlet import OwletError, owlet_client, format_rate
 from .the_owlet import TheOwletError, the_owlet_client
 from . import bookmarks as x_bookmarks
 from . import likes as x_likes
+from . import x_comments
 from . import repost as x_repost
 from .rss import RssError, rss_client
 from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan, _notify_failed_order
@@ -651,6 +652,7 @@ _pending_reader_logins: dict[int, dict] = {}
 _pending_x_views: dict[int, dict] = {}
 _pending_x_bookmarks: dict[int, dict] = {}
 _pending_x_likes: dict[int, dict] = {}
+_pending_x_comments: dict[int, dict] = {}
 _pending_x_reposts: dict[int, dict] = {}
 _pending_feedback: set[int] = set()
 _pending_feedback_drafts: dict[int, str] = {}
@@ -6894,6 +6896,7 @@ async def x_boost_open(call: CallbackQuery):
     _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_likes.pop(int(call.from_user.id), None)
+    _pending_x_comments.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Boost</code>\n\n<code>Select the 𝕏 service you want. Boost your 𝕏 with...</code>",
         parse_mode=ParseMode.HTML,
@@ -6928,12 +6931,308 @@ async def x_comment_open(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data.in_({"xcomment:random", "xcomment:custom", "xcomment:orders"}))
-async def x_comment_options_coming_soon(call: CallbackQuery):
+def _x_comment_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="xcomment:cancel")
+    ]])
+
+
+def _x_comment_checkout_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Confirm", callback_data="xcomment:confirm"),
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="xcomment:cancel"),
+    ]])
+
+
+@router.callback_query(F.data == "xcomment:random")
+async def x_comment_random(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
-    await call.answer("Coming soon...", show_alert=True)
+    _pending_x_comments[int(call.from_user.id)] = {
+        "stage": "quantity", "kind": "random",
+        "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<code>Random 𝕏 Comments</code>\n\nEnter the number of comments you want.\n"
+        "<code>Minimum: 20 · Maximum: 1,000</code>\n"
+        "<code>Price: 25 credits per comment</code>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xcomment:custom")
+async def x_comment_custom(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    _pending_x_comments[int(call.from_user.id)] = {
+        "stage": "link", "kind": "custom",
+        "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
+    }
+    await call.message.edit_text(
+        "<code>Custom 𝕏 Comments</code>\n\nSend the public 𝕏 post link.\n"
+        "After that, send your comments, one per line.\n"
+        "<code>Minimum: 10 · Maximum: 1,000</code>\n"
+        "<code>Price: 30 credits per comment</code>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xcomment:cancel")
+async def x_comment_cancel(call: CallbackQuery):
+    _pending_x_comments.pop(int(call.from_user.id), None)
+    await call.message.edit_text(
+        "<b>𝕏 Comment checkout cancelled.</b>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xcomment:orders")
+async def x_comment_orders(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.answer("Loading your orders…")
+    try:
+        orders = await x_comments.list_orders(int(call.from_user.id), limit=10)
+        if not orders:
+            body = "<code>My 𝕏 Comment Orders</code>\n\nYou haven't placed any comment orders yet."
+        else:
+            lines = ["<code>My 𝕏 Comment Orders</code>", ""]
+            for order in orders:
+                status = str(order.get("status") or "processing").lower()
+                provider_id = str(order.get("provider_order_id") or "").strip()
+                if provider_id and status in {"processing", "pending", "in_progress", "partial"}:
+                    try:
+                        result = await rss_client.order_status(provider_id)
+                        raw_status = str(result.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_") if isinstance(result, dict) else ""
+                        normalized = {"complete":"completed","success":"completed","successful":"completed","finished":"completed","canceled":"cancelled","in_process":"processing","inprogress":"in_progress"}.get(raw_status, raw_status)
+                        if normalized in {"completed","processing","pending","in_progress","partial","failed","rejected","cancelled"}:
+                            await x_comments.update_order(str(order["id"]), status=normalized, provider_response=result,
+                                failure_reason=f"Provider status: {normalized}" if normalized in {"failed","rejected","cancelled"} else None)
+                            order["status"] = normalized
+                            status = normalized
+                    except RssError:
+                        pass
+                if status in {"failed","rejected","cancelled"}:
+                    if await x_comments.refund_order(str(order["id"]), reason=str(order.get("failure_reason") or status)):
+                        status = "refunded"
+                label = "Custom" if order.get("comment_type") == "custom" else "Random"
+                lines.append(
+                    f"<b>{label}</b> · <code>{int(order['quantity']):,} comments</code>\n"
+                    f"Cost: <code>{int(order['credits']):,} credits</code> · Status: <code>{html.escape(status.title())}</code>\n"
+                    f"Order: <code>{str(order['id'])[:8].upper()}</code>"
+                )
+            body = "\n\n".join(lines)
+        await call.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="Refresh", callback_data="xcomment:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:comment"),
+        ]]))
+    except Exception:
+        logger.exception("[X_COMMENTS] Could not load comment orders")
+        await call.message.edit_text("<b>Could not load your comment orders right now.</b>",
+            parse_mode=ParseMode.HTML, reply_markup=_x_comment_keyboard())
+
+
+@router.callback_query(F.data == "xcomment:confirm")
+async def x_comment_confirm(call: CallbackQuery):
+    telegram_id = int(call.from_user.id)
+    state = _pending_x_comments.get(telegram_id) or {}
+    if state.get("stage") != "confirm":
+        await call.answer("Please start a new comment order.", show_alert=True)
+        return
+    if await role_for(telegram_id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    kind = str(state["kind"])
+    quantity = int(state["quantity"])
+    credits = quantity * x_comments.unit_price(kind)
+    order_id = str(uuid.uuid4())
+    state["stage"] = "submitting"
+    try:
+        reserved = await x_comments.reserve_order(
+            telegram_id, order_id=order_id, post_url=str(state["url"]),
+            comment_type=kind, comments=(state["comments"] if kind == "custom" else [str(quantity)]),
+        )
+    except Exception:
+        logger.exception("[X_COMMENTS] Could not reserve credits for user %s", telegram_id)
+        _pending_x_comments.pop(telegram_id, None)
+        await call.answer("Could not place the order. Your credits were not changed.", show_alert=True)
+        return
+    if not reserved:
+        _pending_x_comments.pop(telegram_id, None)
+        await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
+        return
+    _pending_x_comments.pop(telegram_id, None)
+    await call.message.edit_text(
+        "<code>Submitting your 𝕏 Comment order…</code>\n\n"
+        f"<code>Quantity: {quantity:,}</code>\n<code>Credits reserved: {credits:,}</code>",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer("Submitting order…")
+    try:
+        response = await rss_client.add_comment_order(
+            x_comments.service_id(kind), str(state["url"]), quantity,
+            state["comments"] if kind == "custom" else None,
+        )
+        payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
+        provider_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+        if not provider_id:
+            await x_comments.update_order(order_id, status="checking", provider_response=payload,
+                failure_reason="RSS did not return an order ID; manual verification required.")
+            for admin_id in get_settings().super_admin_ids:
+                try:
+                    await call.bot.send_message(int(admin_id),
+                        "<b>𝕏 Comment order needs manual verification</b>\n\n"
+                        f"Order: <code>{order_id[:8].upper()}</code>\nCustomer ID: <code>{telegram_id}</code>\n"
+                        "Credits remain reserved. Do not submit a replacement.",
+                        parse_mode=ParseMode.HTML)
+                except Exception:
+                    logger.exception("[X_COMMENTS] Could not alert Super Admin")
+            await call.message.answer("<b>Your order is being verified.</b> Credits remain reserved; please do not submit it again.", parse_mode=ParseMode.HTML)
+            return
+        await x_comments.update_order(order_id, status="processing", provider_order_id=provider_id, provider_response=payload)
+        kind_label = "Custom" if kind == "custom" else "Random"
+        body = (
+            f"<code>𝕏 {kind_label} Comment Order Submitted</code>\n\n"
+            "Your order has been successfully submitted!\n\n"
+            f"<code>Post:</code> <a href=\"{html.escape(str(state['url']), quote=True)}\">Open 𝕏 post</a>\n"
+            f"<code>Order ID: {order_id[:8].upper()}</code>\n"
+            f"<code>Quantity: {quantity:,} comments</code>\n"
+            f"<code>Credits used: {credits:,}</code>\n"
+            "<code>Status: Processing</code>"
+        )
+        await call.message.edit_text(body, parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                InlineKeyboardButton(style="success", text="My Orders", callback_data="xcomment:orders"),
+            ]]), disable_web_page_preview=True)
+    except RssError as exc:
+        if exc.uncertain:
+            await x_comments.update_order(order_id, status="checking",
+                provider_response={"submission":"uncertain","message":str(exc)[:300]},
+                failure_reason="RSS submission outcome is uncertain; manual verification required.")
+            for admin_id in get_settings().super_admin_ids:
+                try:
+                    await call.bot.send_message(int(admin_id),
+                        "<b>𝕏 Comment submission needs verification</b>\n\n"
+                        f"Order: <code>{order_id[:8].upper()}</code>\nCustomer ID: <code>{telegram_id}</code>\n"
+                        f"Reason: {html.escape(str(exc)[:350])}\nCredits remain reserved.",
+                        parse_mode=ParseMode.HTML)
+                except Exception:
+                    logger.exception("[X_COMMENTS] Could not alert Super Admin")
+            await call.message.answer("Submission is being verified. Your credits remain reserved; please don't retry yet.")
+        else:
+            await x_comments.update_order(order_id, status="failed", provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300])
+            await x_comments.refund_order(order_id, reason=str(exc))
+            await call.message.edit_text(
+                "<code>𝕏 Comment Order Failed</code>\n\n"
+                f"<code>{credits:,} credits refunded</code>\nYour credits have been returned.",
+                parse_mode=ParseMode.HTML, reply_markup=_x_comment_keyboard())
+    except Exception:
+        logger.exception("[X_COMMENTS] Unexpected submission error for %s", order_id[:8])
+        await x_comments.update_order(order_id, status="checking",
+            provider_response={"submission":"unexpected_error"},
+            failure_reason="Unexpected submission error; manual verification required.")
+        await call.message.answer("Your order needs verification. Credits remain reserved; please do not retry.")
+
+
+async def _x_comment_capture_input(message: Message) -> bool:
+    if not message.from_user or not message.text:
+        return False
+    telegram_id = int(message.from_user.id)
+    state = _pending_x_comments.get(telegram_id)
+    if not state:
+        return False
+    raw = message.text.strip()
+    chat_id, prompt_id = int(state["chat_id"]), int(state["message_id"])
+
+    async def edit(body: str, markup=None):
+        await message.bot.edit_message_text(body, chat_id=chat_id, message_id=prompt_id,
+            parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
+
+    if raw.lower() in {"/cancel","cancel"}:
+        _pending_x_comments.pop(telegram_id, None)
+        await edit("<b>𝕏 Comment checkout cancelled.</b>", _x_comment_keyboard())
+        try: await message.delete()
+        except Exception: pass
+        return True
+
+    if state.get("stage") == "quantity":
+        if not raw.isdigit() or not x_comments.RANDOM_MIN <= int(raw) <= x_comments.COMMENTS_MAX:
+            await edit("<b>Invalid quantity.</b>\n\nEnter a whole number from 20 to 1,000.", _x_comment_cancel_keyboard())
+            try: await message.delete()
+            except Exception: pass
+            return True
+        state["quantity"] = int(raw)
+        state["stage"] = "link"
+        await edit(
+            f"<b>{int(raw):,} Random Comments</b>\n\n"
+            f"Cost: <b>{int(raw)*x_comments.RANDOM_CREDITS_PER_COMMENT:,} credits</b>\n\n"
+            "Send the public 𝕏 post link.", _x_comment_cancel_keyboard())
+        try: await message.delete()
+        except Exception: pass
+        return True
+
+    if state.get("stage") == "link":
+        match = re.match(r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)", raw, re.IGNORECASE)
+        if not match:
+            await edit("<b>Invalid 𝕏 post link.</b>\n\nSend a public x.com or twitter.com status link.", _x_comment_cancel_keyboard())
+            try: await message.delete()
+            except Exception: pass
+            return True
+        state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
+        if state.get("kind") == "custom":
+            state["stage"] = "comments"
+            await edit("<b>Send your custom comments now.</b>\n\nPut one comment on each line.\n<code>Minimum: 10 · Maximum: 1,000</code>", _x_comment_cancel_keyboard())
+        else:
+            state["stage"] = "confirm"
+            quantity = int(state["quantity"])
+            credits = quantity * x_comments.RANDOM_CREDITS_PER_COMMENT
+            await edit(
+                "<code>Confirm Random 𝕏 Comment Order</code>\n\n"
+                f"<code>Quantity: {quantity:,} comments</code>\n<code>Cost: {credits:,} credits</code>\n"
+                f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\nConfirm to reserve credits and submit.",
+                _x_comment_checkout_keyboard())
+        try: await message.delete()
+        except Exception: pass
+        return True
+
+    if state.get("stage") == "comments":
+        comments = [line.strip() for line in raw.splitlines() if line.strip()]
+        if not x_comments.CUSTOM_MIN <= len(comments) <= x_comments.COMMENTS_MAX:
+            await edit(
+                f"<b>Invalid comment count: {len(comments)}.</b>\n\nSend between 10 and 1,000 non-empty lines, one comment per line.",
+                _x_comment_cancel_keyboard())
+            try: await message.delete()
+            except Exception: pass
+            return True
+        if any(len(line) > 500 for line in comments):
+            await edit("<b>One or more comments are too long.</b>\n\nKeep each comment under 500 characters.", _x_comment_cancel_keyboard())
+            try: await message.delete()
+            except Exception: pass
+            return True
+        state["comments"] = comments
+        state["quantity"] = len(comments)
+        state["stage"] = "confirm"
+        credits = len(comments) * x_comments.CUSTOM_CREDITS_PER_COMMENT
+        preview = "\n".join(f"• {html.escape(line[:100])}" for line in comments[:5])
+        if len(comments) > 5:
+            preview += f"\n… and {len(comments)-5:,} more"
+        await edit(
+            "<code>Confirm Custom 𝕏 Comment Order</code>\n\n"
+            f"<code>Quantity: {len(comments):,} comments</code>\n<code>Cost: {credits:,} credits</code>\n"
+            f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
+            f"<b>Preview</b>\n{preview}\n\nConfirm to reserve credits and submit.",
+            _x_comment_checkout_keyboard())
+        try: await message.delete()
+        except Exception: pass
+        return True
+    return False
 
 
 async def _notify_bookmarks_manual_review(bot, order_id: str, telegram_id: int, reason: str) -> None:
@@ -19807,6 +20106,9 @@ async def generate_from_text(
         pending_admin_action = await _restore_pending_admin_action(telegram_id)
         if pending_admin_action and await _handle_pending_admin_action(message):
             return
+
+    if not is_reader_event and message.text and await _x_comment_capture_input(message):
+        return
 
     if not is_reader_event and message.text and await _x_repost_capture_input(message):
         return
