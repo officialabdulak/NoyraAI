@@ -6870,7 +6870,7 @@ async def _x_views_capture_input(message: Message) -> bool:
 
 def _x_boost_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success",  text="𝕏 Premium", callback_data="xboost:premium")],
+        [InlineKeyboardButton(style="success",  text="𝕏 Comment", callback_data="xboost:comment")],
         [
             InlineKeyboardButton(style="success",  text="𝕏 Views", callback_data="xviews:open"),
             InlineKeyboardButton(style="success",  text="𝕏 Likes", callback_data="xboost:likes"),
@@ -6902,24 +6902,38 @@ async def x_boost_open(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data == "xboost:premium")
-async def x_premium_open(call: CallbackQuery):
+def _x_comment_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="Random", callback_data="xcomment:random"),
+            InlineKeyboardButton(style="success", text="Custom", callback_data="xcomment:custom"),
+        ],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xcomment:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
+        ],
+    ])
+
+
+@router.callback_query(F.data == "xboost:comment")
+async def x_comment_open(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     await call.message.edit_text(
-        "<code>Get 𝕏 Premium for $5</code>\n\n"
-        "Contact <a href=\"https://t.me/Oaaketh\">@Oaaketh</a> to get yours.",
+        "<code>𝕏 Comment</code>\n\n<code>What type of Comments do you want?</code>",
         parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [
-                InlineKeyboardButton(style="success",  text="𝕏 Boost", callback_data="xboost:open"),
-                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
-            ],
-        ]),
+        reply_markup=_x_comment_keyboard(),
     )
     await call.answer()
+
+
+@router.callback_query(F.data.in_({"xcomment:random", "xcomment:custom", "xcomment:orders"}))
+async def x_comment_options_coming_soon(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.answer("Coming soon...", show_alert=True)
 
 
 async def _notify_bookmarks_manual_review(bot, order_id: str, telegram_id: int, reason: str) -> None:
