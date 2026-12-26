@@ -6872,9 +6872,9 @@ async def _x_views_capture_input(message: Message) -> bool:
 
 def _x_boost_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(style="success",  text="𝕏 Comment", callback_data="xboost:comment")],
+        [InlineKeyboardButton(style="success",  text="𝕏 Views", callback_data="xviews:open")],
         [
-            InlineKeyboardButton(style="success",  text="𝕏 Views", callback_data="xviews:open"),
+            InlineKeyboardButton(style="success",  text="𝕏 Comment", callback_data="xboost:comment"),
             InlineKeyboardButton(style="success",  text="𝕏 Likes", callback_data="xboost:likes"),
         ],
         [
