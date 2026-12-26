@@ -718,6 +718,7 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
         "likes": "x_likes_orders",
         "repost": "x_repost_orders",
         "bookmarks": "x_bookmarks_orders",
+        "comments": "x_comment_orders",
     }
     table = tables.get(str(service or "").strip().lower())
     if not table:
