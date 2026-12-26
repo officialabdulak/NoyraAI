@@ -6983,7 +6983,7 @@ async def x_comment_random(call: CallbackQuery):
     await call.message.edit_text(
         "<code>Random 𝕏 Comments</code>\n\nChoose a quantity or select Custom.\n"
         "<code>Minimum: 20 · Maximum: 1,000</code>\n"
-        "<code>Price: 25 credits per comment</code>",
+        "<code>Price: 20 credits per comment</code>",
         parse_mode=ParseMode.HTML, reply_markup=_x_comment_quantity_keyboard("random"),
     )
     await call.answer()
@@ -7001,7 +7001,7 @@ async def x_comment_custom(call: CallbackQuery):
     await call.message.edit_text(
         "<code>Custom 𝕏 Comments</code>\n\nChoose a quantity or select Custom.\n"
         "<code>Minimum: 10 · Maximum: 1,000</code>\n"
-        "<code>Price: 30 credits per comment</code>",
+        "<code>Price: 25 credits per comment</code>",
         parse_mode=ParseMode.HTML, reply_markup=_x_comment_quantity_keyboard("custom"),
     )
     await call.answer()
