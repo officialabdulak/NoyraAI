@@ -7186,7 +7186,7 @@ async def x_comment_confirm(call: CallbackQuery):
         return
     kind = str(state["kind"])
     quantity = int(state["quantity"])
-    credits = quantity * x_comments.unit_price(kind)
+    credits = quantity * await x_comments.unit_price(kind)
     order_id = str(uuid.uuid4())
     state["stage"] = "submitting"
     try:
@@ -7344,7 +7344,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
         quantity = int(raw)
         state["quantity"] = quantity
         label = "Random" if kind == "random" else "Custom"
-        cost = quantity * x_comments.unit_price(kind)
+        cost = quantity * await x_comments.unit_price(kind)
         if kind == "custom":
             state["stage"] = "method"
             await edit(
