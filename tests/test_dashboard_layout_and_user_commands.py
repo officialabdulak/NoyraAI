@@ -50,7 +50,7 @@ def test_dashboard_uses_daily_free_label():
 def test_x_comment_menu_shows_random_custom_orders_and_back():
     source = (ROOT / "app" / "bot.py").read_text()
     keyboard_start = source.index("def _x_comment_keyboard()")
-    keyboard_end = source.index("\n\n@router.callback_query", keyboard_start)
+    keyboard_end = source.index("\n\ndef _x_comment_quantity_keyboard", keyboard_start)
     keyboard = source[keyboard_start:keyboard_end]
 
     random_button = keyboard.index('text="Random", callback_data="xcomment:random"')
@@ -66,7 +66,17 @@ def test_x_comment_menu_shows_random_custom_orders_and_back():
     assert "_x_comment_keyboard()" in handler
     assert "edit_text(" in handler
 
-    for callback in ("xcomment:random", "xcomment:custom", "xcomment:orders", "xcomment:confirm", "xcomment:cancel"):
+    assert 'text="With Noyra", callback_data="xcomment:method:noyra"' in source
+    assert 'text="Write My Own", callback_data="xcomment:method:own"' in source
+    assert 'text="Custom", callback_data=f"xcomment:custom_amount:{kind}"' in source
+    assert 'text="← Back", callback_data="xboost:comment"' in source
+    assert "async def x_comment_method_noyra" in source
+    assert "async def x_comment_method_own" in source
+    assert "generate_reply(" in source
+    assert 'F.data.startswith("xcomment:quantity:")' in source
+    assert 'F.data.startswith("xcomment:custom_amount:")' in source
+
+    for callback in ("xcomment:random", "xcomment:custom", "xcomment:confirm", "xcomment:cancel"):
         assert f'F.data == "{callback}"' in source
     assert "async def _x_comment_capture_input" in source
     assert "await rss_client.add_comment_order(" in source

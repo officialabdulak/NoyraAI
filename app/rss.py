@@ -87,7 +87,7 @@ class RssClient:
             clean = [str(line).strip() for line in comments if str(line).strip()]
             if len(clean) != int(quantity):
                 raise ValueError("Custom comment count must match quantity.")
-            params["comments"] = "\\n".join(clean)
+            params["comments"] = "\n".join(clean)
         return await self.request("add", **params)
 
     async def order_status(self, order_id: str):
