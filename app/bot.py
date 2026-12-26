@@ -7299,7 +7299,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
 
     if state.get("stage") == "link":
         match = re.match(
-            r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)",
+            r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)",
             raw, re.IGNORECASE,
         )
         if not match:
@@ -7329,7 +7329,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
                 if not isinstance(resolved, ResolvedTweet):
                     raise RuntimeError(str(resolved or "Noyra could not read that public 𝕏 post."))
 
-                semaphore = asyncio.Semaphore(3)
+                semaphore = asyncio.Semaphore(1)
                 generated_comments: list[str] = []
                 async with _typing_action(message.bot, chat_id):
                     for offset in range(0, quantity, 10):
@@ -7347,6 +7347,8 @@ async def _x_comment_capture_input(message: Message) -> bool:
                             *(generate_one() for _ in range(batch_size)),
                             return_exceptions=True,
                         )
+                        if _pending_x_comments.get(telegram_id) is not state:
+                            return True
                         errors = [item for item in batch if isinstance(item, Exception)]
                         if errors:
                             raise RuntimeError(
