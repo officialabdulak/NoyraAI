@@ -47,21 +47,26 @@ def test_dashboard_uses_daily_free_label():
     assert '<b>Daily Free:</b>' in dashboard
     assert '<b>Daily allowance:</b>' not in dashboard
 
-def test_x_comment_is_available_from_boost_and_shows_coming_soon_alert():
+def test_x_comment_menu_shows_random_custom_orders_and_back():
     source = (ROOT / "app" / "bot.py").read_text()
-    start = source.index("def _x_boost_keyboard()")
-    end = source.index("\\n\\n@router.callback_query", start)
-    keyboard = source[start:end]
+    keyboard_start = source.index("def _x_comment_keyboard()")
+    keyboard_end = source.index("\n\n@router.callback_query", keyboard_start)
+    keyboard = source[keyboard_start:keyboard_end]
 
-    comment = keyboard.index('text="𝕏 Comment", callback_data="xboost:comment"')
-    views = keyboard.index('text="𝕏 Views", callback_data="xviews:open"')
-    likes = keyboard.index('text="𝕏 Likes", callback_data="xboost:likes"')
-    assert comment < views < likes
+    random_button = keyboard.index('text="Random", callback_data="xcomment:random"')
+    custom_button = keyboard.index('text="Custom", callback_data="xcomment:custom"')
+    orders_button = keyboard.index('text="My Orders", callback_data="xcomment:orders"')
+    back_button = keyboard.index('text="← Back", callback_data="xboost:open"')
+    assert random_button < custom_button < orders_button < back_button
 
     handler_start = source.index('@router.callback_query(F.data == "xboost:comment")')
-    handler_end = source.index("\\n\\nasync def _notify_bookmarks_manual_review", handler_start)
+    handler_end = source.index("\n\n@router.callback_query", handler_start)
     handler = source[handler_start:handler_end]
-    assert 'await call.answer("Coming soon...", show_alert=True)' in handler
-    assert "edit_text(" not in handler
-    assert "reserve_order(" not in handler
-    assert 'Your account cannot use this option.' in handler
+    assert "What type of Comments do you want?" in handler
+    assert "_x_comment_keyboard()" in handler
+    assert "edit_text(" in handler
+
+    options_start = source.index('F.data.in_({"xcomment:random", "xcomment:custom", "xcomment:orders"})')
+    options_end = source.index("\n\nasync def _notify_bookmarks_manual_review", options_start)
+    options_handler = source[options_start:options_end]
+    assert 'await call.answer("Coming soon...", show_alert=True)' in options_handler
