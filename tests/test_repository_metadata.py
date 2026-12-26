@@ -100,6 +100,7 @@ def test_x_boost_service_admin_analytics_uses_only_supported_tables(monkeypatch)
         ("likes", "x_likes_orders"),
         ("repost", "x_repost_orders"),
         ("bookmarks", "x_bookmarks_orders"),
+        ("comments", "x_comment_orders"),
     ):
         result = asyncio.run(repository.get_x_boost_service_admin_analytics(service, limit=5, offset=0))
         assert f"FROM {table}" in fake_pool.fetchrow_queries[-1]
