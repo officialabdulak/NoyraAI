@@ -6932,7 +6932,7 @@ async def x_comment_open(call: CallbackQuery):
 
 
 def _x_comment_quantity_keyboard(kind: str) -> InlineKeyboardMarkup:
-    amounts = [20, 50, 100, 250] if kind == "random" else [10, 20, 50, 100, 250]
+    amounts = [20, 50, 100, 250] if kind == "random" else [10, 20, 50, 100]
     rows = [
         [InlineKeyboardButton(style="success", text=str(amount), callback_data=f"xcomment:quantity:{kind}:{amount}")
          for amount in amounts[index:index + 2]]
