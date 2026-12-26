@@ -70,3 +70,28 @@ def test_x_comment_menu_shows_random_custom_orders_and_back():
     options_end = source.index("\n\nasync def _notify_bookmarks_manual_review", options_start)
     options_handler = source[options_start:options_end]
     assert 'await call.answer("Coming soon...", show_alert=True)' in options_handler
+
+
+def test_rss_x_comment_service_lookup_is_available_in_super_admin_control():
+    source = (ROOT / "app" / "bot.py").read_text()
+    helper_start = source.index("def _rss_is_comment_service")
+    helper_end = source.index("\n\ndef _rss_catalogue_diagnostic", helper_start)
+    helper = source[helper_start:helper_end]
+    assert "_rss_is_x_service(service)" in helper
+    assert "comments?" in helper
+    assert "replies?" in helper
+
+    keyboard_start = source.index("def _rss_keyboard")
+    keyboard_end = source.index('\n\n@router.callback_query(F.data == "rss:open")', keyboard_start)
+    keyboard = source[keyboard_start:keyboard_end]
+    assert 'text="X Comments Services", callback_data="rss:comments"' in keyboard
+
+    handler_start = source.index('@router.callback_query(F.data == "rss:comments")')
+    handler_end = source.index("\n\n@router.callback_query", handler_start)
+    handler = source[handler_start:handler_end]
+    assert "_is_smm_super_admin(call.from_user.id)" in handler
+    assert "rss_client.services()" in handler
+    assert "_rss_is_comment_service(service)" in handler
+    assert 'ID | Service | Rate | Min–Max' in handler
+    assert 'service.get("service"' in handler
+    assert 'format_rate(service.get("rate"))' in handler
