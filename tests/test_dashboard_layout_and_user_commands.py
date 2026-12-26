@@ -105,3 +105,23 @@ def test_rss_x_comment_service_lookup_is_available_in_super_admin_control():
     assert 'ID | Service | Rate | Min–Max' in handler
     assert 'service.get("service"' in handler
     assert 'format_rate(service.get("rate"))' in handler
+
+
+def test_x_boost_premium_replaces_followers_and_bookmarks():
+    source = (ROOT / "app" / "bot.py").read_text()
+    keyboard_start = source.index("def _x_boost_keyboard()")
+    keyboard_end = source.index("\\n\\n@router.callback_query(F.data == \\"xboost:open\\") if False else source.index("\\n\\n@router.callback_query", keyboard_start)
+    keyboard = source[keyboard_start:keyboard_end]
+
+    assert 'text="𝕏 Premium", callback_data="xboost:premium"' in keyboard
+    assert 'text="𝕏 Followers"' not in keyboard
+    assert 'text="𝕏 Bookmarks"' not in keyboard
+
+    handler_start = source.index('@router.callback_query(F.data == "xboost:premium")')
+    handler_end = source.index("\\n\\n@router.callback_query", handler_start)
+    handler = source[handler_start:handler_end]
+    assert "𝕏 Premium Subscription" in handler
+    assert "Get your X Premium subscription for just $5." in handler
+    assert "To get yours, contact @Oaaketh." in handler
+    assert 'text="← X Boost", callback_data="xboost:open"' in handler
+    assert 'text="My Dashboard", callback_data="user_dashboard:open"' in handler
