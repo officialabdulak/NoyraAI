@@ -47,23 +47,21 @@ def test_dashboard_uses_daily_free_label():
     assert '<b>Daily Free:</b>' in dashboard
     assert '<b>Daily allowance:</b>' not in dashboard
 
-def test_x_premium_is_available_from_boost_and_has_contact_navigation():
+def test_x_comment_is_available_from_boost_and_shows_coming_soon_alert():
     source = (ROOT / "app" / "bot.py").read_text()
     start = source.index("def _x_boost_keyboard()")
-    end = source.index("\n\n@router.callback_query", start)
+    end = source.index("\\n\\n@router.callback_query", start)
     keyboard = source[start:end]
 
-    premium = keyboard.index('text="𝕏 Premium", callback_data="xboost:premium"')
+    comment = keyboard.index('text="𝕏 Comment", callback_data="xboost:comment"')
     views = keyboard.index('text="𝕏 Views", callback_data="xviews:open"')
     likes = keyboard.index('text="𝕏 Likes", callback_data="xboost:likes"')
-    assert premium < views < likes
+    assert comment < views < likes
 
-    handler_start = source.index('@router.callback_query(F.data == "xboost:premium")')
-    handler_end = source.index("\n\nasync def _notify_bookmarks_manual_review", handler_start)
+    handler_start = source.index('@router.callback_query(F.data == "xboost:comment")')
+    handler_end = source.index("\\n\\nasync def _notify_bookmarks_manual_review", handler_start)
     handler = source[handler_start:handler_end]
-    assert "Get 𝕏 Premium for $5" in handler
-    assert 'Contact <a href=\\"https://t.me/Oaaketh\\">@Oaaketh</a> to get yours.' in handler
-    assert 'text="Contact @Oaaketh"' not in handler
-    assert 'url="https://t.me/Oaaketh"' not in handler
-    assert 'callback_data="xboost:open"' in handler
-    assert 'callback_data="user_dashboard:open"' in handler
+    assert 'await call.answer("Coming soon...", show_alert=True)' in handler
+    assert "edit_text(" not in handler
+    assert "reserve_order(" not in handler
+    assert 'Your account cannot use this option.' in handler
