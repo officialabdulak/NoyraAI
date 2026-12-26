@@ -107,16 +107,18 @@ def test_rss_x_comment_service_lookup_is_available_in_super_admin_control():
     assert 'format_rate(service.get("rate"))' in handler
 
 
-def test_x_boost_premium_replaces_followers_and_bookmarks():
+def test_x_boost_buttons_use_requested_rows_and_keep_callbacks():
     source = (ROOT / "app" / "bot.py").read_text()
     keyboard_start = source.index("def _x_boost_keyboard()")
     keyboard_end = source.index(chr(10) + chr(10) + '@router.callback_query(F.data == "xboost:open")', keyboard_start)
     keyboard = source[keyboard_start:keyboard_end]
 
-    assert 'text="𝕏 Premium", callback_data="xboost:premium"' in keyboard
-    assert 'text="𝕏 Bookmarks", callback_data="xboost:bookmarks"' in keyboard
-    assert keyboard.index('text="𝕏 Bookmarks"') < keyboard.index('text="𝕏 Premium"')
+    premium = keyboard.index('text="𝕏 Premium", callback_data="xboost:premium"')
+    repost = keyboard.index('text="𝕏 Repost", callback_data="xboost:repost"')
+    bookmarks = keyboard.index('text="𝕏 Bookmarks", callback_data="xboost:bookmarks"')
+    assert premium < repost < bookmarks
     assert 'text="𝕏 Followers"' not in keyboard
+    assert keyboard.count("callback_data=") == 7
 
     handler_start = source.index('@router.callback_query(F.data == "xboost:premium")')
     handler_end = source.index(chr(10) + chr(10) + "@router.callback_query", handler_start)
