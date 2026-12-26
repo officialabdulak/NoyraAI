@@ -2436,7 +2436,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                     InlineKeyboardButton(style="success",  text="Repost Analytics", callback_data="xviews_admin:repost_analytics"),
                     InlineKeyboardButton(style="success",  text="Bookmarks Analytics", callback_data="xviews_admin:bookmarks_analytics"),
                 ],
-                [InlineKeyboardButton(style="success",  text="Followers Analytics · Coming Soon", callback_data="xviews_admin:followers_analytics")],
+                [InlineKeyboardButton(style="success",  text="Comment Analytics", callback_data="xviews_admin:comments_analytics")],
                 [
                     InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open"),
                     InlineKeyboardButton(style="success",  text="Total Orders", callback_data="xviews_admin:orders"),
@@ -2745,6 +2745,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         "likes_analytics": ("likes", "Likes", "likes"),
         "repost_analytics": ("repost", "Repost", "reposts"),
         "bookmarks_analytics": ("bookmarks", "Bookmarks", "bookmarks"),
+        "comments_analytics": ("comments", "Comments", "comments"),
     }
     if action in service_actions:
         service, service_name, quantity_label = service_actions[action]
