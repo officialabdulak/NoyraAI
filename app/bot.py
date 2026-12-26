@@ -6880,10 +6880,7 @@ def _x_boost_keyboard() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(style="success",  text="𝕏 Repost", callback_data="xboost:repost"),
         ],
-        [
-            InlineKeyboardButton(style="success",  text="𝕏 Followers", callback_data="xboost:followers"),
-            InlineKeyboardButton(style="success",  text="𝕏 Bookmarks", callback_data="xboost:bookmarks"),
-        ],
+        [InlineKeyboardButton(style="success", text="𝕏 Premium", callback_data="xboost:premium")],
         [InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")],
     ])
 
@@ -8645,24 +8642,23 @@ async def _x_likes_capture_input(message: Message) -> bool:
 
 
 
-@router.callback_query(F.data == "xboost:followers")
-async def x_boost_unavailable(call: CallbackQuery):
-    service = call.data.rsplit(":", 1)[-1]
-    service_names = {
-        "likes": "𝕏 Likes",
-        "followers": "𝕏 Followers",
-    }
-    service_name = service_names.get(service)
-    if not service_name:
-        await call.answer("That service is unavailable.", show_alert=True)
-        return
+@router.callback_query(F.data == "xboost:premium")
+async def x_boost_premium(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
-    await call.answer(
-        f"{service_name} is under development. Noyra AI will alert you when it's live.",
-        show_alert=True,
+    await call.message.edit_text(
+        "<code>𝕏 Premium Subscription\n\n"
+        "Get your X Premium subscription for just $5.\n"
+        "To get yours, contact @Oaaketh.</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="← X Boost", callback_data="xboost:open"),
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        ]]),
+        disable_web_page_preview=True,
     )
+    await call.answer()
 
 
 def _x_repost_keyboard() -> InlineKeyboardMarkup:
