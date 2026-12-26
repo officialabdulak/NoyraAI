@@ -6921,7 +6921,7 @@ async def x_comment_open(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     await call.message.edit_text(
-        "<code>𝕏 Comment</code>\\n\\n<code>What type of Comments do you want?</code>",
+        "<code>𝕏 Comment</code>\n\n<code>What type of Comments do you want?</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_comment_keyboard(),
     )
