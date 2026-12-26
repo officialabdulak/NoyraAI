@@ -485,9 +485,24 @@ async def get_x_boost_rates() -> dict[str, str]:
 
 async def get_x_boost_rate(key: str) -> str:
     normalized = str(key or "").strip().lower()
-    if normalized not in _X_BOOST_RATE_KEYS:
-        raise ValueError("Unknown X Boost rate.")
-    return (await get_x_boost_rates())[normalized]
+    scoped_key = _x_boost_rate_key(normalized)
+    cipher = _cipher()
+    default = _X_BOOST_RATE_DEFAULTS[normalized]
+    await pool().execute(
+        """INSERT INTO noyra_runtime_config(setting_key, encrypted_value, updated_at)
+           VALUES($1, $2, NOW()) ON CONFLICT(setting_key) DO NOTHING""",
+        scoped_key, _encrypt(cipher, scoped_key, default),
+    )
+    row = await pool().fetchrow(
+        "SELECT encrypted_value FROM noyra_runtime_config WHERE setting_key=$1",
+        scoped_key,
+    )
+    if not row:
+        return default
+    try:
+        return _normalize_x_boost_rate(normalized, _decrypt(cipher, scoped_key, str(row["encrypted_value"])))
+    except Exception as exc:
+        raise RuntimeError(f"Could not authenticate X Boost rate: {normalized}") from exc
 
 
 async def set_x_boost_rate(key: str, value: Any) -> str:
