@@ -7220,6 +7220,13 @@ async def x_comment_confirm(call: CallbackQuery):
         if not provider_id:
             await x_comments.update_order(order_id, status="checking", provider_response=payload,
                 failure_reason="RSS did not return an order ID; manual verification required.")
+            kind_label = "Custom" if kind == "custom" else "Random"
+            await _notify_super_admin_new_order(
+                call.bot, username=call.from_user.username,
+                service=f"X {kind_label} Comments", order_id=order_id,
+                post_url=str(state["url"]), quantity=quantity, unit="comments",
+                credits=credits, status="Manual verification required",
+            )
             for admin_id in get_settings().super_admin_ids:
                 try:
                     await call.bot.send_message(int(admin_id),
@@ -7263,6 +7270,13 @@ async def x_comment_confirm(call: CallbackQuery):
             await x_comments.update_order(order_id, status="checking",
                 provider_response={"submission":"uncertain","message":str(exc)[:300]},
                 failure_reason="RSS submission outcome is uncertain; manual verification required.")
+            kind_label = "Custom" if kind == "custom" else "Random"
+            await _notify_super_admin_new_order(
+                call.bot, username=call.from_user.username,
+                service=f"X {kind_label} Comments", order_id=order_id,
+                post_url=str(state["url"]), quantity=quantity, unit="comments",
+                credits=credits, status="Manual verification required",
+            )
             for admin_id in get_settings().super_admin_ids:
                 try:
                     await call.bot.send_message(int(admin_id),
