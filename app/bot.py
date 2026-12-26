@@ -7399,10 +7399,10 @@ async def _x_comment_capture_input(message: Message) -> bool:
                 state["stage"] = "confirm"
                 credits = quantity * x_comments.CUSTOM_CREDITS_PER_COMMENT
                 preview = "\n".join(
-                    f"• {html.escape(line[:100])}" for line in generated_comments[:5]
+                    f"• {html.escape(line[:100])}" for line in generated_comments[:3]
                 )
-                if quantity > 5:
-                    preview += f"\n… and {quantity - 5:,} more"
+                if quantity > 3:
+                    preview += f"\n… and {quantity - 3:,} more"
                 await edit(
                     "<code>Confirm Custom 𝕏 Comment Order</code>\n\n"
                     f"<code>Quantity: {quantity:,} comments</code>\n"
