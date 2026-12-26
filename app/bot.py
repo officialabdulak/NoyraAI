@@ -6918,6 +6918,19 @@ def _x_comment_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+@router.callback_query(F.data == "xboost:comment")
+async def x_comment_open(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<code>𝕏 Comment</code>\n\n<code>What type of Comments do you want?</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_comment_keyboard(),
+    )
+    await call.answer()
+
+
 def _x_comment_quantity_keyboard(kind: str) -> InlineKeyboardMarkup:
     amounts = [20, 50, 100, 250, 500] if kind == "random" else [10, 20, 50, 100, 250, 500]
     rows = [
