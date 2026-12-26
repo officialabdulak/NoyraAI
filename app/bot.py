@@ -6918,17 +6918,31 @@ def _x_comment_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-@router.callback_query(F.data == "xboost:comment")
-async def x_comment_open(call: CallbackQuery):
-    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
-        await call.answer("Your account cannot use this option.", show_alert=True)
-        return
-    await call.message.edit_text(
-        "<code>𝕏 Comment</code>\n\n<code>What type of Comments do you want?</code>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=_x_comment_keyboard(),
-    )
-    await call.answer()
+def _x_comment_quantity_keyboard(kind: str) -> InlineKeyboardMarkup:
+    amounts = [20, 50, 100, 250, 500] if kind == "random" else [10, 20, 50, 100, 250, 500]
+    rows = [
+        [InlineKeyboardButton(style="success", text=str(amount), callback_data=f"xcomment:quantity:{kind}:{amount}")
+         for amount in amounts[index:index + 2]]
+        for index in range(0, len(amounts), 2)
+    ]
+    rows.extend([
+        [InlineKeyboardButton(style="success", text="Custom", callback_data=f"xcomment:custom_amount:{kind}")],
+        [
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xcomment:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:comment"),
+        ],
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _x_comment_method_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="With Noyra", callback_data="xcomment:method:noyra"),
+            InlineKeyboardButton(style="success", text="Write My Own", callback_data="xcomment:method:own"),
+        ],
+        [InlineKeyboardButton(style="success", text="Cancel", callback_data="xcomment:cancel")],
+    ])
 
 
 def _x_comment_cancel_keyboard() -> InlineKeyboardMarkup:
@@ -6954,10 +6968,10 @@ async def x_comment_random(call: CallbackQuery):
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<code>Random 𝕏 Comments</code>\n\nEnter the number of comments you want.\n"
+        "<code>Random 𝕏 Comments</code>\n\nChoose a quantity or select Custom.\n"
         "<code>Minimum: 20 · Maximum: 1,000</code>\n"
         "<code>Price: 25 credits per comment</code>",
-        parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_quantity_keyboard("random"),
     )
     await call.answer()
 
@@ -6968,14 +6982,100 @@ async def x_comment_custom(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     _pending_x_comments[int(call.from_user.id)] = {
-        "stage": "link", "kind": "custom",
+        "stage": "method", "kind": "custom",
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<code>Custom 𝕏 Comments</code>\n\nSend the public 𝕏 post link.\n"
-        "After that, send your comments, one per line.\n"
+        "<code>Custom 𝕏 Comments</code>\n\nHow would you like to prepare your comments?",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_method_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xcomment:method:noyra")
+async def x_comment_method_noyra(call: CallbackQuery):
+    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    if state.get("stage") != "method" or state.get("kind") != "custom":
+        await call.answer("Please start a new custom comment order.", show_alert=True)
+        return
+    state.update({"method": "noyra", "stage": "quantity"})
+    await call.message.edit_text(
+        "<code>Custom Comments · With Noyra</code>\n\n"
+        "Choose how many comments Noyra should create.\n"
         "<code>Minimum: 10 · Maximum: 1,000</code>\n"
         "<code>Price: 30 credits per comment</code>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_quantity_keyboard("custom"),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "xcomment:method:own")
+async def x_comment_method_own(call: CallbackQuery):
+    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    if state.get("stage") != "method" or state.get("kind") != "custom":
+        await call.answer("Please start a new custom comment order.", show_alert=True)
+        return
+    state.update({"method": "own", "stage": "link"})
+    await call.message.edit_text(
+        "<code>Custom Comments · Write My Own</code>\n\n"
+        "Send the public 𝕏 post link. Then send your comments, one per line.\n"
+        "<code>Minimum: 10 · Maximum: 1,000</code>\n"
+        "<code>Price: 30 credits per comment</code>",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xcomment:quantity:"))
+async def x_comment_quantity(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    parts = str(call.data or "").split(":")
+    if len(parts) != 4:
+        await call.answer("Invalid quantity.", show_alert=True)
+        return
+    kind = parts[2]
+    try:
+        quantity = int(parts[3])
+    except (TypeError, ValueError):
+        await call.answer("Invalid quantity.", show_alert=True)
+        return
+    if kind not in {"random", "custom"} or not x_comments.minimum(kind) <= quantity <= x_comments.COMMENTS_MAX:
+        await call.answer("That quantity is outside the allowed range.", show_alert=True)
+        return
+    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    if state.get("kind") != kind or state.get("stage") != "quantity":
+        await call.answer("Please choose the quantity from the current order menu.", show_alert=True)
+        return
+    state.update({"quantity": quantity, "stage": "link"})
+    label = "Random" if kind == "random" else "Custom"
+    hint = " Noyra will create your comments." if kind == "custom" and state.get("method") == "noyra" else ""
+    await call.message.edit_text(
+        f"<code>{quantity:,} {label} Comments</code>\n\n"
+        f"<code>Cost: {quantity * x_comments.unit_price(kind):,} credits</code>\n\n"
+        f"Send the public 𝕏 post link.{hint}",
+        parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xcomment:custom_amount:"))
+async def x_comment_custom_amount(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    kind = str(call.data or "").rsplit(":", 1)[-1]
+    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    if kind not in {"random", "custom"} or state.get("kind") != kind or state.get("stage") != "quantity":
+        await call.answer("Please start a new comment order.", show_alert=True)
+        return
+    state["stage"] = "quantity_input"
+    await call.message.edit_text(
+        f"<code>Custom {kind.title()} 𝕏 Comments</code>\n\n"
+        "Enter a whole-number quantity.\n"
+        f"<code>Minimum: {x_comments.minimum(kind)} · Maximum: {x_comments.COMMENTS_MAX:,}</code>\n"
+        f"<code>Price: {x_comments.unit_price(kind)} credits per comment</code>",
         parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
     )
     await call.answer()
@@ -7162,41 +7262,98 @@ async def _x_comment_capture_input(message: Message) -> bool:
         except Exception: pass
         return True
 
-    if state.get("stage") == "quantity":
-        if not raw.isdigit() or not x_comments.RANDOM_MIN <= int(raw) <= x_comments.COMMENTS_MAX:
-            await edit("<b>Invalid quantity.</b>\n\nEnter a whole number from 20 to 1,000.", _x_comment_cancel_keyboard())
+    if state.get("stage") in {"quantity", "quantity_input"}:
+        kind = str(state.get("kind") or "random")
+        minimum = x_comments.minimum(kind)
+        if not raw.isdigit() or not minimum <= int(raw) <= x_comments.COMMENTS_MAX:
+            await edit(
+                f"<b>Invalid quantity.</b>\\n\\nEnter a whole number from {minimum:,} to {x_comments.COMMENTS_MAX:,}.",
+                _x_comment_cancel_keyboard())
             try: await message.delete()
             except Exception: pass
             return True
-        state["quantity"] = int(raw)
+        quantity = int(raw)
+        state["quantity"] = quantity
         state["stage"] = "link"
-        await edit(
-            f"<b>{int(raw):,} Random Comments</b>\n\n"
-            f"Cost: <b>{int(raw)*x_comments.RANDOM_CREDITS_PER_COMMENT:,} credits</b>\n\n"
-            "Send the public 𝕏 post link.", _x_comment_cancel_keyboard())
-        try: await message.delete()
-        except Exception: pass
-        return True
-
-    if state.get("stage") == "link":
-        match = re.match(r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)", raw, re.IGNORECASE)
+        label = "Random" if kind == "random" else "Custom"
+        hint = " Noyra will create your comments." if kind == "custom" and s    if state.get("stage") == "link":
+        match = re.match(r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)", raw, re.IGNORECASE)
         if not match:
-            await edit("<b>Invalid 𝕏 post link.</b>\n\nSend a public x.com or twitter.com status link.", _x_comment_cancel_keyboard())
+            await edit("<b>Invalid 𝕏 post link.</b>\\n\\nSend a public x.com or twitter.com status link.", _x_comment_cancel_keyboard())
             try: await message.delete()
             except Exception: pass
             return True
         state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
-        if state.get("kind") == "custom":
+        if state.get("kind") == "custom" and state.get("method") == "noyra":
+            quantity = int(state.get("quantity") or 0)
+            role = await role_for(telegram_id)
+            try:
+                if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
+                    raise RuntimeError("Reply generation is temporarily unavailable during maintenance.")
+                await edit(
+                    "<code>Noyra is creating your comments…</code>\\n\\n"
+                    f"<code>Progress: 0/{quantity:,}</code>", _x_comment_cancel_keyboard())
+                resolved = await resolve_input(state["url"], role=role)
+                if not isinstance(resolved, ResolvedTweet):
+                    raise RuntimeError(str(resolved or "Noyra could not read that public 𝕏 post."))
+                semaphore = asyncio.Semaphore(3)
+                generated_comments = []
+                async with _typing_action(message.bot, chat_id):
+                    for offset in range(0, quantity, 10):
+                        batch_size = min(10, quantity - offset)
+                        async def generate_one():
+                            async with semaphore:
+                                return await generate_reply(
+                                    telegram_id=telegram_id, tweet=resolved.as_dict(), role=role,
+                                )
+                        batch = await asyncio.gather(
+                            *(generate_one() for _ in range(batch_size)), return_exceptions=True,
+                        )
+                        errors = [item for item in batch if isinstance(item, Exception)]
+                        if errors:
+                            raise RuntimeError(f"Noyra could not finish generating the comments: {errors[0]}")
+                        generated_comments.extend(str(item.text).strip() for item in batch if str(item.text).strip())
+                        await edit(
+                            "<code>Noyra is creating your comments…</code>\\n\\n"
+                            f"<code>Progress: {len(generated_comments):,}/{quantity:,}</code>",
+                            _x_comment_cancel_keyboard())
+                if len(generated_comments) != quantity:
+                    raise RuntimeError("Noyra did not return the full number of comments.")
+                state["comments"] = generated_comments
+                state["stage"] = "confirm"
+                credits = quantity * x_comments.CUSTOM_CREDITS_PER_COMMENT
+                preview = "\\n".join(f"• {html.escape(line[:100])}" for line in generated_comments[:5])
+                if quantity > 5:
+                    preview += f"\\n… and {quantity-5:,} more"
+                await edit(
+                    "<code>Confirm Custom 𝕏 Comment Order</code>\\n\\n"
+                    f"<code>Quantity: {quantity:,} comments</code>\\n<code>Cost: {credits:,} credits</code>\\n"
+                    f"<code>Target:</code> <a href=\\"{html.escape(state['url'], quote=True)}\\">Open 𝕏 post</a>\\n\\n"
+                    "<b>Noyra-generated preview</b>\\n" + preview + "\\n\\n"
+                    "Confirm to reserve credits and submit.",
+                    _x_comment_checkout_keyboard())
+            except Exception as exc:
+                logger.exception("[X_COMMENTS] Noyra comment generation failed for user %s", telegram_id)
+                state["stage"] = "link"
+                await edit(
+                    "<b>Noyra couldn't finish generating your comments.</b>\\n\\n"
+                    f"{html.escape(str(exc)[:300])}\\n\\nSend the public 𝕏 post link again to retry.",
+                    _x_comment_cancel_keyboard())
+        elif state.get("kind") == "custom":
             state["stage"] = "comments"
-            await edit("<b>Send your custom comments now.</b>\n\nPut one comment on each line.\n<code>Minimum: 10 · Maximum: 1,000</code>", _x_comment_cancel_keyboard())
+            await edit(
+                "<code>Custom 𝕏 Comments · Write My Own</code>\\n\\n"
+                "Send your comments, one per line.\\n"
+                "<code>Minimum: 10 · Maximum: 1,000</code>",
+                _x_comment_cancel_keyboard())
         else:
             state["stage"] = "confirm"
             quantity = int(state["quantity"])
             credits = quantity * x_comments.RANDOM_CREDITS_PER_COMMENT
             await edit(
-                "<code>Confirm Random 𝕏 Comment Order</code>\n\n"
-                f"<code>Quantity: {quantity:,} comments</code>\n<code>Cost: {credits:,} credits</code>\n"
-                f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\nConfirm to reserve credits and submit.",
+                "<code>Confirm Random 𝕏 Comment Order</code>\\n\\n"
+                f"<code>Quantity: {quantity:,} comments</code>\\n<code>Cost: {credits:,} credits</code>\\n"
+                f"<code>Target:</code> <a href=\\"{html.escape(state['url'], quote=True)}\\">Open 𝕏 post</a>\\n\\nConfirm to reserve credits and submit.",
                 _x_comment_checkout_keyboard())
         try: await message.delete()
         except Exception: pass
