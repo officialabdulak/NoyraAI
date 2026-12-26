@@ -407,6 +407,20 @@ async def purchase_alert_worker(active_bot) -> None:
         await asyncio.sleep(5)
 
 
+async def _ensure_default_credits_usd_rate() -> str:
+    """Seed the Credits USD rate only when Neon has no saved Super Admin value."""
+    saved_rate = await get_encrypted_setting("PAYSTACK_NGN_PER_USD", None)
+    if saved_rate is None or not str(saved_rate).strip():
+        await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
+        logger.info("Seeded default Credits NGN/USD rate at 1500 because no saved rate exists")
+        return "1500"
+
+    # Keep the in-memory Settings object aligned with the shared encrypted value.
+    normalized = str(saved_rate).strip()
+    settings.__dict__["PAYSTACK_NGN_PER_USD"] = normalized
+    return normalized
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global bot, polling_task, command_registration_task, raid_reader_task, volboo_event_task, missed_alert_replay_task, feedback_prompt_task, paystack_checkout_cleanup_task, purchase_alert_task, signup_alert_task, feature_vote_task, x_identity_task, gas_reconciliation_task, memory_guard_task, credit_pool_reconciliation_task
@@ -427,20 +441,8 @@ async def lifespan(app: FastAPI):
             setattr(settings, setting_key, str(service_runtime[setting_key]).strip().lower() == "true")
     if "PAYSTACK_CUSTOMER_EMAIL" in service_runtime:
         settings.PAYSTACK_CUSTOMER_EMAIL = str(service_runtime["PAYSTACK_CUSTOMER_EMAIL"])
-    # Seed the standard Credits rate only when no rate was configured; preserve any existing admin value.
-    if not str(settings.PAYSTACK_NGN_PER_USD or "").strip():
-        await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
-        logger.info("Seeded default Credits NGN/USD rate at 1500")
-    # One-time pricing migration: move new Naira checkouts from the legacy
-    # ₦1,450/USD rate to ₦1,500/USD. Existing checkout rows retain their
-    # stored rate snapshot and are not changed.
-    try:
-        from decimal import Decimal
-        if Decimal(str(settings.PAYSTACK_NGN_PER_USD or "0")) == Decimal("1450"):
-            await set_encrypted_setting("PAYSTACK_NGN_PER_USD", "1500")
-            logger.info("Migrated Paystack NGN/USD rate from 1450 to 1500 for new checkouts")
-    except Exception:
-        logger.exception("Could not migrate Paystack NGN/USD rate; existing setting was preserved")
+    # Neon is authoritative: only seed the default if no encrypted Credits rate exists.
+    await _ensure_default_credits_usd_rate()
     # Wallet encryption is permanent: startup must never generate or rotate this key.
     payment_service.refresh_from_settings()
     await paystack_service.ensure_schema()
