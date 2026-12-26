@@ -14125,10 +14125,10 @@ async def rss_comment_services(call: CallbackQuery):
                 ])
                 break
             lines.append(entry)
-        await call.message.edit_text("\\n".join(lines), reply_markup=_rss_keyboard())
+        await call.message.edit_text("\n".join(lines), reply_markup=_rss_keyboard())
     except RssError as exc:
         await call.message.edit_text(
-            f"<b>Really Simple Social API</b>\\n\\n{html.escape(str(exc))}",
+            f"<b>Really Simple Social API</b>\n\n{html.escape(str(exc))}",
             parse_mode=ParseMode.HTML, reply_markup=_rss_keyboard(),
         )
 
