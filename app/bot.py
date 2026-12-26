@@ -13976,7 +13976,7 @@ def _rss_is_comment_service(service: dict) -> bool:
 
     collect(service)
     combined = " ".join(value for value in searchable if value)
-    return bool(re.search(r"\\b(?:comments?|replies?)\\b", combined))
+    return bool(re.search(r"\b(?:comments?|replies?)\b", combined))
 
 
 def _rss_catalogue_diagnostic(services: list) -> str:
