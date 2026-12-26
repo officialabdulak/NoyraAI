@@ -17229,7 +17229,7 @@ async def _handle_pending_admin_action(
             broadcast_text = str(message.text or message.caption or "").lower().replace("𝕏", "x")
             is_x_boost_announcement = any(
                 service in broadcast_text
-                for service in ("x views", "x bookmarks", "x repost", "x followers", "x likes")
+                for service in ("x views", "x bookmarks", "x repost", "x followers", "x likes", "x comment", "x comments")
             )
             _pending_broadcasts[message.from_user.id] = {
                 "chat_id": int(message.chat.id),
