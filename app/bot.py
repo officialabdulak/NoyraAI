@@ -7425,32 +7425,28 @@ async def _x_comment_capture_input(message: Message) -> bool:
                     async with _typing_action(message.bot, chat_id):
                         for offset in range(0, quantity, 10):
                             batch_size = min(10, quantity - offset)
-
-                            async def generate_one():
-                                async with semaphore:
-                                    return await generate_reply(
-                                        telegram_id=telegram_id,
-                                        tweet=resolved.as_dict(),
-                                        role=role,
-                                    )
-
-                            batch = await asyncio.gather(
-                                *(generate_one() for _ in range(batch_size)),
-                                return_exceptions=True,
-                            )
-                            if _pending_x_comments.get(telegram_id) is not state:
-                                return True
-                            errors = [item for item in batch if isinstance(item, Exception)]
-                            if errors:
-                                raise RuntimeError(
-                                    f"Noyra could not finish generating the comments: {errors[0]}"
+                            for _ in range(batch_size):
+                                if _pending_x_comments.get(telegram_id) is not state:
+                                    return True
+                                try:
+                                    async with semaphore:
+                                        generated = await generate_reply(
+                                            telegram_id=telegram_id,
+                                            tweet=resolved.as_dict(),
+                                            role=role,
+                                        )
+                                except Exception as exc:
+                                    raise RuntimeError(
+                                        f"Noyra could not finish generating the comments: {exc}"
+                                    ) from exc
+                                if _pending_x_comments.get(telegram_id) is not state:
+                                    return True
+                                generated_replies.append(generated)
+                                await edit(
+                                    "<code>Noyra is creating your comments…</code>\n\n"
+                                    f"<code>Progress: {len(generated_replies):,}/{quantity:,}</code>",
+                                    _x_comment_cancel_keyboard(),
                                 )
-                            generated_replies.extend(batch)
-                            await edit(
-                                "<code>Noyra is creating your comments…</code>\n\n"
-                                f"<code>Progress: {len(generated_replies):,}/{quantity:,}</code>",
-                                _x_comment_cancel_keyboard(),
-                            )
 
                     if len(generated_replies) != quantity:
                         raise RuntimeError("Noyra did not return the full number of comments.")
