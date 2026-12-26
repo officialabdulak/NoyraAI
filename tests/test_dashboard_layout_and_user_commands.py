@@ -114,8 +114,9 @@ def test_x_boost_premium_replaces_followers_and_bookmarks():
     keyboard = source[keyboard_start:keyboard_end]
 
     assert 'text="𝕏 Premium", callback_data="xboost:premium"' in keyboard
+    assert 'text="𝕏 Bookmarks", callback_data="xboost:bookmarks"' in keyboard
+    assert keyboard.index('text="𝕏 Bookmarks"') < keyboard.index('text="𝕏 Premium"')
     assert 'text="𝕏 Followers"' not in keyboard
-    assert 'text="𝕏 Bookmarks"' not in keyboard
 
     handler_start = source.index('@router.callback_query(F.data == "xboost:premium")')
     handler_end = source.index(chr(10) + chr(10) + "@router.callback_query", handler_start)
