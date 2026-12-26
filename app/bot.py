@@ -7019,7 +7019,7 @@ async def x_comment_method_noyra(call: CallbackQuery):
     generation_rate = await repository.get_reply_credit_cost(telegram_id, role) if role in {"user", "admin"} else 0
     quantity = int(state.get("quantity") or 0)
     generation_cost = quantity * generation_rate
-    provider_cost = quantity * x_comments.CUSTOM_CREDITS_PER_COMMENT
+    provider_cost = quantity * await x_comments.unit_price("custom")
     state.update({
         "method": "noyra", "stage": "link",
         "generation_mode": reply_mode,
@@ -7078,7 +7078,7 @@ async def x_comment_quantity(call: CallbackQuery):
         return
     state["quantity"] = quantity
     label = "Random" if kind == "random" else "Custom"
-    cost = quantity * x_comments.unit_price(kind)
+    cost = quantity * await x_comments.unit_price(kind)
     if kind == "custom":
         state["stage"] = "method"
         await call.message.edit_text(
@@ -7111,7 +7111,7 @@ async def x_comment_custom_amount(call: CallbackQuery):
         f"<code>Custom {kind.title()} 𝕏 Comments</code>\n\n"
         "Enter a whole-number quantity.\n"
         f"<code>Minimum: {x_comments.minimum(kind)} · Maximum: {x_comments.COMMENTS_MAX:,}</code>\n"
-        f"<code>Price: {x_comments.unit_price(kind)} credits per comment</code>",
+        f"<code>Price: {await x_comments.unit_price(kind)} credits per comment</code>",
         parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
     )
     await call.answer()
@@ -7471,7 +7471,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
                 state["generation_credit_cost"] = generation_credit_cost
                 state["generation_credits"] = generation_credits
                 state["stage"] = "confirm"
-                provider_credits = quantity * x_comments.CUSTOM_CREDITS_PER_COMMENT
+                provider_credits = quantity * await x_comments.unit_price("custom")
                 total_credits = generation_credits + provider_credits
                 preview = "\n".join(
                     f"• {html.escape(line[:100])}" for line in generated_comments[:3]
@@ -7512,7 +7512,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
         else:
             state["stage"] = "confirm"
             quantity = int(state["quantity"])
-            credits = quantity * x_comments.RANDOM_CREDITS_PER_COMMENT
+            credits = quantity * await x_comments.unit_price("random")
             await edit(
                 "<code>Confirm Random 𝕏 Comment Order</code>\n\n"
                 f"<code>Quantity: {quantity:,} comments</code>\n"
@@ -7553,7 +7553,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
         state["comments"] = comments
         state["quantity"] = len(comments)
         state["stage"] = "confirm"
-        credits = len(comments) * x_comments.CUSTOM_CREDITS_PER_COMMENT
+        credits = len(comments) * await x_comments.unit_price("custom")
         preview = "\n".join(f"• {html.escape(line[:100])}" for line in comments[:5])
         if len(comments) > 5:
             preview += f"\n… and {len(comments) - 5:,} more"
@@ -16098,6 +16098,7 @@ async def reply_admin_status(
         rows.append([InlineKeyboardButton(style="success",  text="Gas Wallet Settings", callback_data="reply_admin:gas_wallets")])
         rows.append([InlineKeyboardButton(style="success",  text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
         rows.append([InlineKeyboardButton(style="success",  text="USD Exchange Rates", callback_data="reply_admin:rates")])
+        rows.append([InlineKeyboardButton(style="success", text="X Boost Rates", callback_data="reply_admin:x_boost_rates")])
     rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
@@ -16111,6 +16112,73 @@ async def reply_admin_status(
 
 
 
+
+
+@router.callback_query(F.data == "reply_admin:x_boost_rates")
+async def reply_admin_x_boost_rates(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Manage X Boost rates only in your private Noyra chat.", show_alert=True)
+        return
+    rates = await secure_config.get_x_boost_rates()
+    labels = {
+        "likes_regular": "Likes · Regular (per like)",
+        "likes_special": "Likes · Whitelist (per like)",
+        "reposts_regular": "Repost · Regular (per repost)",
+        "reposts_special": "Repost · Whitelist (per repost)",
+        "bookmarks_regular": "Bookmarks · Regular (per bookmark)",
+        "bookmarks_special": "Bookmarks · Whitelist (per bookmark)",
+        "views_slow_regular": "Slow Drip · Regular (per 1,000)",
+        "views_slow_special": "Slow Drip · Whitelist (per 1,000)",
+        "views_quick_regular": "Quick Drip · Regular (per 1,000)",
+        "views_quick_special": "Quick Drip · Whitelist (per 1,000)",
+        "comments_random": "Random Comments (per comment)",
+        "comments_custom": "Custom Comments (per comment)",
+    }
+    rows = []
+    for key, label in labels.items():
+        rows.append([InlineKeyboardButton(
+            style="success", text=f"{label}: {rates[key]} cr",
+            callback_data=f"reply_admin:x_boost_rate_edit:{key}",
+        )])
+    rows.append([InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")])
+    await call.message.edit_text(
+        "<b>X Boost Rates</b>\n\n"
+        "All values are encrypted in Neon. Changes apply to new orders across replicas without a restart. "
+        "Existing orders keep their original charged credits.\n\n"
+        "Regular and whitelist prices are managed separately. X Premium is not a credit-based service.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("reply_admin:x_boost_rate_edit:"))
+async def reply_admin_x_boost_rate_edit(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Update X Boost rates only in your private Noyra chat.", show_alert=True)
+        return
+    key = str(call.data).rsplit(":", 1)[-1]
+    try:
+        current = await secure_config.get_x_boost_rate(key)
+    except ValueError:
+        await call.answer("Unknown X Boost rate.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = f"x_boost_rate_{key}"
+    await call.message.edit_text(
+        "<b>Update X Boost Rate</b>\n\n"
+        f"Current rate: <code>{html.escape(current)}</code> credits\n\n"
+        "Send the new rate as a number. Like rates may use up to 2 decimal places; "
+        "all other rates must be whole numbers. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_back_to_admin_keyboard("reply_admin:x_boost_rates"),
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data == "reply_admin:rates")
@@ -16315,6 +16383,41 @@ async def _handle_pending_admin_action(
         or ""
 
     ).strip()
+
+    if action.startswith("x_boost_rate_"):
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Update X Boost rates only in your private Noyra chat.")
+            return True
+        if raw.lower() == "/cancel":
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("X Boost rate update cancelled.", reply_markup=_back_to_admin_keyboard("reply_admin:x_boost_rates"))
+            return True
+        key = action.removeprefix("x_boost_rate_")
+        try:
+            normalized_rate = await secure_config.set_x_boost_rate(key, raw)
+        except ValueError as exc:
+            await message.answer(f"{html.escape(str(exc))} Send a valid rate or /cancel.", parse_mode=ParseMode.HTML)
+            return True
+        except Exception:
+            logger.exception("[X BOOST RATE] Could not save encrypted rate; previous value remains active.")
+            await message.answer("Could not securely save the X Boost rate. The previous rate remains active.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(
+            "<b>X Boost rate updated.</b>\n\n"
+            f"Rate: <code>{html.escape(normalized_rate)}</code> credits\n"
+            "Encrypted in Neon. New orders across all replicas use this rate immediately; existing orders are unchanged.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="X Boost Rates", callback_data="reply_admin:x_boost_rates"),
+                InlineKeyboardButton(style="success", text="System / Bot Status", callback_data="reply_admin:status"),
+            ]]),
+        )
+        return True
 
     if action in {"usd_rate_gas", "usd_rate_credits"}:
         if message.chat.type != ChatType.PRIVATE:
