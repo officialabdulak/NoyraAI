@@ -6896,6 +6896,7 @@ async def x_boost_open(call: CallbackQuery):
     _pending_x_reposts.pop(int(call.from_user.id), None)
     _pending_x_bookmarks.pop(int(call.from_user.id), None)
     _pending_x_likes.pop(int(call.from_user.id), None)
+    _pending_x_comments.pop(int(call.from_user.id), None)
     await call.message.edit_text(
         "<code>𝕏 Boost</code>\n\n<code>Select the 𝕏 service you want. Boost your 𝕏 with...</code>",
         parse_mode=ParseMode.HTML,
@@ -7178,7 +7179,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
         return True
 
     if state.get("stage") == "link":
-        match = re.match(r"^https?://(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]+)/status/(\\d+)", raw, re.IGNORECASE)
+        match = re.match(r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)", raw, re.IGNORECASE)
         if not match:
             await edit("<b>Invalid 𝕏 post link.</b>\n\nSend a public x.com or twitter.com status link.", _x_comment_cancel_keyboard())
             try: await message.delete()
