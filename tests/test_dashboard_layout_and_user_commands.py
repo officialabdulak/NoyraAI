@@ -60,7 +60,7 @@ def test_x_comment_menu_shows_random_custom_orders_and_back():
     assert random_button < custom_button < orders_button < back_button
 
     handler_start = source.index('@router.callback_query(F.data == "xboost:comment")')
-    handler_end = source.index("\\n\\n@router.callback_query", handler_start)
+    handler_end = source.index("\n\n@router.callback_query", handler_start)
     handler = source[handler_start:handler_end]
     assert "What type of Comments do you want?" in handler
     assert "_x_comment_keyboard()" in handler
