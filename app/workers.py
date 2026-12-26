@@ -30,6 +30,7 @@ WORKER_START_OFFSETS = {
         "noyra-x-views-delivery": 0,
         "noyra-x-likes-delivery": 45,
         "noyra-x-repost-delivery": 90,
+        "noyra-x-comments-delivery": 135,
     },
     "bookmarks_xviews2": {
         "noyra-x-views-delivery": 0,
@@ -304,7 +305,7 @@ async def run_workers() -> None:
             )
 
         if group in {"all", "b2", "b"}:
-            from . import likes, repost
+            from . import likes, repost, x_comments
             from .provider_balance_monitor import (
                 ensure_schema as ensure_provider_balance_schema,
                 provider_balance_monitor_worker,
@@ -312,21 +313,25 @@ async def run_workers() -> None:
 
             await likes.ensure_schema()
             await repost.ensure_schema()
+            await x_comments.ensure_schema()
             await ensure_provider_balance_schema()
             workers.extend((
                 ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
                 ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
+                ("noyra-x-comments-delivery", lambda: x_comments.x_comments_delivery_worker(bot)),
                 ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
             ))
 
         if group == "b2_xviews1":
-            from . import likes, repost
+            from . import likes, repost, x_comments
 
             await likes.ensure_schema()
             await repost.ensure_schema()
+            await x_comments.ensure_schema()
             workers.extend((
                 ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
                 ("noyra-x-repost-delivery", lambda: repost.repost_delivery_worker(bot)),
+                ("noyra-x-comments-delivery", lambda: x_comments.x_comments_delivery_worker(bot)),
             ))
 
         if group == "provider_balance":

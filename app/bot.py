@@ -7009,14 +7009,28 @@ async def x_comment_custom(call: CallbackQuery):
 
 @router.callback_query(F.data == "xcomment:method:noyra")
 async def x_comment_method_noyra(call: CallbackQuery):
-    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    telegram_id = int(call.from_user.id)
+    state = _pending_x_comments.get(telegram_id) or {}
     if state.get("stage") != "method" or state.get("kind") != "custom":
         await call.answer("Please start a new custom comment order.", show_alert=True)
         return
-    state.update({"method": "noyra", "stage": "link"})
+    role = await role_for(telegram_id)
+    reply_mode = await repository.get_creator_reply_mode(telegram_id, role)
+    generation_rate = await repository.get_reply_credit_cost(telegram_id, role) if role in {"user", "admin"} else 0
+    quantity = int(state.get("quantity") or 0)
+    generation_cost = quantity * generation_rate
+    provider_cost = quantity * x_comments.CUSTOM_CREDITS_PER_COMMENT
+    state.update({
+        "method": "noyra", "stage": "link",
+        "generation_mode": reply_mode,
+        "generation_credit_cost": generation_rate,
+    })
     await call.message.edit_text(
         "<code>Custom Comments · With Noyra</code>\n\n"
-        f"<code>Quantity: {int(state.get('quantity') or 0):,} · Cost: {int(state.get('quantity') or 0) * x_comments.CUSTOM_CREDITS_PER_COMMENT:,} credits</code>\n\n"
+        f"<code>Reply Mode: {reply_mode.title()}</code>\n"
+        f"<code>AI generation: {generation_cost:,} credits</code>\n"
+        f"<code>Provider order: {provider_cost:,} credits</code>\n"
+        f"<code>Total: {generation_cost + provider_cost:,} credits</code>\n\n"
         "Send the public 𝕏 post link. Noyra will create your comments.",
         parse_mode=ParseMode.HTML, reply_markup=_x_comment_cancel_keyboard(),
     )
@@ -7206,6 +7220,13 @@ async def x_comment_confirm(call: CallbackQuery):
         if not provider_id:
             await x_comments.update_order(order_id, status="checking", provider_response=payload,
                 failure_reason="RSS did not return an order ID; manual verification required.")
+            kind_label = "Custom" if kind == "custom" else "Random"
+            await _notify_super_admin_new_order(
+                call.bot, username=call.from_user.username,
+                service=f"X {kind_label} Comments", order_id=order_id,
+                post_url=str(state["url"]), quantity=quantity, unit="comments",
+                credits=credits, status="Manual verification required",
+            )
             for admin_id in get_settings().super_admin_ids:
                 try:
                     await call.bot.send_message(int(admin_id),
@@ -7219,6 +7240,17 @@ async def x_comment_confirm(call: CallbackQuery):
             return
         await x_comments.update_order(order_id, status="processing", provider_order_id=provider_id, provider_response=payload)
         kind_label = "Custom" if kind == "custom" else "Random"
+        await _notify_super_admin_new_order(
+            call.bot,
+            username=call.from_user.username,
+            service=f"X {kind_label} Comments",
+            order_id=order_id,
+            post_url=str(state["url"]),
+            quantity=quantity,
+            unit="comments",
+            credits=credits,
+            status="Processing",
+        )
         body = (
             f"<code>𝕏 {kind_label} Comment Order Submitted</code>\n\n"
             "Your order has been successfully submitted!\n\n"
@@ -7238,6 +7270,13 @@ async def x_comment_confirm(call: CallbackQuery):
             await x_comments.update_order(order_id, status="checking",
                 provider_response={"submission":"uncertain","message":str(exc)[:300]},
                 failure_reason="RSS submission outcome is uncertain; manual verification required.")
+            kind_label = "Custom" if kind == "custom" else "Random"
+            await _notify_super_admin_new_order(
+                call.bot, username=call.from_user.username,
+                service=f"X {kind_label} Comments", order_id=order_id,
+                post_url=str(state["url"]), quantity=quantity, unit="comments",
+                credits=credits, status="Manual verification required",
+            )
             for admin_id in get_settings().super_admin_ids:
                 try:
                     await call.bot.send_message(int(admin_id),
@@ -7349,6 +7388,21 @@ async def _x_comment_capture_input(message: Message) -> bool:
             try:
                 if maintenance_blocks_generation(role, await repository.is_maintenance_mode()):
                     raise RuntimeError("Reply generation is temporarily unavailable during maintenance.")
+
+                payment_mode = role in {"user", "admin"}
+                reply_mode = await repository.get_creator_reply_mode(telegram_id, role)
+                generation_credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
+                generation_credits = quantity * generation_credit_cost
+                unlimited = await repository.has_unlimited_generation_access(telegram_id)
+                if payment_mode and not unlimited:
+                    available = await repository.get_credit_balance(telegram_id)
+                    if available < generation_credits:
+                        raise RuntimeError(
+                            f"This request needs {generation_credits:,} AI-generation credits "
+                            f"({reply_mode.title()} mode: {generation_credit_cost} per comment), "
+                            f"but your balance is {available:,}. No comments were generated."
+                        )
+
                 await edit(
                     "<code>Noyra is creating your comments…</code>\n\n"
                     f"<code>Progress: 0/{quantity:,}</code>",
@@ -7359,58 +7413,85 @@ async def _x_comment_capture_input(message: Message) -> bool:
                     raise RuntimeError(str(resolved or "Noyra could not read that public 𝕏 post."))
 
                 semaphore = asyncio.Semaphore(1)
-                generated_comments: list[str] = []
-                async with _typing_action(message.bot, chat_id):
-                    for offset in range(0, quantity, 10):
-                        batch_size = min(10, quantity - offset)
+                generated_replies: list[GeneratedReply] = []
+                async with _generation_lock(telegram_id):
+                    if payment_mode and not unlimited:
+                        available = await repository.get_credit_balance(telegram_id)
+                        if available < generation_credits:
+                            raise RuntimeError(
+                                f"This request needs {generation_credits:,} AI-generation credits, "
+                                f"but your available balance is {available:,}. No comments were generated."
+                            )
+                    async with _typing_action(message.bot, chat_id):
+                        for offset in range(0, quantity, 10):
+                            batch_size = min(10, quantity - offset)
 
-                        async def generate_one():
-                            async with semaphore:
-                                return await generate_reply(
-                                    telegram_id=telegram_id,
-                                    tweet=resolved.as_dict(),
-                                    role=role,
+                            async def generate_one():
+                                async with semaphore:
+                                    return await generate_reply(
+                                        telegram_id=telegram_id,
+                                        tweet=resolved.as_dict(),
+                                        role=role,
+                                    )
+
+                            batch = await asyncio.gather(
+                                *(generate_one() for _ in range(batch_size)),
+                                return_exceptions=True,
+                            )
+                            if _pending_x_comments.get(telegram_id) is not state:
+                                return True
+                            errors = [item for item in batch if isinstance(item, Exception)]
+                            if errors:
+                                raise RuntimeError(
+                                    f"Noyra could not finish generating the comments: {errors[0]}"
+                                )
+                            generated_replies.extend(batch)
+                            await edit(
+                                "<code>Noyra is creating your comments…</code>\n\n"
+                                f"<code>Progress: {len(generated_replies):,}/{quantity:,}</code>",
+                                _x_comment_cancel_keyboard(),
+                            )
+
+                    if len(generated_replies) != quantity:
+                        raise RuntimeError("Noyra did not return the full number of comments.")
+
+                    if payment_mode:
+                        for generated in generated_replies:
+                            charged = await repository.debit_credits(
+                                telegram_id,
+                                generation_credit_cost,
+                                reference=f"reply:{generated.request_id}",
+                            )
+                            if not charged:
+                                logger.error(
+                                    "[X_COMMENTS] Generated comment could not be debited "
+                                    "user=%s request=%s credits=%s",
+                                    telegram_id, generated.request_id, generation_credit_cost,
                                 )
 
-                        batch = await asyncio.gather(
-                            *(generate_one() for _ in range(batch_size)),
-                            return_exceptions=True,
-                        )
-                        if _pending_x_comments.get(telegram_id) is not state:
-                            return True
-                        errors = [item for item in batch if isinstance(item, Exception)]
-                        if errors:
-                            raise RuntimeError(
-                                f"Noyra could not finish generating the comments: {errors[0]}"
-                            )
-                        generated_comments.extend(
-                            str(item.text).strip() for item in batch if str(item.text).strip()
-                        )
-                        await edit(
-                            "<code>Noyra is creating your comments…</code>\n\n"
-                            f"<code>Progress: {len(generated_comments):,}/{quantity:,}</code>",
-                            _x_comment_cancel_keyboard(),
-                        )
-
-                if len(generated_comments) != quantity:
-                    raise RuntimeError("Noyra did not return the full number of comments.")
-
+                generated_comments = [str(item.text).strip() for item in generated_replies]
                 state["comments"] = generated_comments
+                state["generation_mode"] = reply_mode
+                state["generation_credit_cost"] = generation_credit_cost
+                state["generation_credits"] = generation_credits
                 state["stage"] = "confirm"
-                credits = quantity * x_comments.CUSTOM_CREDITS_PER_COMMENT
+                provider_credits = quantity * x_comments.CUSTOM_CREDITS_PER_COMMENT
+                total_credits = generation_credits + provider_credits
                 preview = "\n".join(
-                    f"• {html.escape(line[:100])}" for line in generated_comments[:5]
+                    f"• {html.escape(line[:100])}" for line in generated_comments[:3]
                 )
-                if quantity > 5:
-                    preview += f"\n… and {quantity - 5:,} more"
+                if quantity > 3:
+                    preview += f"\n… and {quantity - 3:,} more"
                 await edit(
                     "<code>Confirm Custom 𝕏 Comment Order</code>\n\n"
                     f"<code>Quantity: {quantity:,} comments</code>\n"
-                    f"<code>Cost: {credits:,} credits</code>\n"
-                    f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
+                    f"<code>AI generation ({reply_mode.title()}): {generation_credits:,} credits</code>\n"
+                    f"<code>Provider order: {provider_credits:,} credits</code>\n"
+                    f"<code>Total: {total_credits:,} credits</code>\n"
+                    f'<code>Target:</code> <a href="{html.escape(state["url"], quote=True)}">Open 𝕏 post</a>\n\n'
                     "<b>Noyra-generated preview</b>\n"
                     + preview
-                    + "\n\nConfirm to reserve credits and submit.",
+                    + "\n\nAI generation has been charged. Confirm to reserve provider credits and submit.",
                     _x_comment_checkout_keyboard(),
                 )
             except Exception as exc:
